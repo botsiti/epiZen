@@ -89,7 +89,7 @@ export function remarkHighlights() {
           if (i) parts.push({ type: 'break' });
           if (line) parts.push({ type: 'text', value: line });
         }
-        (parent.children as PhrasingContent[]).splice(index, 1, ...parts);
+        parent.children.splice(index, 1, ...parts);
         return [SKIP, index + parts.length];
       });
     });
