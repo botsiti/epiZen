@@ -343,14 +343,15 @@ export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNot
               await plans.move(item.event, times.start, times.end);
             } catch (error) { setTimeError(error instanceof Error ? error.message : String(error)); }
           }}
-          onDeletePlan={(item) => {
+          onDeletePlan={(item) => void plans.remove(item.event)}
+          onDeleteTask={(item) => {
             if (item.task && item.link) {
               setDialog({
                 kind: 'delete',
                 task: item.task.task,
                 request: { path: item.link.note, date: calendarDay(item.event.start, zone), ref: item.task.ref, event: item.event },
               });
-            } else void plans.remove(item.event);
+            }
           }}
           onFocus={(_, item, how) => focus(item.ref, item.task, how)}
           onEditPlan={(plan) => setDialog({ kind: 'plan', plan })}

@@ -24,7 +24,7 @@ describe('note highlights', () => {
       '<span style="background:#affad1">Пункты внутри подтемы</span>',
       '<span style="background:#b1ffff">Знать наизусть</span> — ф<sup></sup>акт',
       '<font color="#00b050">Новый термин темы</font> — <font color="#0070c0">Уже</font>',
-      '<font color="#5f497a">Воздействие</font>',
+      '<font color="#5f497a">Воздействие</font>  ',
       '<font color="#ff0000">Негативное воздействие</font>',
       '<u>Подчеркивание</u> и **Жирный** x<sup>2</sup>',
     ].join('\n');
@@ -40,6 +40,7 @@ describe('note highlights', () => {
     expect(container.querySelectorAll('sup')[1]).toHaveTextContent('2');
     expect(container).toHaveTextContent('факт');
     expect(container.textContent).not.toMatch(/[<>]/);
+    expect(container.querySelectorAll('br')).toHaveLength(6);
   });
 
   it('allows nested formatting but keeps unsupported attributes, styles and code literal', () => {

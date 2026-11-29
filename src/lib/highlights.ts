@@ -1,6 +1,6 @@
 import type { PhrasingContent, Root, Text } from 'mdast';
 import type {} from 'mdast-util-to-hast';
-import { visit } from 'unist-util-visit';
+import { EXIT, SKIP, visit } from 'unist-util-visit';
 
 // Convert only complete, allowlisted tags and hex values into renderer-owned elements.
 const color = '#(?:[\\da-f]{3}|[\\da-f]{4}|[\\da-f]{6}|[\\da-f]{8})';
@@ -71,6 +71,27 @@ export function remarkHighlights() {
         current().push(frame.token.node, ...frame.children);
       }
       (node.children as PhrasingContent[]) = output;
+    });
+
+    // Study legends use one line per annotation. Preserve soft breaks in those
+    // paragraphs while leaving Markdown's existing hard breaks and code intact.
+    visit(tree, 'paragraph', (paragraph) => {
+      let formatted = false;
+      visit(paragraph, 'emphasis', (node) => {
+        if (node.data?.hName) { formatted = true; return EXIT; }
+      });
+      if (!formatted) return;
+      visit(paragraph, 'text', (node, index, parent) => {
+        if (!parent || index === undefined || !node.value.includes('\n')) return;
+        const lines = node.value.split('\n');
+        const parts: PhrasingContent[] = [];
+        for (const [i, line] of lines.entries()) {
+          if (i) parts.push({ type: 'break' });
+          if (line) parts.push({ type: 'text', value: line });
+        }
+        (parent.children as PhrasingContent[]).splice(index, 1, ...parts);
+        return [SKIP, index + parts.length];
+      });
     });
   };
 }

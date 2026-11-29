@@ -56,6 +56,7 @@ interface Props {
   onPlan: (date: Date, start: number, end: number, choice: TaskChoice, calendar: string) => Promise<unknown>;
   onMovePlan: (date: Date, plan: GridPlan, start: number, end: number, edge: DragEdge) => Promise<unknown>;
   onDeletePlan: (plan: GridPlan) => void;
+  onDeleteTask: (plan: GridPlan) => void;
   /** A focus round on a plan's task, from the right-click menu. */
   onFocus: (date: Date, item: DayTaskRef, how: FocusHow) => void;
   onEditPlan: (plan: GridPlan) => void;
@@ -223,11 +224,12 @@ export function TimeGrid(props: Props) {
     close();
     onEditPlan(plan);
   };
+  const askRemoveEvent = (col: number, plan: GridPlan) => setPopover({ kind: 'delete-plan', col, plan, ...placeAt(col, plan.start) });
   const askDeletePlan = (col: number, plan: GridPlan) => {
     if (plan.task) {
       close();
-      onDeletePlan(plan);
-    } else setPopover({ kind: 'delete-plan', col, plan, ...placeAt(col, plan.start) });
+      props.onDeleteTask(plan);
+    } else askRemoveEvent(col, plan);
   };
 
   const save = (choice: TaskChoice, calendar: string) => {
@@ -419,7 +421,8 @@ export function TimeGrid(props: Props) {
             onFocus={(item, how) => onFocus(columns[popover.col]?.date ?? new Date(), item, how)}
             onOpenDay={popover.plan.here || (popover.plan.task && props.onOpenLinkedNote) ? () => openLinkedDay(popover.col, popover.plan) : undefined}
             onEdit={() => openEditor(popover.plan)}
-            onDelete={() => askDeletePlan(popover.col, popover.plan)}
+            onDelete={() => askRemoveEvent(popover.col, popover.plan)}
+            onDeleteTask={() => props.onDeleteTask(popover.plan)}
             onClose={close}
           />
         )}
@@ -432,7 +435,7 @@ export function TimeGrid(props: Props) {
                 Delete <strong>{clock(popover.plan.start)}–{clock(popover.plan.end)}</strong> “{wordsOf(popover.plan).title}”{wordsOf(popover.plan).notes ? `, ${wordsOf(popover.plan).notes?.split('\n')[0]},` : ''} from Calendar?
               </>
             }
-            note="It goes from Calendar on every device."
+            note={popover.plan.task ? 'The task stays in its note, with its minutes.' : 'It goes from Calendar on every device.'}
             onCancel={close}
             onConfirm={() => {
               const { plan } = popover;
@@ -575,6 +578,7 @@ function PlanMenu({
   onOpenDay,
   onEdit,
   onDelete,
+  onDeleteTask,
   onClose,
 }: {
   focusEnabled?: boolean;
@@ -586,6 +590,7 @@ function PlanMenu({
   onOpenDay?: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  onDeleteTask: () => void;
   onClose: () => void;
 }) {
   const item = plan.here ? plan.task : undefined;
@@ -603,7 +608,8 @@ function PlanMenu({
       onEdit={plan.task || plan.event.writable ? onEdit : undefined}
       editLabel={plan.task ? undefined : 'Edit event…'}
       onDelete={plan.event.writable ? onDelete : undefined}
-      deleteLabel={plan.task ? 'Delete task…' : 'Delete from Calendar…'}
+      deleteLabel="Delete from Calendar…"
+      onDeleteTask={plan.task && plan.event.writable ? onDeleteTask : undefined}
       onClose={onClose}
     />
   );

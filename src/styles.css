@@ -334,11 +334,6 @@ code {
   -webkit-box-decoration-break: clone;
 }
 
-/* Preserve the author's separate study lines in a formatted paragraph. */
-.note-body p:has(mark, .note-colored-text, u, sup) {
-  white-space: pre-line;
-}
-
 .note-body .note-colored-text {
   font-weight: 500;
 }
