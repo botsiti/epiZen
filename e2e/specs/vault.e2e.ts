@@ -1585,12 +1585,15 @@ describe('the demo vault', () => {
     await expect(plan).not.toBeExisting();
     expect(readFileSync(file, 'utf8')).toBe(before);
 
+    await expect($('[data-testid="delete-task"]')).not.toBeExisting();
     await draw();
-    await popover.waitForDisplayed();
-    await popover.$('[data-testid="pick-new"]').setValue('evening run');
+    // A second draft mounts a new popover and the saved block gets a new native element ID.
+    const secondPopover = $('[data-testid="block-popover"]');
+    await expect(secondPopover).toBeDisplayed();
+    await secondPopover.$('[data-testid="pick-new"]').setValue('evening run');
     await clickInPage('[data-testid="block-popover"] [data-testid="pick-category"][data-category="sport"]');
     await $('[data-testid="block-save"]').click();
-    await expect(plan).toHaveText(expect.stringContaining('evening run'));
+    await expect($(planSelector)).toHaveText(expect.stringContaining('evening run'));
     expect(readFileSync(file, 'utf8')).toBe(added);
     await openFolders(...foldersOf(path));
     await openNote(path);
@@ -1607,11 +1610,11 @@ describe('the demo vault', () => {
     }, task);
     await $('[data-testid="focus-menu-delete-task"]').click();
     await $('[data-testid="delete-task-confirm"]').click();
-    await expect(confirmation).not.toBeExisting();
+    await expect($('[data-testid="delete-task"]')).not.toBeExisting();
     expect(readFileSync(file, 'utf8')).toBe(before);
     await $('[data-testid="open-calendar"]').click();
     await expectCalendarEventCount(2);
-    await expect(plan).not.toBeExisting();
+    await expect($(planSelector)).not.toBeExisting();
     expect(diffSnapshots(beforePlanning, snapshotVault(vaultCopy()))).toEqual([]);
   });
 
