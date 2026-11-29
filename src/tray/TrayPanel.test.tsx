@@ -17,8 +17,12 @@ const PATH = 'Calendar/2026/days 2026/01.09.2026.md';
 const AT = new Date(2026, 8, 1, 14, 30).getTime();
 const REVIEW = { path: PATH, day: '2026-09-01', line: 3, label: 'draft the weekly review', category: 'kaizen' };
 
+function dayView(text = TEXT, timer: TimerState = initialTimer()) {
+  return panelView({ vault: 'demo', navigation: { dailyNote: true, calendar: true }, today: new Date(2026, 8, 1), path: PATH, text, day: parseDay(text), timer, unwritten: 0 });
+}
+
 function setup(timer: TimerState = initialTimer(), now = AT) {
-  const view = panelView({ vault: 'demo', navigation: { dailyNote: true, calendar: true }, today: new Date(2026, 8, 1), path: PATH, text: TEXT, day: parseDay(TEXT), timer, unwritten: 0 });
+  const view = dayView(TEXT, timer);
   const send = vi.fn();
   const onOpen = vi.fn();
   const onQuit = vi.fn();
@@ -26,7 +30,7 @@ function setup(timer: TimerState = initialTimer(), now = AT) {
   return { send, onOpen, onQuit, user: userEvent.setup() };
 }
 
-const cards = () => screen.getAllByTestId('tray-task');
+const reviewRow = () => within(screen.getByText('draft the weekly review').closest('li')!);
 
 describe('the menu bar’s panel', () => {
   it('shows today, the day gone, the day’s focus and today’s tasks', () => {
@@ -36,26 +40,61 @@ describe('the menu bar’s panel', () => {
     expect(screen.getByRole('img', { name: '14:30, 60% of the day gone' })).toBeInTheDocument();
     expect(screen.getByText('1h 3m')).toBeInTheDocument();
     expect(screen.getByTestId('tray-now')).toHaveAttribute('data-state', 'idle');
-    expect(screen.getByText('Nothing running')).toBeInTheDocument();
-    expect(screen.getByText('1 of 2 done')).toBeInTheDocument();
-    expect(cards().map((card) => card.querySelector('.tray-task-label')?.textContent)).toEqual(['refactor the settings screen', 'draft the weekly review']);
-    // A done task takes no round.
-    expect(within(cards()[0] as HTMLElement).queryByTestId('tray-start-25')).toBeNull();
+    expect(screen.getByText('1 open')).toBeVisible();
+    expect(screen.getByText('draft the weekly review')).toBeVisible();
+    expect(screen.getByText('refactor the settings screen')).not.toBeVisible();
+  });
+
+  it('opens completed tasks, keeps the choice on updates, and starts closed for another day', async () => {
+    const user = userEvent.setup();
+    const props = { now: AT, send: vi.fn(), onOpen: vi.fn(), onQuit: vi.fn() };
+    const view = dayView();
+    const { rerender } = render(<TrayPanel {...props} view={view} />);
+    const summary = screen.getByText('Completed');
+    expect(summary).toHaveTextContent('Completed 1');
+    summary.focus();
+    await user.click(summary);
+    const finished = screen.getByText('refactor the settings screen');
+    expect(finished).toBeVisible();
+    expect(within(finished.closest('li')!).queryByRole('button')).toBeNull();
+    rerender(<TrayPanel {...props} view={{ ...view }} now={AT + 1000} />);
+    expect(finished).toBeVisible();
+    expect(summary).toHaveFocus();
+    rerender(<TrayPanel {...props} view={{ ...view, day: '2026-09-02' }} />);
+    expect(screen.getByText('refactor the settings screen')).not.toBeVisible();
+    expect(props.send).not.toHaveBeenCalled();
+  });
+
+  it('moves newly finished tasks into the disclosure and restores reopened tasks to the active list', () => {
+    const props = { now: AT, send: vi.fn(), onOpen: vi.fn(), onQuit: vi.fn() };
+    const { rerender } = render(<TrayPanel {...props} view={dayView(TEXT.replace('[x]', '[ ]'))} />);
+    expect(screen.queryByText('Completed')).toBeNull();
+    const update = (text: string) => rerender(<TrayPanel {...props} view={dayView(text)} />);
+    update(TEXT.replace('[ ]', '[x]'));
+    expect(screen.getByText('0 open')).toBeVisible();
+    expect(screen.getByText('Completed')).toHaveTextContent('Completed 2');
+    expect(screen.queryByTestId('tray-start-25')).toBeNull();
+    update(TEXT);
+    expect(screen.getByText('Completed')).toHaveTextContent('Completed 1');
+    expect(reviewRow().getByTestId('tray-start-25')).toBeVisible();
+    update('### Tasks');
+    expect(screen.getByText('No tasks in today’s note yet.')).toBeVisible();
+    expect(screen.queryByText('Completed')).toBeNull();
   });
 
   it('starts 25 or 42 minutes, Custom or Live on a task, as commands to the main window', async () => {
     const { send, user } = setup();
-    const review = cards()[1] as HTMLElement;
+    const review = reviewRow();
     const task = { line: 3, text: '- [ ] #daily/kaizen — draft the weekly review [minutes::33]', label: 'draft the weekly review', category: 'kaizen' };
-    await user.click(within(review).getByTestId('tray-start-25'));
+    await user.click(review.getByTestId('tray-start-25'));
     expect(send).toHaveBeenLastCalledWith({ kind: 'start', day: '2026-09-01', task, mode: 'pomodoro', minutes: 25 });
-    await user.click(within(review).getByTestId('tray-start-42'));
+    await user.click(review.getByTestId('tray-start-42'));
     expect(send).toHaveBeenLastCalledWith({ kind: 'start', day: '2026-09-01', task, mode: 'pomodoro', minutes: 42 });
-    await user.click(within(review).getByTestId('tray-start-live'));
+    await user.click(review.getByTestId('tray-start-live'));
     expect(send).toHaveBeenLastCalledWith({ kind: 'start', day: '2026-09-01', task, mode: 'stopwatch' });
-    await user.click(within(review).getByTestId('tray-start-custom'));
-    expect(within(review).getByTestId('tray-custom-start')).toBeDisabled();
-    await user.type(within(review).getByTestId('tray-custom-minutes'), '50{Enter}');
+    await user.click(review.getByTestId('tray-start-custom'));
+    expect(review.getByTestId('tray-custom-start')).toBeDisabled();
+    await user.type(review.getByTestId('tray-custom-minutes'), '50{Enter}');
     expect(send).toHaveBeenLastCalledWith({ kind: 'start', day: '2026-09-01', task, mode: 'pomodoro', minutes: 50 });
     expect(send).toHaveBeenCalledTimes(4);
   });
@@ -65,8 +104,7 @@ describe('the menu bar’s panel', () => {
     const { send, user } = setup(timer, AT + 65_000);
     expect(screen.getByTestId('tray-now')).toHaveAttribute('data-state', 'running');
     expect(screen.getByTestId('tray-time')).toHaveTextContent('23:55');
-    const review = cards()[1] as HTMLElement;
-    expect(review).toHaveClass('is-current');
+    expect(reviewRow().getByText('Current')).toBeVisible();
     await user.click(screen.getByTestId('tray-pause'));
     expect(send).toHaveBeenLastCalledWith({ kind: 'pause' });
     await user.click(screen.getByTestId('tray-stop'));
@@ -123,7 +161,8 @@ it('shows only the available shortcuts and activities with an independent menu b
   expect(screen.getByTestId('tray-open-calendar')).toBeDisabled();
   expect(screen.getByTestId('tray-open-daily')).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Sound' })).toBeEnabled();
-  expect(cards()).toHaveLength(2);
+  expect(screen.getByText('draft the weekly review')).toBeVisible();
+  expect(screen.getByText('Completed')).toHaveTextContent('Completed 1');
   expect(screen.queryByTestId('tray-now')).toBeNull();
   expect(screen.queryByTestId('tray-start-25')).toBeNull();
   expect(screen.getByTestId('tray')).toHaveAttribute('data-density', 'compact');

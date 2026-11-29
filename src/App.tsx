@@ -19,7 +19,7 @@ import { HabitPreferences } from './components/habits/HabitPreferences';
 import { taskRefs } from './components/calendar/taskRefs';
 import { TimerCard, TimerPill } from './components/calendar/Timer';
 import type { FocusHow } from './components/calendar/FocusMenu';
-import type { TaskChange, TaskChoice } from './components/calendar/types';
+import type { DeleteDailyTask, TaskChange, TaskChoice } from './components/calendar/types';
 import { useTaskPlans } from './components/calendar/useTaskPlans';
 import { reason, useNoteWriter } from './components/calendar/useNoteWriter';
 import { useTimer, type TimerDeps } from './components/calendar/useTimer';
@@ -123,7 +123,7 @@ import {
 } from './lib/periodic';
 import { artPaths, changeQuest, parseQuests, setQuestProgress, toggleQuest, type Quest, type QuestChange, type QuestEntry } from './lib/quests';
 import { metricScale, type DayEntry } from './lib/rollup';
-import { flushAll, whenSaved } from './lib/saving';
+import { flushAll, trackSave, whenSaved } from './lib/saving';
 import {
   activate,
   activeTab,
@@ -182,13 +182,10 @@ export function App() {
   const fileOperation = useRef(false);
   const [fileBusy, setFileBusy] = useState(false);
   const [settings, setSettings] = useState<Settings>({});
-  const appearance = useMemo(() => appearanceSettings(settings.appearance), [settings.appearance]);
-  const wallpaperLibrary = useWallpapers(status?.state === 'open', (id) => setSettings((previous) => {
-    const current = appearanceSettings(previous.appearance);
-    if (current.wallpaper !== id) return previous;
-    delete current.wallpaper;
-    return { ...previous, appearance: current };
-  }));
+  // A palette change must not rehydrate the vault, its plugins or a running timer.
+  const [appearance, setAppearance] = useState(() => appearanceSettings(undefined));
+  const wallpaperLibrary = useWallpapers(status?.state === 'open', (id) => setAppearance((current) =>
+    current.wallpaper === id ? { ...current, wallpaper: undefined } : current));
   const wallpaper = appearance.surface === 'glass' && wallpaperLibrary.items.find((item) => item.id === appearance.wallpaper);
   const [appearanceError, setAppearanceError] = useState<string>();
   useEffect(() => {
@@ -207,7 +204,8 @@ export function App() {
       if (!next) throw new Error('The selected wallpaper is unavailable. Choose another background.');
       await checkWallpaper(next);
     }
-    setSettings(await updateSettings({ appearance: value }));
+    await updateSettings({ appearance: value });
+    setAppearance(value);
   };
 
   const timerBusy = useRef(false);
@@ -235,6 +233,7 @@ export function App() {
       setFolders(directories);
       setTexts(new Map(read.map((note) => [note.path, note.text])));
       setSettings(stored);
+      setAppearance(appearanceSettings(stored.appearance));
       // The tabs and the right sidebar as they were left in this vault, never a note that is gone.
       if (next.state === 'open') restore(stored.workspace, { vault: next.root, notes: new Set(found.map((file) => file.path)) });
       setRight(parseRightSidebar(stored.rightSidebar));
@@ -881,11 +880,18 @@ export function App() {
   };
   const vaultName = status?.state === 'open' ? status.name : undefined;
   const resolveTaskPath = useMemo(() => taskPathResolver(settings, vault ?? ''), [settings, vault]);
-  const followTaskPlans = useTaskPlans(plugins.calendar ? vault : undefined, vaultName, resolveTaskPath);
-  // A task edited or deleted from a menu: the timer follows it, and so do its plans in Calendar.
+  const { edit: followTaskPlans, remove: removeTask } = useTaskPlans(changeNote, plugins.calendar ? vault : undefined, vaultName, resolveTaskPath);
+  const deleteDailyTask = useCallback<DeleteDailyTask>((request) => {
+    const period = catalog.byPath.get(request.path);
+    const date = period?.period === 'day' ? period.date : request.date;
+    const deletion = removeTask({ ...request, date });
+    void trackSave(deletion.then(() => undefined, () => request.path));
+    return deletion;
+  }, [catalog.byPath, removeTask]);
+  // The timer and Calendar follow edits to the task.
   const taskChanged = useCallback(
     async (change: TaskChange) => {
-      if (plugins.timer && change.kind === 'edited') timer.retask(change.path, change.before, change.after);
+      if (plugins.timer) timer.retask(change.path, change.before, change.after);
       try {
         await followTaskPlans(change);
       } catch (err) {
@@ -1159,6 +1165,7 @@ export function App() {
                 onOpenPeriod={openPeriodicOrSay}
                 onStartTimer={(choice, how) => void startTimer(choice, how)}
                 onTaskChanged={(change) => void taskChanged(change)}
+                onDeleteDailyTask={deleteDailyTask}
                 known={texts.get(view.path)}
               />}
               </BasesProvider>
@@ -1176,6 +1183,7 @@ export function App() {
                 onWrite={writeDay}
                 onWriteTask={changeNote}
                 onTaskChanged={taskChanged}
+                onDeleteDailyTask={deleteDailyTask}
                 vault={status.name}
                 planCalendars={planCalendars}
                 onChooseCalendar={chooseCalendar}

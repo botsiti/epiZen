@@ -425,10 +425,7 @@ function TaskActions({ open, isToday, categories, actions, onOpen }: { open: Ope
       <DeleteTask
         task={task}
         onCancel={close}
-        onConfirm={() => {
-          close();
-          actions.onDeleteTask(task);
-        }}
+        onConfirm={() => actions.onDeleteTask(task)}
       />
     );
   }

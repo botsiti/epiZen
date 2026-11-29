@@ -11,7 +11,7 @@ import { useNow } from './useNow';
 import { DEFAULT_HOURS, shownHours, type Hours } from '../../lib/schedule';
 import { CalendarActivity, CalendarDayHours } from './CalendarDetails';
 import { addTask, syncPlanDone } from '../../lib/edits';
-import { addTaskWithFocusId, deleteTask, editTask, focusIdOf, newTaskLabel, withFocusId, type TaskEdit } from '../../lib/timeblocks';
+import { addTaskWithFocusId, editTask, focusIdOf, newTaskLabel, withFocusId, type TaskEdit } from '../../lib/timeblocks';
 import { dayKey } from '../../lib/timer';
 import { CountUp } from '../periodic/motion';
 import { primeChime } from './chime';
@@ -21,7 +21,7 @@ import { NewTask } from './NewTask';
 import { DeleteTask, EditEvent, EditTask } from './TaskDialogs';
 import { taskRefs } from './taskRefs';
 import { TimerCard } from './Timer';
-import type { DayTaskRef, TaskChange, TaskChoice } from './types';
+import type { DayTaskRef, DeleteDailyTask, TaskChange, TaskChoice, TaskDeletion } from './types';
 import { usePlans } from './usePlans';
 import type { TimerApi } from './useTimer';
 import '../periodic/periodic.css';
@@ -53,8 +53,9 @@ interface Props {
   /** Changes a day's note, creating it with built-in starting text first. The note's path once the change is in it. */
   onWrite: (date: Date, edit: (text: string) => string, failed: string) => Promise<string | undefined>;
   onWriteTask: (path: string, edit: (text: string) => string) => Promise<unknown>;
-  /** A task edited or deleted here, once its note holds the change. */
+  /** A task edited here, once its note holds the change. */
   onTaskChanged: (change: TaskChange) => void | Promise<void>;
+  onDeleteDailyTask: DeleteDailyTask;
   /** The open vault's name, which a plan's link in Calendar carries. */
   vault: string;
   /** The Apple Calendar last chosen for each category's plans, by calendar id. */
@@ -75,6 +76,7 @@ function column(entry: DayEntry, textOf: Props['textOf'], events: CalendarEvent[
   const plans: PlanBlock[] = plansOn(events, date, zone);
   return {
     date,
+    path: entry.path,
     key: dayKey(date),
     allDay: allDayOn(events, date),
     // Focus runs on this day's tasks; a linked task can also be edited from a rescheduled block.
@@ -94,7 +96,7 @@ function column(entry: DayEntry, textOf: Props['textOf'], events: CalendarEvent[
  * Calendar, never minutes in the note. The note's time blocks aren't drawn: they are the timer's
  * record, and the minutes are what counts.
  */
-export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, vault, planCalendars, onChooseCalendar, warning }: Props) {
+export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, planCalendars, onChooseCalendar, warning }: Props) {
   const display = usePluginDisplay('calendar');
   const [mode, setMode] = useState<Mode>(display.defaultView === 'Week' ? 'week' : display.defaultView === 'Day' ? 'day' : remembered.mode);
   const clock = useNow(true, 30_000);
@@ -116,10 +118,11 @@ export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNot
   const [early, setEarly] = useState(false);
   const [late, setLate] = useState(false);
   const [highlight, setHighlight] = useState<number>();
-  const [menu, setMenu] = useState<{ x: number; y: number; date: Date; item: DayTaskRef }>();
+  const [menu, setMenu] = useState<{ x: number; y: number; date: Date; path: string; item: DayTaskRef }>();
   const [adding, setAdding] = useState(false);
   const [dialog, setDialog] = useState<
-    | { kind: 'edit' | 'delete'; date: Date; item: DayTaskRef }
+    | { kind: 'edit'; date: Date; item: DayTaskRef }
+    | { kind: 'delete'; task: DayTaskRef['task']; request: TaskDeletion }
     | { kind: 'plan'; plan: GridPlan }
   >();
   const show = (nextMode: Mode, nextDate: Date) => {
@@ -206,7 +209,7 @@ export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNot
   // A new task on a day, with no time yet: time comes from blocks or the timer.
   const addTo = (day: Date, category: string, words: string) =>
     onWrite(day, (text) => syncPlanDone(addTask(text, category, words)), 'The task wasn’t added');
-  // An edited or deleted task takes the timer and its plans with it.
+  // An edited task takes the timer and its plans with it.
   const editOn = async (day: Date, { task, ref }: DayTaskRef, edit: TaskEdit, done?: boolean, link?: TaskLink) => {
     const renamed = edit.words !== task.label || edit.category !== task.category?.name;
     const fieldsChanged = renamed || edit.minutes !== (task.minutes ?? 0);
@@ -218,18 +221,11 @@ export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNot
     if (!renamed) return;
     const after = { label: newTaskLabel(edit.words), category: edit.category?.toLowerCase() };
     try {
-      await onTaskChanged({ kind: 'edited', path, date: day, focusId: focusIdOf(ref.text), before: { label: task.label, category: task.category?.name }, after });
+      await onTaskChanged({ path, date: day, focusId: focusIdOf(ref.text), before: { label: task.label, category: task.category?.name }, after });
     } finally {
       plans.refresh();
     }
   };
-  const deleteOn = (day: Date, { ref }: DayTaskRef) =>
-    void onWrite(day, (text) => syncPlanDone(deleteTask(text, ref)), 'The task wasn’t deleted').then(async (path) => {
-      if (!path) return;
-      await onTaskChanged({ kind: 'deleted', path, date: day, focusId: focusIdOf(ref.text) });
-      plans.refresh();
-    });
-
   const single = mode === 'day' ? columns[0] : undefined;
   const editingPlan = dialog?.kind === 'plan' ? dialog.plan : undefined;
   const linkedTask = editingPlan?.task;
@@ -347,7 +343,15 @@ export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNot
               await plans.move(item.event, times.start, times.end);
             } catch (error) { setTimeError(error instanceof Error ? error.message : String(error)); }
           }}
-          onDeletePlan={(item) => plans.remove(item.event)}
+          onDeletePlan={(item) => {
+            if (item.task && item.link) {
+              setDialog({
+                kind: 'delete',
+                task: item.task.task,
+                request: { path: item.link.note, date: calendarDay(item.event.start, zone), ref: item.task.ref, event: item.event },
+              });
+            } else void plans.remove(item.event);
+          }}
           onFocus={(_, item, how) => focus(item.ref, item.task, how)}
           onEditPlan={(plan) => setDialog({ kind: 'plan', plan })}
           onOpenDay={onOpenDay}
@@ -370,7 +374,7 @@ export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNot
                     style={{ '--tone': task.category?.color ?? 'var(--accent)' } as CSSProperties}
                     onContextMenu={(event) => {
                       event.preventDefault();
-                      setMenu({ x: event.clientX, y: event.clientY, date: single.date, item: { task, ref } });
+                      if (single.path) setMenu({ x: event.clientX, y: event.clientY, date: single.date, path: single.path, item: { task, ref } });
                     }}
                     onPointerEnter={() => setHighlight(task.line)}
                     onPointerLeave={() => setHighlight(undefined)}
@@ -415,7 +419,7 @@ export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNot
           onFocus={(how) => focus(menu.item.ref, menu.item.task, how)}
           onOpenDay={() => onOpenDay(menu.date)}
           onEdit={() => setDialog({ kind: 'edit', date: menu.date, item: menu.item })}
-          onDeleteTask={() => setDialog({ kind: 'delete', date: menu.date, item: menu.item })}
+          onDeleteTask={() => setDialog({ kind: 'delete', task: menu.item.task, request: { path: menu.path, date: menu.date, ref: menu.item.ref } })}
           onClose={() => setMenu(undefined)}
         />
       )}
@@ -443,11 +447,14 @@ export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNot
       ))}
       {dialog?.kind === 'delete' && (
         <DeleteTask
-          task={dialog.item.task}
+          task={dialog.task}
           onCancel={() => setDialog(undefined)}
-          onConfirm={() => {
-            setDialog(undefined);
-            deleteOn(dialog.date, dialog.item);
+          onConfirm={async () => {
+            try {
+              await onDeleteDailyTask(dialog.request);
+            } finally {
+              plans.refresh();
+            }
           }}
         />
       )}

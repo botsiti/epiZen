@@ -11,6 +11,8 @@ import type { DayEntry } from '../../lib/rollup';
 import { DEFAULT_HOURS, type Hours } from '../../lib/schedule';
 import { dayKey, initialTimer } from '../../lib/timer';
 import { CalendarView } from './CalendarView';
+import { useTaskPlans } from './useTaskPlans';
+import type { NoteChange } from './useNoteWriter';
 import type { TimerApi } from './useTimer';
 
 // Apple Calendar, in memory: two calendars and the events made in the test.
@@ -101,9 +103,11 @@ function setup(source = TEXT) {
   const onOpenDay = vi.fn();
   const onChooseCalendar = vi.fn();
   const onTaskChanged = vi.fn();
-  const onWriteTask = vi.fn<(path: string, edit: (text: string) => string) => Promise<string>>();
-  const view = () => <CalendarView
-      dayOf={dayOf}
+  const onWriteTask = vi.fn<NoteChange>();
+  function View() {
+    const { remove } = useTaskPlans(onWriteTask, '/demo-vault', 'demo-vault');
+    return <CalendarView
+      dayOf={(date) => sameDay(date, DAY) ? { date, path: 'day.md', day: parseDay(source) } : { date }}
       textOf={(path) => path === 'day.md' ? source : undefined}
       categories={['code', 'sport', 'book']}
       timer={timer()}
@@ -112,15 +116,17 @@ function setup(source = TEXT) {
       onWrite={onWrite}
       onWriteTask={onWriteTask}
       onTaskChanged={onTaskChanged}
+      onDeleteDailyTask={remove}
       vault="demo-vault"
       planCalendars={{}}
       onChooseCalendar={onChooseCalendar}
     />;
-  const { rerender } = render(view());
+  }
+  const { rerender } = render(<View />);
   onWriteTask.mockImplementation((_, edit) =>
     Promise.resolve().then(() => {
-      source = edit(source);
-      rerender(view());
+      source = edit(source) ?? source;
+      rerender(<View />);
       return source;
     }),
   );
@@ -298,6 +304,57 @@ describe('the calendar', () => {
     expect(onStartTimer).not.toHaveBeenCalled();
   });
 
+  it('deletes the linked task from its original note after confirming on a rescheduled block', async () => {
+    const moved = addDays(DAY, 1);
+    calendar.events = [{
+      id: 'linked', calendar: 'home', title: 'code', start: at(moved, 13 * 60), end: at(moved, 14 * 60),
+      allDay: false, writable: true, url: taskUrl({ vault: 'demo-vault', note: 'day.md', id: 'work' }),
+    }];
+    const user = userEvent.setup();
+    const original = TEXT.replace('[minutes::58]', '[minutes::58] <!-- focus-id: work -->');
+    const { source, onWriteTask } = setup(original);
+    const block = await screen.findByTestId('cal-plan');
+    fireEvent.contextMenu(block);
+    await user.click(screen.getByRole('menuitem', { name: 'Delete task…' }));
+    const confirmation = screen.getByRole('alertdialog', { name: 'Delete the task' });
+    expect(confirmation).toHaveTextContent('with its 58m and 1 time block');
+    expect(confirmation).toHaveTextContent('Linked events are also removed');
+    await user.click(within(confirmation).getByRole('button', { name: 'Keep' }));
+    expect(onWriteTask).not.toHaveBeenCalled();
+
+    await user.click(within(block).getByTestId('cal-plan-delete'));
+    onWriteTask.mockRejectedValueOnce(new Error('The note changed on disk'));
+    await user.click(screen.getByTestId('delete-task-confirm'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The note changed on disk');
+    expect(calendar.events).toHaveLength(1);
+    expect(source()).toBe(original);
+
+    await user.click(screen.getByTestId('delete-task-confirm'));
+    await waitFor(() => expect(screen.queryByTestId('cal-plan')).not.toBeInTheDocument());
+    expect(calendar.events).toEqual([]);
+    expect(source()).toBe(TEXT.split('\n').filter((_, i) => i !== 1 && i !== 2).join('\n'));
+  });
+
+  it('deletes a linked event when its task is deleted from the Calendar day’s task list', async () => {
+    calendar.events = [{
+      id: 'linked', calendar: 'home', title: 'code', start: at(DAY, 13 * 60), end: at(DAY, 14 * 60),
+      allDay: false, writable: true, url: taskUrl({ vault: 'demo-vault', note: 'day.md', id: 'work' }),
+    }];
+    const user = userEvent.setup();
+    setup(TEXT.replace('[minutes::58]', '[minutes::58] <!-- focus-id: work -->'));
+    await user.click(screen.getByRole('button', { name: new RegExp(`^\\w+${DAY.getDate()}`) }));
+    await screen.findByTestId('cal-plan');
+    const side = within(screen.getByTestId('cal-day-tasks'));
+    fireEvent.contextMenu(side.getByText('refactor the settings screen'));
+    await user.click(screen.getByTestId('focus-menu-delete-task'));
+    await user.click(screen.getByTestId('delete-task-confirm'));
+    await waitFor(() => expect(screen.queryByTestId('cal-plan')).not.toBeInTheDocument());
+    expect(side.queryByText('refactor the settings screen')).not.toBeInTheDocument();
+    expect(side.getByText('gym')).toBeInTheDocument();
+    expect(calendar.events).toEqual([]);
+    await user.click(screen.getByTestId('cal-mode-week'));
+  });
+
   it('opens the current task from a moved plan and updates the grid after saving its original note', async () => {
     const moved = addDays(DAY, 1);
     const event = {
@@ -425,7 +482,7 @@ describe('the calendar', () => {
 
 it('reveals an assistant block date once without taking over later calendar navigation', async () => {
   const onFocusDate = vi.fn();
-  const props = { dayOf, textOf, categories: ['code'], timer: timer(), onStartTimer: vi.fn(), onOpenDay: vi.fn(), onWrite: vi.fn().mockResolvedValue(undefined), onWriteTask: vi.fn(), onTaskChanged: vi.fn(), vault: 'copy', planCalendars: {}, onChooseCalendar: vi.fn(), onFocusDate };
+  const props = { dayOf, textOf, categories: ['code'], timer: timer(), onStartTimer: vi.fn(), onOpenDay: vi.fn(), onWrite: vi.fn().mockResolvedValue(undefined), onWriteTask: vi.fn(), onTaskChanged: vi.fn(), onDeleteDailyTask: vi.fn(), vault: 'copy', planCalendars: {}, onChooseCalendar: vi.fn(), onFocusDate };
   const view = render(<CalendarView {...props} focusDate={{ time: new Date(2026, 11, 1, 9).getTime(), token: 1 }} />);
   expect(screen.getByTestId('cal-view')).toHaveAttribute('data-mode', 'day');
   expect(screen.getByTestId('cal-view')).toHaveAttribute('data-start', '2026-12-01');
@@ -446,7 +503,7 @@ it('changes the calendar zone, places an event in its new day, and saves a newly
     const [zone, setZone] = useState<string | undefined>('America/Los_Angeles');
     return <CalendarView timeZone={zone} onSaveTimeZone={async (next) => { await save(next); setZone(next); }}
       focusDate={{ time: anchor, token: 1 }} dayOf={dayOf} textOf={textOf} categories={['code']} timer={timer()} onStartTimer={vi.fn()} onOpenDay={vi.fn()}
-      onWrite={write} onWriteTask={vi.fn()} onTaskChanged={vi.fn()} vault="copy" planCalendars={{}} onChooseCalendar={vi.fn()} />;
+      onWrite={write} onWriteTask={vi.fn()} onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} vault="copy" planCalendars={{}} onChooseCalendar={vi.fn()} />;
   }
   render(<Display />);
   expect(await screen.findByTestId('cal-plan')).toHaveTextContent('18:00–19:00');
@@ -487,7 +544,7 @@ it('highlights today in the display zone while focus stays attached to the Mac d
     const data = (date: Date) => ({ date, path: dayKey(date), day: parseDay(note(date)) });
     const text = (path: string) => path === dayKey(local) ? note(local) : note(viewed);
     render(<CalendarView timeZone={zone} focusDate={{ time: instant, token: 1 }} dayOf={data} textOf={text} categories={['code']}
-      timer={timer()} onStartTimer={vi.fn()} onOpenDay={vi.fn()} onWrite={vi.fn()} onWriteTask={vi.fn()} onTaskChanged={vi.fn()} vault="copy" planCalendars={{}} onChooseCalendar={vi.fn()} />);
+      timer={timer()} onStartTimer={vi.fn()} onOpenDay={vi.fn()} onWrite={vi.fn()} onWriteTask={vi.fn()} onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} vault="copy" planCalendars={{}} onChooseCalendar={vi.fn()} />);
     expect(screen.getByTestId('cal-view')).toHaveAttribute('data-start', dayKey(viewed));
     expect(screen.getByTestId('cal-day-head')).toHaveClass('is-today');
     expect(screen.getByTestId('cal-day-task')).toHaveTextContent(dayKey(viewed));
@@ -501,7 +558,7 @@ it('rejects a plan in a skipped hour before creating its task or event', async (
   const write = vi.fn(), zone = 'America/Los_Angeles';
   render(<CalendarView timeZone={zone} focusDate={{ time: Date.parse('2026-03-08T18:00:00Z'), token: 1 }}
     dayOf={dayOf} textOf={textOf} categories={['code']} timer={timer()} onStartTimer={vi.fn()} onOpenDay={vi.fn()}
-    onWrite={write} onWriteTask={vi.fn()} onTaskChanged={vi.fn()} vault="copy" planCalendars={{}} onChooseCalendar={vi.fn()} />);
+    onWrite={write} onWriteTask={vi.fn()} onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} vault="copy" planCalendars={{}} onChooseCalendar={vi.fn()} />);
   fireEvent.click(screen.getByTestId('cal-activity'));
   expect(await screen.findByTestId('cal-planned')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Close daily activity' }));
@@ -523,7 +580,7 @@ it('shows the logged total in the header and opens a complete weekly breakdown o
     timeZone="UTC" focusDate={{ time: DAY.getTime(), token: 2 }}
     dayOf={dayOf} textOf={textOf} categories={['code', 'sport']} timer={timer()} timerEnabled={false}
     onStartTimer={vi.fn()} onOpenDay={vi.fn()} onOpenLinkedNote={open} weekNote={() => week}
-    onWrite={vi.fn()} onWriteTask={vi.fn()} onTaskChanged={vi.fn()} vault="copy" planCalendars={{}} onChooseCalendar={vi.fn()} />);
+    onWrite={vi.fn()} onWriteTask={vi.fn()} onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} vault="copy" planCalendars={{}} onChooseCalendar={vi.fn()} />);
   const user = userEvent.setup();
   if (screen.getByTestId('cal-view').dataset.mode === 'day') await user.click(screen.getByTestId('cal-mode-week'));
   const trigger = screen.getByRole('button', { name: 'Show weekly activity' });
@@ -548,7 +605,7 @@ it('sets both day boundaries, preserves a failed draft, and temporarily unfolds 
     return <CalendarView dayHours={hours} onSaveDayHours={async (next) => { await save(next); setHours(next); }}
       dayOf={dayOf} textOf={textOf} categories={['code']} timer={timer()} timerEnabled={false}
       onStartTimer={vi.fn()} onOpenDay={vi.fn()} onWrite={vi.fn()} onWriteTask={vi.fn()}
-      onTaskChanged={vi.fn()} vault="copy" planCalendars={{}} onChooseCalendar={vi.fn()} />;
+      onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} vault="copy" planCalendars={{}} onChooseCalendar={vi.fn()} />;
   }
   render(<Display />);
   const user = userEvent.setup();

@@ -11,9 +11,9 @@ import { writeSection } from '../lib/sections';
 import { recoveryText, writeMonthlySection } from '../lib/monthlyReview';
 import type { MonthlyField } from '../lib/monthlyReview';
 import { replaceThoughts, splitThoughts } from '../lib/thoughts';
-import { deleteTask, editTask, focusIdOf, newTaskLabel, setMinutes } from '../lib/timeblocks';
+import { editTask, focusIdOf, newTaskLabel, setMinutes } from '../lib/timeblocks';
 import type { FocusHow } from './calendar/FocusMenu';
-import type { TaskChange, TaskChoice } from './calendar/types';
+import type { DeleteDailyTask, TaskChange, TaskChoice } from './calendar/types';
 import { formatValue, parseNote, type Properties } from '../lib/frontmatter';
 import { isMediaNote, type KindSpec } from '../lib/library';
 import { noteFolder, noteTitle } from '../lib/links';
@@ -69,13 +69,15 @@ interface ViewProps extends NoteProps {
   onQuestChange: PeriodicActions['onQuestChange'];
   /** Starts the timer on a task of today's note. */
   onStartTimer: (choice: TaskChoice, how?: FocusHow) => void;
-  /** A task of this note was edited or deleted: the timer and the task's plans follow it. */
+  /** A task of this note was edited: the timer and the task's plans follow it. */
   onTaskChanged: (change: TaskChange) => void;
+  onDeleteDailyTask: DeleteDailyTask;
 }
 
 /** Loads a note from the vault and shows it, or edits it. */
 export function NoteView(props: ViewProps) {
   const { path, files, onOpenLink, editing, onEditingChange, onSaved, onUnsaved, linkTargets, periodic, media, onOpenNote, onOpenPeriod, known, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle } = props;
+  const { onDeleteDailyTask } = props;
   const [note, setNote] = useState<{ path: string; text?: string; error?: string }>({ path });
   // When the app learns a new text for this note (the timer wrote a block into it while it is
   // open), show that one and build the next change on it.
@@ -171,16 +173,15 @@ export function NoteView(props: ViewProps) {
         change(
           (text) => editTask(text, { line: task.line, text: seen }, edit),
           "The task wasn't changed",
-          () => periodic && onTaskChanged({ kind: 'edited', path, date: periodic.date, focusId: focusIdOf(seen), before, after }),
+          () => periodic && onTaskChanged({ path, date: periodic.date, focusId: focusIdOf(seen), before, after }),
         );
       },
-      onDeleteTask: (task) => {
-        const seen = seenLine(task.line);
-        change(
-          (text) => syncPlanDone(deleteTask(text, { line: task.line, text: seen })),
-          "The task wasn't deleted",
-          () => periodic && onTaskChanged({ kind: 'deleted', path, date: periodic.date, focusId: focusIdOf(seen) }),
-        );
+      onDeleteTask: async (task) => {
+        const current = parseTasks(latest.current ?? '').find(({ line }) => line === task.line);
+        if (!periodic || current?.text !== task.text || current.done !== task.done) {
+          throw new Error('This task changed. Reopen it before deleting.');
+        }
+        await onDeleteDailyTask({ path, date: periodic.date, ref: { line: task.line, text: seenLine(task.line) } });
       },
       onFocus: (task, how) => onStartTimer({ kind: 'task', ref: { line: task.line, text: seenLine(task.line) }, label: task.label, category: task.category }, how),
       onAddRecord: (input) => {
@@ -211,7 +212,7 @@ export function NoteView(props: ViewProps) {
         return saved;
       },
     }),
-    [change, onEditingChange, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle],
+    [change, onEditingChange, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle],
   );
 
   // Read once the saves under way have landed: the editor this note was last open in (here, or in

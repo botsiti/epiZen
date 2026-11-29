@@ -21,6 +21,7 @@ export interface GridPlan extends PlanBlock {
 
 export interface Column {
   date: Date;
+  path?: string;
   /** `YYYY-MM-DD`. */
   key: string;
   /** Apple Calendar's timed events, and its all-day ones. */
@@ -54,7 +55,7 @@ interface Props {
   /** Plans a task (new or the day's) from `start` to `end`, in that calendar. */
   onPlan: (date: Date, start: number, end: number, choice: TaskChoice, calendar: string) => Promise<unknown>;
   onMovePlan: (date: Date, plan: GridPlan, start: number, end: number, edge: DragEdge) => Promise<unknown>;
-  onDeletePlan: (plan: GridPlan) => Promise<unknown>;
+  onDeletePlan: (plan: GridPlan) => void;
   /** A focus round on a plan's task, from the right-click menu. */
   onFocus: (date: Date, item: DayTaskRef, how: FocusHow) => void;
   onEditPlan: (plan: GridPlan) => void;
@@ -222,7 +223,12 @@ export function TimeGrid(props: Props) {
     close();
     onEditPlan(plan);
   };
-  const askDeletePlan = (col: number, plan: GridPlan) => setPopover({ kind: 'delete-plan', col, plan, ...placeAt(col, plan.start) });
+  const askDeletePlan = (col: number, plan: GridPlan) => {
+    if (plan.task) {
+      close();
+      onDeletePlan(plan);
+    } else setPopover({ kind: 'delete-plan', col, plan, ...placeAt(col, plan.start) });
+  };
 
   const save = (choice: TaskChoice, calendar: string) => {
     if (popover?.kind !== 'new') return;
@@ -370,7 +376,7 @@ export function TimeGrid(props: Props) {
                       </span>
                       {tall >= 28 && notes && <span className="cal-block-notes">{notes}</span>}
                       {tall >= 22 && plan.event.writable && (
-                        <button type="button" className="cal-block-x" aria-label="Delete this event" title="Delete this event from Calendar" onClick={() => askDeletePlan(c, plan)} data-testid="cal-plan-delete">
+                        <button type="button" className="cal-block-x" aria-label={plan.task ? 'Delete this task' : 'Delete this event'} title={plan.task ? 'Delete this task' : 'Delete this event from Calendar'} onClick={() => askDeletePlan(c, plan)} data-testid="cal-plan-delete">
                           ×
                         </button>
                       )}
@@ -426,12 +432,12 @@ export function TimeGrid(props: Props) {
                 Delete <strong>{clock(popover.plan.start)}–{clock(popover.plan.end)}</strong> “{wordsOf(popover.plan).title}”{wordsOf(popover.plan).notes ? `, ${wordsOf(popover.plan).notes?.split('\n')[0]},` : ''} from Calendar?
               </>
             }
-            note={popover.plan.task ? 'The task stays in its note, with its minutes.' : 'It goes from Calendar on every device.'}
+            note="It goes from Calendar on every device."
             onCancel={close}
             onConfirm={() => {
               const { plan } = popover;
               setPopover(undefined);
-              void onDeletePlan(plan);
+              onDeletePlan(plan);
             }}
             testId="plan-delete"
           />
@@ -597,7 +603,7 @@ function PlanMenu({
       onEdit={plan.task || plan.event.writable ? onEdit : undefined}
       editLabel={plan.task ? undefined : 'Edit event…'}
       onDelete={plan.event.writable ? onDelete : undefined}
-      deleteLabel="Delete from Calendar…"
+      deleteLabel={plan.task ? 'Delete task…' : 'Delete from Calendar…'}
       onClose={onClose}
     />
   );
