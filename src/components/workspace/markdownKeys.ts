@@ -1,20 +1,25 @@
 import { EditorSelection } from '@codemirror/state';
 import type { Command } from '@codemirror/view';
 
-function wrap(marker: string): Command {
+export function wrap(open: string, close = open, previousOpen?: RegExp): Command {
   return (view) => {
     const { state } = view;
     view.dispatch(state.changeByRange(({ from, to }) => {
-      const size = marker.length;
+      const previous = previousOpen?.exec(state.sliceDoc(state.doc.lineAt(from).from, from))?.[0] ?? open;
+      const start = from - previous.length;
       const selected = state.sliceDoc(from, to);
-      if (from >= size && state.sliceDoc(from - size, from) === marker && state.sliceDoc(to, to + size) === marker) {
-        return { changes: [{ from: from - size, to: from }, { from: to, to: to + size }], range: EditorSelection.range(from - size, to - size) };
+      if (start >= 0 && state.sliceDoc(start, from) === previous && state.sliceDoc(to, to + close.length) === close) {
+        if (previous !== open) {
+          const offset = open.length - previous.length;
+          return { changes: { from: start, to: from, insert: open }, range: EditorSelection.range(from + offset, to + offset) };
+        }
+        return { changes: [{ from: start, to: from }, { from: to, to: to + close.length }], range: EditorSelection.range(start, to - open.length) };
       }
-      if (selected.length > size * 2 && selected.startsWith(marker) && selected.endsWith(marker)) {
-        const insert = selected.slice(size, -size);
+      if (selected.length >= open.length + close.length && selected.startsWith(open) && selected.endsWith(close)) {
+        const insert = selected.slice(open.length, -close.length);
         return { changes: { from, to, insert }, range: EditorSelection.range(from, from + insert.length) };
       }
-      return { changes: { from, to, insert: marker + selected + marker }, range: EditorSelection.range(from + size, to + size) };
+      return { changes: { from, to, insert: open + selected + close }, range: EditorSelection.range(from + open.length, to + open.length) };
     }), { userEvent: 'input.format' });
     return true;
   };

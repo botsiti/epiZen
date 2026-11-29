@@ -44,7 +44,7 @@ const components: Components = {
     return hasBase ? <div className="note-base-embed">{children}</div> : <p>{children}</p>;
   },
   mark({ node, children }) { const color = node?.properties?.dataHighlightColor; const hex = typeof color === 'string' ? color : undefined; return <mark className="note-highlight" style={hex ? { backgroundColor: hex, color: highlightInk(hex) } : undefined}>{children}</mark>; },
-  span({ node, children, className }) { const color = node?.properties?.dataHighlightColor; return <span className={className} style={typeof color === 'string' ? { color } : undefined}>{children}</span>; },
+  span({ node, children, className }) { const color = node?.properties?.dataHighlightColor; return <span className={typeof color === 'string' ? 'note-colored-text' : className} style={typeof color === 'string' ? { color } : undefined}>{children}</span>; },
   a: function MarkdownLink({ href, children }) {
     const { path, files, onOpenLink } = useNote(); const link = parseVaultUrl(href);
     const markdown = markdownLinkTarget(href, path);

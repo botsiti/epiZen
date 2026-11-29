@@ -60,7 +60,7 @@ export interface PeriodicActions {
   /** A task's words, category and minutes, rewritten on its line. */
   onEditTask: (task: { line: number; label: string; category?: { name: string } }, edit: TaskEdit) => void;
   /** A task taken out of the note, with what is written under it. */
-  onDeleteTask: (task: { line: number }) => void;
+  onDeleteTask: (task: Pick<DayTask, 'line' | 'text' | 'done'>) => Promise<void>;
   /** A focus round on one of today's tasks (the timer logs into today's note). */
   onFocus: (task: { line: number; label: string; category?: string }, how: FocusHow) => void;
   /** The day's summary, the text of its `[!tldr]` callout. */

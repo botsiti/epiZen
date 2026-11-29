@@ -14,7 +14,7 @@ it('adds only the requested block over fresh text, keeps a rejected draft, and r
   vi.mocked(readNote).mockResolvedValue(initial);
   vi.mocked(writeNote).mockRejectedValueOnce('File changed on disk').mockResolvedValueOnce(undefined);
   render(<BasesProvider files={[{ path: 'music.md', kind: 'note' }]} texts={new Map([['music.md', initial]])} onRefresh={vi.fn()}>
-    <NoteView path="music.md" files={[]} editing={false} onEditingChange={vi.fn()} onRename={vi.fn()} onSaved={onSaved} onUnsaved={vi.fn()} linkTargets={[]} onOpenLink={vi.fn()} onOpenNote={vi.fn()} onOpenPeriod={vi.fn()} onQuestToggle={vi.fn()} onQuestProgress={vi.fn()} onQuestChange={vi.fn().mockResolvedValue(undefined)} onStartTimer={vi.fn()} onTaskChanged={vi.fn()} />
+    <NoteView path="music.md" files={[]} editing={false} onEditingChange={vi.fn()} onRename={vi.fn()} onSaved={onSaved} onUnsaved={vi.fn()} linkTargets={[]} onOpenLink={vi.fn()} onOpenNote={vi.fn()} onOpenPeriod={vi.fn()} onQuestToggle={vi.fn()} onQuestProgress={vi.fn()} onQuestChange={vi.fn().mockResolvedValue(undefined)} onStartTimer={vi.fn()} onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} />
   </BasesProvider>);
   await screen.findByTestId('note');
   await user.click(screen.getByRole('button', { name: 'Add table' }));

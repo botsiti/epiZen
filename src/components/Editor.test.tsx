@@ -26,6 +26,26 @@ describe('Editor', () => {
     expect(onChange).toHaveBeenLastCalledWith('# Day\na\nb');
   });
 
+  it('applies, recolours and removes study markup using the retained source selection', () => {
+    const onChange = vi.fn();
+    render(<Editor formatting initial={'до факт после\r\n'} lineSeparator={'\r\n'} onChange={onChange} />);
+    const view = EditorView.findFromDOM(screen.getByTestId('editor').querySelector<HTMLElement>('.cm-editor')!)!;
+    act(() => view.dispatch({ selection: { anchor: 3, head: 7 } }));
+    fireEvent.click(screen.getByText('Format text'));
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    click('Highlight · Yellow');
+    expect(onChange).toHaveBeenLastCalledWith('до <span style="background:#fff88f">факт</span> после\r\n');
+    click('Highlight · Cyan');
+    expect(onChange).toHaveBeenLastCalledWith('до <span style="background:#b1ffff">факт</span> после\r\n');
+    click('Highlight · Cyan');
+    expect(onChange).toHaveBeenLastCalledWith('до факт после\r\n');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Custom hex colour' }), { target: { value: '#612a' } });
+    click('Text colour');
+    click('Underline');
+    expect(onChange).toHaveBeenLastCalledWith('до <font color="#612a"><u>факт</u></font> после\r\n');
+    expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe('факт');
+  });
+
   it('toggles bold around selected text and inserts a Markdown link with the old selection as its label', () => {
     const onChange = vi.fn();
     render(<Editor initial="Before words after" lineSeparator={'\n'} onChange={onChange} />);

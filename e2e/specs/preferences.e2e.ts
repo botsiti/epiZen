@@ -91,17 +91,35 @@ describe('focused preferences and file creation', () => {
     await screenshot('165-selected-source');
     await browser.keys(['Escape']);
   });
-  it('applies a color theme across the workspace and restores it after reopening', async () => {
+  it('keeps the vault, plugins, tabs and timer when switching from Nord to Matrix', async () => {
+    const before = snapshotVault(root);
     await $('[data-testid="open-settings"]').click();
+    await section('timer');
+    await $('[data-testid="timer-rest"]').click();
+    await expect($('[data-testid="timer-pill"]')).toBeDisplayed();
     await section('appearance');
-    await saveColorTheme('Gruvbox');
+    const tabs = () => browser.execute(() => Array.from(document.querySelectorAll('[data-testid="workspace-tab"]'), (tab) => tab.getAttribute('data-title')));
+    const originalTabs = await tabs();
+    const vaultName = await $('[data-testid="sidebar-vault"]').getText();
+    expect(vaultName.toLowerCase()).toBe('preferences-vault');
+    for (const name of ['Nord', 'Matrix']) {
+      await saveColorTheme(name);
+      await expect($('[data-testid="sidebar-vault"]')).toHaveText(vaultName);
+      await expect($('[data-testid="open-library"]')).toBeDisplayed();
+      await expect($('[data-testid="timer-pill"]')).toBeDisplayed();
+      expect(await tabs()).toEqual(originalTabs);
+    }
+    await section('timer');
+    await $('[data-testid="timer-skip-rest"]').click();
     await browser.refresh(); await prepareWindow();
-    await expect($('html')).toHaveAttribute('data-color-theme', 'Gruvbox');
+    await expect($('html')).toHaveAttribute('data-color-theme', 'Matrix');
+    await expect($('[data-testid="open-library"]')).toBeDisplayed();
     await $('[data-testid="open-settings"]').click(); await section('appearance');
-    await expect($('input[name="color-theme"][aria-label="Gruvbox"]')).toBeSelected();
+    await expect($('input[name="color-theme"][aria-label="Matrix"]')).toBeSelected();
     await scrollIntoView('.theme-library');
     await screenshot('178-settings-color-themes');
     await saveColorTheme('Epizen');
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
   });
   it('uses daily categories for rewards and shows newly saved life spheres on Home', async () => {
     const before = snapshotVault(root);

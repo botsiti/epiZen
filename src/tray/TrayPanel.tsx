@@ -1,8 +1,7 @@
 import { useState, type CSSProperties, type FormEvent } from 'react';
-import { category } from '../lib/categories';
 import { formatMinutes } from '../lib/day';
 import { CUSTOM_MINUTES, POMODORO_PRESETS } from '../lib/timer';
-import { customMinutes, panelNow, startCommand, TIMELINE_MARKS, type PanelNow, type PanelTask, type PanelView, type RoundHow, type TrayCommand, type TrayDestination } from '../lib/tray';
+import { customMinutes, panelNow, startCommand, type PanelNow, type PanelTask, type PanelView, type RoundHow, type TrayCommand, type TrayDestination } from '../lib/tray';
 import { FocusSound } from './FocusSound';
 
 interface Props {
@@ -15,8 +14,6 @@ interface Props {
   onQuit: () => void;
 }
 
-const toneOf = (name?: string) => (name ? category(name).color : 'var(--accent)');
-
 /** The day’s focus, tasks, and shortcuts under the macOS status item. */
 export function TrayPanel({ view, now, send, onOpen, onQuit, problem }: Props) {
   const shown = view && panelNow(view, now);
@@ -24,7 +21,10 @@ export function TrayPanel({ view, now, send, onOpen, onQuit, problem }: Props) {
   const soundEnabled = !!view && view.options?.sound !== false;
   return (
     <div className="tray" data-density={view?.options?.density} data-testid="tray">
-      {shown && <Head shown={shown} />}
+      {shown && view && <header className="tray-head">
+        <Head shown={shown} />
+        {view.options?.timer !== false && <Now view={view} shown={shown} send={send} />}
+      </header>}
       <nav className="tray-nav" aria-label="Menu bar shortcuts">
         <button type="button" className="tray-button" disabled={!view?.navigation?.dailyNote} onClick={() => onOpen('daily-note')} data-testid="tray-open-daily">
           <TrayGlyph name="note" /> Daily note
@@ -40,8 +40,7 @@ export function TrayPanel({ view, now, send, onOpen, onQuit, problem }: Props) {
       {(problem || view?.warning) && <p className="tray-warning" role="status">{problem ?? view?.warning}</p>}
       {shown && view ? (
         <div className="tray-scroll">
-          {view.options?.timer !== false && <Now view={view} shown={shown} send={send} />}
-          {view.options?.tasks !== false && <Tasks view={view} send={send} />}
+          {view.options?.tasks !== false && <Tasks key={JSON.stringify([view.scope ?? view.vault, view.day])} view={view} send={send} />}
         </div>
       ) : (
         <p className="tray-empty">Epizen is opening…</p>
@@ -50,7 +49,7 @@ export function TrayPanel({ view, now, send, onOpen, onQuit, problem }: Props) {
         <button type="button" className="tray-button tray-reveal" onClick={() => onOpen()} data-testid="tray-open">
           Open Epizen <TrayGlyph name="open" />
         </button>
-        <button type="button" className="tray-button tray-quiet" onClick={onQuit} data-testid="tray-quit">
+        <button type="button" className="tray-button" onClick={onQuit} data-testid="tray-quit">
           Quit
         </button>
       </footer>
@@ -76,26 +75,21 @@ function TrayGlyph({ name }: { name: keyof typeof GLYPHS }) {
 /** "Today", the date, and a thin line from 00 to 24 with a mark at now. */
 function Head({ shown }: { shown: PanelNow }) {
   return (
-    <header className="tray-head">
+    <>
       <div className="tray-title-row">
         <h1 className="tray-title">Today</h1>
         <p className="tray-date">{shown.date} <span>·</span> {shown.clock}</p>
       </div>
       <div className="tray-timeline" style={{ '--share': shown.share } as CSSProperties} role="img" aria-label={`${shown.clock}, ${shown.percent}% of the day gone`}>
         <div className="tray-track">
-          {TIMELINE_MARKS.map((mark) => (
-            <span key={mark.hour} className={mark.major ? 'tray-mark is-major' : 'tray-mark'} style={{ left: `${mark.share * 100}%` }} />
-          ))}
           <span className="tray-fill" />
           <span className="tray-marker" />
         </div>
         <div className="tray-hours" aria-hidden="true">
-          {TIMELINE_MARKS.filter((mark) => mark.major).map((mark) => (
-            <span key={mark.hour}>{String(mark.hour).padStart(2, '0')}</span>
-          ))}
+          {['00', '06', '12', '18', '24'].map((hour) => <span key={hour}>{hour}</span>)}
         </div>
       </div>
-    </header>
+    </>
   );
 }
 
@@ -105,7 +99,6 @@ function Now({ view, shown, send }: { view: PanelView; shown: PanelNow; send: Pr
   const paused = round?.state === 'paused';
   const state = round ? (paused ? 'paused' : 'running') : rest ? 'rest' : 'idle';
   const progress = round?.progress ?? rest?.progress;
-  const current = view.tasks.some((task) => task.current);
   const description = round ? (paused ? 'Paused' : round.kind) : rest ? 'Rest' : undefined;
 
   return (
@@ -117,12 +110,14 @@ function Now({ view, shown, send }: { view: PanelView; shown: PanelNow; send: Pr
               <span className="tray-now-time" data-testid="tray-time">{round?.time ?? rest?.time}</span>
               <span className="tray-caption">{description}</span>
             </>
-          ) : <span className="tray-idle">Nothing running</span>}
+          ) : (
+            <p className="tray-focused"><strong>{shown.focused}</strong> focused today</p>
+          )}
         </div>
-        <div className="tray-total">
+        {description && <div className="tray-total">
           <strong>{shown.focused}</strong>
           <span className="tray-caption">Focused today</span>
-        </div>
+        </div>}
         {(round || rest || view.vault) && (
           <div className="tray-now-actions">
             {round ? (
@@ -134,7 +129,7 @@ function Now({ view, shown, send }: { view: PanelView; shown: PanelNow; send: Pr
           </div>
         )}
       </div>
-      {round && !current && <p className="tray-now-task" title={session?.label}>{session?.label || 'Untitled'}</p>}
+      {round && !view.tasks.some((task) => task.current && !task.done) && <p className="tray-now-task" title={session?.label}>{session?.label || 'Untitled'}</p>}
       {progress !== undefined && (
         <span className="tray-progress" style={{ '--progress': progress } as CSSProperties} aria-hidden="true" />
       )}
@@ -147,7 +142,9 @@ function RoundButton({ kind, label, send }: { kind: 'resume' | 'pause' | 'stop' 
 }
 
 function Tasks({ view, send }: { view: PanelView; send: Props['send'] }) {
-  const done = view.tasks.filter((task) => task.done).length;
+  const open = view.tasks.filter((task) => !task.done);
+  const completed = view.tasks.filter((task) => task.done);
+  const row = (task: PanelTask) => <TaskRow key={`${task.line}:${task.text}`} task={task} view={view} send={send} />;
   let empty: string | undefined;
   if (!view.vault) empty = 'No vault is open. Open Epizen to choose one.';
   else if (!view.note) empty = 'Today has no note yet.';
@@ -158,46 +155,52 @@ function Tasks({ view, send }: { view: PanelView; send: Props['send'] }) {
         <h2>Today’s tasks</h2>
         {view.tasks.length > 0 && (
           <p className="tray-count">
-            {done} of {view.tasks.length} done
+            {open.length} open
           </p>
         )}
       </div>
       {empty ? (
         <p className="tray-none">{empty}</p>
       ) : (
-        <ul className="tray-list">
-          {view.tasks.map((task) => (
-            <TaskCard key={`${task.line}:${task.text}`} task={task} view={view} send={send} />
-          ))}
-        </ul>
+        <>
+          {open.length > 0 && <ul className="tray-list">{open.map(row)}</ul>}
+          {completed.length > 0 && (
+            <details className="tray-completed" onToggle={({ currentTarget }) => {
+              // The disclosure can be the last visible row in the fixed-height panel.
+              if (currentTarget.open) currentTarget.querySelector('li')?.scrollIntoView?.({ block: 'nearest' });
+            }}>
+              <summary>Completed <span>{completed.length}</span></summary>
+              <ul className="tray-list">{completed.map(row)}</ul>
+            </details>
+          )}
+        </>
       )}
     </section>
   );
 }
 
 /** One of today's tasks: its category, words and minutes, and how to start a round on it. */
-function TaskCard({ task, view, send }: { task: PanelTask; view: PanelView; send: Props['send'] }) {
+function TaskRow({ task, view, send }: { task: PanelTask; view: PanelView; send: Props['send'] }) {
   const [custom, setCustom] = useState<string>();
   const start = (how: RoundHow) => {
     setCustom(undefined);
     send(startCommand(view.day, task, how));
   };
-  const classes = ['tray-task', task.current && 'is-current', task.done && 'is-done'].filter(Boolean).join(' ');
   return (
-    <li className={classes} style={{ '--tone': toneOf(task.category) } as CSSProperties} data-testid="tray-task">
+    <li className={task.done ? 'tray-task is-done' : 'tray-task'} data-testid="tray-task">
       <div className="tray-task-top">
         <p className="tray-task-label" title={task.label}>{task.label || 'Untitled'}</p>
         {task.current && <span className="tray-current">Current</span>}
       </div>
-      <div className="tray-task-meta">
+      {(task.category || task.minutes > 0) && <div className="tray-task-meta">
         {task.category && <span className="tray-category">{task.category}</span>}
-        <span>{formatMinutes(task.minutes)} logged</span>
-      </div>
+        {task.minutes > 0 && <span>{formatMinutes(task.minutes)} logged</span>}
+      </div>}
       {view.options?.timer !== false && !task.current && !task.done &&
         (custom === undefined ? (
           <div className="tray-starts" role="group" aria-label={`Start a round on ${task.label}`}>
-            {POMODORO_PRESETS.map((minutes, i) => (
-              <button key={minutes} type="button" className={i === 0 ? 'tray-button tray-start is-first' : 'tray-button tray-start'} onClick={() => start({ mode: 'pomodoro', minutes })} data-testid={`tray-start-${minutes}`}>
+            {POMODORO_PRESETS.map((minutes) => (
+              <button key={minutes} type="button" className="tray-button tray-start" onClick={() => start({ mode: 'pomodoro', minutes })} data-testid={`tray-start-${minutes}`}>
                 {minutes} min
               </button>
             ))}
@@ -243,10 +246,10 @@ function CustomRound({ value, onChange, onStart, onCancel }: { value: string; on
         />
         <span>min</span>
       </label>
-      <button type="submit" className="tray-button tray-start is-first" disabled={minutes === undefined} data-testid="tray-custom-start">
+      <button type="submit" className="tray-button tray-start" disabled={minutes === undefined} data-testid="tray-custom-start">
         Start
       </button>
-      <button type="button" className="tray-button tray-quiet" onClick={onCancel}>
+      <button type="button" className="tray-button" onClick={onCancel}>
         Cancel
       </button>
     </form>

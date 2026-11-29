@@ -1,10 +1,13 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
-import { calendarAccess, calendarEvents, deleteEvent, updateEvent } from '../../lib/api';
+import { calendarAccess, calendarEvents, deleteEvent, updateEvent, type CalendarEvent } from '../../lib/api';
+import { syncPlanDone } from '../../lib/edits';
 import { parseTaskUrl, planText, planWindow, sameLink } from '../../lib/plans';
-import type { TaskChange } from './types';
+import { deleteTask, findTask, focusIdOf } from '../../lib/timeblocks';
+import type { TaskChange, TaskDeletion } from './types';
+import { reason, type NoteChange } from './useNoteWriter';
 
-/** The Calendar plugin follows linked task edits only while it owns this vault's subscription. */
-export function useTaskPlans(root?: string, vaultName?: string, resolveTaskPath?: (path: string, focusId: string) => string) {
+/** Keeps note tasks and their Calendar events in step using the task URL and focus ID. */
+export function useTaskPlans(writeNote: NoteChange, root?: string, vaultName?: string, resolveTaskPath?: (path: string, focusId: string) => string) {
   const subscription = useRef<{ root: string; signal: AbortSignal }>(undefined);
   useLayoutEffect(() => {
     if (!root) return;
@@ -13,23 +16,80 @@ export function useTaskPlans(root?: string, vaultName?: string, resolveTaskPath?
     return () => { controller.abort(); subscription.current = undefined; };
   }, [root]);
 
-  return useCallback(async (change: TaskChange) => {
+  const lookup = useCallback(async (path: string, date: Date, focusId?: string, selected?: CalendarEvent) => {
     const current = subscription.current;
-    if (!current || current.root !== root || !vaultName || !change.focusId) return;
+    if (root && current?.root !== root) throw new Error('The open vault changed. Try again from the current vault.');
+    if (!current || !vaultName || !focusId) return;
     const { signal } = current;
-    if (await calendarAccess() !== 'allowed' || signal.aborted) return;
-    const { from, to } = planWindow(change.date);
-    const events = await calendarEvents(from, to);
-    const link = { vault: vaultName, note: change.path, id: change.focusId };
-    for (const event of events) {
-      if (signal.aborted) return;
-      const target = parseTaskUrl(event.url);
-      if (!target || target.vault !== vaultName || !sameLink({ ...target, note: resolveTaskPath?.(target.note, target.id) ?? target.note }, link)) continue;
-      if (change.kind === 'deleted') await deleteEvent(event);
-      else {
-        const text = planText(change.after.category, change.after.label);
-        if (event.title !== text.title || event.notes !== text.notes) await updateEvent(event, text);
-      }
+    const access = await calendarAccess();
+    if (signal.aborted) return { signal, events: [] };
+    if (access !== 'allowed') {
+      if (selected) throw new Error('Epizen couldn’t access Calendar. Reconnect it and try again.');
+      return;
     }
+    const { from, to } = planWindow(date);
+    let found = await calendarEvents(from, to);
+    if (selected && (selected.start >= to || selected.end <= from) && !signal.aborted) {
+      found = [...found, ...await calendarEvents(selected.start, selected.start + 1)];
+    }
+    const link = { vault: vaultName, note: path, id: focusId };
+    const events = found.filter((event) => {
+      const target = parseTaskUrl(event.url);
+      return target && target.vault === vaultName &&
+        sameLink({ ...target, note: resolveTaskPath?.(target.note, target.id) ?? target.note }, link);
+    });
+    return { signal, events };
   }, [root, vaultName, resolveTaskPath]);
+
+  const edit = useCallback(async (change: TaskChange) => {
+    if (root && subscription.current?.root !== root) return;
+    const linked = await lookup(change.path, change.date, change.focusId);
+    if (!linked) return;
+    const text = planText(change.after.category, change.after.label);
+    for (const event of linked.events) {
+      if (linked.signal.aborted) return;
+      if (event.title !== text.title || event.notes !== text.notes) await updateEvent(event, text);
+    }
+  }, [lookup, root]);
+
+  const remove = useCallback(async ({ path, date, ref, event }: TaskDeletion) => {
+    const focusId = focusIdOf(ref.text);
+    const linked = await lookup(path, date, focusId, event);
+    if (linked?.signal.aborted) throw new Error('The open vault changed. Try again from the current vault.');
+    const events = linked?.events ?? [];
+    if (event) {
+      const at = events.findIndex((candidate) => candidate.id === event.id && candidate.start === event.start);
+      if (at < 0) throw new Error('This event changed in Calendar. Reopen it and try again.');
+      // Delete the selected event last so the same entry point remains available for a retry.
+      events.push(events.splice(at, 1)[0]!);
+    }
+    if (events.some((candidate) => !candidate.writable)) throw new Error('A linked event is on a read-only calendar.');
+
+    let before: string | undefined;
+    const after = await writeNote(path, (text) => {
+      if (linked?.signal.aborted) throw new Error('The open vault changed. Try again from the current vault.');
+      if (focusId) findTask(text, { label: '', focusId }); // Require a unique ID even if the source line still matches.
+      before = text;
+      return syncPlanDone(deleteTask(text, ref));
+    });
+    try {
+      for (const candidate of events) {
+        if (linked?.signal.aborted) throw new Error('The open vault changed.');
+        await deleteEvent(candidate);
+      }
+    } catch (error) {
+      // Restore the task only if the note still contains exactly what this deletion wrote.
+      try {
+        await writeNote(path, (current) => {
+          if (current !== after) throw new Error('The note changed after the task was removed.');
+          return before;
+        });
+      } catch (restoreError) {
+        throw new Error(`The task was removed from its note. Calendar deletion failed: ${reason(error)}. ${reason(restoreError)}`, { cause: restoreError });
+      }
+      throw new Error(`Calendar deletion failed: ${reason(error)}. The task was restored in its note. Try again to remove the remaining events.`, { cause: error });
+    }
+  }, [lookup, writeNote]);
+
+  return { edit, remove };
 }

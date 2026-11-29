@@ -1,5 +1,6 @@
 import type { DayTask } from '../../lib/day';
 import type { LineRef } from '../../lib/timeblocks';
+import type { CalendarEvent } from '../../lib/api';
 
 /** A task of a day as the calendar shows it, with the line it was read from. */
 export interface DayTaskRef {
@@ -12,10 +13,21 @@ export type TaskChoice =
   | { kind: 'task'; ref: LineRef; label: string; category?: string }
   | { kind: 'new'; category: string; words: string };
 
-/**
- * A task edited or deleted from its menu, once the note holds the change: the timer, if it runs
- * on the task, and the task's plans in Calendar follow it.
- */
-export type TaskChange =
-  | { kind: 'edited'; path: string; date: Date; focusId?: string; before: { label: string; category?: string }; after: { label: string; category?: string } }
-  | { kind: 'deleted'; path: string; date: Date; focusId?: string };
+/** A saved task edit, which the timer and Calendar can follow. */
+export interface TaskChange {
+  path: string;
+  date: Date;
+  focusId?: string;
+  before: { label: string; category?: string };
+  after: { label: string; category?: string };
+}
+
+export interface TaskDeletion {
+  path: string;
+  date: Date;
+  ref: LineRef;
+  /** The occurrence clicked in Calendar, which may have moved away from the task's date. */
+  event?: CalendarEvent;
+}
+
+export type DeleteDailyTask = (request: TaskDeletion) => Promise<void>;

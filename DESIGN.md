@@ -63,8 +63,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   and nothing moves on load. `prefers-reduced-motion` turns it off.
 - The periodic pages, the homepage and the library are the exception to both, on purpose: they are
   where the day is reviewed and what was loved is kept, and they should feel alive. See "Periodic
-  pages" and "Library and media pages". The menu bar's panel borrows their glass, small; see "Menu
-  bar item and panel".
+  pages" and "Library and media pages". The menu bar uses the compact layout under "Menu bar item and panel".
 
 ## Components
 
@@ -121,7 +120,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 - **Editor**: the note's source on the left and a live preview on the right, with space between them
   and no line. Headings and emphasis show in the source; Markdown's own marks are faint. Obsidian
   highlights and coloured text render in the preview and reading view, with softly rounded highlights;
-  `==text==` uses sage while explicit note colours are preserved. A faint "Saving…" or "Saved" sits by the title.
+  `==text==` uses sage while explicit note colours are preserved. Format text offers the study palette, custom hex colours, bold, underline and superscript. A faint "Saving…" or "Saved" sits by the title.
 - **Tabs and the right sidebar**: see "Tabs and the right sidebar" below. Backlinks live there now,
   not under the note.
 - **Link suggestions**: after `[[` in the editor, a surface list with a hairline; the matched letters
@@ -278,9 +277,10 @@ opens from "Calendar" in the sidebar. A single toolbar sits above an edge-to-edg
 - **Writes**: drawing on empty time (a drag, or a click for half an hour, on 15-minute marks) plans
   a task: an event in Calendar written as Senioro writes one (the category as its title, the task's
   words as its notes, in the category's calendar), linked to the task. The note only gets the task
-  (when new) and Senioro's focus-id on its line, never minutes. Moving, resizing or deleting (asked
-  once) an event changes Calendar; one Calendar won't let change, or one running past the day, stays
-  where it is. The timer writes each finished stretch under its task, with its minutes; while that
+  (when new) and Senioro's focus-id on its line, never minutes. Moving or resizing an event changes
+  Calendar. Deleting a linked task from a timed block or a task list asks once and removes the task,
+  its logged minutes and its linked events. Deleting an ordinary event only changes Calendar.
+  The timer writes each finished stretch under its task, with its minutes; while that
   note is open in the editor, the stretch waits for Done.
 
 ## Menu bar item and panel
@@ -292,7 +292,7 @@ The menu bar shows the main window’s focus timer and gives quick access to the
   sits beside the focus time, including when paused. The tooltip carries
   the round’s name and paused or resting state. The clock keeps time while the workspace is hidden.
 - **Panel**. Clicking the item opens a 360 × 502 point panel under it. Escape, a second click,
-  or loss of focus dismisses it. Dark glass and a sage accent carry Epizen’s look into the menu bar.
+  or loss of focus dismisses it. The panel uses a solid theme background, neutral dividers and a muted timeline.
   Compact system type, one timer readout, and a thin 00–24 timeline keep the day scannable.
 - **Shortcuts**. Daily note opens today’s note using the usual daily-note action. Calendar opens
   Epizen’s calendar with its tasks and events. These shortcuts are available when their features
@@ -301,8 +301,9 @@ The menu bar shows the main window’s focus timer and gives quick access to the
   slider controls the sound independently of the timer. Playback is generated locally and continues
   while the panel is closed. Quitting or disabling the tray stops playback.
 - **Tasks**. The active timer has one place to pause, resume, stop, or skip rest. The task list
-  shows the current task, completed tasks, and time logged. Ready tasks retain 25 min, 42 min,
-  Custom, and Live. Starting a round uses the same timer and note writes as the calendar.
+  shows open tasks in note order with their category and logged time. Completed tasks sit under
+  a closed disclosure with a count and show struck-through titles when expanded. Ready tasks
+  retain 25 min, 42 min, Custom, and Live. Starting a round uses the same timer and note writes as the calendar.
 
 ## Library and media pages
 

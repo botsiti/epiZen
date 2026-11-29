@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseDay } from './day';
 import { initialTimer, pause, start, startRest, type TimerState, type TimerTask } from './timer';
-import { customMinutes, dayShare, isSessionTask, panelNow, panelView, readCommand, startCommand, TIMELINE_MARKS, trayClock, trayTooltip, type PanelView } from './tray';
+import { customMinutes, dayShare, isSessionTask, panelNow, panelView, readCommand, startCommand, trayClock, trayTooltip, type PanelView } from './tray';
 
 // The tasks of demo-vault/Calendar/2026/days 2026/01.09.2026.md, as they are, the last one given a focus-id.
 const TEXT = `### Tasks
@@ -90,7 +90,6 @@ describe('the panel at a moment', () => {
   it('places now on the day by the clock', () => {
     expect(dayShare(new Date(2026, 8, 1, 0, 0))).toBe(0);
     expect(dayShare(new Date(2026, 8, 1, 18, 0))).toBe(0.75);
-    expect(TIMELINE_MARKS.filter((mark) => mark.major).map((mark) => mark.hour)).toEqual([0, 6, 12, 18, 24]);
   });
 
   it('shows the round’s time, the day’s focus with the stretch under way, and the day gone', () => {

@@ -42,6 +42,15 @@ const TODAY = (() => {
   const now = new Date();
   return `${String(now.getDate()).padStart(2, '0')}.${String(now.getMonth() + 1).padStart(2, '0')}.${now.getFullYear()}`;
 })();
+async function openTray() {
+  await browser.execute(() => {
+    const tauri = (window as unknown as { __TAURI__: { core: { invoke: (command: string) => Promise<void> } } }).__TAURI__;
+    return tauri.core.invoke('tray_test_show');
+  });
+  await browser.waitUntil(async () => (await browser.getWindowHandles()).includes('tray'));
+  await browser.switchToWindow('tray');
+  await $('[data-testid="tray"]').waitForDisplayed();
+}
 async function expectCalendarEventCount(count: number) {
   await $('[data-testid="cal-activity"]').click();
   await expect($('[data-testid="cal-planned"]')).toHaveText(`${count} events in Calendar`);
@@ -795,13 +804,20 @@ describe('the demo vault', () => {
     await screenshot('12-new-note');
     await $('[data-testid="new-note-create"]').click();
     await $('[data-testid="editor"] .cm-content').waitForDisplayed();
+    await $('.note-format summary').click();
+    const mint = $('.note-format button[aria-label="Highlight · Mint"]');
+    await mint.click();
+    await expect($('[data-testid="editor"] .cm-content')).toHaveText(expect.stringContaining('<span style="background:#affad1"></span>'));
+    await mint.click();
     // Highlights appear as soon as their closing markup is typed.
-    const highlights = '==A quiet thought== and <mark style="background: #FFF3A3A6;">a warm highlight</mark> and <font color="#00b050">green words</font>\n\n';
+    const highlights = '==A quiet thought== and <mark style="background: #FFF3A3A6;">a warm highlight</mark> and <font color="#00b050">green words</font>\n<span style="background:#b1ffff">Знать наизусть</span> — ф<sup></sup>акт, <u>действие</u>\n\n';
     await typeInEditor(highlights + 'Hello from Epizen, see [[Someday maybe]] and [[Glass');
     const preview = $('[data-testid="preview"]');
     await expect(preview.$$('mark')[0]).toHaveText('A quiet thought');
     await expect(preview.$$('mark')[1]).toHaveText('a warm highlight');
     await expect(preview.$('.note-colored-text')).toHaveText('green words');
+    await expect(preview.$$('mark')[2]).toHaveText('Знать наизусть');
+    await expect(preview.$('u')).toHaveText('действие');
     await screenshot('13a-live-highlights');
     const suggestion = $('.cm-tooltip-autocomplete li');
     await suggestion.waitForDisplayed();
@@ -819,6 +835,7 @@ describe('the demo vault', () => {
     await expect($('[data-testid="tree-note"][data-path="Inbox idea.md"]')).toBeDisplayed();
     await $('[data-testid="edit-done"]').click();
     await expect($('[data-testid="note"] .note-body mark')).toHaveText('A quiet thought');
+    await expect($('[data-testid="note"] .note-body u')).toHaveText('действие');
   });
 
   it('explains a link to a note that does not exist, and creates nothing', async () => {
@@ -1482,11 +1499,14 @@ describe('the demo vault', () => {
     await expect(calendar).toHaveAttribute('data-mode', 'week');
   });
 
-  it('plans a new task on a day: an event in Calendar, and only the task, with no minutes, in its note', async () => {
-    const file = join(vaultCopy(), `${DAYS}/12.08.2026.md`);
+  it('plans and edits a daily task, and deletes it from both places using either view', async () => {
+    const path = `${DAYS}/12.08.2026.md`;
+    const file = join(vaultCopy(), path);
     const before = readFileSync(file, 'utf8');
+    const beforePlanning = snapshotVault(vaultCopy());
+    const planSelector = '[data-testid="cal-col"][data-date="2026-08-12"] [data-testid="cal-plan"]';
     // Press at 19:02 and drag to 20:00 on Wednesday, as a person would with the mouse.
-    await browser.execute((date) => {
+    const draw = () => browser.execute((date) => {
       const column = document.querySelector(`[data-testid="cal-col"][data-date="${date}"]`);
       if (!column) throw new Error(`no column for ${date}`);
       const { top, height } = column.getBoundingClientRect();
@@ -1496,6 +1516,7 @@ describe('the demo vault', () => {
       window.dispatchEvent(new PointerEvent('pointermove', at(20 * 60)));
       window.dispatchEvent(new PointerEvent('pointerup', at(20 * 60)));
     }, '2026-08-12');
+    await draw();
     const popover = $('[data-testid="block-popover"]');
     await popover.waitForDisplayed();
     await expect(popover).toHaveText(expect.stringContaining('19:00–20:00'));
@@ -1514,7 +1535,7 @@ describe('the demo vault', () => {
     expect(added).not.toBe(before);
     await browser.waitUntil(() => readFileSync(file, 'utf8') === added, { timeout: 5000, timeoutMsg: 'the planned task never reached the note' });
     // In Calendar as Senioro writes it: the category as its title, the task's words in its notes.
-    const plan = $('[data-testid="cal-col"][data-date="2026-08-12"] [data-testid="cal-plan"]');
+    const plan = $(planSelector);
     await expect(plan).toHaveText(expect.stringContaining('sport'));
     await expect(plan).toHaveText(expect.stringContaining('evening run'));
     await expect(plan).toHaveAttribute('data-start', String(19 * 60));
@@ -1555,6 +1576,46 @@ describe('the demo vault', () => {
     await expect(plan.$('[aria-label="Completed"]')).not.toExist();
     expect(readFileSync(file, 'utf8')).toBe(renamed);
     expect(diffSnapshots(beforeEdit, snapshotVault(vaultCopy()))).toEqual([`changed: ${DAYS}/12.08.2026.md`]);
+
+    await clickInPage(`${planSelector} [data-testid="cal-plan-delete"]`);
+    const confirmation = $('[data-testid="delete-task"]');
+    await expect(confirmation).toHaveText(expect.stringContaining('Linked events are also removed'));
+    await screenshot('56-calendar-delete-task');
+    await $('[data-testid="delete-task-confirm"]').click();
+    await expect(plan).not.toBeExisting();
+    expect(readFileSync(file, 'utf8')).toBe(before);
+
+    await expect($('[data-testid="delete-task"]')).not.toBeExisting();
+    await draw();
+    // A second draft mounts a new popover and the saved block gets a new native element ID.
+    const secondPopover = $('[data-testid="block-popover"]');
+    await expect(secondPopover).toBeDisplayed();
+    await secondPopover.$('[data-testid="pick-new"]').setValue('evening run');
+    await clickInPage('[data-testid="block-popover"] [data-testid="pick-category"][data-category="sport"]');
+    await $('[data-testid="block-save"]').click();
+    await expect($(planSelector)).toHaveText(expect.stringContaining('evening run'));
+    expect(readFileSync(file, 'utf8')).toBe(added);
+    await openFolders(...foldersOf(path));
+    await openNote(path);
+    await showTab('Tasks');
+    const taskLine = added.split('\n').findIndex((line) => line.includes('evening run'));
+    const task = `[data-testid="task-card"][data-line="${taskLine}"]`;
+    await expect($(task)).toHaveText(expect.stringContaining('evening run'));
+    await scrollIntoView(task);
+    await browser.execute((selector) => {
+      const card = document.querySelector(selector);
+      if (!card) throw new Error('The planned task is missing.');
+      const { left, top } = card.getBoundingClientRect();
+      card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left + 24, clientY: top + 24 }));
+    }, task);
+    await $('[data-testid="focus-menu-delete-task"]').click();
+    await $('[data-testid="delete-task-confirm"]').click();
+    await expect($('[data-testid="delete-task"]')).not.toBeExisting();
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    await $('[data-testid="open-calendar"]').click();
+    await expectCalendarEventCount(2);
+    await expect($(planSelector)).not.toBeExisting();
+    expect(diffSnapshots(beforePlanning, snapshotVault(vaultCopy()))).toEqual([]);
   });
 
   it('keeps the periodic notes setup in Settings', async () => {
@@ -1665,16 +1726,6 @@ describe('the demo vault', () => {
 
   it('opens Calendar and today’s daily note from the menu bar without changing the vault', async () => {
     const before = snapshotVault(vaultCopy());
-    const openTray = async () => {
-      await browser.execute(() => {
-        const tauri = (window as unknown as { __TAURI__: { core: { invoke: (command: string) => Promise<void> } } }).__TAURI__;
-        return tauri.core.invoke('tray_test_show');
-      });
-      await browser.waitUntil(async () => (await browser.getWindowHandles()).includes('tray'));
-      await browser.switchToWindow('tray');
-      await $('[data-testid="tray"]').waitForDisplayed();
-    };
-
     await openTray();
     await $('button=Sound').click();
     const volume = $('[aria-label="Sound volume"]');
@@ -1729,6 +1780,29 @@ describe('the demo vault', () => {
     await expect($('[data-testid="timer"]')).toHaveAttribute('data-state', 'idle');
     await expect($('[data-testid="timer-pill"]')).not.toBeExisting();
     expect(readFileSync(today, 'utf8')).not.toMatch(/e2e focus[^\n]*\n {4}- \d\d:\d\d/);
+  });
+
+  it('folds a finished daily task in the menu bar and lets the user inspect it', async () => {
+    await pressCommand('d', { shift: true });
+    await showTab('Tasks');
+    const tick = $('[data-testid="task-card-tick"][aria-label="e2e focus"]');
+    await tick.click();
+    await expect(tick).toBeSelected();
+    const before = snapshotVault(vaultCopy());
+    await openTray();
+    const summary = $('.tray-completed summary');
+    const finished = $('.tray-completed .tray-task-label[title="e2e focus"]');
+    await expect(summary).toBeDisplayed();
+    await expect(finished).not.toBeDisplayed();
+    await screenshot('tray-completed-collapsed');
+    await summary.click();
+    await expect(finished).toBeDisplayed();
+    await screenshot('tray-completed-expanded');
+    await summary.click();
+    await expect(finished).not.toBeDisplayed();
+    await $('[data-testid="tray-open-daily"]').click();
+    await browser.switchToWindow('main');
+    expect(diffSnapshots(before, snapshotVault(vaultCopy()))).toEqual([]);
   });
 
   it('library controls: edits tags and Wikipedia favorites, opens new tabs and deletes the Markdown file', async () => {
@@ -1938,7 +2012,6 @@ describe('the demo vault', () => {
         'added: Rating/kino/_attachments/ikiru.png',
         'added: Rating/kino/_attachments/ikiru-2.png',
         'changed: Rating/music/Glasshouse Weather.md',
-        `changed: ${DAYS}/12.08.2026.md`,
         `changed: ${DAYS}/14.08.2026.md`,
         'changed: Calendar/2026/weeks/2026-W33 - 10.08.26.md',
         'changed: Calendar/2026/weeks/2026-W40 - 28.09.26.md',
