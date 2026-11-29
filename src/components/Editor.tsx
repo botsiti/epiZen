@@ -8,8 +8,10 @@ import { tags } from '@lezer/highlight';
 import { useEffect, useRef } from 'react';
 import { wikilinkSource, type LinkTarget } from '../lib/completion';
 import { MARKDOWN_KEYS } from './workspace/markdownKeys';
+import { NoteFormatting } from './NoteFormatting';
 
 interface Props {
+  formatting?: boolean;
   /** The text the editor starts with. Later changes to it are ignored; remount to load another note. */
   initial: string;
   /**
@@ -69,8 +71,9 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ initial, lineSeparator, onChange, linkTargets = [], extensions, placeholder: empty = 'Start writing…' }: Props) {
+export function Editor({ formatting, initial, lineSeparator, onChange, linkTargets = [], extensions, placeholder: empty = 'Start writing…' }: Props) {
   const host = useRef<HTMLDivElement>(null);
+  const editor = useRef<EditorView>(null);
   const report = useRef(onChange);
   const targets = useRef(linkTargets);
   useEffect(() => {
@@ -106,8 +109,15 @@ export function Editor({ initial, lineSeparator, onChange, linkTargets = [], ext
     });
     // Focus without scrolling the pane past the note's title.
     view.contentDOM.focus({ preventScroll: true });
-    return () => view.destroy();
+    editor.current = view;
+    return () => { editor.current = null; view.destroy(); };
   }, []);
 
-  return <div className="editor" ref={host} data-testid="editor" />;
+  return <div className="editor">
+    {formatting && <NoteFormatting apply={(command) => {
+      const view = editor.current;
+      if (view) { command(view); view.focus(); }
+    }} />}
+    <div ref={host} data-testid="editor" />
+  </div>;
 }

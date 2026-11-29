@@ -120,7 +120,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 - **Editor**: the note's source on the left and a live preview on the right, with space between them
   and no line. Headings and emphasis show in the source; Markdown's own marks are faint. Obsidian
   highlights and coloured text render in the preview and reading view, with softly rounded highlights;
-  `==text==` uses sage while explicit note colours are preserved. A faint "Saving…" or "Saved" sits by the title.
+  `==text==` uses sage while explicit note colours are preserved. Format text offers the study palette, custom hex colours, bold, underline and superscript. A faint "Saving…" or "Saved" sits by the title.
 - **Tabs and the right sidebar**: see "Tabs and the right sidebar" below. Backlinks live there now,
   not under the note.
 - **Link suggestions**: after `[[` in the editor, a surface list with a hairline; the matched letters

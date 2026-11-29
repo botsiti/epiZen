@@ -3,6 +3,13 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.22.0 — 2026-11-28
+
+Notes display coloured highlights, underlines and superscripts alongside Markdown. **Format text**
+applies the study palette or a custom hex colour. This release also includes linked task deletion,
+a collapsible completed-task list in the menu bar, and safer appearance saves.
+[Full release notes](releases/0.22.0.md).
+
 ## 0.21.0 — 2026-11-27
 
 Calendar puts the daily or weekly activity breakdown behind the logged-time total and lets you

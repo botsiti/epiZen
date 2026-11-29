@@ -804,13 +804,20 @@ describe('the demo vault', () => {
     await screenshot('12-new-note');
     await $('[data-testid="new-note-create"]').click();
     await $('[data-testid="editor"] .cm-content').waitForDisplayed();
+    await $('.note-format summary').click();
+    const mint = $('.note-format button[aria-label="Highlight · Mint"]');
+    await mint.click();
+    await expect($('[data-testid="editor"] .cm-content')).toHaveText(expect.stringContaining('<span style="background:#affad1"></span>'));
+    await mint.click();
     // Highlights appear as soon as their closing markup is typed.
-    const highlights = '==A quiet thought== and <mark style="background: #FFF3A3A6;">a warm highlight</mark> and <font color="#00b050">green words</font>\n\n';
+    const highlights = '==A quiet thought== and <mark style="background: #FFF3A3A6;">a warm highlight</mark> and <font color="#00b050">green words</font>\n<span style="background:#b1ffff">Знать наизусть</span> — ф<sup></sup>акт, <u>действие</u>\n\n';
     await typeInEditor(highlights + 'Hello from Epizen, see [[Someday maybe]] and [[Glass');
     const preview = $('[data-testid="preview"]');
     await expect(preview.$$('mark')[0]).toHaveText('A quiet thought');
     await expect(preview.$$('mark')[1]).toHaveText('a warm highlight');
     await expect(preview.$('.note-colored-text')).toHaveText('green words');
+    await expect(preview.$$('mark')[2]).toHaveText('Знать наизусть');
+    await expect(preview.$('u')).toHaveText('действие');
     await screenshot('13a-live-highlights');
     const suggestion = $('.cm-tooltip-autocomplete li');
     await suggestion.waitForDisplayed();
@@ -828,6 +835,7 @@ describe('the demo vault', () => {
     await expect($('[data-testid="tree-note"][data-path="Inbox idea.md"]')).toBeDisplayed();
     await $('[data-testid="edit-done"]').click();
     await expect($('[data-testid="note"] .note-body mark')).toHaveText('A quiet thought');
+    await expect($('[data-testid="note"] .note-body u')).toHaveText('действие');
   });
 
   it('explains a link to a note that does not exist, and creates nothing', async () => {

@@ -431,7 +431,7 @@ function NoteEditor({ path, text, files, onOpenLink, onSaved, onDone, onUnsaved,
       )}
       {separator ? (
         <div className="edit-panes">
-          <Editor initial={text} lineSeparator={separator} onChange={change} linkTargets={linkTargets} />
+          <Editor formatting initial={text} lineSeparator={separator} onChange={change} linkTargets={linkTargets} />
           <div className="preview" data-testid="preview">
             <NoteBody path={path} text={draft} files={files} onOpenLink={onOpenLink} />
           </div>

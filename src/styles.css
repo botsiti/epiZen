@@ -334,6 +334,11 @@ code {
   -webkit-box-decoration-break: clone;
 }
 
+/* Preserve the author's separate study lines in a formatted paragraph. */
+.note-body p:has(mark, .note-colored-text, u, sup) {
+  white-space: pre-line;
+}
+
 .note-body .note-colored-text {
   font-weight: 500;
 }
@@ -632,6 +637,17 @@ code {
   gap: var(--space-8);
   align-items: start;
 }
+
+.note-format { margin-bottom: var(--space-3); color: var(--text-muted); font-size: 13px; }
+.note-format summary { cursor: pointer; width: fit-content; }
+.note-format-controls { display: grid; gap: 8px; margin-top: 8px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.note-format-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.note-format-row > span { min-width: 68px; }
+.note-format-row button, .note-format-row input { color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 8px; font: inherit; }
+.note-format-row button:disabled { opacity: 0.45; }
+.note-format-row input { width: 9ch; font-family: var(--font-mono); }
+.note-format-row .note-format-swatch { width: 26px; height: 26px; padding: 4px; }
+.note-format-swatch::before { content: ''; display: block; height: 100%; border-radius: 3px; background: var(--swatch); }
 
 .editor .cm-editor {
   min-height: 50vh;

@@ -18,6 +18,41 @@ describe('note highlights', () => {
     expect(screen.getByText('green').tagName).toBe('SPAN');
   });
 
+  it('renders the study legend in its original colours without displaying its markup', () => {
+    const body = [
+      '<span style="background:#fff88f">Новая подтема или пункт</span>',
+      '<span style="background:#affad1">Пункты внутри подтемы</span>',
+      '<span style="background:#b1ffff">Знать наизусть</span> — ф<sup></sup>акт',
+      '<font color="#00b050">Новый термин темы</font> — <font color="#0070c0">Уже</font>',
+      '<font color="#5f497a">Воздействие</font>',
+      '<font color="#ff0000">Негативное воздействие</font>',
+      '<u>Подчеркивание</u> и **Жирный** x<sup>2</sup>',
+    ].join('\n');
+    const { container } = render(<NoteMarkdown {...props} body={body} />);
+    ['#fff88f', '#affad1', '#b1ffff'].forEach((color, index) => {
+      expect(container.querySelectorAll('mark')[index]).toHaveStyle({ backgroundColor: color, color: '#171a1d' });
+    });
+    ['#00b050', '#0070c0', '#5f497a', '#ff0000'].forEach((color, index) => {
+      expect(container.querySelectorAll('.note-colored-text')[index]).toHaveStyle({ color });
+    });
+    expect(container.querySelector('u')).toHaveTextContent('Подчеркивание');
+    expect(container.querySelector('strong')).toHaveTextContent('Жирный');
+    expect(container.querySelectorAll('sup')[1]).toHaveTextContent('2');
+    expect(container).toHaveTextContent('факт');
+    expect(container.textContent).not.toMatch(/[<>]/);
+  });
+
+  it('allows nested formatting but keeps unsupported attributes, styles and code literal', () => {
+    const body = '<span style="background-color:#abc"><span style="color:#123"><u>**term**</u></span></span> '
+      + '<span style="background:#abc; display:none">visible</span> <u title="example">literal</u> `<sup>2</sup>`';
+    const { container } = render(<NoteMarkdown {...props} body={body} />);
+    expect(container.querySelector('mark span u strong')).toHaveTextContent('term');
+    expect(container.querySelector('mark span')).toHaveStyle({ color: '#123' });
+    expect(container.textContent).toContain('<span style="background:#abc; display:none">visible</span>');
+    expect(container.textContent).toContain('<u title="example">literal</u>');
+    expect(container.querySelector('code')).toHaveTextContent('<sup>2</sup>');
+  });
+
   it('leaves code, escaped delimiters, incomplete and unsafe HTML as text', () => {
     const body = '`==code==` and \\==literal== and <mark style="background: url(evil)">unsafe</mark>\n\n<mark style="background: #fff;">unfinished';
     const { container } = render(<NoteMarkdown {...props} body={body} />);
