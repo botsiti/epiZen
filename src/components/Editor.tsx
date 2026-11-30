@@ -137,7 +137,7 @@ export function Editor({ formatting, live = false, onOpenWikiLink, toolbar = fal
         {glyphs[label]}
       </button>)}
     </div>}
-    {(toolbar || formatting) && <NoteFormatting apply={(command) => {
+    {formatting && <NoteFormatting apply={(command) => {
       const view = editor.current;
       if (view) { command(view); view.focus(); }
     }} />}

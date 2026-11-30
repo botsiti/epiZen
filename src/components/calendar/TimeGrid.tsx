@@ -435,7 +435,7 @@ export function TimeGrid(props: Props) {
                 Delete <strong>{clock(popover.plan.start)}–{clock(popover.plan.end)}</strong> “{wordsOf(popover.plan).title}”{wordsOf(popover.plan).notes ? `, ${wordsOf(popover.plan).notes?.split('\n')[0]},` : ''} from Calendar?
               </>
             }
-            note="It goes from Calendar on every device."
+            note={popover.plan.task ? 'The task stays in its note, with its minutes.' : 'It goes from Calendar on every device.'}
             onCancel={close}
             onConfirm={() => {
               const { plan } = popover;
