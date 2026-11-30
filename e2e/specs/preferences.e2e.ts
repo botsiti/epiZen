@@ -20,7 +20,7 @@ async function section(name: string) {
   if (!await target.isDisplayed()) await $('[aria-label="Browse settings sections"]').click();
   await target.click();
 }
-async function save() { await $('[data-testid="settings"] .save-state').waitForDisplayed(); }
+async function save() { await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved'); }
 
 async function saveColorTheme(name: string) {
   const radio = 'input[name="color-theme"][aria-label="' + name + '"]';

@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { DEFAULT_FILE_PREFERENCES } from './filePreferences';
 import { day } from './dates';
 import { DEFAULT_PERIODIC, DEFAULT_RECOGNITION, periodOf, periodOfName, rememberPeriodic, periodicPath } from './periodic';
-import { calendarLocations, STARTER_PERIODIC, starterNotes, vaultPreferences, vaultPreferencesPatch } from './vaultSetup';
+import { changedPeriodicLocations, calendarLocations, STARTER_PERIODIC, starterNotes, vaultPreferences, vaultPreferencesPatch } from './vaultSetup';
 
 it('isolates vault preferences and binds legacy global preferences to one vault', () => {
   const legacy = { legacyPeriodicVault: '/one', periodic: { ...DEFAULT_PERIODIC, day: { ...DEFAULT_PERIODIC.day, folder: 'My days', format: 'MM-DD-YYYY' } } };
@@ -57,4 +57,12 @@ it('routes new calendar notes into dedicated folders across year boundaries and 
   expect(periodicPath('month', date, periodic)).toBe('Calendar/2027/months 2027/01.27 RPG.md');
   const configured = { ...periodic, month: { ...periodic.month, folder: 'Reviews', format: 'YYYY-MM' } };
   expect(vaultPreferences(vaultPreferencesPatch({}, 'old', configured, DEFAULT_RECOGNITION), 'old', undefined, locations).periodic.month.folder).toBe('Reviews');
+});
+
+it('keeps detected defaults eligible for Obsidian naming after unrelated plugin preferences are saved', () => {
+  const active = vaultPreferences({}, 'copy', undefined, STARTER_PERIODIC).periodic;
+  const stored = changedPeriodicLocations(DEFAULT_PERIODIC, active, active);
+  const settings = vaultPreferencesPatch({}, 'copy', stored, DEFAULT_RECOGNITION);
+  const daily = { folder: 'Calendar', format: 'YYYY/[days ]YYYY/DD.MM.YYYY' };
+  expect(periodicPath('day', day(2027, 0, 2), vaultPreferences(settings, 'copy', daily, STARTER_PERIODIC).periodic)).toBe('Calendar/2027/days 2027/02.01.2027.md');
 });

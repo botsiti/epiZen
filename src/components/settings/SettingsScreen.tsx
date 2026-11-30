@@ -170,7 +170,7 @@ export function SettingsScreen({ fileKeys, onSaveFileKeys, menuBarNotice, habitS
     calendarZoneControl: <CalendarZonePicker value={zoneDraft === undefined ? calendarTimeZone : zoneDraft ?? undefined} instant={today().getTime()}
       onSave={(zone) => { setZoneDraft(zone ?? null); changed(); return Promise.resolve(); }} />,
   };
-  return <section className="preferences" data-testid="settings" data-section={section}>
+  return <section className="preferences" data-testid="settings" data-section={section} data-save-state={saving ? 'saving' : state.error ? 'failed' : state.saved ? 'saved' : 'idle'}>
     <div className="settings-layout">
     <SettingsToolbar section={section} query={query} onQuery={setQuery} onNavigate={navigate}
       action={state.error && <button type="button" className="preferences-commit" disabled={saving} onClick={changed}>Retry</button>}

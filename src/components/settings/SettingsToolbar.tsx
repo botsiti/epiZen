@@ -38,7 +38,7 @@ export function SettingsToolbar({ section, query, onQuery, onNavigate, action, s
   const groups = term ? ['Search results'] : ['Application', 'Built-in plugins'];
   return <aside className="settings-toolbar">
     <div className="settings-toolbar-line">
-      <div className="settings-wordmark"><PreferenceIcon name="settings" /><h1>Settings</h1></div>
+      <div className="settings-wordmark"><PreferenceIcon name="settings" /><h1>Settings</h1>{status && <span role="status" className="save-state">{status}</span>}{action}</div>
       <button type="button" className="settings-browse" aria-label="Browse settings sections" aria-controls={id} aria-expanded={browsing}
         onClick={() => { if (browsing) onQuery(''); setExpanded(!browsing); }}><PreferenceIcon name="sections" />Sections</button>
       <label className="settings-finder"><PreferenceIcon name="search" />
@@ -56,9 +56,6 @@ export function SettingsToolbar({ section, query, onQuery, onNavigate, action, s
       })}
       {!shown.length && <span role="status" className="settings-no-match">No matching settings.</span>}
     </nav>
-    <div className="settings-save-tools">
-      <span role="status" className={status === 'Saved' ? 'save-state' : undefined}>{status}</span>{action}
-    </div>
     {error && <div className="preferences-error" role="alert">{error}</div>}
   </aside>;
 }

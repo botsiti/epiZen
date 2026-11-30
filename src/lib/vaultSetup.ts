@@ -69,6 +69,15 @@ export function vaultPreferences(settings: Settings, root: string, dailyNaming?:
   };
 }
 
+/** Saving an unrelated preference must not turn a detected calendar layout into an explicit override. */
+export function changedPeriodicLocations(stored: PeriodicSettings, active: PeriodicSettings, edited: PeriodicSettings): PeriodicSettings {
+  const chosen = rememberPeriodic(active, edited);
+  for (const kind of PERIODS) {
+    if (edited[kind].folder === active[kind].folder && edited[kind].format === active[kind].format && edited[kind].template === active[kind].template) chosen[kind] = stored[kind];
+  }
+  return chosen;
+}
+
 export function vaultPreferencesPatch(settings: Settings, root: string, periodic: PeriodicSettings, recognition: PeriodicRecognition, fileDefaults?: FilePreferences): Settings {
   return {
     ...(settings.periodic && !settings.legacyPeriodicVault ? { legacyPeriodicVault: root } : {}),
