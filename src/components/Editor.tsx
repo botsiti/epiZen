@@ -9,8 +9,10 @@ import { tags } from '@lezer/highlight';
 import { useEffect, useRef } from 'react';
 import { wikilinkSource, type LinkTarget } from '../lib/completion';
 import { MARKDOWN_KEYS } from './workspace/markdownKeys';
+import { NoteFormatting } from './NoteFormatting';
 
 interface Props {
+  formatting?: boolean;
   live?: boolean;
   onOpenWikiLink?: (target: string) => void;
   toolbar?: boolean;
@@ -73,7 +75,7 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, linkTargets = [], extensions, placeholder: empty = 'Start writing…' }: Props) {
+export function Editor({ formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, linkTargets = [], extensions, placeholder: empty = 'Start writing…' }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const mode = useRef(new Compartment());
@@ -135,6 +137,10 @@ export function Editor({ live = false, onOpenWikiLink, toolbar = false, initial,
         {glyphs[label]}
       </button>)}
     </div>}
+    {(toolbar || formatting) && <NoteFormatting apply={(command) => {
+      const view = editor.current;
+      if (view) { command(view); view.focus(); }
+    }} />}
     <div className="editor" ref={host} data-testid="editor" />
   </div>;
 }

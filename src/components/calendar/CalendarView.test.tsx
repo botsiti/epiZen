@@ -305,6 +305,22 @@ describe('the calendar', () => {
     expect(onStartTimer).not.toHaveBeenCalled();
   });
 
+  it('removes only the scheduled block when Delete from Calendar is chosen for a linked task', async () => {
+    calendar.events = [{
+      id: 'linked', calendar: 'home', title: 'code', start: at(DAY, 780), end: at(DAY, 840),
+      allDay: false, writable: true, url: taskUrl({ vault: 'demo-vault', note: 'day.md', id: 'work' }),
+    }];
+    const original = TEXT.replace('[minutes::58]', '[minutes::58] <!-- focus-id: work -->');
+    const { source, onWriteTask } = setup(original);
+    fireEvent.contextMenu(await screen.findByTestId('cal-plan'));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Delete from Calendar…' }));
+    expect(screen.getByTestId('plan-delete-popover')).toHaveTextContent('The task stays in its note');
+    await userEvent.click(screen.getByTestId('plan-delete-confirm'));
+    await waitFor(() => expect(calendar.events).toHaveLength(0));
+    expect(onWriteTask).not.toHaveBeenCalled();
+    expect(source()).toBe(original);
+  });
+
   it('deletes the linked task from its original note after confirming on a rescheduled block', async () => {
     const moved = addDays(DAY, 1);
     calendar.events = [{

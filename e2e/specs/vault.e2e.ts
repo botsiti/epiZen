@@ -805,14 +805,21 @@ describe('the demo vault', () => {
     await screenshot('12-new-note');
     await $('[data-testid="new-note-create"]').click();
     await $('[data-testid="editor"] .cm-content').waitForDisplayed();
+    await $('.note-format summary').click();
+    const mint = $('.note-format button[aria-label="Highlight · Mint"]');
+    await mint.click();
+    await expect($('[data-testid="editor"] .cm-content')).toHaveText(expect.stringContaining('<span style="background:#affad1"></span>'));
+    await mint.click();
     // Highlights appear as soon as their closing markup is typed.
-    const highlights = '==A quiet thought== and <mark style="background: #FFF3A3A6;">a warm highlight</mark> and <font color="#00b050">green words</font>\n\n';
+    const highlights = '==A quiet thought== and <mark style="background: #FFF3A3A6;">a warm highlight</mark> and <font color="#00b050">green words</font>\n<span style="background:#b1ffff">Знать наизусть</span> — ф<sup></sup>акт, <u>действие</u>\n\n';
     await $('[aria-label="Editing mode"]').selectByAttribute('value', 'split');
     await typeInEditor(highlights + 'Hello from Epizen, see [[Someday maybe]] and [[Glass');
     const preview = $('[data-testid="preview"]');
     await expect(preview.$$('mark')[0]).toHaveText('A quiet thought');
     await expect(preview.$$('mark')[1]).toHaveText('a warm highlight');
     await expect(preview.$('.note-colored-text')).toHaveText('green words');
+    await expect(preview.$$('mark')[2]).toHaveText('Знать наизусть');
+    await expect(preview.$('u')).toHaveText('действие');
     await screenshot('13a-live-highlights');
     const suggestion = $('.cm-tooltip-autocomplete li');
     await suggestion.waitForDisplayed();
@@ -830,6 +837,7 @@ describe('the demo vault', () => {
     await expect($('[data-testid="tree-note"][data-path="Inbox idea.md"]')).toBeDisplayed();
     await $('[data-testid="edit-done"]').click();
     await expect($('[data-testid="note"] .note-body mark')).toHaveText('A quiet thought');
+    await expect($('[data-testid="note"] .note-body u')).toHaveText('действие');
   });
 
   it('explains a link to a note that does not exist, and creates nothing', async () => {
@@ -872,9 +880,14 @@ describe('the demo vault', () => {
     await pressCommand('r', { shift: true });
     await expect($(`[role="tree"] [data-path="${ALBUM}"]`)).toBeFocused();
     await pressCommand('f', { shift: true });
-    await $('[aria-label="Search in all files"][type="search"]').setValue('Lighthouse Accountant');
-    await screenshot('file-search-results');
-    await $(`[role="dialog"] button*=${FILM}`).click();
+    const finder = $('[role="dialog"][aria-label="Search in all files"]');
+    try {
+      await finder.$('input[type="search"]').setValue('Lighthouse Accountant');
+      await screenshot('file-search-results');
+      await $(`button=${FILM}`).click();
+    } finally {
+      if (await finder.isExisting()) await finder.$('button[aria-label="Close"]').click();
+    }
     await waitForNote(FILM);
     expect(diffSnapshots(before, snapshotVault(vaultCopy()))).toEqual([]);
   });
@@ -1539,7 +1552,7 @@ describe('the demo vault', () => {
     await $('[data-testid="edit-task-category"][data-category="routine"]').click();
     await $('[data-testid="edit-task-save"]').click();
     await expect(plan).toHaveText(expect.stringContaining('routine'));
-    expect(readFileSync(file, 'utf8')).toBe(added.replace('#daily/sport', '#daily/routine'));
+    expect(readFileSync(file, 'utf8')).toBe(added.replace('#daily/sport — evening run', '#daily/routine — evening run'));
     await plan.$('.cal-block-title').doubleClick();
     await expect($('[data-testid="edit-task-category"][data-category="routine"]')).toHaveAttribute('aria-checked', 'true');
     await $('[data-testid="edit-task-category"][data-category="sport"]').click();
@@ -1574,12 +1587,15 @@ describe('the demo vault', () => {
     await expect(plan).not.toBeExisting();
     expect(readFileSync(file, 'utf8')).toBe(before);
 
+    await expect($('[data-testid="delete-task"]')).not.toBeExisting();
     await draw();
-    await popover.waitForDisplayed();
-    await popover.$('[data-testid="pick-new"]').setValue('evening run');
+    // A second draft mounts a new popover and the saved block gets a new native element ID.
+    const secondPopover = $('[data-testid="block-popover"]');
+    await expect(secondPopover).toBeDisplayed();
+    await secondPopover.$('[data-testid="pick-new"]').setValue('evening run');
     await clickInPage('[data-testid="block-popover"] [data-testid="pick-category"][data-category="sport"]');
     await $('[data-testid="block-save"]').click();
-    await expect(plan).toHaveText(expect.stringContaining('evening run'));
+    await expect($(planSelector)).toHaveText(expect.stringContaining('evening run'));
     expect(readFileSync(file, 'utf8')).toBe(added);
     await openFolders(...foldersOf(path));
     await openNote(path);
@@ -1596,11 +1612,11 @@ describe('the demo vault', () => {
     }, task);
     await $('[data-testid="focus-menu-delete-task"]').click();
     await $('[data-testid="delete-task-confirm"]').click();
-    await expect(confirmation).not.toBeExisting();
+    await expect($('[data-testid="delete-task"]')).not.toBeExisting();
     expect(readFileSync(file, 'utf8')).toBe(before);
     await $('[data-testid="open-calendar"]').click();
     await expectCalendarEventCount(2);
-    await expect(plan).not.toBeExisting();
+    await expect($(planSelector)).not.toBeExisting();
     expect(diffSnapshots(beforePlanning, snapshotVault(vaultCopy()))).toEqual([]);
   });
 
