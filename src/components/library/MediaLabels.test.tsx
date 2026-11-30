@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { MediaLabels } from './MediaLabels';
@@ -8,11 +8,10 @@ it('edits genres, retaining the draft after a save failure', async () => {
   await user.click(screen.getByRole('button', { name: 'Edit genres' }));
   await user.click(screen.getByRole('button', { name: 'Remove rock' }));
   await user.type(screen.getByRole('textbox'), 'ambient');
-  await user.click(screen.getByRole('button', { name: 'Save' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('changed');
   expect(screen.getByRole('textbox')).toHaveValue('ambient');
-  await user.click(screen.getByRole('button', { name: 'Save' }));
-  expect(onSave).toHaveBeenLastCalledWith([{ key: 'Genre', before: ['rock'], after: ['ambient'] }]);
+  await user.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(onSave).toHaveBeenLastCalledWith([{ key: 'Genre', before: ['rock'], after: ['ambient'] }]));
 });
 
 it('suggests matching genres and saves a selected suggestion once', async () => {
@@ -23,6 +22,5 @@ it('suggests matching genres and saves a selected suggestion once', async () => 
   expect(screen.getByRole('group', { name: 'Suggested genres' })).toHaveTextContent('psychedelic rock');
   await user.click(screen.getByRole('button', { name: 'psychedelic' }));
   expect(screen.getByRole('textbox')).toHaveValue('');
-  await user.click(screen.getByRole('button', { name: 'Save' }));
-  expect(onSave).toHaveBeenCalledWith([{ key: 'Genre', before: ['rock'], after: ['rock', 'psychedelic'] }]);
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith([{ key: 'Genre', before: ['rock'], after: ['rock', 'psychedelic'] }]));
 });

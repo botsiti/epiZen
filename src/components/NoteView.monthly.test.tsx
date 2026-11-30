@@ -20,7 +20,7 @@ it('lets an older monthly prose note open its review and return to reading', asy
   render(<NoteView path="month.md" files={[]} periodic={periodic} editing={false} onEditingChange={vi.fn()} onRename={vi.fn()}
     onSaved={vi.fn()} onUnsaved={vi.fn()} linkTargets={[]} onOpenLink={vi.fn()} onOpenNote={vi.fn()} onOpenPeriod={vi.fn()}
     onQuestToggle={vi.fn()} onQuestProgress={vi.fn()} onQuestChange={vi.fn(() => Promise.resolve(undefined))}
-    onStartTimer={vi.fn()} onTaskChanged={vi.fn()} />);
+    onStartTimer={vi.fn()} onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} />);
   expect(await screen.findByText('A personal monthly note.')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Monthly review' }));
   expect(screen.getByTestId('periodic')).toHaveAttribute('data-period', 'month');

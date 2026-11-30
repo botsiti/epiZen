@@ -622,7 +622,7 @@ code {
   font-size: 12px;
 }
 
-.note.is-editing {
+.note.is-editing.is-split {
   max-width: none;
 }
 
@@ -1195,3 +1195,16 @@ button.dash-row:hover {
 @keyframes epizen-ambient { from { background-position: 0 0; } to { background-position: 100% 100%; } }
 @media (prefers-reduced-motion: reduce) { :root[data-ambient="true"] .app::before { animation: none; } }
 @media (prefers-reduced-transparency: reduce) { :root[data-appearance="glass"] { --bg: var(--palette-bg); --bg-sidebar: var(--palette-sidebar); --surface: var(--palette-surface); } :root[data-appearance="glass"] body { background: var(--bg); } }
+
+.note-editor-mode { margin-inline-start: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text-muted); font: inherit; padding: 4px 8px; }
+.note-writing-surface { min-width: 0; }
+.note-format-tools { display: flex; width: fit-content; flex-wrap: wrap; align-items: center; gap: 2px; margin-bottom: 16px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.note-format-tools button { min-width: 32px; height: 30px; color: var(--text); border-radius: 4px; font-size: 14px; }
+.note-format-tools[data-density="compact"] button { min-width: 26px; height: 24px; }
+.note-format-tools button:hover, .note-format-tools button:focus-visible { background: var(--accent-soft); color: var(--accent); }
+.note-format-tools [aria-label="Bold"] { font-weight: 750; }
+.note-format-tools [aria-label="Italic"] { font-family: Georgia, serif; font-style: italic; }
+.note-format-tools [aria-label="Strikethrough"] { text-decoration: line-through; }
+.note-format-tools [aria-label="Highlight"] { text-decoration: underline 3px var(--accent); text-underline-offset: 2px; }
+.cm-note-highlight { background: var(--accent-soft); color: var(--text); border-radius: 3px; }
+.cm-note-link { color: var(--accent); }

@@ -1,6 +1,6 @@
-import { filePreferences, type FilePreferences } from './filePreferences';
-import type { NoteText, Settings } from './api';
-import { PERIODS, builtInPeriodicText, periodicPath, periodicSettings, recognitionSettings, type PeriodicRecognition, type PeriodicSettings } from './periodic';
+import { filePreferences, folderProblem, type FilePreferences } from './filePreferences';
+import type { NoteText, Settings, VaultFile } from './api';
+import { DEFAULT_PERIODIC, periodicNamingError, rememberPeriodic, PERIODS, builtInPeriodicText, periodicPath, periodicSettings, recognitionSettings, type PeriodicRecognition, type PeriodicSettings } from './periodic';
 
 const object = (value: unknown): Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
@@ -10,13 +10,60 @@ export const STARTER_PERIODIC: PeriodicSettings = {
   month: { folder: 'Calendar', format: 'YYYY/[months]/YYYY-MM', template: '' },
 };
 
-export function vaultPreferences(settings: Settings, root: string) {
+/** Recognize existing year-based Calendar layouts when upgrading a root-default vault. */
+export function calendarLocations(files: readonly VaultFile[]): PeriodicSettings {
+  const counts = { day: new Map<string, number>(), week: new Map<string, number>(), month: new Map<string, number>() };
+  for (const file of files) {
+    if (file.kind !== 'note') continue;
+    const match = /^Calendar\/(\d{4})\/(days|weeks|months)( \d{4})?\/([^/]+)\.md$/.exec(file.path);
+    if (!match || (match[3] && match[3].trim() !== match[1])) continue;
+    const period = match[2] === 'days' ? 'day' : match[2] === 'weeks' ? 'week' : 'month';
+    const year = period === 'week' ? 'GGGG' : 'YYYY';
+    const folder = match[3] ? `[${match[2]} ]${year}` : `[${match[2]}]`;
+    const title = match[4]!;
+    let name: string | undefined;
+    if (period === 'day') name = /^\d{2}\.\d{2}\.\d{4}$/.test(title) ? 'DD.MM.YYYY' : /^\d{4}-\d{2}-\d{2}$/.test(title) ? 'YYYY-MM-DD' : undefined;
+    if (period === 'week') name = /^\d{4}-W\d{2} - \d{2}\.\d{2}\.\d{2}$/.test(title) ? 'GGGG-[W]WW - DD.MM.YY' : /^\d{4}-W\d{2}$/.test(title) ? 'GGGG-[W]WW' : undefined;
+    if (period === 'month') name = /^\d{2}\.\d{2} RPG$/.test(title) ? 'MM.YY [RPG]' : /^\d{4}-\d{2}$/.test(title) ? 'YYYY-MM' : undefined;
+    if (name) {
+      const format = `${year}/${folder}/${name}`;
+      counts[period].set(format, (counts[period].get(format) ?? 0) + 1);
+    }
+  }
+  const result = { ...STARTER_PERIODIC };
+  for (const period of PERIODS) {
+    const choices = [...counts[period]].sort((a, b) => b[1] - a[1]);
+    if (choices[0] && choices[0][1] > (choices[1]?.[1] ?? 0)) result[period] = { ...result[period], format: choices[0][0] };
+  }
+  return result;
+}
+
+export function vaultPreferences(settings: Settings, root: string, dailyNaming?: { folder: string; format: string }, locations?: PeriodicSettings) {
   const stored = object(object(settings.vaults)[root]);
   // Bind the former global setup to its first vault; never apply it to a second vault.
   const legacy = !Object.keys(stored).length && settings.periodic && settings.legacyPeriodicVault === root;
+  let periodic = periodicSettings(legacy ? settings : stored);
+  const day = periodic.day;
+  // Older setups persisted the root/ISO fallback even in configured Obsidian vaults.
+  // Explicit Epizen patterns and past choices take precedence.
+  if (dailyNaming && !day.folder && day.format === DEFAULT_PERIODIC.day.format && !day.history?.length
+      && !folderProblem(dailyNaming.folder)) {
+    const next = { ...day, folder: dailyNaming.folder, format: dailyNaming.format || DEFAULT_PERIODIC.day.format };
+    if (!periodicNamingError({ ...DEFAULT_PERIODIC, day: next })) {
+      periodic = rememberPeriodic(periodic, { ...periodic, day: next });
+    }
+  }
+  if (locations) {
+    const next = { ...periodic };
+    for (const kind of PERIODS) {
+      const old = periodic[kind];
+      if (!old.folder && old.format === DEFAULT_PERIODIC[kind].format && !old.history?.length && !old.template) next[kind] = locations[kind];
+    }
+    periodic = rememberPeriodic(periodic, next);
+  }
   return {
     complete: stored.complete === true || Boolean(legacy),
-    periodic: periodicSettings(legacy ? settings : stored),
+    periodic,
     fileDefaults: filePreferences(stored.fileDefaults),
     recognition: recognitionSettings(stored.recognition ?? { dateOrder: legacy && /^M/.test(periodicSettings(settings).day.format) ? 'mdy' : 'dmy' }),
   };

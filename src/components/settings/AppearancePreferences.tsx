@@ -1,8 +1,9 @@
+import { useAutosave } from '../useAutosave';
 import { ColorThemePicker } from './ColorThemePicker';
 import { WallpaperPreferences } from './WallpaperPreferences';
 import { LiveWallpaper } from './WallpaperMedia';
 import type { WallpaperLibrary } from './useWallpapers';
-import { useState, type CSSProperties, type FormEvent } from 'react';
+import { useState, type CSSProperties } from 'react';
 import type { Appearance } from '../../lib/appearance';
 import { PreferenceIcon } from './icons';
 import { SettingRow } from './SettingRow';
@@ -11,16 +12,18 @@ export function AppearancePreferences({ library, value: draft, onChange, onSave,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>(), [saved, setSaved] = useState(false);
   const selected = library?.items.find((item) => item.id === draft.wallpaper);
-  const change = (patch: Partial<Appearance>) => { onChange({ ...draft, ...patch }); setSaved(false); setError(undefined); };
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
-    setBusy(true); setError(undefined); setSaved(false);
-    try { await onSave(draft); setSaved(true); }
-    catch (error) { setError(String(error)); }
+  const schedule = useAutosave('preferences');
+  const persist = (next: Appearance) => schedule(async () => {
+    setBusy(true); setError(undefined);
+    try { await onSave(next); setSaved(true); return undefined; }
+    catch (cause) { setError(String(cause)); return 'Appearance'; }
     finally { setBusy(false); }
+  }, () => JSON.stringify(next, null, 2));
+  const change = (patch: Partial<Appearance>) => {
+    const next = { ...draft, ...patch };
+    onChange(next); setSaved(false); setError(undefined); persist(next);
   };
-  return <form className="preferences-form appearance-form" onSubmit={(event) => void save(event)}>
+  return <form className="preferences-form appearance-form" onSubmit={(event) => event.preventDefault()}>
     <fieldset className="preferences-fields" disabled={busy}>
       <ColorThemePicker value={draft} change={change} />
       <fieldset className="appearance-surfaces"><legend>Window surface</legend>
@@ -43,7 +46,7 @@ export function AppearancePreferences({ library, value: draft, onChange, onSave,
         </SettingRow>}
         {!(draft.surface === 'glass' && selected) && <SettingRow title="Animated ambient background" description="Subtle colour movement behind the workspace."><input className="preference-switch" type="checkbox" aria-label="Animated ambient background" checked={draft.motion} onChange={(event) => change({ motion: event.target.checked })} /></SettingRow>}
       </div><p className="preferences-footnote">Epizen respects Reduce Motion and Reduce Transparency in macOS.</p></section>
-      <div className="preferences-local-action"><button type="submit" className="preferences-commit" data-dirty="true">{busy ? 'Saving…' : 'Save appearance'}</button>
+      <div className="preferences-local-action">{error && <button type="button" onClick={() => persist(draft)}>Retry</button>}
         {saved && <span role="status">Appearance saved for the whole app.</span>}</div>
       {(error || nativeError) && <p className="preferences-error" role="alert">{error ?? nativeError}</p>}
     </fieldset>

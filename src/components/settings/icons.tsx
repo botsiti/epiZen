@@ -1,5 +1,6 @@
 export function PreferenceIcon({ name }: { name: string }) {
   const paths: Record<string, string> = {
+    editingToolbar: 'M3 14h14v3H3zM6 11l6-8 3 2-6 8-4 1z',
     settings: 'M3 5h7m4 0h3M3 10h2m4 0h8M3 15h9m4 0h1M10 3v4M5 8v4M12 13v4',
     sections: 'M3 5h14M3 10h14M3 15h14',
     search: 'M14 8.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0zM12.8 12.8l4.5 4.5',

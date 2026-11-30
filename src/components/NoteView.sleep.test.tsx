@@ -19,7 +19,7 @@ it('retains a failed sleep draft, lets another property save, then retries again
   const periodic: PeriodicSpec = { period: 'day', date, dayOf: (date) => ({ date }), weekOf: () => ({}), exists: () => true, scales: {}, media: new Map(), categories: [], quests: [], art: () => undefined };
   render(<NoteView path="day.md" files={[]} periodic={periodic} editing={false} onEditingChange={vi.fn()} onRename={vi.fn()}
     onSaved={vi.fn()} onUnsaved={vi.fn()} linkTargets={[]} onOpenLink={vi.fn()} onOpenNote={vi.fn()} onOpenPeriod={vi.fn()}
-    onQuestToggle={vi.fn()} onQuestProgress={vi.fn()} onQuestChange={vi.fn(() => Promise.resolve(undefined))} onStartTimer={vi.fn()} onTaskChanged={vi.fn()} />);
+    onQuestToggle={vi.fn()} onQuestProgress={vi.fn()} onQuestChange={vi.fn(() => Promise.resolve(undefined))} onStartTimer={vi.fn()} onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} />);
   const hours = await screen.findByLabelText('Sleep hours'); const minutes = screen.getByLabelText('Sleep minutes');
   await user.clear(hours); await user.type(hours, '7'); await user.clear(minutes); await user.type(minutes, '30{Enter}');
   const sleep = within(screen.getByRole('group', { name: 'Sleep duration' }));

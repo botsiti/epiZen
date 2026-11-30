@@ -14,13 +14,14 @@ it('retains a failed entry and refuses to overwrite an external value change', a
   const input = screen.getByRole('spinbutton', {name: 'Water value'});
   await user.clear(input);
   await user.type(input, '3.5');
-  await user.click(screen.getByRole('button', {name: 'Save'}));
+  await screen.findByRole('alert');
   expect(save).toHaveBeenCalledWith(3.5);
   expect(input).toHaveValue(3.5);
   expect(screen.getByRole('alert')).toHaveTextContent('Conflict');
   rerender(<HabitValueControl habit={water} value={4} onSave={save} />);
-  await user.click(screen.getByRole('button', {name: 'Save'}));
+  await user.click(screen.getByRole('button', {name: 'Retry'}));
+  await screen.findByText(/changed while editing/);
   expect(save).toHaveBeenCalledOnce();
-  await user.click(screen.getByRole('button', {name: 'Cancel'}));
+  await user.click(screen.getByRole('button', {name: 'Done'}));
   expect(screen.getByRole('button', {name: 'Log Water value'})).toHaveTextContent('4 / 8 glasses');
 });

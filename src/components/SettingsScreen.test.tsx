@@ -1,3 +1,5 @@
+import { act } from '@testing-library/react';
+import { flushAll } from '../lib/saving';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,6 +13,10 @@ it('groups all periods in one section and retains drafts across periods and fail
   const user = userEvent.setup(), onSave = vi.fn().mockRejectedValueOnce('Try again').mockResolvedValueOnce(undefined);
   render(<SettingsScreen periodic={DEFAULT_PERIODIC} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} features={DEFAULT_PERIODIC_FEATURES} onSave={onSave} />);
   const nav = within(screen.getByRole('navigation', { name: 'Settings sections' }));
+  const application = within(nav.getByRole('group', { name: 'Application' }));
+  expect(application.getByRole('button', { name: 'Hotkeys' })).toBeVisible();
+  expect(application.getByRole('button', { name: 'Appearance' })).toBeVisible();
+  expect(within(nav.getByRole('group', { name: 'Built-in plugins' })).getByRole('button', { name: 'Plugins' })).toBeVisible();
   expect(nav.getByRole('button', { name: 'Periodic notes' })).toHaveAttribute('aria-current', 'page');
   expect(nav.queryByRole('button', { name: 'Daily notes' })).toBeNull();
   await user.clear(screen.getByLabelText('Daily notes folder'));
@@ -21,11 +27,12 @@ it('groups all periods in one section and retains drafts across periods and fail
   await user.click(screen.getByRole('button', { name: 'Monthly' }));
   await user.clear(screen.getByLabelText('Monthly notes folder'));
   await user.type(screen.getByLabelText('Monthly notes folder'), 'Months');
-  await user.click(screen.getByTestId('settings-save'));
+  await act(async () => { await flushAll(); });
   expect(screen.getByRole('alert')).toHaveTextContent('Try again');
   await user.click(screen.getByRole('button', { name: 'Daily' }));
   expect(screen.getByLabelText('Daily notes folder')).toHaveValue('Days');
-  await user.click(screen.getByTestId('settings-save'));
+  await user.click(screen.getByRole('button', { name: 'Retry' }));
+  await act(async () => { await flushAll(); });
   expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ periodic: { day: { ...DEFAULT_PERIODIC.day, folder: 'Days' }, week: { ...DEFAULT_PERIODIC.week, folder: 'Weeks' }, month: { ...DEFAULT_PERIODIC.month, folder: 'Months' } } }));
   await user.type(screen.getByLabelText('Search settings'), 'monthly');
   expect(nav.getByRole('button', { name: 'Periodic notes' })).toBeVisible();
@@ -55,7 +62,7 @@ describe('podcast settings', () => {
     await user.click(screen.getByTestId('settings-nav-library'));
     expect(screen.getByRole('combobox', { name: 'Artwork for new episodes' })).toHaveValue('show');
     await user.selectOptions(screen.getByTestId('settings-podcast-artwork'), 'episode');
-    await user.click(screen.getByTestId('settings-save'));
+    await act(async () => { await flushAll(); });
     await screen.findByText('Saved');
     expect(onSave).toHaveBeenCalledWith({ periodic: DEFAULT_PERIODIC, lifetimeYears: 80, birthDate: '1998-03-21', podcasts: { artwork: 'episode' }, features: DEFAULT_PERIODIC_FEATURES, sources: DEFAULT_SOURCES, fileDefaults: DEFAULT_FILE_PREFERENCES });
     view.unmount();
@@ -64,7 +71,7 @@ describe('podcast settings', () => {
     expect(screen.getByTestId('settings-podcast-artwork')).toHaveValue('episode');
     await user.click(screen.getByTestId('settings-nav-library'));
     await user.selectOptions(screen.getByTestId('settings-podcast-artwork'), 'show');
-    await user.click(screen.getByTestId('settings-save'));
+    await act(async () => { await flushAll(); });
     await screen.findByText('Saved');
     expect(onSave).toHaveBeenLastCalledWith({ periodic: DEFAULT_PERIODIC, lifetimeYears: 80, birthDate: '1998-03-21', podcasts: { artwork: 'show' }, features: DEFAULT_PERIODIC_FEATURES, sources: DEFAULT_SOURCES, fileDefaults: DEFAULT_FILE_PREFERENCES });
   });
@@ -75,11 +82,12 @@ describe('podcast settings', () => {
     render(<SettingsScreen periodic={DEFAULT_PERIODIC} birthDate="" podcasts={{ artwork: 'episode' }} folders={[]} features={DEFAULT_PERIODIC_FEATURES} onSave={onSave} />);
     await user.click(screen.getByTestId('settings-nav-library'));
     await user.selectOptions(screen.getByTestId('settings-podcast-artwork'), 'show');
-    await user.click(screen.getByTestId('settings-save'));
+    await act(async () => { await flushAll(); });
     await screen.findByText('Error: Settings could not be written');
     expect(screen.queryByText('Saved')).toBeNull();
     expect(screen.getByTestId('settings-podcast-artwork')).toHaveValue('show');
-    await user.click(screen.getByTestId('settings-save'));
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+  await act(async () => { await flushAll(); });
     await screen.findByText('Saved');
     expect(onSave).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('Error: Settings could not be written')).toBeNull();
@@ -92,10 +100,11 @@ it('saves optional periodic features and keeps the choices after a failed save',
   render(<SettingsScreen periodic={DEFAULT_PERIODIC} birthDate="" podcasts={podcastSettings(undefined)} folders={[]} features={DEFAULT_PERIODIC_FEATURES} onSave={onSave} />);
   await user.click(screen.getByRole('checkbox', { name: /Habits/ }));
   await user.click(screen.getByRole('checkbox', { name: /Thought records/ }));
-  await user.click(screen.getByTestId('settings-save'));
+  await act(async () => { await flushAll(); });
   await screen.findByText('Error: Could not save');
   expect(screen.getByRole('checkbox', { name: /Habits/ })).not.toBeChecked();
-  await user.click(screen.getByTestId('settings-save'));
+  await user.click(screen.getByRole('button', { name: 'Retry' }));
+  await act(async () => { await flushAll(); });
   await screen.findByText('Saved');
   expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ features: { habits: false, thoughtRecords: false } }));
   expect(screen.queryByLabelText('Template')).not.toBeInTheDocument();
@@ -121,11 +130,11 @@ it('keeps drafts across sections and saves the selected sources and creation loc
   expect(screen.getByRole('region', { name: 'Keyboard shortcuts' })).toBeVisible();
   await user.click(screen.getByTestId('settings-nav-home'));
   expect(screen.getByLabelText('Birth date')).toHaveValue('1995-01-02');
-  await user.click(screen.getByTestId('settings-save'));
+  await act(async () => { await flushAll(); });
   expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ birthDate: '1995-01-02', sources: { ...DEFAULT_SOURCES, book: 'wikipedia-book', podcast: 'wikipedia-podcast' }, fileDefaults: { ...DEFAULT_FILE_PREFERENCES, notes: 'folder', noteFolder: 'Inbox' } }));
 });
 
-it('keeps the appearance draft across sections while workspace and appearance saves are independent', async () => {
+it('applies workspace and appearance edits independently while browsing sections', async () => {
   const user = userEvent.setup(), save = vi.fn().mockResolvedValue(undefined), appearance = vi.fn().mockResolvedValue(undefined);
   render(<SettingsScreen periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} folders={[]} birthDate="" podcasts={{ artwork: 'show' }}
     appearance={{ surface: 'solid', opacity: .72, motion: false }} onSaveAppearance={appearance} onSave={save} />);
@@ -133,13 +142,13 @@ it('keeps the appearance draft across sections while workspace and appearance sa
   await user.type(screen.getByLabelText('Birth date'), '1995-02-01');
   await user.click(screen.getByTestId('settings-nav-appearance'));
   await user.click(screen.getByRole('radio', { name: 'Liquid glass' }));
-  await user.click(screen.getByRole('button', { name: 'Save workspace changes' }));
+  await act(async () => { await flushAll(); });
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ birthDate: '1995-02-01' }));
-  expect(appearance).not.toHaveBeenCalled();
+  expect(appearance).toHaveBeenCalledOnce();
   await user.click(screen.getByTestId('settings-nav-library'));
   await user.click(screen.getByTestId('settings-nav-appearance'));
   expect(screen.getByRole('radio', { name: 'Liquid glass' })).toBeChecked();
-  await user.click(screen.getByRole('button', { name: 'Save appearance' }));
+  await act(async () => { await flushAll(); });
   expect(appearance).toHaveBeenCalledWith({ surface: 'glass', opacity: .72, motion: false });
 });
 

@@ -3,17 +3,18 @@ import { setMediaLists } from '../lib/mediaProperties';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { readNote, saveExpensePhoto, writeNote, type VaultFile } from '../lib/api';
 import type { LinkTarget } from '../lib/completion';
+import { parseDay } from '../lib/day';
 import { parseTasks, toggleTask } from '../lib/dashboard';
 import { addRecord, deleteRecord, updateRecord } from '../lib/cbt';
 import { addTask, setProperty, setSummary, syncPlanDone } from '../lib/edits';
 import { addQuest } from '../lib/quests';
-import { writeSection } from '../lib/sections';
+import { readSection, writeSection } from '../lib/sections';
 import { recoveryText, writeMonthlySection } from '../lib/monthlyReview';
 import type { MonthlyField } from '../lib/monthlyReview';
 import { replaceThoughts, splitThoughts } from '../lib/thoughts';
-import { deleteTask, editTask, focusIdOf, newTaskLabel, setMinutes } from '../lib/timeblocks';
+import { editTask, focusIdOf, newTaskLabel, setMinutes } from '../lib/timeblocks';
 import type { FocusHow } from './calendar/FocusMenu';
-import type { TaskChange, TaskChoice } from './calendar/types';
+import type { DeleteDailyTask, TaskChange, TaskChoice } from './calendar/types';
 import { formatValue, parseNote, type Properties } from '../lib/frontmatter';
 import { isMediaNote, type KindSpec } from '../lib/library';
 import { noteFolder, noteTitle } from '../lib/links';
@@ -30,6 +31,7 @@ import { PeriodicPage } from './periodic/PeriodicPage';
 import type { PeriodicActions, PeriodicSpec } from './periodic/types';
 
 interface NoteProps {
+  editingToolbar?: boolean;
   onChangeBase?: (before: string, after: string, occurrence: number) => Promise<void>;
   path: string;
   vaultRoot?: string;
@@ -69,13 +71,15 @@ interface ViewProps extends NoteProps {
   onQuestChange: PeriodicActions['onQuestChange'];
   /** Starts the timer on a task of today's note. */
   onStartTimer: (choice: TaskChoice, how?: FocusHow) => void;
-  /** A task of this note was edited or deleted: the timer and the task's plans follow it. */
+  /** A task of this note was edited: the timer and the task's plans follow it. */
   onTaskChanged: (change: TaskChange) => void;
+  onDeleteDailyTask: DeleteDailyTask;
 }
 
 /** Loads a note from the vault and shows it, or edits it. */
 export function NoteView(props: ViewProps) {
   const { path, files, onOpenLink, editing, onEditingChange, onSaved, onUnsaved, linkTargets, periodic, media, onOpenNote, onOpenPeriod, known, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle } = props;
+  const { onDeleteDailyTask } = props;
   const [note, setNote] = useState<{ path: string; text?: string; error?: string }>({ path });
   // When the app learns a new text for this note (the timer wrote a block into it while it is
   // open), show that one and build the next change on it.
@@ -149,14 +153,19 @@ export function NoteView(props: ViewProps) {
           return;
         }
         change((text) => {
-          const target = parseTasks(text).find((t) => t.line === task.line && t.done === task.done);
+          const target = parseTasks(text).find((t) => t.line === task.line && t.done === task.done && t.habit === task.habit && t.text === task.text);
+          if (!target) throw new Error('That checkbox changed in the note.');
+          const updated = toggleTask(text, target);
           // Plan done follows the ticks: the same write updates the day's `done`.
-          return target && syncPlanDone(toggleTask(text, target));
+          return task.habit ? updated : syncPlanDone(updated);
         }, 'Nothing was ticked');
       },
       onSetProperty: (key, value) => new Promise((settled) => change((text) => setProperty(text, key, value), `${key} wasn't set`, undefined, settled)),
       onAddTask: (category, words, minutes) => change((text) => syncPlanDone(addTask(text, category, words, minutes)), 'The task wasn\'t added'),
-      onSetSummary: (summary) => change((text) => setSummary(text, summary), "The summary wasn't saved"),
+      onSetSummary: (summary, expected) => new Promise((settle) => change((text) => {
+        if ((parseDay(text).summary ?? '') !== expected) throw new Error('The daily summary changed on disk.');
+        return setSummary(text, summary);
+      }, undefined, undefined, settle)),
       // A task is found again by its line as the page showed it.
       onSetMinutes: (task, minutes) => {
         const seen = seenLine(task.line);
@@ -169,16 +178,15 @@ export function NoteView(props: ViewProps) {
         change(
           (text) => editTask(text, { line: task.line, text: seen }, edit),
           "The task wasn't changed",
-          () => periodic && onTaskChanged({ kind: 'edited', path, date: periodic.date, focusId: focusIdOf(seen), before, after }),
+          () => periodic && onTaskChanged({ path, date: periodic.date, focusId: focusIdOf(seen), before, after }),
         );
       },
-      onDeleteTask: (task) => {
-        const seen = seenLine(task.line);
-        change(
-          (text) => syncPlanDone(deleteTask(text, { line: task.line, text: seen })),
-          "The task wasn't deleted",
-          () => periodic && onTaskChanged({ kind: 'deleted', path, date: periodic.date, focusId: focusIdOf(seen) }),
-        );
+      onDeleteTask: async (task) => {
+        const current = parseTasks(latest.current ?? '').find(({ line }) => line === task.line);
+        if (!periodic || current?.text !== task.text || current.done !== task.done) {
+          throw new Error('This task changed. Reopen it before deleting.');
+        }
+        await onDeleteDailyTask({ path, date: periodic.date, ref: { line: task.line, text: seenLine(task.line) } });
       },
       onFocus: (task, how) => onStartTimer({ kind: 'task', ref: { line: task.line, text: seenLine(task.line) }, label: task.label, category: task.category }, how),
       onAddRecord: (input) => {
@@ -193,7 +201,11 @@ export function NoteView(props: ViewProps) {
       onQuestChange,
       // A new quest goes into this note: the weekly or monthly note the page is drawn from.
       onAddQuest: (line) => new Promise((settle) => change((text) => addQuest(text, line), "The quest wasn't added", undefined, settle)),
-      onSetSection: (heading, value) => new Promise((settle) => change((text) => writeSection(text, heading, value), `${heading} wasn't saved`, undefined, settle)),
+      onSetSection: (heading, value, expected) => new Promise((settle) => change((text) => {
+        if (readSection(text, heading) !== expected) throw new Error(`${heading} changed on disk. Your draft is still available.`);
+        return writeSection(text, heading, value);
+      }, undefined, undefined, settle)),
+      onRecoverWeek: (heading, draft, problem) => onUnsaved(path, `#### ${heading}\n${draft}`, problem),
       onSetMonthlySection: (field, value, expected) => new Promise((settle) => change((text) => writeMonthlySection(text, field, value, expected), undefined, undefined, settle)),
       onRecoverMonthlySection: (field, value, source, expected, problem) => {
         if (!monthlyRecovery.current || monthlyRecovery.current.path !== path) monthlyRecovery.current = { path, source, drafts: new Map() };
@@ -209,7 +221,7 @@ export function NoteView(props: ViewProps) {
         return saved;
       },
     }),
-    [change, onEditingChange, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle],
+    [change, onEditingChange, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle],
   );
 
   // Read once the saves under way have landed: the editor this note was last open in (here, or in
@@ -238,7 +250,7 @@ export function NoteView(props: ViewProps) {
   if (note.text === undefined) return null;
   if (editing) {
     return (
-      <NoteEditor
+      <NoteEditor editingToolbar={props.editingToolbar}
         path={path}
         text={note.text}
         files={files}
@@ -323,13 +335,14 @@ interface EditorProps extends NoteProps {
 }
 
 /**
- * The note's source beside a live preview. Edits save on their own after a short pause, one
+ * The note's editable Markdown, with optional source and split views. Edits save after a short pause, one
  * save at a time, each only over the text the last one left. If the note changed on disk
  * meanwhile, saving stops and says so; nothing is overwritten, and the text that wasn't saved
  * is never dropped without a word: Done stays put, and leaving hands it to `onUnsaved`.
  */
-function NoteEditor({ path, text, files, onOpenLink, onSaved, onDone, onUnsaved, linkTargets, onRename }: EditorProps) {
+function NoteEditor({ editingToolbar, path, text, files, onOpenLink, onSaved, onDone, onUnsaved, linkTargets, onRename }: EditorProps) {
   // Decided once: saves keep the note's line ending, so it can't change under the editor.
+  const [mode, setMode] = useState('live');
   const [separator] = useState(() => lineEnding(text));
   const [draft, setDraft] = useState(text);
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
@@ -399,7 +412,7 @@ function NoteEditor({ path, text, files, onOpenLink, onSaved, onDone, onUnsaved,
   const folder = noteFolder(path);
   const label = { idle: '', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];
   return (
-    <article className="note is-editing" data-testid="note-editor" data-path={path} onKeyDownCapture={(event) => {
+    <article className={mode === 'split' ? 'note is-editing is-split' : 'note is-editing'} data-testid="note-editor" data-path={path} onKeyDownCapture={(event) => {
       if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.nativeEvent.isComposing) return;
       if (event.code === 'KeyS' || event.key.toLowerCase() === 's') {
         event.preventDefault(); event.stopPropagation();
@@ -413,6 +426,9 @@ function NoteEditor({ path, text, files, onOpenLink, onSaved, onDone, onUnsaved,
         {folder && <p className="eyebrow">{folder}</p>}
         <div className="title-row">
           <NoteTitle title={noteTitle(path)} onRename={onRename} />
+          <select className="note-editor-mode" aria-label="Editing mode" value={mode} onChange={(event) => setMode(event.target.value)}>
+            <option value="live">Live preview</option><option value="source">Source</option><option value="split">Split preview</option>
+          </select>
           <span className="save-state" data-testid="save-state">
             {label}
           </span>
@@ -427,11 +443,11 @@ function NoteEditor({ path, text, files, onOpenLink, onSaved, onDone, onUnsaved,
         </p>
       )}
       {separator ? (
-        <div className="edit-panes">
-          <Editor initial={text} lineSeparator={separator} onChange={change} linkTargets={linkTargets} />
-          <div className="preview" data-testid="preview">
+        <div className={mode === 'split' ? 'edit-panes' : undefined}>
+          <Editor onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={mode === 'live'} toolbar={editingToolbar} initial={text} lineSeparator={separator} onChange={change} linkTargets={linkTargets} />
+          {mode === 'split' && <div className="preview" data-testid="preview">
             <NoteBody path={path} text={draft} files={files} onOpenLink={onOpenLink} />
-          </div>
+          </div>}
         </div>
       ) : (
         <p className="note-warning" data-testid="mixed-line-endings">

@@ -10,7 +10,7 @@ describe('built-in plugins', () => {
   });
   it('retains child preferences while a parent is disabled and enables the required parent explicitly', () => {
     const configured = { ...ALL_PLUGINS, periodic: false };
-    expect(effectivePlugins(configured)).toEqual({ ...NO_PLUGINS, home: true, library: true, bases: true, graph: true, spike: true, menubar: true });
+    expect(effectivePlugins(configured)).toEqual({ ...NO_PLUGINS, editingToolbar: true, home: true, library: true, bases: true, graph: true, spike: true, menubar: true });
     expect(configured.habits).toBe(true);
     expect(setPlugin(NO_PLUGINS, 'cbt', true)).toEqual({ ...NO_PLUGINS, cbt: true, periodic: true });
     expect(effectivePlugins({ ...configured, periodic: true })).toEqual(ALL_PLUGINS);

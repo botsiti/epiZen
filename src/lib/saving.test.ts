@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { flushAll, flushBeforeClose, trackSave, whenSaved } from './saving';
 
 describe('flushAll', () => {
@@ -54,4 +54,14 @@ describe('whenSaved', () => {
     expect(done).toBe(true);
     stop();
   });
+});
+
+it('can drain note writes from inside a preferences save without waiting on itself', async () => {
+  const note = vi.fn(() => Promise.resolve(undefined));
+  const stopNote = flushBeforeClose(note);
+  const stopSettings = flushBeforeClose(async () => (await flushAll('note'))[0], 'preferences');
+  try {
+    expect(await flushAll()).toEqual([]);
+    expect(note).toHaveBeenCalled();
+  } finally { stopNote(); stopSettings(); }
 });

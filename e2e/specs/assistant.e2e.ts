@@ -27,7 +27,7 @@ describe('Spike conversations and second-brain actions', () => {
     await expect($('[data-testid="open-assistant"]')).not.toBeExisting();
     await browser.execute(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true, cancelable: true })));
     await $('[aria-label="Enable Spike"]').click();
-    await $('[data-testid="settings-save"]').click();
+    await $('[data-testid="settings"] .save-state').waitForDisplayed();
     await $('[data-testid="open-assistant"]').waitForDisplayed();
     await $('[aria-label="Configure Spike"]').click();
     await $('button=Set up Spike').click();
@@ -45,7 +45,7 @@ describe('Spike conversations and second-brain actions', () => {
     await $('[aria-label="Liquid glass"]').click();
     await $('button=Test aurora').click();
     await $('button=Still').click();
-    await $('button=Save appearance').click();
+    await $('.appearance-form .preferences-local-action [role="status"]').waitForDisplayed();
     await browser.waitUntil(async () => browser.execute(() => document.documentElement.dataset.appearance === 'glass'));
     await browser.waitUntil(() => browser.execute(() => document.querySelector<HTMLCanvasElement>('.workspace-wallpaper canvas')?.width === 64));
     await screenshot('228-app-appearance');
@@ -55,7 +55,7 @@ describe('Spike conversations and second-brain actions', () => {
     await expect($('button=Test aurora')).toHaveAttribute('aria-pressed', 'true');
     await $('button=Window material').click();
     await $('[aria-label="Solid"]').click();
-    await $('button=Save appearance').click();
+    await $('.appearance-form .preferences-local-action [role="status"]').waitForDisplayed();
     await browser.waitUntil(async () => browser.execute(() => document.documentElement.dataset.appearance === 'solid'));
   });
   it('connects with a test-only key and adds a requested film through a reviewed note change', async () => {

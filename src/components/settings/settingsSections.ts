@@ -1,14 +1,25 @@
-export const SECTIONS = [
-  { id: 'plugins', title: 'Plugins', words: 'enable disable epiBase bases home library habits cbt check-ins mood energy focus social sleep calendar time zone timezone graph timer menu bar sound spike assistant companion' },
-  { id: 'home', title: 'Homepage', words: 'birth birthday memento lifetime years sections dashboard' },
-  { id: 'periodic', title: 'Periodic notes', words: 'daily task categories tags rewards weekly monthly import dates calendar habits thought records format folder' },
-  { id: 'habits', title: 'Habits', words: 'routine track archive reactivate continue history schedule' },
-  { id: 'timer', title: 'Focus timer', words: 'pomodoro stopwatch minutes rest recovery' },
-  { id: 'library', title: 'Library', words: 'books podcasts movies films music albums library sources artwork' },
-  { id: 'quests', title: 'Quests', words: 'task categories life spheres rewards points productivity focus timer' },
-  { id: 'files', title: 'Files & links', words: 'new note create folder location attachments wikilinks markdown move rename' },
-  { id: 'spike', title: 'Spike', words: 'assistant voice connection api companion desktop microphone' },
-  { id: 'appearance', title: 'Appearance', words: 'glass transparent opacity animation background theme' },
-  { id: 'hotkeys', title: 'Hotkeys', words: 'keyboard shortcuts commands' },
-] as const;
-export type Section = typeof SECTIONS[number]['id'];
+import { PLUGINS, type PluginId } from '../../lib/pluginCatalog';
+
+export type Section = 'appearance' | 'files' | 'hotkeys' | 'plugins' | PluginId;
+
+const keywords: Partial<Record<PluginId, string>> = {
+  home: 'birth birthday memento lifetime years sections dashboard',
+  periodic: 'daily task categories tags rewards weekly monthly import dates calendar habits thought records format folder',
+  habits: 'routine track archive reactivate continue history schedule',
+  timer: 'pomodoro stopwatch minutes rest recovery',
+  library: 'books podcasts movies films music albums library sources artwork',
+  quests: 'task categories life spheres rewards points productivity focus timer',
+  spike: 'assistant voice connection api companion desktop microphone',
+  calendar: 'time zone timezone',
+  checkins: 'mood energy focus social sleep',
+};
+
+export const SECTIONS: { id: Section; title: string; group: string; words: string }[] = [
+  { id: 'appearance', title: 'Appearance', group: 'Application', words: 'glass transparent opacity animation background theme' },
+  { id: 'hotkeys', title: 'Hotkeys', group: 'Application', words: 'keyboard shortcuts commands' },
+  { id: 'files', title: 'Files & links', group: 'Application', words: 'new note create folder location attachments wikilinks markdown move rename' },
+  { id: 'plugins', title: 'Plugins', group: 'Built-in plugins', words: 'manage enable disable' },
+  ...PLUGINS.map(({ id, name, description }) => ({
+    id, title: name, group: 'Built-in plugins', words: description + ' ' + (keywords[id] ?? ''),
+  })).sort((a, b) => a.title.localeCompare(b.title)),
+];

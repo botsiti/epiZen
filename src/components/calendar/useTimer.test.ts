@@ -82,3 +82,28 @@ describe('the timer at work', () => {
     await waitFor(() => expect(result.current.state.pending).toEqual([]));
   });
 });
+
+it('keeps focus running through a move and writes an owed block at its new path', async () => {
+  const { value } = stored();
+  const task = { ...TASK, vault: '/copy' };
+  const owed = { id: 'pending-move', task, day: task.day, start: 600, end: 625 };
+  let permit = false;
+  const deps = {
+    save: vi.fn<(state: TimerState) => Promise<void>>().mockResolvedValue(undefined),
+    write: vi.fn((block: PendingBlock) => permit && block.task.path === 'Archive/Week.md' ? Promise.resolve() : Promise.reject(new Error('Busy'))),
+    chime: vi.fn(),
+  };
+  const { result } = renderHook(() => useTimer(deps, { ...value, session: { ...value.session, task }, pending: [owed] }, true));
+  await waitFor(() => expect(result.current.failures.size).toBe(1));
+  act(() => result.current.resume());
+  const resume = await result.current.holdWrites();
+  const start = result.current.state.session?.startedAt;
+  permit = true;
+  await act(() => result.current.moveNote('/copy', task.path, 'Archive/Week.md'));
+  expect(result.current.state.session).toMatchObject({ startedAt: start, task: { path: 'Archive/Week.md' } });
+  expect(result.current.state.session?.pausedAt).toBeUndefined();
+  expect(result.current.state.pending[0]?.task.path).toBe('Archive/Week.md');
+  act(resume);
+  await waitFor(() => expect(result.current.state.pending).toEqual([]));
+  expect(deps.write.mock.lastCall?.[0].task.path).toBe('Archive/Week.md');
+});

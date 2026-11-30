@@ -159,9 +159,6 @@ export function panelView({ scope, options, navigation, vault, today, path, text
 /** Where now is in the day, by the clock: 0 at midnight, 1 at the next. */
 export const dayShare = (now: Date) => (now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds()) / 86_400;
 
-/** The day's timeline's marks: every three hours, the six-hourly ones longer and labelled. */
-export const TIMELINE_MARKS = Array.from({ length: 9 }, (_, i) => ({ hour: i * 3, share: (i * 3) / 24, major: i % 2 === 0 }));
-
 /** What the panel shows at `now`, from what was published: the parts that move with the clock. */
 export interface PanelNow {
   /** `Wed, 28 Oct`. */

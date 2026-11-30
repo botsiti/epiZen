@@ -42,6 +42,21 @@ const TODAY = (() => {
   const now = new Date();
   return `${String(now.getDate()).padStart(2, '0')}.${String(now.getMonth() + 1).padStart(2, '0')}.${now.getFullYear()}`;
 })();
+async function openTray() {
+  await browser.execute(() => {
+    const tauri = (window as unknown as { __TAURI__: { core: { invoke: (command: string) => Promise<void> } } }).__TAURI__;
+    return tauri.core.invoke('tray_test_show');
+  });
+  await browser.waitUntil(async () => (await browser.getWindowHandles()).includes('tray'));
+  await browser.switchToWindow('tray');
+  await $('[data-testid="tray"]').waitForDisplayed();
+}
+async function expectCalendarEventCount(count: number) {
+  await $('[data-testid="cal-activity"]').click();
+  await expect($('[data-testid="cal-planned"]')).toHaveText(`${count} events in Calendar`);
+  await $('button[aria-label="Close weekly activity"]').click();
+}
+
 const title = () => $('[data-testid="note-title"]');
 const ALBUM = 'Rating/music/Glasshouse Weather.md';
 const FILM = 'Rating/kino/The Lighthouse Accountant.md';
@@ -772,7 +787,8 @@ describe('the demo vault', () => {
     await $('[data-testid="edit-note"]').click();
     // Waiting on the editor's text would scroll it into view, past the title.
     await $('[data-testid="note-editor"]').waitForDisplayed();
-    await expect($('[data-testid="preview"]')).toHaveText(expect.stringContaining('Busy but calm.'));
+    await expect($('[aria-label="Editing mode"]')).toHaveValue('live');
+    await expect($('[data-testid="preview"]')).not.toBeExisting();
     // Reading the preview's text scrolls it into view; show the editor as it opens.
     await browser.execute(() => document.querySelector('.main')?.scrollTo(0, 0));
     await screenshot('11-editor');
@@ -791,6 +807,7 @@ describe('the demo vault', () => {
     await $('[data-testid="editor"] .cm-content').waitForDisplayed();
     // Highlights appear as soon as their closing markup is typed.
     const highlights = '==A quiet thought== and <mark style="background: #FFF3A3A6;">a warm highlight</mark> and <font color="#00b050">green words</font>\n\n';
+    await $('[aria-label="Editing mode"]').selectByAttribute('value', 'split');
     await typeInEditor(highlights + 'Hello from Epizen, see [[Someday maybe]] and [[Glass');
     const preview = $('[data-testid="preview"]');
     await expect(preview.$$('mark')[0]).toHaveText('A quiet thought');
@@ -844,6 +861,22 @@ describe('the demo vault', () => {
     // ⌥⌘B closes it again.
     await pressCommand('b', { alt: true });
     await expect(sidebar).not.toBeExisting();
+  });
+
+  it('reveals a file from a hidden sidebar and opens a vault search result from the keyboard', async () => {
+    const before = snapshotVault(vaultCopy());
+    await startWithTabs([ALBUM]);
+    await pressCommand('3', { control: true });
+    await pressCommand('7');
+    await expect($('.sidebar')).not.toBeExisting();
+    await pressCommand('r', { shift: true });
+    await expect($(`[role="tree"] [data-path="${ALBUM}"]`)).toBeFocused();
+    await pressCommand('f', { shift: true });
+    await $('[aria-label="Search in all files"][type="search"]').setValue('Lighthouse Accountant');
+    await screenshot('file-search-results');
+    await $(`[role="dialog"] button*=${FILM}`).click();
+    await waitForNote(FILM);
+    expect(diffSnapshots(before, snapshotVault(vaultCopy()))).toEqual([]);
   });
 
   it('workspace shortcuts: collapses folders, toggles sidebars and opens useful destinations', async () => {
@@ -1256,6 +1289,10 @@ describe('the demo vault', () => {
     await showTab('Habits');
     await expect($('[data-testid="habit-grid"]')).toBeDisplayed();
     await screenshot('30-week-habits');
+    await showTab('Days');
+    const friday = $('[data-testid="day-row"]*=Fri 14 Aug');
+    await expect(friday).toHaveText(expect.stringContaining('6h 6m'));
+    await screenshot('week-sleep-durations');
     await showTab('Stats');
     await screenshot('31-week-stats');
 
@@ -1308,15 +1345,15 @@ describe('the demo vault', () => {
     await scrollIntoView('[data-testid="reflections"]');
     const card = (heading: string) => `[data-testid="reflection"][data-heading="${heading}"]`;
     await $(`${card('Plus')} [data-testid="reflection-field"]`).setValue('Two deep mornings');
-    await $(`${card('Plus')} [data-testid="reflection-save"]`).click();
+    await expect($(`${card('Plus')} [role="status"]`)).toHaveText('Saved');
     const plus = before.replace('\n#### Plus\nGoals\n\n', '\n#### Plus\nTwo deep mornings\n');
     await browser.waitUntil(() => read() === plus, { timeout: 5000, timeoutMsg: 'Plus never reached the note' });
     await $(`${card('Minus')} [data-testid="reflection-field"]`).setValue('Phone at night');
-    await $(`${card('Minus')} [data-testid="reflection-save"]`).click();
+    await expect($(`${card('Minus')} [role="status"]`)).toHaveText('Saved');
     const minus = plus.replace('\n#### Minus\n-\n\n', '\n#### Minus\nPhone at night\n');
     await browser.waitUntil(() => read() === minus, { timeout: 5000, timeoutMsg: 'Minus never reached the note' });
     await $(`${card('Next')} [data-testid="reflection-field"]`).setValue('A long run on Saturday');
-    await $(`${card('Next')} [data-testid="reflection-save"]`).click();
+    await expect($(`${card('Next')} [role="status"]`)).toHaveText('Saved');
     const reflected = minus.replace('\n#### Next\n-\n\n\n', '\n#### Next\nA long run on Saturday\n');
     await browser.waitUntil(() => read() === reflected, { timeout: 5000, timeoutMsg: 'Next never reached the note' });
     await expect($(card('Next'))).toHaveText(expect.stringContaining('Saved'));
@@ -1395,7 +1432,7 @@ describe('the demo vault', () => {
     await expect($('[data-testid="cal-allday"]')).toHaveText(expect.stringContaining('Summer holiday'));
     // The time logged is the notes' minutes; the time blocks under their tasks aren't drawn.
     await expect($('[data-testid="cal-col"][data-date="2026-08-14"]')).not.toHaveText(expect.stringContaining('refactor the settings screen'));
-    await expect($('[data-testid="cal-planned"]')).toHaveText(expect.stringContaining('2 events in Calendar'));
+    await expectCalendarEventCount(2);
     await browser.waitUntil(() => browser.execute(() => {
       const pane = document.querySelector('.main');
       const late = document.querySelector('[data-testid="cal-fold-late"]');
@@ -1404,6 +1441,25 @@ describe('the demo vault', () => {
       return Math.abs(gap) <= 2 && pane.scrollHeight <= pane.clientHeight + 1;
     }), { timeoutMsg: 'the time grid must fill the calendar pane through the late-hours control' });
     await screenshot('44-calendar-week');
+    await $('[data-testid="cal-activity"]').click();
+    await expect($('dialog[aria-modal="true"]')).toHaveText(expect.stringContaining('Weekly activity'));
+    await screenshot('44-calendar-weekly-activity');
+    await $('button[aria-label="Close weekly activity"]').click();
+    const clock = $('[data-testid="cal-day-hours"]');
+    await clock.click();
+    await selectOption('.cal-hours-form label:first-child select', String(8 * 60));
+    await selectOption('.cal-hours-form label:last-child select', String(23 * 60));
+    await screenshot('44-calendar-day-hours');
+    await $('[aria-label="Close day hours"]').click();
+    await expect(clock).toHaveAttribute('aria-label', 'Day hours, 08:00 to 23:00');
+    await $('[data-testid="sidebar-vault"]').click();
+    await $('[data-testid="open-calendar"]').click();
+    await expect(clock).toHaveAttribute('aria-label', 'Day hours, 08:00 to 23:00');
+    await clock.click();
+    await selectOption('.cal-hours-form label:first-child select', String(7 * 60));
+    await selectOption('.cal-hours-form label:last-child select', String(22 * 60));
+    await $('[aria-label="Close day hours"]').click();
+    await expect(clock).toHaveAttribute('aria-label', 'Day hours, 07:00 to 22:00');
     // Noon UTC on Friday becomes 02:00 Saturday across the date line.
     await $('[data-testid="cal-time-zone"]').click();
     await $('[aria-label="Search time zones"]').setValue('Kiritimati');
@@ -1432,11 +1488,14 @@ describe('the demo vault', () => {
     await expect(calendar).toHaveAttribute('data-mode', 'week');
   });
 
-  it('plans a new task on a day: an event in Calendar, and only the task, with no minutes, in its note', async () => {
-    const file = join(vaultCopy(), `${DAYS}/12.08.2026.md`);
+  it('plans and edits a daily task, and deletes it from both places using either view', async () => {
+    const path = `${DAYS}/12.08.2026.md`;
+    const file = join(vaultCopy(), path);
     const before = readFileSync(file, 'utf8');
+    const beforePlanning = snapshotVault(vaultCopy());
+    const planSelector = '[data-testid="cal-col"][data-date="2026-08-12"] [data-testid="cal-plan"]';
     // Press at 19:02 and drag to 20:00 on Wednesday, as a person would with the mouse.
-    await browser.execute((date) => {
+    const draw = () => browser.execute((date) => {
       const column = document.querySelector(`[data-testid="cal-col"][data-date="${date}"]`);
       if (!column) throw new Error(`no column for ${date}`);
       const { top, height } = column.getBoundingClientRect();
@@ -1446,6 +1505,7 @@ describe('the demo vault', () => {
       window.dispatchEvent(new PointerEvent('pointermove', at(20 * 60)));
       window.dispatchEvent(new PointerEvent('pointerup', at(20 * 60)));
     }, '2026-08-12');
+    await draw();
     const popover = $('[data-testid="block-popover"]');
     await popover.waitForDisplayed();
     await expect(popover).toHaveText(expect.stringContaining('19:00–20:00'));
@@ -1464,11 +1524,11 @@ describe('the demo vault', () => {
     expect(added).not.toBe(before);
     await browser.waitUntil(() => readFileSync(file, 'utf8') === added, { timeout: 5000, timeoutMsg: 'the planned task never reached the note' });
     // In Calendar as Senioro writes it: the category as its title, the task's words in its notes.
-    const plan = $('[data-testid="cal-col"][data-date="2026-08-12"] [data-testid="cal-plan"]');
+    const plan = $(planSelector);
     await expect(plan).toHaveText(expect.stringContaining('sport'));
     await expect(plan).toHaveText(expect.stringContaining('evening run'));
     await expect(plan).toHaveAttribute('data-start', String(19 * 60));
-    await expect($('[data-testid="cal-planned"]')).toHaveText(expect.stringContaining('3 events in Calendar'));
+    await expectCalendarEventCount(3);
     await browser.execute(() => document.querySelector('[data-testid="cal-col"][data-date="2026-08-12"] [data-testid="cal-plan"]')?.scrollIntoView({ block: 'center' }));
     await screenshot('56-calendar-plans');
     const beforeEdit = snapshotVault(vaultCopy());
@@ -1505,6 +1565,43 @@ describe('the demo vault', () => {
     await expect(plan.$('[aria-label="Completed"]')).not.toExist();
     expect(readFileSync(file, 'utf8')).toBe(renamed);
     expect(diffSnapshots(beforeEdit, snapshotVault(vaultCopy()))).toEqual([`changed: ${DAYS}/12.08.2026.md`]);
+
+    await clickInPage(`${planSelector} [data-testid="cal-plan-delete"]`);
+    const confirmation = $('[data-testid="delete-task"]');
+    await expect(confirmation).toHaveText(expect.stringContaining('Linked events are also removed'));
+    await screenshot('56-calendar-delete-task');
+    await $('[data-testid="delete-task-confirm"]').click();
+    await expect(plan).not.toBeExisting();
+    expect(readFileSync(file, 'utf8')).toBe(before);
+
+    await draw();
+    await popover.waitForDisplayed();
+    await popover.$('[data-testid="pick-new"]').setValue('evening run');
+    await clickInPage('[data-testid="block-popover"] [data-testid="pick-category"][data-category="sport"]');
+    await $('[data-testid="block-save"]').click();
+    await expect(plan).toHaveText(expect.stringContaining('evening run'));
+    expect(readFileSync(file, 'utf8')).toBe(added);
+    await openFolders(...foldersOf(path));
+    await openNote(path);
+    await showTab('Tasks');
+    const taskLine = added.split('\n').findIndex((line) => line.includes('evening run'));
+    const task = `[data-testid="task-card"][data-line="${taskLine}"]`;
+    await expect($(task)).toHaveText(expect.stringContaining('evening run'));
+    await scrollIntoView(task);
+    await browser.execute((selector) => {
+      const card = document.querySelector(selector);
+      if (!card) throw new Error('The planned task is missing.');
+      const { left, top } = card.getBoundingClientRect();
+      card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left + 24, clientY: top + 24 }));
+    }, task);
+    await $('[data-testid="focus-menu-delete-task"]').click();
+    await $('[data-testid="delete-task-confirm"]').click();
+    await expect(confirmation).not.toBeExisting();
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    await $('[data-testid="open-calendar"]').click();
+    await expectCalendarEventCount(2);
+    await expect(plan).not.toBeExisting();
+    expect(diffSnapshots(beforePlanning, snapshotVault(vaultCopy()))).toEqual([]);
   });
 
   it('keeps the periodic notes setup in Settings', async () => {
@@ -1522,7 +1619,6 @@ describe('the demo vault', () => {
     const records = () => $('[aria-label="Enable CBT"]');
     await habits().click();
     await records().click();
-    await $('[data-testid="settings-save"]').click();
     await $('[data-testid="settings"] .save-state').waitForDisplayed();
     await openNote(DAY);
     await showTab('Overview');
@@ -1533,7 +1629,6 @@ describe('the demo vault', () => {
     expect(await records().isSelected()).toBe(false);
     await habits().click();
     await records().click();
-    await $('[data-testid="settings-save"]').click();
     await $('[data-testid="settings"] .save-state').waitForDisplayed();
     expect(diffSnapshots(before, snapshotVault(vaultCopy()))).toEqual([]);
   });
@@ -1559,14 +1654,14 @@ describe('the demo vault', () => {
     await scrollIntoView('[data-testid="settings-podcasts"]');
     await expect(artwork()).toHaveValue('show');
     await selectArtwork('episode');
-    await $('[data-testid="settings-save"]').click();
+    await $('[data-testid="settings"] .save-state').waitForDisplayed();
     await browser.waitUntil(() => kept() === 'episode', { timeoutMsg: 'the podcast preference was not saved' });
     await $('[data-testid="sidebar-vault"]').click();
     await $('[data-testid="open-settings"]').click();
     await $('[data-testid="settings-nav-library"]').click();
     await expect(artwork()).toHaveValue('episode');
     await selectArtwork('show');
-    await $('[data-testid="settings-save"]').click();
+    await $('[data-testid="settings"] .save-state').waitForDisplayed();
     await browser.waitUntil(() => kept() === 'show', { timeoutMsg: 'show thumbnails were not saved as the preference' });
     await scrollIntoView('[data-testid="settings-podcasts"]');
     await screenshot('85-settings-podcasts');
@@ -1577,7 +1672,6 @@ describe('the demo vault', () => {
     await $('[data-testid="settings-nav-home"]').click();
     await $('[data-testid="settings-birth-date"]').setValue('1998-03-21');
     await $('[data-testid="settings-lifetime-years"]').setValue('95');
-    await $('[data-testid="settings-save"]').click();
     await $('[data-testid="settings"] .save-state').waitForDisplayed();
     await screenshot('37-settings-lifetime');
     await $('[data-testid="sidebar-vault"]').click();
@@ -1615,16 +1709,6 @@ describe('the demo vault', () => {
 
   it('opens Calendar and today’s daily note from the menu bar without changing the vault', async () => {
     const before = snapshotVault(vaultCopy());
-    const openTray = async () => {
-      await browser.execute(() => {
-        const tauri = (window as unknown as { __TAURI__: { core: { invoke: (command: string) => Promise<void> } } }).__TAURI__;
-        return tauri.core.invoke('tray_test_show');
-      });
-      await browser.waitUntil(async () => (await browser.getWindowHandles()).includes('tray'));
-      await browser.switchToWindow('tray');
-      await $('[data-testid="tray"]').waitForDisplayed();
-    };
-
     await openTray();
     await $('button=Sound').click();
     const volume = $('[aria-label="Sound volume"]');
@@ -1679,6 +1763,29 @@ describe('the demo vault', () => {
     await expect($('[data-testid="timer"]')).toHaveAttribute('data-state', 'idle');
     await expect($('[data-testid="timer-pill"]')).not.toBeExisting();
     expect(readFileSync(today, 'utf8')).not.toMatch(/e2e focus[^\n]*\n {4}- \d\d:\d\d/);
+  });
+
+  it('folds a finished daily task in the menu bar and lets the user inspect it', async () => {
+    await pressCommand('d', { shift: true });
+    await showTab('Tasks');
+    const tick = $('[data-testid="task-card-tick"][aria-label="e2e focus"]');
+    await tick.click();
+    await expect(tick).toBeSelected();
+    const before = snapshotVault(vaultCopy());
+    await openTray();
+    const summary = $('.tray-completed summary');
+    const finished = $('.tray-completed .tray-task-label[title="e2e focus"]');
+    await expect(summary).toBeDisplayed();
+    await expect(finished).not.toBeDisplayed();
+    await screenshot('tray-completed-collapsed');
+    await summary.click();
+    await expect(finished).toBeDisplayed();
+    await screenshot('tray-completed-expanded');
+    await summary.click();
+    await expect(finished).not.toBeDisplayed();
+    await $('[data-testid="tray-open-daily"]').click();
+    await browser.switchToWindow('main');
+    expect(diffSnapshots(before, snapshotVault(vaultCopy()))).toEqual([]);
   });
 
   it('library controls: edits tags and Wikipedia favorites, opens new tabs and deletes the Markdown file', async () => {
@@ -1792,6 +1899,7 @@ describe('the demo vault', () => {
     await $('[role="menuitem"]=Rename…').click();
     await $('[data-testid="note-action-name"]').setValue('Backlink rename check');
     await $('[data-testid="note-action-confirm"]').click();
+    await $('[aria-label="Editing mode"]').selectByAttribute('value', 'split');
     // CodeMirror renders only visible lines. The live preview reflects the editor's full draft.
     await $('[data-testid="preview"] [data-wikilink="Backlink rename check"]').waitForExist();
     await expect($('[data-testid="preview"] [data-wikilink="Backlink rename check"]')).not.toHaveElementClass('is-missing');
@@ -1888,7 +1996,6 @@ describe('the demo vault', () => {
         'added: Rating/kino/_attachments/ikiru.png',
         'added: Rating/kino/_attachments/ikiru-2.png',
         'changed: Rating/music/Glasshouse Weather.md',
-        `changed: ${DAYS}/12.08.2026.md`,
         `changed: ${DAYS}/14.08.2026.md`,
         'changed: Calendar/2026/weeks/2026-W33 - 10.08.26.md',
         'changed: Calendar/2026/weeks/2026-W40 - 28.09.26.md',
@@ -1906,18 +2013,18 @@ describe('the demo vault', () => {
     const original = read();
     await showTab('Reflection');
     await $('[data-field="summary"] textarea').setValue('A month of useful work.');
-    await $('[data-field="summary"] [data-testid="monthly-save"]').click();
+    await expect($('[data-field="summary"] [role="status"]')).toHaveText('Saved');
     await browser.waitUntil(() => read().includes('A month of useful work.'));
     await showTab('Expenses');
     await $('[data-field="expenses"] textarea').setValue('Rent and travel.');
-    await $('[data-field="expenses"] [data-testid="monthly-save"]').click();
+    await expect($('[data-field="expenses"] [role="status"]')).toHaveText('Saved');
     await browser.waitUntil(() => read().includes('Rent and travel.'));
     await showTab('Wheel of Life');
     await $('[data-sphere="Health/Fitness"]').click();
     await $('[aria-label="Rate Health/Fitness 7 out of 10"]').click();
     await expect($('[aria-label="Rate Health/Fitness 7 out of 10"]')).toHaveAttribute('aria-pressed', 'true');
     await $('[data-field="sphere:Health/Fitness"] textarea').setValue('I made time to recover.');
-    await $('[data-field="sphere:Health/Fitness"] [data-testid="monthly-save"]').click();
+    await expect($('[data-field="sphere:Health/Fitness"] [role="status"]')).toHaveText('Saved');
     await browser.waitUntil(() => read().includes('I made time to recover.'));
     expect(read()).toContain('- Health/Fitness: 7 — I made time to recover.');
     expect(read().startsWith(original)).toBe(true);
@@ -1950,7 +2057,6 @@ describe('the demo vault', () => {
     await showTab('Reflection');
     await $('[data-field="summary"] textarea').setValue('A draft to recover.');
     writeFileSync(full, read().replace('A month of useful work.', 'An outside change.'));
-    await $('[data-field="summary"] [data-testid="monthly-save"]').click();
     await expect($('[data-field="summary"] [role="status"]')).toHaveText(expect.stringContaining('changed outside Epizen'));
     expect(await $('[data-field="summary"] textarea').getValue()).toBe('A draft to recover.');
     expect(read()).toContain('An outside change.');
@@ -1973,14 +2079,14 @@ describe('the demo vault', () => {
     await showTab('Reflection');
     await expect($('[data-field="summary"] textarea')).toHaveValue('An older reflection.');
     await $('[data-field="summary"] textarea').setValue('Revised reflection.');
-    await $('[data-field="summary"] [data-testid="monthly-save"]').click();
+    await expect($('[data-field="summary"] [role="status"]')).toHaveText('Saved');
     await browser.waitUntil(() => read().includes('Revised reflection.'));
     await showTab('Expenses');
     await expect($('[data-field="expenses"] textarea')).toHaveValue('Original expenses.');
     await $('[data-field="expenses"] [data-testid="vault-image"]').waitForDisplayed();
     await screenshot('126-month-expenses');
     await $('[data-field="expenses"] textarea').setValue('Revised expenses.');
-    await $('[data-field="expenses"] [data-testid="monthly-save"]').click();
+    await expect($('[data-field="expenses"] [role="status"]')).toHaveText('Saved');
     await browser.waitUntil(() => read().includes('Revised expenses.'));
     await showTab('Wheel of Life');
     await $('[data-sphere="Health/Fitness"]').click();
@@ -1988,7 +2094,7 @@ describe('the demo vault', () => {
     await expect($('[data-field="sphere:Health/Fitness"] textarea')).toHaveValue('Original reflection');
     await $('[aria-label="Rate Health/Fitness 7 out of 10"]').click();
     await $('[data-field="sphere:Health/Fitness"] textarea').setValue('Better recovery');
-    await $('[data-field="sphere:Health/Fitness"] [data-testid="monthly-save"]').click();
+    await expect($('[data-field="sphere:Health/Fitness"] [role="status"]')).toHaveText('Saved');
     await browser.waitUntil(() => read().includes('- Health/Fitness: 7 — Better recovery'));
     const expected = prepared.replace('An older reflection.', 'Revised reflection.').replace('Original expenses.', 'Revised expenses.').replace('- Health/Fitness: 5 — Original reflection', '- Health/Fitness: 7 — Better recovery');
     expect(read()).toBe(expected);
@@ -2037,12 +2143,12 @@ describe('the demo vault', () => {
     expect(await $('[data-field="expenses"] textarea').getValue()).toBe(originalText);
     await scrollIntoView('[data-field="expenses"]');
     await screenshot('127-money-photo');
-    await $('[data-field="expenses"] [data-testid="monthly-save"]').click();
+    await expect($('[data-field="expenses"] [role="status"]')).toHaveText('Saved');
     await browser.waitUntil(() => readFileSync(full, 'utf8').includes(`![[${image}]]`));
     expect(readFileSync(join(vaultCopy(), image))).toEqual(Buffer.from(bytes));
     expect(diffSnapshots(before, snapshotVault(vaultCopy()))).toEqual([`added: ${image}`, `changed: ${path}`].sort());
     await $('[data-field="expenses"] [aria-label="Remove photo 1"]').click();
-    await $('[data-field="expenses"] [data-testid="monthly-save"]').click();
+    await expect($('[data-field="expenses"] [role="status"]')).toHaveText('Saved');
     await browser.waitUntil(() => !readFileSync(full, 'utf8').includes(`![[${image}]]`));
     expect(existsSync(join(vaultCopy(), image))).toBe(true);
     expect(await $('[data-field="expenses"] textarea').getValue()).toBe(originalText);
@@ -2061,24 +2167,24 @@ describe('the demo vault', () => {
     await showTab('Expenses');
     await $('[aria-label="Amount spent"]').setValue('150,000');
     await $('[aria-label="Spending currency"]').setValue('RUB');
-    await $('[data-field="spending"] [data-testid="monthly-save"]').click();
+    await expect($('[data-field="expenses"] [role="status"]')).toHaveText('Saved');
     await browser.waitUntil(() => readFileSync(full, 'utf8').includes('**Amount:** 150000'));
     await screenshot('130-money-total');
     await showTab('Decisions');
     await $('[data-field="decisions"] textarea').setValue('Choose a quieter place. Revisit in December.');
-    await $('[data-field="decisions"] [data-testid="monthly-save"]').click();
+    await expect($('[data-field="decisions"] [role="status"]')).toHaveText('Saved');
     await browser.waitUntil(() => readFileSync(full, 'utf8').includes('Choose a quieter place.'));
     await screenshot('131-decisions');
     await showTab('Wheel of Life');
     for (const [name, score] of [['Career/Work', 8], ['Health/Fitness', 7], ['Personal Growth', 8], ['Finance', 6], ['Spiritual', 5], ['Love/Relationship', 7], ['Fun/Recreation', 6], ['Social', 8]] as const) {
       await $(`[data-sphere="${name}"]`).click();
       await $(`[aria-label="Rate ${name} ${score} out of 10"]`).click();
-      await $(`[data-field="sphere:${name}"] [data-testid="monthly-save"]`).click();
+      await expect($(`[data-field="sphere:${name}"] [role="status"]`)).toHaveText('Saved');
       await browser.waitUntil(() => readFileSync(full, 'utf8').includes(`${name}: ${score}`));
     }
     await $('[data-sphere="Health/Fitness"]').click();
     await $('[data-field="sphere:Health/Fitness"] textarea').setValue('Making room for recovery and a steadier routine.');
-    await $('[data-field="sphere:Health/Fitness"] [data-testid="monthly-save"]').click();
+    await expect($('[data-field="sphere:Health/Fitness"] [role="status"]')).toHaveText('Saved');
     await expect($('[aria-label="Select Health/Fitness, 7 out of 10"]')).toHaveAttribute('aria-pressed', 'true');
     await scrollIntoView('.monthly-areas');
     await screenshot('132-wheel-of-life');
@@ -2091,7 +2197,7 @@ describe('the demo vault', () => {
     await $('[aria-label="Quest title"]').setValue('Revised journey quest');
     await $('[aria-label="Quest description"]').setValue('Keep making time for the things that matter.');
     await screenshot('134-quest-edit');
-    await $('button=Save quest').click();
+    await $('[data-testid="quest-detail"]').$('button=Done').click();
     await browser.waitUntil(() => readFileSync(full, 'utf8').includes('Revised journey quest'));
     await expect($('[data-testid="quest-detail"]')).not.toBeExisting();
     expect(readFileSync(full, 'utf8')).toContain('[current::2]');
@@ -2167,6 +2273,15 @@ describe('the demo vault', () => {
     await openNote(todayPath);
     await showTab('Habits');
     await expect($(`[data-habit-id="${id}"]`)).toBeDisplayed();
+    const order = () => browser.execute(() => [...document.querySelectorAll('.habit-pills .habit-label')].map((node) => node.textContent));
+    const beforeToggle = await order();
+    await $(`[data-habit-id="${id}"]`).click();
+    await expect($(`[data-habit-id="${id}"]`)).toHaveAttribute('aria-pressed', 'false');
+    expect(await order()).toEqual(beforeToggle);
+    await $(`[data-habit-id="${id}"]`).click();
+    await expect($(`[data-habit-id="${id}"]`)).toHaveAttribute('aria-pressed', 'true');
+    await showTab('CBT');
+    expect(await $('.tab-panel').getText()).not.toContain('[habit::');
     await showTab('Overview');
     const bands = [['Mood', 3, 'yellow'], ['Energy', 4, 'green'], ['Focus', 2, 'red'], ['Social', 3, 'yellow']] as const;
     for (const [label, value, status] of bands) {
@@ -2211,7 +2326,7 @@ describe('the demo vault', () => {
     await $('button=Save habit').click();
     await $('[aria-label="Log Hydration journey value"]').click();
     await $('[aria-label="Hydration journey value"]').setValue('0');
-    await $('.habit-value-control button[type="submit"]').click();
+    await $('[aria-label="Log Hydration journey value"]').waitForDisplayed();
     const log = () => readFileSync(join(vaultCopy(), DAYS, TODAY + '.md'), 'utf8');
     await browser.waitUntil(() => log().includes('[habit_value::0]'));
     await $('[aria-label="Add one to Hydration journey"]').click();
@@ -2246,7 +2361,7 @@ describe('the demo vault', () => {
     await selectOption('[role="dialog"] select', 'health-fitness');
     await $('[aria-label="League 1 streak days"]').setValue('2');
     await screenshot('150-habit-xp-leagues');
-    await $('button=Save XP settings').click();
+    await $('[role="dialog"]').$('button=Done').click();
     await expect(detail).toHaveText(expect.stringContaining('10 XP on completion'));
     const yesterday = addDays(localToday(), -1);
     const label = formatDate(yesterday, 'D MMM');
@@ -2289,7 +2404,7 @@ describe('the demo vault', () => {
     await picker.$('[aria-label="Running shoe"]').waitForDisplayed();
     await screenshot('153-habit-icon-search');
     await picker.$('[aria-label="Running shoe"]').click();
-    await picker.$('button=Save appearance').click();
+    await picker.$('button=Done').click();
     await expect(picker).not.toBeExisting();
     const before = snapshotVault(vaultCopy());
     const definition = [...before.keys()].find((path) => path.startsWith('Habits/Delete habit journey-'))!;

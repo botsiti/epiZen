@@ -1,3 +1,5 @@
+import { act } from '@testing-library/react';
+import { flushAll } from '../../lib/saving';
 import { useState } from 'react';
 import type { Appearance } from '../../lib/appearance';
 import { render, screen } from '@testing-library/react';
@@ -12,10 +14,11 @@ it('saves whole-app appearance independently and preserves failed drafts', async
   }
   render(<Example />);
   await user.click(screen.getByRole('radio', { name: 'Liquid glass' }));
-  await user.click(screen.getByRole('button', { name: 'Save appearance' }));
+  await act(async () => { await flushAll(); });
   expect(await screen.findByRole('alert')).toHaveTextContent('Settings busy');
   expect(screen.getByRole('radio', { name: 'Liquid glass' })).toBeChecked();
-  await user.click(screen.getByRole('button', { name: 'Save appearance' }));
+  await user.click(screen.getByRole('button', { name: 'Retry' }));
+  await act(async () => { await flushAll(); });
   expect(await screen.findByRole('status')).toHaveTextContent('whole app');
   expect(save).toHaveBeenLastCalledWith({ surface: 'glass', opacity: .72, motion: false });
 });
@@ -39,10 +42,10 @@ it('imports a local animated wallpaper, saves its playback choice, and can retur
   expect(screen.getByRole('alert')).toHaveTextContent('Unreadable file');
   await user.click(screen.getByRole('button', {name:'Add wallpaper'}));
   await user.click(screen.getByRole('button', {name:'Still'}));
-  await user.click(screen.getByRole('button', {name:'Save appearance'}));
+  await act(async () => { await flushAll(); });
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({wallpaper:id,wallpaperStill:true}));
   await user.click(screen.getByRole('button', {name:'Window material'}));
-  await user.click(screen.getByRole('button', {name:'Save appearance'}));
+  await act(async () => { await flushAll(); });
   expect(save.mock.calls.at(-1)?.[0]).toMatchObject({wallpaper:undefined});
 });
 
@@ -64,7 +67,7 @@ it('previews a preset, recovers from invalid JSON and saves a reusable custom pa
   await user.clear(source); await user.click(source); await user.paste(JSON.stringify(palette));
   await user.click(screen.getByRole('button', { name: 'Add theme' }));
   expect(screen.getByRole('radio', { name: 'Vesper' })).toBeChecked();
-  await user.click(screen.getByRole('button', { name: 'Save appearance' }));
+  await act(async () => { await flushAll(); });
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ theme: 'Vesper', customThemes: [palette] }));
   await user.click(screen.getByRole('button', { name: 'Remove Vesper' }));
   expect(screen.getByRole('radio', { name: 'Epizen' })).toBeChecked();

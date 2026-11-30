@@ -1,3 +1,4 @@
+import { AutosaveRecovery } from './components/useAutosave';
 import { applyHabitRewards } from './lib/habitRewards';
 import { checkWallpaper } from './components/settings/checkWallpaper';
 import { LiveWallpaper } from './components/settings/WallpaperMedia';
@@ -12,13 +13,14 @@ import { useHabitActions } from './components/habits/useHabitActions';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar } from './components/Calendar';
 import { calendarZonePreference } from './lib/calendarZone';
+import { calendarHours, type Hours } from './lib/schedule';
 import { CalendarView } from './components/calendar/CalendarView';
 import { chime } from './components/calendar/chime';
 import { HabitPreferences } from './components/habits/HabitPreferences';
 import { taskRefs } from './components/calendar/taskRefs';
 import { TimerCard, TimerPill } from './components/calendar/Timer';
 import type { FocusHow } from './components/calendar/FocusMenu';
-import type { TaskChange, TaskChoice } from './components/calendar/types';
+import type { DeleteDailyTask, TaskChange, TaskChoice } from './components/calendar/types';
 import { useTaskPlans } from './components/calendar/useTaskPlans';
 import { reason, useNoteWriter } from './components/calendar/useNoteWriter';
 import { useTimer, type TimerDeps } from './components/calendar/useTimer';
@@ -46,7 +48,7 @@ import { useLibraryFilters } from './components/library/useLibraryFilters';
 import type { PeriodicSpec } from './components/periodic/types';
 import { MissingNote, NoVault, Problem, Unsaved } from './components/Screens';
 import { VaultSetup } from './components/workspace/VaultSetup';
-import { createStarterVault, starterNotes, vaultPreferences, vaultPreferencesPatch } from './lib/vaultSetup';
+import { calendarLocations, createStarterVault, starterNotes, vaultPreferences, vaultPreferencesPatch } from './lib/vaultSetup';
 import { librarySources } from './lib/librarySources';
 import { attachmentLocation, creationFolder } from './lib/filePreferences';
 import { noteLinkTargets } from './lib/fileLinks';
@@ -62,6 +64,10 @@ import { vaultAssistantSettings, assistantPreferencesPatch } from './lib/assista
 import { TabBar } from './components/workspace/TabBar';
 import { useLocalGraph } from './components/workspace/useLocalGraph';
 import { useScrollMemory } from './components/workspace/useScrollMemory';
+import { flushSync } from 'react-dom';
+import { FileFinder } from './components/workspace/FileFinder';
+import { readFileKeys } from './components/workspace/fileShortcuts';
+import type { SidebarCommands } from './components/Sidebar';
 import { useShortcuts } from './components/workspace/useShortcuts';
 import { useExplorer } from './components/workspace/useExplorer';
 import { useWorkspace } from './components/workspace/useWorkspace';
@@ -118,7 +124,7 @@ import {
 } from './lib/periodic';
 import { artPaths, changeQuest, parseQuests, setQuestProgress, toggleQuest, type Quest, type QuestChange, type QuestEntry } from './lib/quests';
 import { metricScale, type DayEntry } from './lib/rollup';
-import { flushAll, whenSaved } from './lib/saving';
+import { flushAll, trackSave, whenSaved } from './lib/saving';
 import {
   activate,
   activeTab,
@@ -168,19 +174,19 @@ export function App() {
   const [assistantRequested, setAssistantOpen] = useState(false);
   const [assistantCalendar, setAssistantCalendar] = useState<{ time: number; token: number }>();
   const [assistantCbt, setAssistantCbt] = useState<{ path: string; token: number; start?: boolean }>();
+  const sidebar = useRef<SidebarCommands>(null);
+  const [finder, setFinder] = useState<'recent' | 'search'>();
+  const [revealedPath, setRevealedPath] = useState<string>();
   const [leftOpen, setLeftOpen] = useState(true);
   const [loads, setLoads] = useState(0);
   const [folderError, setFolderError] = useState<string>();
   const fileOperation = useRef(false);
   const [fileBusy, setFileBusy] = useState(false);
   const [settings, setSettings] = useState<Settings>({});
-  const appearance = useMemo(() => appearanceSettings(settings.appearance), [settings.appearance]);
-  const wallpaperLibrary = useWallpapers(status?.state === 'open', (id) => setSettings((previous) => {
-    const current = appearanceSettings(previous.appearance);
-    if (current.wallpaper !== id) return previous;
-    delete current.wallpaper;
-    return { ...previous, appearance: current };
-  }));
+  // A palette change must not rehydrate the vault, its plugins or a running timer.
+  const [appearance, setAppearance] = useState(() => appearanceSettings(undefined));
+  const wallpaperLibrary = useWallpapers(status?.state === 'open', (id) => setAppearance((current) =>
+    current.wallpaper === id ? { ...current, wallpaper: undefined } : current));
   const wallpaper = appearance.surface === 'glass' && wallpaperLibrary.items.find((item) => item.id === appearance.wallpaper);
   const [appearanceError, setAppearanceError] = useState<string>();
   useEffect(() => {
@@ -199,7 +205,8 @@ export function App() {
       if (!next) throw new Error('The selected wallpaper is unavailable. Choose another background.');
       await checkWallpaper(next);
     }
-    setSettings(await updateSettings({ appearance: value }));
+    await updateSettings({ appearance: value });
+    setAppearance(value);
   };
 
   const timerBusy = useRef(false);
@@ -227,8 +234,9 @@ export function App() {
       setFolders(directories);
       setTexts(new Map(read.map((note) => [note.path, note.text])));
       setSettings(stored);
+      setAppearance(appearanceSettings(stored.appearance));
       // The tabs and the right sidebar as they were left in this vault, never a note that is gone.
-      if (next.state === 'open') restore(stored.workspace, { vault: next.root, notes: new Set(found.filter((file) => file.kind === 'note' || file.kind === 'base').map((file) => file.path)) });
+      if (next.state === 'open') restore(stored.workspace, { vault: next.root, notes: new Set(found.map((file) => file.path)) });
       setRight(parseRightSidebar(stored.rightSidebar));
       setLeftOpen(stored.leftSidebarOpen !== false);
       setSetup((previous) => previous === 'create' ? 'create' : undefined);
@@ -266,9 +274,13 @@ export function App() {
     return () => void stop.then((unlisten) => unlisten());
   }, []);
 
-  const tree = useMemo(() => buildTree(files, folders), [files, folders]);
+  const revealedFile = view.kind === 'note' && view.path === revealedPath ? revealedPath : undefined;
+  const tree = useMemo(() => buildTree(files, folders, revealedFile), [files, folders, revealedFile]);
+  const fileKeys = useMemo(() => readFileKeys(settings.fileKeys), [settings.fileKeys]);
   const notes = useMemo(() => files.filter((file) => file.kind === 'note').map((file) => file.path.replace(/\.md$/i, '')), [files]);
-  const preferences = useMemo(() => vaultPreferences(settings, status?.state === 'open' ? status.root : ''), [settings, status]);
+  const dailyNaming = status?.state === 'open' ? status.dailyNaming : undefined;
+  const locations = useMemo(() => calendarLocations(files), [files]);
+  const preferences = useMemo(() => vaultPreferences(settings, vault ?? '', dailyNaming, locations), [settings, vault, dailyNaming, locations]);
   const persistLibraryFilters = useCallback((filters: LibraryFilters) => updateSettings({ libraryFilters: filters }).then(() => undefined), []);
   const savedLibraryFilters = useLibraryFilters(settings.libraryFilters, status?.state === 'open', preferences.complete, persistLibraryFilters);
   const periodic = preferences.periodic;
@@ -456,6 +468,7 @@ export function App() {
     const spec = plugins.library && view.kind === 'note' ? kindOfPath(view.path) : undefined;
     return spec && { spec, onOpenLibrary: () => openLibrary(spec.kind), onCoverSaved: refresh };
   }, [view, openLibrary, refresh, plugins.library]);
+  const editingNote = view.kind === 'note' && /\.md$/i.test(view.path) && (view.editing ?? (!periodicPage && !mediaPage));
   const noteSaved = useCallback((path: string, text: string) => {
     setTexts((prev) => new Map(prev).set(path, text));
     setFiles((prev) => prev.map((file) => file.path === path ? { ...file, modified: Date.now(), size: new TextEncoder().encode(text).length } : file));
@@ -533,6 +546,19 @@ export function App() {
     setLeftOpen(!leftOpen);
     void updateSettings({ leftSidebarOpen: !leftOpen }).catch(() => undefined);
   };
+  const showFiles = (command: 'show' | 'reveal' | 'folder') => {
+    if (command === 'reveal' && !currentNote) return;
+    flushSync(() => {
+      setLeftOpen(true);
+      if (command === 'reveal' && currentNote) {
+        setRevealedPath(currentNote);
+        revealExplorerFolder(noteFolder(currentNote));
+      }
+    });
+    if (!leftOpen) void updateSettings({ leftSidebarOpen: true }).catch(() => undefined);
+    if (command === 'folder') sidebar.current?.newFolder();
+    else sidebar.current?.focusFiles(command === 'reveal');
+  };
   const newNote = () => go({ kind: 'new', folder: creationFolder(preferences.fileDefaults, 'note', view.kind === 'note' ? view.path : undefined) });
   const createExplorerFolder = async (path: string) => {
     if (!vault) throw new Error('The open vault is unavailable.');
@@ -550,6 +576,7 @@ export function App() {
       setStatus(undefined);
       reset();
       resetExplorer();
+      setRevealedPath(undefined); setFinder(undefined);
       setLoads((n) => n + 1);
     } catch (err) {
       // The vault that was open stays open.
@@ -616,10 +643,15 @@ export function App() {
     newTab,
     closeTab: () => update(closeActive),
     closeOthers: () => update((previous) => closeOtherTabs(previous)),
-    editNote: () => { if (view.kind === 'note' && /\.md$/i.test(view.path)) setEditing(tab.id, !view.editing); },
+    editNote: () => { if (view.kind === 'note' && /\.md$/i.test(view.path)) setEditing(tab.id, !editingNote); },
     toggleLeftSidebar: toggleLeft,
     toggleRightSidebar: toggleRight,
     toggleAssistant: () => { if (plugins.spike) setAssistantOpen((open) => !open); else go({ kind: 'settings', section: 'plugins' }); },
+    newFolder: () => showFiles('folder'),
+    revealCurrent: () => showFiles('reveal'),
+    showExplorer: () => showFiles('show'),
+    recentFiles: () => setFinder('recent'),
+    searchFiles: () => setFinder('search'),
     collapseFolders: explorer.collapseAll,
     newNote,
     settings: () => { if (view.kind !== 'settings') go({ kind: 'settings' }); },
@@ -633,7 +665,7 @@ export function App() {
       const target = prev.tabs[Math.min(at, prev.tabs.length - 1)];
       return target ? activate(prev, target.id) : prev;
     }),
-  }, status?.state === 'open' && !setup && !fileBusy);
+  }, status?.state === 'open' && !setup && !fileBusy, fileKeys);
   // A link to a missing day, week or month creates that note, like the calendar; any other
   // missing note is only explained, never created.
   const openLink = useCallback(
@@ -655,7 +687,7 @@ export function App() {
       if (status?.state !== 'open') throw new Error('No vault is open.');
       if (next.plugins && plugins.timer && !effectivePlugins(next.plugins).timer && timerBusy.current) throw new Error('Stop the focus timer and resolve its pending saves before disabling this plugin.');
       if (plugins.spike && next.plugins?.spike === false) {
-        const unsaved = await flushAll();
+        const unsaved = await flushAll('note');
         if (unsaved.length) throw new Error(`Save or recover ${unsaved.join(', ')} before disabling Spike.`);
         setAssistantOpen(false);
       }
@@ -685,8 +717,15 @@ export function App() {
   // Changes a day's note. A day without one gets built-in starting text with the change already
   // in: if the change can't be made (for example, if its Tasks heading is missing), no note is created.
   const changeDay = useCallback(
-    async (date: Date, edit: (text: string) => string | undefined): Promise<{ path: string; text: string }> => {
+    async (date: Date, edit: (text: string) => string | undefined, shownPath?: string): Promise<{ path: string; text: string }> => {
       if (!vault) throw new Error('No vault is open.');
+      if (shownPath) {
+        const text = await changeNote(shownPath, (current) => {
+          assertPeriodicNote(shownPath, current, 'day', date, periodic, recognition);
+          return edit(current);
+        });
+        return { path: shownPath, text };
+      }
       const existing = periodicNotes.get(periodKey('day', date));
       if (existing) return { path: existing, text: await changeNote(existing, edit) };
       if (catalog.matches.has(periodKey('day', date))) throw new Error('Choose the calendar note for this day in Settings → Existing notes before adding tasks.');
@@ -724,7 +763,7 @@ export function App() {
   );
   // The note open in the editor, if one is. The timer doesn't write into it under the editor's
   // hands (the editor's next save would be refused); its blocks wait until Done.
-  const editingPath = view.kind === 'note' && view.editing ? view.path : undefined;
+  const editingPath = view.kind === 'note' && editingNote ? view.path : undefined;
   const editing = useRef(editingPath);
   useEffect(() => {
     editing.current = editingPath;
@@ -766,14 +805,15 @@ export function App() {
     if (!vault || fileOperation.current) throw new Error('Wait for the current file action to finish.');
     fileOperation.current = true;
     setFileBusy(true);
+    const resumeTimerWrites = await timer.holdWrites();
     try {
       const unsaved = await flushAll();
       if (unsaved.length) throw new Error('Save or recover the unsaved notes before changing files.');
       await edits.current;
       const isDaily = catalog.byPath.get(path)?.period === 'day';
-      const timerOwnsNote = timer.state.session?.task.path === path || timer.state.pending.some((block) => block.task.path === path);
-      if (action !== 'duplicate' && (timerOwnsNote || (isDaily && (timer.state.session || timer.state.pending.length)))) {
-        throw new Error('Finish the focus timer and save its pending time before changing this note.');
+      const timerOwnsNote = timer.state.session?.task.path === path || timer.state.pending.some(block => block.task.path === path);
+      if (action === 'delete' && (timerOwnsNote || (isDaily && (timer.state.session || timer.state.pending.length)))) {
+        throw new Error('Finish the focus timer and resolve its pending time before deleting this note.');
       }
       if (action === 'delete') {
         const expected = await readNote(path, vault);
@@ -800,7 +840,7 @@ export function App() {
       const [snapshot, found, latest] = await Promise.all([readAllNotes(), listFiles(), getSettings()]);
       const source = snapshot.find((note) => note.path === path);
       if (!source) throw new Error('This note is no longer in the vault.');
-      const scoped = vaultPreferences(latest, vault);
+      const scoped = vaultPreferences(latest, vault, dailyNaming, locations);
       const linkEdits = renameLinkEdits(scoped.fileDefaults.updateLinks ? snapshot : [source], found, path, destination);
       const patch = relocatedNoteSettings(latest, vault, path, destination, source.text, scoped.periodic, scoped.recognition);
       try {
@@ -812,6 +852,8 @@ export function App() {
         finally { setNoteVersion((version) => version + 1); }
         throw err;
       }
+      try { await timer.moveNote(vault, path, destination); }
+      catch (error) { setFileActionError(`Moved the note. Timer state could not be saved: ${reason(error)}`); }
       if (patch) {
         try { setSettings(await updateSettings(patch)); }
         catch (err) {
@@ -833,10 +875,12 @@ export function App() {
       setNoteVersion((version) => version + 1);
       if (action === 'move') revealExplorerFolder(folder);
     } finally {
+      // Pending blocks, including midnight splits, must see the updated note and date indexes.
       fileOperation.current = false;
-      setFileBusy(false);
+      try { flushSync(() => setFileBusy(false)); }
+      finally { resumeTimerWrites(); }
     }
-  }, [vault, timer.state.session, timer.state.pending, catalog, update, go, refresh, revealExplorerFolder]);
+  }, [vault, dailyNaming, locations, timer, catalog, update, go, refresh, revealExplorerFolder]);
   const moveFromExplorer = (path: string, folder: string) => {
     if (fileOperation.current) return;
     setFileActionError(undefined);
@@ -844,11 +888,18 @@ export function App() {
   };
   const vaultName = status?.state === 'open' ? status.name : undefined;
   const resolveTaskPath = useMemo(() => taskPathResolver(settings, vault ?? ''), [settings, vault]);
-  const followTaskPlans = useTaskPlans(plugins.calendar ? vault : undefined, vaultName, resolveTaskPath);
-  // A task edited or deleted from a menu: the timer follows it, and so do its plans in Calendar.
+  const { edit: followTaskPlans, remove: removeTask } = useTaskPlans(changeNote, plugins.calendar ? vault : undefined, vaultName, resolveTaskPath);
+  const deleteDailyTask = useCallback<DeleteDailyTask>((request) => {
+    const period = catalog.byPath.get(request.path);
+    const date = period?.period === 'day' ? period.date : request.date;
+    const deletion = removeTask({ ...request, date });
+    void trackSave(deletion.then(() => undefined, () => request.path));
+    return deletion;
+  }, [catalog.byPath, removeTask]);
+  // The timer and Calendar follow edits to the task.
   const taskChanged = useCallback(
     async (change: TaskChange) => {
-      if (plugins.timer && change.kind === 'edited') timer.retask(change.path, change.before, change.after);
+      if (plugins.timer) timer.retask(change.path, change.before, change.after);
       try {
         await followTaskPlans(change);
       } catch (err) {
@@ -862,6 +913,11 @@ export function App() {
   const saveCalendarTimeZone = async (zone: string | undefined) => {
     const saved = await updateSettings({ calendarTimeZone: zone ?? null });
     setSettings((current) => ({ ...current, calendarTimeZone: saved.calendarTimeZone }));
+  };
+  const dayHours = useMemo(() => calendarHours(settings.calendarHours), [settings.calendarHours]);
+  const saveDayHours = async (hours: Hours) => {
+    const saved = await updateSettings({ calendarHours: hours });
+    setSettings((current) => ({ ...current, calendarHours: saved.calendarHours }));
   };
   const planCalendars = useMemo(() => {
     const stored = settings.planCalendars;
@@ -977,7 +1033,8 @@ export function App() {
       onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
       {wallpaper && <LiveWallpaper item={wallpaper} still={appearance.wallpaperStill} />}
-      {leftOpen && <Sidebar
+      {finder && <FileFinder key={status.root} mode={finder} root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} />}
+      {leftOpen && <Sidebar ref={sidebar} revealedFile={revealedFile}
         plugins={plugins}
         vaultName={status.name}
         tree={tree}
@@ -1033,6 +1090,7 @@ export function App() {
           onAssistant={plugins.spike ? () => setAssistantOpen((open) => !open) : undefined}
           assistantOpen={assistantOpen}
         />
+        <AutosaveRecovery value={(path, draft, why) => showUnsaved(tab.id, path, draft, why)}>
         <main className={view.kind === 'graph' ? 'main is-graph' : view.kind === 'settings' ? 'main is-preferences' : view.kind === 'calendar' ? 'main is-calendar' : 'main'} ref={main} onScroll={onScroll} inert={fileBusy}>
           {/* Only the tab in front is drawn, afresh for each tab: an editor leaving saves as it goes. */}
           <Fragment key={tab.id}>
@@ -1089,11 +1147,12 @@ export function App() {
                 path={view.path}
                 vaultRoot={status.root}
                 expenseAttachmentFolder={attachmentLocation(preferences.fileDefaults, view.path)}
+                editingToolbar={plugins.editingToolbar}
                 basesEnabled={plugins.bases}
                 onImageAdded={(path) => setFiles((previous) => previous.some((file) => file.path === path) ? previous : [...previous, { path, kind: 'image' }])}
                 files={files}
                 onOpenLink={openLink}
-                editing={Boolean(view.editing)}
+                editing={editingNote}
                 onEditingChange={(editing) => setEditing(tab.id, editing)}
                 onRename={() => chooseNoteAction(view.path, 'rename')}
                 onSaved={noteSaved}
@@ -1103,11 +1162,11 @@ export function App() {
                 media={mediaPage}
                 genreSuggestions={mediaPage ? genreCounts(library.get(mediaPage.spec.kind) ?? []).map(([name]) => name) : []}
                 onManageHabits={() => go({ kind: 'habits' })}
-                onMeasureHabit={habitActions.onMeasure}
+                onMeasureHabit={(date, habit, expected, value) => habitActions.onMeasure(date, habit, expected, value, view.path)}
                 onHabitToggle={async (date, id, expected) => {
                   const habit = habitCatalog.habits.find((h) => h.id === id);
                   if (!habit) throw new Error('This habit is no longer available. Reopen Habits.');
-                  await habitActions.onComplete(date, habit, expected, !expected);
+                  await habitActions.onComplete(date, habit, expected, !expected, view.path);
                 }}
                 onQuestToggle={onQuestToggle}
                 onQuestProgress={onQuestProgress}
@@ -1116,12 +1175,13 @@ export function App() {
                 onOpenPeriod={openPeriodicOrSay}
                 onStartTimer={(choice, how) => void startTimer(choice, how)}
                 onTaskChanged={(change) => void taskChanged(change)}
+                onDeleteDailyTask={deleteDailyTask}
                 known={texts.get(view.path)}
               />}
               </BasesProvider>
             )}
             {view.kind === 'calendar' && (
-              <CalendarView onOpenLinkedNote={openNote} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone} focusDate={assistantCalendar} onFocusDate={() => setAssistantCalendar(undefined)}
+              <CalendarView onOpenLinkedNote={openNote} dayHours={dayHours} onSaveDayHours={saveDayHours} weekNote={(date) => weekOf(date).path} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone} focusDate={assistantCalendar} onFocusDate={() => setAssistantCalendar(undefined)}
                 timerEnabled={plugins.timer}
                 dayOf={dayOf}
                 textOf={textOf}
@@ -1133,6 +1193,7 @@ export function App() {
                 onWrite={writeDay}
                 onWriteTask={changeNote}
                 onTaskChanged={taskChanged}
+                onDeleteDailyTask={deleteDailyTask}
                 vault={status.name}
                 planCalendars={planCalendars}
                 onChooseCalendar={chooseCalendar}
@@ -1168,7 +1229,10 @@ export function App() {
             {view.kind === 'new' && view.item === 'base' && <NewBase root={status.root} folder={view.folder} folders={folders} onCreated={async (path) => { await refresh(); openNote(path); }} />}
             {view.kind === 'new' && view.item !== 'base' && <NewNote key={tab.index} folders={folders} folder={view.folder} onCreate={create} />}
             {view.kind === 'graph' && <GraphView graph={graph} onOpen={openNote} />}
-            {view.kind === 'settings' && <SettingsScreen key={status.root}
+            {view.kind === 'settings' && <SettingsScreen key={status.root} fileKeys={fileKeys} onSaveFileKeys={async (keys) => {
+                await updateSettings({ fileKeys: keys });
+                setSettings((current) => ({ ...current, fileKeys: keys }));
+              }}
               menuBarNotice={menuBar.problem && <p className="preferences-error" role="alert">{menuBar.problem} <button type="button" className="quiet-button" onClick={menuBar.retry}>Retry menu bar</button></p>}
               habitSettings={<HabitPreferences habits={habitCatalog.habits} problems={habitCatalog.problems} days={recordedDays} today={todayNote.date} areas={rewards?.areas} onOpenNote={openNote} {...habitActions} />}
               timerSettings={() => <div className="settings-focus-timer"><TimerCard timer={timer} tasks={taskRefs(todayEntry, todayEntry.path ? texts.get(todayEntry.path) : undefined)} categories={categories}
@@ -1178,6 +1242,7 @@ export function App() {
             </PluginRoute>
           </Fragment>
         </main>
+        </AutosaveRecovery>
       </div>
       {noteMenu && <NoteMenu {...noteMenu} onClose={() => setNoteMenu(undefined)} onPick={(action) => chooseNoteAction(noteMenu.path, action)} />}
       {noteAction && <NoteActionDialog key={`${noteAction.action}:${noteAction.path}`} {...noteAction} folders={folders} updateLinks={preferences.fileDefaults.updateLinks} onClose={() => setNoteAction(undefined)} onRun={runNoteAction} />}

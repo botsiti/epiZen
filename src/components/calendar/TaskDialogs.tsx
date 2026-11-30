@@ -2,7 +2,7 @@ import { useState, type CSSProperties, type FormEvent, type MouseEvent, type Rea
 import type { CalendarEvent } from '../../lib/api';
 import { category } from '../../lib/categories';
 import { formatMinutes, type DayTask } from '../../lib/day';
-import type { TaskEdit } from '../../lib/timeblocks';
+import { focusIdOf, type TaskEdit } from '../../lib/timeblocks';
 import { useEscape } from './useEscape';
 import { reason } from './useNoteWriter';
 import { Layer } from '../Layer';
@@ -156,23 +156,40 @@ export function EditEvent({ event, when, onCancel, onSave }: {
 }
 
 /** Asks before a task leaves its note, saying what goes with it. */
-export function DeleteTask({ task, onCancel, onConfirm }: { task: DayTask; onCancel: () => void; onConfirm: () => void }) {
-  useEscape(onCancel);
+export function DeleteTask({ task, onCancel, onConfirm }: { task: DayTask; onCancel: () => void; onConfirm: () => Promise<void> }) {
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string>();
+  const close = () => { if (!deleting) onCancel(); };
+  useEscape(close);
+  const confirm = async () => {
+    if (deleting) return;
+    setDeleting(true);
+    setError(undefined);
+    try {
+      await onConfirm();
+      onCancel();
+    } catch (err) {
+      setError(reason(err));
+      setDeleting(false);
+    }
+  };
   const blocks = task.blocks.length;
   const along = [task.minutes ? `its ${formatMinutes(task.minutes)}` : '', blocks ? `${blocks} time block${blocks === 1 ? '' : 's'}` : ''].filter(Boolean);
   return (
     <Layer>
-      <div className="periodic-layer focus-menu-backdrop is-dim" onMouseDown={onCancel}>
+      <div className="periodic-layer focus-menu-backdrop is-dim" onMouseDown={close}>
         <div className="new-task glass is-small" onMouseDown={stop} role="alertdialog" aria-label="Delete the task" data-testid="delete-task">
           <p className="kicker">Delete task</p>
           <p className="popover-words">Delete “{task.label || 'untitled'}”?</p>
           <p className="popover-note">It goes from the note{along.length ? `, with ${along.join(' and ')}` : ''}, and so does anything written under it.</p>
+          {focusIdOf(task.text) && <p className="popover-note">Linked events are also removed from connected calendars.</p>}
+          {error && <p className="note-warning" role="alert">{error}</p>}
           <div className="popover-actions">
-            <button type="button" className="quiet-chip" onClick={onCancel} autoFocus>
+            <button type="button" className="quiet-chip" onClick={close} disabled={deleting} autoFocus>
               Keep
             </button>
-            <button type="button" className="primary-button" onClick={onConfirm} data-testid="delete-task-confirm">
-              Delete
+            <button type="button" className="primary-button" onClick={() => void confirm()} disabled={deleting} data-testid="delete-task-confirm">
+              {deleting ? 'Deleting…' : 'Delete'}
             </button>
           </div>
         </div>

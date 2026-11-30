@@ -17,13 +17,25 @@ describe('vault setup and notes from other apps', () => {
     await screenshot('110-empty-markdown-vault');
     await $('[data-testid="open-settings"]').click();
     for (const name of ['Homepage', 'Periodic notes', 'Library', 'Check-ins']) await $(`[aria-label="Enable ${name}"]`).click();
-    await scrollIntoView('[data-testid="settings-save"]');
-    await $('[data-testid="settings-save"]').click();
     await $('[data-testid="settings"] .save-state').waitForDisplayed();
     await $('[data-testid="sidebar-vault"]').click();
     await $('[data-testid="home"]').waitForDisplayed();
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
     await screenshot('112-optional-homepage');
+  });
+
+  it('uses Obsidian daily naming for a missing date after a root-default setup', async () => {
+    const config = join(root, '.obsidian');
+    mkdirSync(config, { recursive: true });
+    writeFileSync(join(config, 'daily-notes.json'), JSON.stringify({ folder: 'Calendar', format: 'YYYY/[days ]YYYY/DD.MM.YYYY' }), { flag: 'wx' });
+    const before = snapshotVault(root);
+    await browser.refresh();
+    await prepareWindow();
+    await showMonth('January 2027');
+    await $('[data-testid="calendar-day"][data-date="2027-01-02"]').click();
+    const path = 'Calendar/2027/days 2027/02.01.2027.md';
+    await expect($('[data-testid="periodic"]')).toHaveAttribute('data-path', path);
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([`added: ${path}`]);
   });
 
   it('reuses mixed old names, preserves prose and uses the new pattern only for new notes', async () => {
@@ -44,8 +56,6 @@ describe('vault setup and notes from other apps', () => {
     await $('[data-testid="settings-day-format"]').setValue('[Day ]DD.MM.YYYY');
     await scrollIntoView('[data-testid="settings-day"]');
     await screenshot('115-future-name-preferences');
-    await scrollIntoView('[data-testid="settings-save"]');
-    await $('[data-testid="settings-save"]').click();
     await $('[data-testid="settings"] .save-state').waitForDisplayed();
     await showMonth('May 2025');
     await $('[data-testid="calendar-day"][data-date="2025-05-22"]').click();
@@ -99,8 +109,6 @@ describe('vault setup and notes from other apps', () => {
     await $('[data-testid="periodic-recognition"] summary').click();
     await $('[data-testid="periodic-recognition"] summary').click();
     await $('button=Apply link').click();
-    await scrollIntoView('[data-testid="settings-save"]');
-    await $('[data-testid="settings-save"]').click();
     await $('[data-testid="settings"] .save-state').waitForDisplayed();
     await $('[data-testid="calendar-day"][data-date="2025-05-22"]').click();
     await expect($('[data-testid="note"]')).toHaveAttribute('data-path', duplicate);

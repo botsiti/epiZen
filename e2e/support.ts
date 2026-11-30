@@ -92,6 +92,10 @@ export async function openNote(path: string) {
 
 /** Waits until the main pane shows a note: its text, its periodic page or its media page. */
 export async function waitForNote(path: string) {
+  const editor = $(`[data-testid="note-editor"][data-path="${path}"]`);
+  await browser.waitUntil(async () => await editor.isDisplayed() || await $(`[data-path="${path}"]:is([data-testid="note"],[data-testid="periodic"],[data-testid="media-page"])`).isDisplayed());
+  // These journeys inspect the rendered reading view after opening a file.
+  if (await editor.isDisplayed()) await editor.$('[data-testid="edit-done"]').click();
   await $(`[data-testid="note"][data-path="${path}"], [data-testid="periodic"][data-path="${path}"], [data-testid="media-page"][data-path="${path}"]`).waitForDisplayed();
 }
 

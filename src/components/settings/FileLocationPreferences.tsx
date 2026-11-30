@@ -8,7 +8,7 @@ export function FileLocationPreferences({ value, folders, onChange }: { value: F
   return <><section className="pref-group"><div className="pref-group-caption"><h3>Default locations</h3><p>Choose where new notes, folders and attachments go.</p></div>
     <div><div className="location-pair">{(['note', 'folder'] as const).map((kind) => {
       const mode = kind === 'note' ? 'notes' : 'folders', path = kind === 'note' ? 'noteFolder' : 'folderParent';
-      return <div className="location-choice" key={kind}><label><span><PreferenceIcon name={kind} />New {mode}</span>
+      return <div className="location-choice" key={kind}><label><span><PreferenceIcon name={kind} />{kind === 'note' ? 'Manually created notes' : 'New folders'}</span>
         <select aria-label={`Location for new ${mode}`} value={value[mode]} onChange={(event) => onChange({ ...value, [mode]: event.target.value })}>
           <option value="current">Same folder as current note</option><option value="root">Top of the vault</option><option value="folder">A specific folder</option></select>
       </label>{value[mode] === 'folder' && <label>{kind === 'note' ? 'Notes folder' : 'Parent folder'}<input list={list} value={value[path]} placeholder="Top of the vault" onChange={(event) => onChange({ ...value, [path]: event.target.value })} /></label>}</div>;

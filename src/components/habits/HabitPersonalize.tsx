@@ -38,10 +38,11 @@ export function HabitPersonalize({ habit, onSave }: { habit: Habit; onSave: (hab
   const [draft, setDraft] = useState<{ habit: Habit; style: HabitStyle }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  async function save() {
+  async function change(style: HabitStyle) {
     if (!draft || busy) return;
-    setBusy(true);
-    try { await onSave(draft.habit, draft.style); setDraft(undefined); }
+    setDraft({ habit, style });
+    setBusy(true); setError('');
+    try { await onSave(habit, style); }
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   }
@@ -49,10 +50,10 @@ export function HabitPersonalize({ habit, onSave }: { habit: Habit; onSave: (hab
     <button type="button" className="quiet-chip" onClick={() => { setError(''); setDraft({ habit, style: { color: habit.color, icon: habit.icon } }); }}>Personalize</button>
     {draft && <HabitDialog title="Personalize habit" busy={busy} onCancel={() => setDraft(undefined)}>
       <div className="habits-form card glass"><h2>{habit.name}</h2>
-        <HabitStyleFields value={draft.style} disabled={busy} onChange={(style) => setDraft({ ...draft, style })} />
+        <HabitStyleFields value={draft.style} disabled={busy} onChange={(style) => void change(style)} />
         {error && <p role="alert">{error}</p>}
-        <div className="habits-form-actions"><button className="quiet-chip" disabled={busy} onClick={() => setDraft(undefined)}>Cancel</button>
-          <button className="primary-button" disabled={busy} onClick={() => void save()}>Save appearance</button></div>
+        <div className="habits-form-actions"><button className="quiet-chip" disabled={busy} onClick={() => setDraft(undefined)}>Done</button>
+          {error && <button className="primary-button" disabled={busy} onClick={() => void change(draft.style)}>Retry</button>}</div>
       </div>
     </HabitDialog>}
   </>;

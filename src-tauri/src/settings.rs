@@ -23,7 +23,8 @@ const LAST_VAULT: &str = "lastVault";
 impl Settings {
     pub fn forget_wallpaper(&self, id: &str) -> io::Result<()> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut settings = self.load();
+        let _file_lock = self.lock_settings_file()?;
+        let mut settings = self.read_settings()?;
         if let Some(appearance) = settings.get_mut("appearance").and_then(Value::as_object_mut)
             && appearance.get("wallpaper").and_then(Value::as_str) == Some(id)
         {
@@ -41,25 +42,57 @@ impl Settings {
         }
     }
 
-    /// Every setting. A missing or unreadable file reads as no settings.
+    /// Startup can show defaults while a file is unavailable. Writers must read it successfully.
     pub fn load(&self) -> Map<String, Value> {
-        fs::read(&self.file)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .and_then(|value| match value {
-                Value::Object(map) => Some(map),
-                _ => None,
-            })
-            .unwrap_or_default()
+        self.read_settings().unwrap_or_default()
+    }
+
+    fn read_settings(&self) -> io::Result<Map<String, Value>> {
+        match fs::read(&self.file) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Could not read settings.json. Restore a valid settings file before saving changes. {error}"),
+            )),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Map::new()),
+            Err(error) => Err(error),
+        }
+    }
+
+    // Other Epizen processes can share this config directory. Lock a stable file because
+    // saving atomically replaces settings.json and therefore changes its inode.
+    fn lock_settings_file(&self) -> io::Result<fs::File> {
+        fs::create_dir_all(self.file.parent().unwrap_or(Path::new(".")))?;
+        let lock = fs::File::options().read(true).write(true).create(true).truncate(false)
+            .open(self.file.with_extension("lock"))?;
+        lock.lock()?;
+        Ok(lock)
     }
 
     /// Merges `patch` into the settings by top-level key; a `null` value removes the key.
     pub fn update(&self, patch: Map<String, Value>) -> io::Result<Map<String, Value>> {
+        self.merge(patch, false)
+    }
+
+    fn merge(&self, patch: Map<String, Value>, opening_vault: bool) -> io::Result<Map<String, Value>> {
         let _guard = self
             .lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut settings = self.load();
+        let _file_lock = self.lock_settings_file()?;
+        let mut settings = match self.read_settings() {
+            Ok(settings) => settings,
+            // Explicitly picking a vault can recover from malformed JSON. Keep its bytes first.
+            Err(error) if opening_vault && error.kind() == io::ErrorKind::InvalidData => {
+                let dir = self.file.parent().unwrap_or(Path::new("."));
+                let mut backup = tempfile::Builder::new().prefix("settings-recovery-")
+                    .suffix(".json").tempfile_in(dir)?;
+                io::copy(&mut fs::File::open(&self.file)?, &mut backup)?;
+                backup.as_file().sync_all()?;
+                backup.keep()?;
+                Map::new()
+            }
+            Err(error) => return Err(error),
+        };
         for (key, value) in patch {
             if value.is_null() {
                 settings.remove(&key);
@@ -82,7 +115,7 @@ impl Settings {
 
     pub fn set_last_vault(&self, path: &Path) -> io::Result<()> {
         let value = Value::String(path.to_string_lossy().into_owned());
-        self.update(Map::from_iter([(LAST_VAULT.to_owned(), value)]))
+        self.merge(Map::from_iter([(LAST_VAULT.to_owned(), value)]), true)
             .map(|_| ())
     }
 
@@ -409,13 +442,60 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_file_reads_as_no_settings() {
+    fn an_appearance_save_preserves_unreadable_settings_and_can_retry_after_recovery() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("settings.json"), "{ not json").unwrap();
         let settings = Settings::new(dir.path());
+        let patch = || object(json!({"appearance": {"theme": "Matrix"}}));
+        for damaged in ["{ not json", "null", "[]"] {
+            fs::write(&settings.file, damaged).unwrap();
+            assert_eq!(settings.update(patch()).unwrap_err().kind(), io::ErrorKind::InvalidData);
+            assert_eq!(fs::read_to_string(&settings.file).unwrap(), damaged);
+        }
+        let mut original = object(json!({
+            "lastVault": "/demo",
+            "vaults": {"/demo": {"complete":true,"plugins":{"timer":true,"calendar":false}}},
+            "timer": {"session": {"id": "focus"}},
+            "workspace": {"vault":"/demo","tabs":[{"id":1}]},
+            "appearance": {"theme":"Nord"}
+        }));
+        fs::write(&settings.file, serde_json::to_vec(&original).unwrap()).unwrap();
+        settings.update(patch()).unwrap();
+        original.extend(patch());
+        assert_eq!(Settings::new(dir.path()).load(), original);
+    }
+
+    #[test]
+    fn choosing_a_vault_recovers_from_malformed_settings_and_preserves_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings::new(dir.path());
+        fs::write(&settings.file, "{ not json").unwrap();
         assert!(settings.load().is_empty());
         settings.set_last_vault(Path::new("/v")).unwrap();
         assert_eq!(settings.last_vault(), Some(PathBuf::from("/v")));
+        let original = fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().path())
+            .find(|path| path.file_name().unwrap().to_string_lossy().starts_with("settings-recovery-")).unwrap();
+        assert_eq!(fs::read_to_string(original).unwrap(), "{ not json");
+    }
+
+    #[test]
+    fn independent_settings_handles_merge_concurrent_appearance_and_workspace_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = Settings::new(dir.path());
+        let second = Settings::new(dir.path());
+        first.set_last_vault(Path::new("/demo")).unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                barrier.wait();
+                first.update(object(json!({"appearance": {"theme": "Nord"}}))).unwrap();
+            });
+            barrier.wait();
+            second.update(object(json!({"vaults": {"/demo": {"plugins": {"calendar": true}}}}))).unwrap();
+        });
+        let kept = first.load();
+        assert_eq!(kept["lastVault"], "/demo");
+        assert_eq!(kept["appearance"]["theme"], "Nord");
+        assert_eq!(kept["vaults"]["/demo"]["plugins"]["calendar"], true);
     }
     #[test]
     fn assistant_conversations_are_isolated_conditional_and_preserve_corrupt_history() {

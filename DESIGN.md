@@ -63,8 +63,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   and nothing moves on load. `prefers-reduced-motion` turns it off.
 - The periodic pages, the homepage and the library are the exception to both, on purpose: they are
   where the day is reviewed and what was loved is kept, and they should feel alive. See "Periodic
-  pages" and "Library and media pages". The menu bar's panel borrows their glass, small; see "Menu
-  bar item and panel".
+  pages" and "Library and media pages". The menu bar uses the compact layout under "Menu bar item and panel".
 
 ## Components
 
@@ -72,7 +71,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   order. A note indents one step past its folder's name. Long names end in "…". The selected
   note gets an accent bar and a soft accent background.
 - **File actions**: a note or media title opens a filename editor. A right-click on a note in the
-  sidebar offers Duplicate, Reveal in Finder, Rename, Move to folder and Delete. Drag a note to a
+  sidebar offers Duplicate, Reveal in Finder, Rename, Move to folder and Delete. Move to folder opens a searchable list. Click a destination or use the arrow keys and Enter to move it. A running focus session follows the note and keeps its elapsed time. Drag a note to a
   folder or to the Files header to move it to the vault root. Folder targets highlight and expand
   briefly after hover. Rename and move update open tabs and, by default, links to the note, preserving link labels,
   headings, block references and all text outside the link destinations. Conflicts keep outside
@@ -118,10 +117,10 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 - **Calendar**: a month above the notes in the sidebar, Monday first, with faint ISO week numbers.
   A small accent dot under a day or week that has its note; today in accent; the open note's day
   gets the soft accent background. Days of other months are faint.
-- **Editor**: the note's source on the left and a live preview on the right, with space between them
-  and no line. Headings and emphasis show in the source; Markdown's own marks are faint. Obsidian
-  highlights and coloured text render in the preview and reading view, with softly rounded highlights;
-  `==text==` uses sage while explicit note colours are preserved. A faint "Saving…" or "Saved" sits by the title.
+- **Editor**: ordinary Markdown notes open in a single editable reading column. Live preview
+  reveals Markdown markers at the selection. The mode menu also offers Source and Split preview.
+  The built-in Editing toolbar formats the selection and uses the editor's undo history. Note
+  edits save after a short pause. A failed write keeps the draft available for recovery.
 - **Tabs and the right sidebar**: see "Tabs and the right sidebar" below. Backlinks live there now,
   not under the note.
 - **Link suggestions**: after `[[` in the editor, a surface list with a hairline; the matched letters
@@ -239,17 +238,23 @@ draft recoverable and leaves any newly copied attachment available in the vault.
 Apple Calendar, on a week or a day, as Calendar and Senioro show it, with Senioro's focus timer. It
 opens from "Calendar" in the sidebar. A single toolbar sits above an edge-to-edge schedule.
 
-- **Top**: a compact header with the week's dates (or the day's) in the serif display face, the ISO week, the
-  minutes the daily notes log counting up with their categories, how many events Calendar has on
-  show, ‹ › and Today, and a Week | Day switch. The timer sits alongside the date controls. Until Epizen may use
-  Calendar, a chip asks for it (or opens System Settings once it was refused).
-- **Time zone**: the city and UTC offset beside the date open a searchable zone picker. The app follows the Mac by default. A saved zone applies to timed events, scheduling and the current-time line across vaults. All-day entries stay on their calendar dates and daily tasks stay with their Markdown notes.
-- **Grid**: hours down, 07–22, with the night before and after folded into a thin striped band that
-  unfolds on a click and marks each event it hides. All-day events sit in a row above the hours. A
-  hairline every hour, a slightly stronger one every three hours, small mono hour labels. Today's
-  column is faintly lit, and a glowing sage line with a dot marks now. Hour heights follow the
-  available height of the workspace below the toolbar. In a short window or with night hours
-  expanded, the hours scroll inside the grid with the dates and late-hours control pinned.
+- **Top**. Baskerville gives the Calendar’s date headings a distinct display face. SF Pro uses
+  tabular figures for times and durations. A single underlined logged-time control opens the
+  period’s activity, including productive time, recovery, completed tasks, events and every
+  category. A weekly summary links to the existing weekly note when available. The toolbar
+  keeps date navigation, Week and Day, New task and the timer close to the schedule.
+- **Time zone**. The city and UTC offset beside the date open a searchable zone picker. The app
+  follows the Mac by default. A saved zone applies to timed events, scheduling and the
+  current-time line across vaults. All-day entries stay on their calendar dates and daily
+  tasks stay with their Markdown notes.
+- **Grid**. The clock above the hour labels sets the daily start and end across vaults in
+  whole hours. Right-click a folded band to open the corresponding setting. The default
+  range is 07:00 to 22:00. A click expands the earlier or later band for the current visit.
+  Each band marks the events it folds away. All-day events sit above the hours. The grid
+  marks each hour with a hairline, with stronger marks every three hours. Today’s column is
+  faintly lit and a line marks the current time. Hour heights follow the available workspace.
+  In a short window or when night hours expand, the grid scrolls with the dates and
+  late-hours control pinned.
 - **Events**: soft rounded fills in their calendar's colour with a solid rail down the left, side by
   side where they overlap: the title and time on one line, the notes under them (Senioro puts the
   task's words there). Even a short event gets one line for its title. When labels would overlap,
@@ -272,9 +277,10 @@ opens from "Calendar" in the sidebar. A single toolbar sits above an edge-to-edg
 - **Writes**: drawing on empty time (a drag, or a click for half an hour, on 15-minute marks) plans
   a task: an event in Calendar written as Senioro writes one (the category as its title, the task's
   words as its notes, in the category's calendar), linked to the task. The note only gets the task
-  (when new) and Senioro's focus-id on its line, never minutes. Moving, resizing or deleting (asked
-  once) an event changes Calendar; one Calendar won't let change, or one running past the day, stays
-  where it is. The timer writes each finished stretch under its task, with its minutes; while that
+  (when new) and Senioro's focus-id on its line, never minutes. Moving or resizing an event changes
+  Calendar. Deleting a linked task from a timed block or a task list asks once and removes the task,
+  its logged minutes and its linked events. Deleting an ordinary event only changes Calendar.
+  The timer writes each finished stretch under its task, with its minutes; while that
   note is open in the editor, the stretch waits for Done.
 
 ## Menu bar item and panel
@@ -286,7 +292,7 @@ The menu bar shows the main window’s focus timer and gives quick access to the
   sits beside the focus time, including when paused. The tooltip carries
   the round’s name and paused or resting state. The clock keeps time while the workspace is hidden.
 - **Panel**. Clicking the item opens a 360 × 502 point panel under it. Escape, a second click,
-  or loss of focus dismisses it. Dark glass and a sage accent carry Epizen’s look into the menu bar.
+  or loss of focus dismisses it. The panel uses a solid theme background, neutral dividers and a muted timeline.
   Compact system type, one timer readout, and a thin 00–24 timeline keep the day scannable.
 - **Shortcuts**. Daily note opens today’s note using the usual daily-note action. Calendar opens
   Epizen’s calendar with its tasks and events. These shortcuts are available when their features
@@ -295,8 +301,9 @@ The menu bar shows the main window’s focus timer and gives quick access to the
   slider controls the sound independently of the timer. Playback is generated locally and continues
   while the panel is closed. Quitting or disabling the tray stops playback.
 - **Tasks**. The active timer has one place to pause, resume, stop, or skip rest. The task list
-  shows the current task, completed tasks, and time logged. Ready tasks retain 25 min, 42 min,
-  Custom, and Live. Starting a round uses the same timer and note writes as the calendar.
+  shows open tasks in note order with their category and logged time. Completed tasks sit under
+  a closed disclosure with a count and show struck-through titles when expanded. Ready tasks
+  retain 25 min, 42 min, Custom, and Live. Starting a round uses the same timer and note writes as the calendar.
 
 ## Library and media pages
 
@@ -478,13 +485,18 @@ In the editor ⌘B and ⌘I format the selection, ⌘K starts a Markdown link, �
 ⌥⌘C marks inline code, ⌘S saves, and ⌘Return saves and leaves editing. Workspace commands
 pause in modal dialogs. Settings includes a searchable shortcut reference with macOS key symbols.
 
+The File menu includes Create new folder, Reveal current file in navigation (⇧⌘R), Show file explorer,
+Open recent files and Search in all files (⇧⌘F). Settings → Hotkeys can add, remove or reset
+bindings for each command. Search matches vault filenames, Markdown and base text.
+
 ### Sleep entry
 
 The daily check-in edits sleep as two labelled fields, hours and minutes. The pair saves together
 on Enter or when focus leaves both fields. Minutes are whole numbers from 0 to 59; the total
 cannot exceed 24 hours. Empty fields clear the value, while zero remains a recorded duration.
 Invalid or failed saves retain the draft for correction or retry. The note keeps its existing
-decimal-hour `sleep` property, so older notes and averages remain compatible.
+decimal-hour `sleep` property. Weekly and monthly day rows and averages display whole hours and
+minutes. Each recorded night contributes its duration in minutes, including a recorded zero.
 
 ## Checking a UI change
 
@@ -494,7 +506,7 @@ nothing cramped, nothing cut off without "…", chevrons that match their folder
 ### Monthly decisions, spending and Wheel of Life
 
 Monthly reviews have a dedicated **Decisions** tab, distinct from the reflection: choices, reasons
-and next steps. **Expenses** includes a manually entered total and optional three-letter currency,
+and next steps. **Expenses** uses one autosaving card for the total, reflection and photo links. The attachment control sits beneath the full-width reflection. The card includes a manually entered total and optional three-letter currency,
 kept separately from photos and finance prose. Home Summaries shows Decisions in its own column
 and Expenses beside the month's metrics; unrecorded totals remain empty, including on months with
 no daily notes. These values live in ordinary `## Decisions` and `## Monthly spending` sections.
@@ -546,10 +558,9 @@ all past months. Archive, resume and create forms retain failed drafts and repor
 
 ### Focused preferences and file creation
 
-Settings uses a searchable horizontal section strip beneath a sticky toolbar. All nine sections
-share a serif page title, a short description and a common reading edge. The compact browse
-control expands the strip into a directory when the pane is narrow. Workspace drafts share the
-toolbar Save action. Appearance, assistant connection and voice use their own save actions.
+Settings uses a searchable sidebar. Application groups Appearance, Hotkeys and Files & links.
+Built-in plugins groups the plugin manager and module preferences. In narrow panes, Sections opens
+the same grouped directory above the current page. Workspace and appearance preferences apply automatically. Assistant connection and voice credentials have explicit setup actions.
 Plugins supports search, on/off filtering and inline configuration. Calendar configuration also
 offers the application-wide time zone. Periodic notes uses a Daily / Weekly / Monthly selector.
 Homepage shows lifetime progress while editing. Library owns catalogue sources and podcast
@@ -558,6 +569,11 @@ artwork. Appearance compares solid and glass surfaces before saving.
 Daily notes offers a folder-scoped preview of existing notes before connecting their calendar dates.
 The date-order choice uses an actual example. Duplicate-date choices and individual date corrections
 sit behind Review existing notes. Connecting saves only app preferences; it never moves or edits notes.
+
+Manual notes default to the current note’s folder. Each periodic note type has its own destination.
+For an old vault-root default, use the vault’s Daily Notes configuration and recognized Calendar year
+folders. New layouts use dedicated days, weeks and months folders under Calendar. A previously
+configured location or naming pattern takes precedence.
 
 The explorer has distinct New note, New folder and Collapse actions. A folder gets an inline name
 field with Enter to create and Escape to cancel. Failed creation retains its draft. Empty folders
@@ -784,6 +800,12 @@ dependencies. Workspace routes consult the active vault's effective plugins on e
 including when a tab is restored or revisited. Disabling a dependency pauses its dependents
 and keeps their saved settings. Markdown editing, the file explorer and workspace navigation
 are host services. Built-in plugins ship with Epizen.
+
+The vault’s Obsidian Daily Notes folder and filename pattern supply the initial daily destination,
+including for older setups with the root/ISO default. Epizen naming overrides take precedence.
+New days use the usual built-in Markdown. When a habit is first logged, its row keeps its place
+in the daily list. A new habit callout goes before the CBT stream. The stream also recognizes
+callouts already stored among older reflections.
 
 **Habits.** Configure Habits → Manage tracked habits opens the routine in Settings. Adding,
 archiving, reactivating and continuing an older habit use the same schedule editor and Markdown

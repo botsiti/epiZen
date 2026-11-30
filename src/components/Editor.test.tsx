@@ -1,3 +1,4 @@
+import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -12,6 +13,26 @@ function paste(text: string) {
 }
 
 describe('Editor', () => {
+  it('renders highlights inline, reveals markup at the caret, and keeps a single undo history across modes', () => {
+    const onChange = vi.fn();
+    const initial = 'Intro\n\nSelect these words';
+    const props = { initial, lineSeparator: '\n' as const, onChange, toolbar: true };
+    const page = render(<Editor {...props} live />);
+    const view = EditorView.findFromDOM(screen.getByTestId('editor').querySelector<HTMLElement>('.cm-editor')!)!;
+    act(() => view.dispatch({ selection: { anchor: 7, head: initial.length } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Highlight' }));
+    expect(onChange).toHaveBeenLastCalledWith('Intro\n\n==Select these words==');
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    expect(view.contentDOM.querySelector('.cm-note-highlight')).toHaveTextContent('Select these words');
+    expect(view.contentDOM.textContent).not.toContain('==');
+    act(() => view.dispatch({ selection: { anchor: 12 } }));
+    expect(view.contentDOM.textContent).toContain('==');
+    page.rerender(<Editor {...props} live={false} />);
+    expect(view.state.doc.toString()).toBe('Intro\n\n==Select these words==');
+    act(() => { undo(view); });
+    expect(view.state.doc.toString()).toBe(initial);
+  });
+
   it('keeps a CRLF note CRLF when LF text is pasted into it', () => {
     const onChange = vi.fn();
     render(<Editor initial={'---\r\nmood: 7\r\n---\r\nДень\r\n'} lineSeparator={'\r\n'} onChange={onChange} />);

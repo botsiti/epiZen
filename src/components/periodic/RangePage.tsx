@@ -1,8 +1,10 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useAutosave } from '../useAutosave';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { metricColor, metricMean } from '../../lib/metricStatus';
 import { habitColor, METRICS } from '../../lib/categories';
 import { noteTitle } from '../../lib/links';
 import { addDays, addMonths, formatDate, isoWeek, monthGrid, sameDay, startOfMonth, startOfWeek, today } from '../../lib/dates';
+import { averageSleepMinutes } from '../../lib/sleep';
 import { formatMinutes } from '../../lib/day';
 import { rollup, spread, type DayEntry, type Rollup } from '../../lib/rollup';
 import { Donut, LineChart, Ring, Sparkline } from './charts';
@@ -88,7 +90,7 @@ export function WeekPage({ spec, path, text, actions }: Props) {
                 ))}
               </div>
             </Section>
-            <WeekReflections text={text} i={13} onSave={actions.onSetSection} />
+            <WeekReflections path={path} onRecover={actions.onRecoverWeek} text={text} i={13} onSave={actions.onSetSection} />
             <Media days={days} spec={spec} actions={actions} title="Listened and watched this week" />
           </>
         )}
@@ -211,8 +213,8 @@ function DoneRing({ value, label }: { value?: number; label: string }) {
 function Totals({ sum, spec, span }: { sum: Rollup; spec: PeriodicSpec; span: number }) {
   const { totals } = sum;
   const metrics = [
-    ...METRICS.map(({ key, label, color }) => ({ key, label, color, max: spec.scales[key] ?? 5, unit: '' })),
-    { key: 'sleep', label: 'Sleep', color: '#6fa5e6', max: 10, unit: 'h' },
+    ...METRICS.map(({ key, label, color }) => ({ key, label, color, max: spec.scales[key] ?? 5 })),
+    { key: 'sleep', label: 'Sleep', color: '#6fa5e6', max: 10 },
   ];
   return (
     <>
@@ -240,12 +242,12 @@ function Totals({ sum, spec, span }: { sum: Rollup; spec: PeriodicSpec; span: nu
         </Tile>
       </div>
       <div className="tiles is-metrics" data-testid="averages">
-        {metrics.filter(({ key }) => sum.average(key) !== undefined).map(({ key, label, max, unit }, i) => {
-          const value = sum.average(key);
+        {metrics.filter(({ key }) => sum.average(key) !== undefined).map(({ key, label, max }, i) => {
+          const value = key === 'sleep' ? averageSleepMinutes(sum.series(key)) : sum.average(key);
           const tone = metricColor(key, metricMean(sum.days, key), max);
           return (
-            <Tile key={key} label={label} i={6 + i} tone={tone} className="metric-tile" meta={<Sparkline values={sum.series(key)} max={max} color={tone} />}>
-              {value === undefined ? <span className="faint">—</span> : <CountUp value={value} format={(n) => `${n.toFixed(1)}${unit}`} />}
+            <Tile key={key} label={label} i={6 + i} tone={tone} className={key === 'sleep' ? 'metric-tile is-sleep' : 'metric-tile'} meta={<Sparkline values={sum.series(key)} max={max} color={tone} />}>
+              {value === undefined ? <span className="faint">—</span> : <CountUp value={value} format={key === 'sleep' ? formatMinutes : (n) => n.toFixed(1)} />}
               <span className="of"> avg</span>
             </Tile>
           );
@@ -289,12 +291,12 @@ function DayCard({ entry, i, spec, actions }: { entry: DayEntry; i: number; spec
 }
 
 /** The weekly note's Plus, Minus and Next, three cards to write in, as the Obsidian weekly dashboard has them. */
-function WeekReflections({ text, i, onSave }: { text: string; i: number; onSave: PeriodicActions['onSetSection'] }) {
+function WeekReflections({ path, onRecover, text, i, onSave }: { path: string; onRecover: PeriodicActions['onRecoverWeek']; text: string; i: number; onSave: PeriodicActions['onSetSection'] }) {
   return (
     <Section title="The week, looking back" i={i} testId="reflections">
       <div className="reflections">
         {WEEK_HEADINGS.map((heading, n) => (
-          <Reflection key={heading} heading={heading} value={readSection(text, heading)} n={n} onSave={onSave} />
+          <Reflection path={path} onRecover={onRecover} key={heading} heading={heading} value={readSection(text, heading)} n={n} onSave={onSave} />
         ))}
       </div>
     </Section>
@@ -302,16 +304,30 @@ function WeekReflections({ text, i, onSave }: { text: string; i: number; onSave:
 }
 
 /** One of Plus, Minus and Next: what the note says, to rewrite and save. */
-function Reflection({ heading, value, n, onSave }: { heading: WeekHeading; value: string; n: number; onSave: PeriodicActions['onSetSection'] }) {
+function Reflection({ path, onRecover, heading, value, n, onSave }: { path: string; onRecover: PeriodicActions['onRecoverWeek']; heading: WeekHeading; value: string; n: number; onSave: PeriodicActions['onSetSection'] }) {
   const [draft, setDraft] = useState(value);
   const [seen, setSeen] = useState(value);
   const [state, setState] = useState<{ saving?: boolean; saved?: boolean; problem?: string }>({});
   // The note changed (this save, or another): show what it says now, unless something else is typed.
   if (value !== seen) {
     setSeen(value);
-    if (sectionWords(draft) === sectionWords(seen) || sectionWords(draft) === sectionWords(value)) setDraft(value);
+    if (sectionWords(draft) === sectionWords(seen) && sectionWords(draft) !== sectionWords(value)) setDraft(value);
   }
-  const changed = sectionWords(draft) !== sectionWords(value);
+  const expected = useRef(value);
+  const mounted = useRef(true);
+  const current = useRef(draft);
+  const failed = useRef<string | undefined>(undefined);
+  const schedule = useAutosave();
+  const recover = useRef(onRecover);
+  useEffect(() => { recover.current = onRecover; }, [onRecover]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (failed.current) recover.current?.(heading, current.current, failed.current);
+    };
+  }, [heading]);
+  useLayoutEffect(() => { if (draft === value) expected.current = value; }, [draft, value]);
   const field = useRef<HTMLTextAreaElement>(null);
   // Tall enough to show all of it.
   useLayoutEffect(() => {
@@ -320,9 +336,23 @@ function Reflection({ heading, value, n, onSave }: { heading: WeekHeading; value
     box.style.height = 'auto';
     box.style.height = `${box.scrollHeight}px`;
   }, [draft]);
-  const save = () => {
-    setState({ saving: true });
-    void onSave(heading, draft).then((problem) => setState(problem ? { problem } : { saved: true }));
+  const edit = (next: string) => {
+    current.current = next;
+    failed.current = undefined;
+    setDraft(next);
+    setState({});
+    schedule(async () => {
+      if (sectionWords(next) === expected.current) return undefined;
+      if (mounted.current) setState({ saving: true });
+      let problem;
+      try { problem = await onSave(heading, next, expected.current); }
+      catch (error) { problem = String(error); }
+      if (!problem) expected.current = sectionWords(next);
+      if (next === current.current) failed.current = problem;
+      if (mounted.current && current.current === next) setState(problem ? { problem } : { saved: true });
+      if (problem && !mounted.current) onRecover?.(heading, next, problem);
+      return problem ? path : undefined;
+    });
   };
   const kind = heading.toLowerCase();
   return (
@@ -330,24 +360,19 @@ function Reflection({ heading, value, n, onSave }: { heading: WeekHeading; value
       <div className="reflection-head">
         <p className="tile-label">{heading}</p>
         <span className={state.problem ? 'reflection-status is-problem' : 'reflection-status'} role="status">
-          {state.problem ?? (state.saved ? 'Saved' : '')}
+          {state.problem ?? (state.saving ? 'Saving…' : state.saved ? 'Saved' : '')}
         </span>
       </div>
       <textarea
         ref={field}
         rows={2}
         value={draft}
-        onChange={(event) => {
-          setDraft(event.target.value);
-          setState({});
-        }}
+        onChange={(event) => edit(event.target.value)}
         placeholder={`${heading}…`}
         aria-label={heading}
         data-testid="reflection-field"
       />
-      <button type="button" className="primary-button reflection-save" disabled={!changed || Boolean(state.saving)} onClick={save} data-testid="reflection-save">
-        Save
-      </button>
+      {state.problem && <button type="button" className="quiet-button" onClick={() => edit(draft)}>Retry</button>}
     </div>
   );
 }
@@ -373,8 +398,7 @@ function DayRows({ days, actions, scales }: { days: DayEntry[]; actions: Periodi
   const summary = rollup(days);
   const metrics = METRICS.filter(({ key }) => summary.average(key) !== undefined);
   const sleep = summary.average('sleep') !== undefined;
-  const count = metrics.length + (sleep ? 1 : 0);
-  const columns = `140px minmax(120px, 1fr) 64px${count ? ` repeat(${count}, 56px)` : ''}`;
+  const columns = `140px minmax(120px, 1fr) 64px${metrics.length ? ` repeat(${metrics.length}, 56px)` : ''}${sleep ? ' 72px' : ''}`;
   return (
     <div className="day-rows" style={{ '--day-columns': columns } as CSSProperties} data-testid="day-rows">
       <div className="day-row is-head" aria-hidden="true">
@@ -402,7 +426,7 @@ function DayRows({ days, actions, scales }: { days: DayEntry[]; actions: Periodi
                 {day?.numbers[key] || '—'}
               </span>
             ))}
-            {sleep && <span style={{ color: metricColor('sleep', day?.numbers.sleep) }}>{day?.numbers.sleep ?? '—'}</span>}
+            {sleep && <span style={{ color: metricColor('sleep', day?.numbers.sleep) }}>{day?.numbers.sleep === undefined ? '—' : formatMinutes(day.numbers.sleep * 60)}</span>}
           </button>
         );
       })}
@@ -536,6 +560,7 @@ function Weeks({ spec, actions }: { spec: PeriodicSpec; actions: PeriodicActions
     <div className="week-cards">
       {weeks.map(({ monday, sum, note, found }, i) => {
         const done = sum.average('done');
+        const sleep = averageSleepMinutes(sum.series('sleep'));
         return (
           <div key={monday.getTime()} className={note.path ? 'week-card glass rise' : 'week-card glass rise is-missing'} style={order(i)} data-testid="week-card">
             <div className="week-card-head">
@@ -553,7 +578,7 @@ function Weeks({ spec, actions }: { spec: PeriodicSpec; actions: PeriodicActions
               </button>
             </div>
             <p className="week-card-line">
-              {sum.noted} days · {formatMinutes(sum.totals.logged)} · {sum.totals.xp} XP · mood {sum.average('mood') ?? '—'} · sleep {sum.average('sleep') === undefined ? '—' : `${sum.average('sleep')}h`}
+              {sum.noted} days · {formatMinutes(sum.totals.logged)} · {sum.totals.xp} XP · mood {sum.average('mood') ?? '—'} · sleep {sleep === undefined ? '—' : formatMinutes(sleep)}
             </p>
             {found && WEEK_HEADINGS.some((heading) => found[heading]) && (
               <ul className="week-card-reflections">

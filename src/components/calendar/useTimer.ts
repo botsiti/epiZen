@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   endRest,
   initialTimer,
@@ -7,6 +7,7 @@ import {
   restore,
   resume,
   retask,
+  moveTimerNote,
   setPrefs,
   setRest,
   settle,
@@ -48,6 +49,8 @@ export interface TimerApi extends TimerView {
   setRest: (seconds: number) => void;
   setPrefs: (prefs: Partial<Pick<TimerPrefs, 'mode' | 'minutes'>>) => void;
   /** Tries a block that couldn't be written again, or lets it go. */
+  holdWrites: () => Promise<() => void>;
+  moveNote: (vault: string, from: string, to: string) => Promise<void>;
   retry: (id: string) => void;
   /** Tries every block that couldn't be written again. */
   retryAll: () => void;
@@ -69,7 +72,9 @@ class TimerRuntime {
   private view: TimerView = { state: this.state, failures: new Map() };
   private listeners = new Set<() => void>();
   private saving: Promise<void> = Promise.resolve();
-  private writing = new Set<string>();
+  private writing = new Map<string, Promise<void>>();
+  private holds = 0;
+  private persisted?: TimerState;
   private failures = new Map<string, string>();
   private saveError: string | undefined;
   private loaded = false;
@@ -141,6 +146,7 @@ class TimerRuntime {
             this.saveError = undefined;
             this.emit();
           }
+          this.persisted = state;
           this.flush(state);
         },
         (err: unknown) => {
@@ -150,14 +156,28 @@ class TimerRuntime {
       );
   }
 
-  /** Writes the blocks that this saved state owes and that are still owed, one attempt each. */
+  /** Let an in-flight time entry finish before moving files, while the clock keeps running. */
+  async holdWrites() {
+    this.holds++;
+    await Promise.all(this.writing.values());
+    return () => { this.holds--; if (this.persisted) this.flush(this.persisted); };
+  }
+
+  async moveNote(vault: string, from: string, to: string) {
+    const next = moveTimerNote(this.state, vault, from, to);
+    if (next === this.state) return;
+    for (const block of this.state.pending) if (block.task.vault === vault && block.task.path === from) this.failures.delete(block.id);
+    this.set(next);
+    await this.saving;
+    if (this.saveError) throw new Error(this.saveError);
+  }
+
   private flush(saved: TimerState) {
-    if (!this.enabled) return;
+    if (!this.enabled || this.holds || this.saveError) return;
     for (const block of saved.pending) {
       if (this.writing.has(block.id) || this.failures.has(block.id)) continue;
-      if (!this.state.pending.some((pending) => pending.id === block.id)) continue;
-      this.writing.add(block.id);
-      this.deps.write(block).then(
+      if (!this.state.pending.some((pending) => pending.id === block.id && pending.task.path === block.task.path)) continue;
+      const work = this.deps.write(block).then(
         () => {
           this.writing.delete(block.id);
           this.apply((state) => settle(state, block.id));
@@ -168,6 +188,7 @@ class TimerRuntime {
           this.emit();
         },
       );
+      this.writing.set(block.id, work);
     }
   }
 
@@ -197,7 +218,7 @@ class TimerRuntime {
  */
 export function useTimer(deps: TimerDeps, stored: unknown, ready: boolean, enabled = true): TimerApi {
   const [runtime] = useState(() => new TimerRuntime(deps));
-  useEffect(() => runtime.setDeps(deps), [runtime, deps]);
+  useLayoutEffect(() => runtime.setDeps(deps), [runtime, deps]);
   useEffect(() => runtime.setEnabled(enabled), [runtime, enabled]);
   useEffect(() => {
     if (ready && enabled) runtime.load(stored);
@@ -213,6 +234,8 @@ export function useTimer(deps: TimerDeps, stored: unknown, ready: boolean, enabl
   return useMemo(
     (): TimerApi => ({
       ...view,
+      holdWrites: () => runtime.holdWrites(),
+      moveNote: (vault, from, to) => runtime.moveNote(vault, from, to),
       start: (task, mode, minutes) => runtime.apply((state, now) => start(state, now, { id: crypto.randomUUID(), task, mode, minutes })),
       pause: () => runtime.apply(pause),
       resume: () => runtime.apply(resume),

@@ -40,7 +40,6 @@ describe('vault-backed music tables', () => {
     await $('[data-testid="open-settings"]').click();
     await $('[data-testid="settings-nav-plugins"]').click();
     await $('[aria-label="Enable epiBase"]').click();
-    await scrollIntoView('[data-testid="settings-save"]'); await $('[data-testid="settings-save"]').click();
     await $('[data-testid="settings"] .save-state').waitForDisplayed();
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
   });
@@ -56,7 +55,6 @@ describe('vault-backed music tables', () => {
     await $('button=Open plugin settings').click();
     await expect($('[aria-label="Enable epiBase"]')).not.toBeSelected();
     await $('[aria-label="Enable epiBase"]').click();
-    await scrollIntoView('[data-testid="settings-save"]'); await $('[data-testid="settings-save"]').click();
     await $('[data-testid="settings"] .save-state').waitForDisplayed();
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
   });

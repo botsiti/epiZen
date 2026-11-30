@@ -23,11 +23,10 @@ describe('note actions', () => {
     render(<NoteActionDialog action="move" path="Notes/Idea.md" folders={['Notes', 'Reading', 'Projects/Archive']} updateLinks={false} onRun={run} onClose={close} />);
     await user.type(screen.getByRole('searchbox'), 'archive');
     expect(screen.queryByRole('button', { name: 'Reading' })).not.toBeInTheDocument();
-    await user.tab(); await user.keyboard('{Enter}');
-    await user.click(screen.getByRole('button', { name: 'Move' }));
+    await user.keyboard('{Enter}');
     expect(await screen.findByRole('alert')).toHaveTextContent('Already exists');
     expect(screen.getByRole('button', { name: 'Projects/Archive' })).toHaveAttribute('aria-pressed', 'true');
-    await user.click(screen.getByRole('button', { name: 'Move' }));
+    await user.click(screen.getByRole('button', { name: 'Projects/Archive' }));
     expect(run).toHaveBeenLastCalledWith('move', 'Notes/Idea.md', 'Projects/Archive');
     expect(close).toHaveBeenCalledOnce();
   });

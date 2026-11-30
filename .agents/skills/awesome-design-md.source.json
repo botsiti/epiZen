@@ -1,0 +1,9 @@
+{
+  "skill": "awesome-design-md",
+  "repository": "https://github.com/VoltAgent/awesome-design-md",
+  "commit": "fcc70284932276d085f01ef9f83edde90b1258cb",
+  "source_path": "design-md",
+  "scope": "project",
+  "claude_alias": ".claude/skills/awesome-design-md",
+  "local_entrypoint": true
+}

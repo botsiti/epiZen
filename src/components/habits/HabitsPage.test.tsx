@@ -1,3 +1,4 @@
+import { waitFor } from '@testing-library/react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -135,10 +136,11 @@ it('keeps a chosen life area and custom league after a failed save', async () =>
   await user.selectOptions(dialog.getByLabelText('Life area'), 'personal-growth');
   await user.clear(dialog.getByLabelText('League 2 streak days'));
   await user.type(dialog.getByLabelText('League 2 streak days'), '21');
-  await user.click(dialog.getByRole('button', { name: 'Save XP settings' }));
-  expect(dialog.getByRole('alert')).toHaveTextContent('Changed outside Epizen');
+
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Changed outside Epizen');
   expect(dialog.getByLabelText('Life area')).toHaveValue('personal-growth');
-  await user.click(dialog.getByRole('button', { name: 'Save XP settings' }));
+  await user.click(dialog.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
   const [habit, reward] = save.mock.lastCall!;
   expect(habit).toEqual(p.habits[0]);
   expect(reward).toMatchObject({ base: 10, area: 'personal-growth' });
@@ -158,7 +160,7 @@ it('finds generated icons by keyword and saves a selection through the appearanc
   expect(screen.queryByRole('button', { name: 'Open book' })).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Running shoe' }));
   expect(screen.getByRole('button', { name: 'Running shoe' })).toHaveAttribute('aria-pressed', 'true');
-  await user.click(screen.getByRole('button', { name: 'Save appearance' }));
+  await user.click(screen.getByRole('button', { name: 'Done' }));
   expect(save.mock.lastCall?.[1]).toEqual({ color: undefined, icon: 'running-shoe' });
 });
 

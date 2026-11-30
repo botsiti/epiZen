@@ -38,7 +38,6 @@ it('preserves drafts across tabs and saves each area without replacing other sec
   await user.type(screen.getByLabelText('The month in your own words'), 'A month of progress.');
   view.rerender(<Page store={store} tab="Expenses" />);
   await user.type(screen.getByLabelText('Money reflection'), 'Rent and travel');
-  await user.click(within(document.querySelector<HTMLElement>('[data-field="expenses"]')!).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(store.read()).toContain('Rent and travel'));
   view.rerender(<Page store={store} tab="Reflection" />);
   expect(screen.getByLabelText('The month in your own words')).toHaveValue('A month of progress.');
@@ -48,7 +47,6 @@ it('preserves drafts across tabs and saves each area without replacing other sec
   await user.click(screen.getByRole('button', { name: /^Health\/Fitness/ }));
   await user.click(screen.getByRole('button', { name: 'Rate Health/Fitness 7 out of 10' }));
   await user.type(screen.getByLabelText('Health/Fitness reflection'), 'A steady month.');
-  await user.click(within(document.querySelector<HTMLElement>('[data-field="sphere:Health/Fitness"]')!).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(store.read()).toContain('- Health/Fitness: 7 — A steady month.'));
   expect(store.read()).toContain('A steady month.');
   expect(store.read()).toContain('```dataview\ntable mood\n```');
@@ -61,7 +59,6 @@ it('keeps a conflicting draft visible and offers recovery if the page is left', 
   const field = screen.getByLabelText('The month in your own words');
   await user.type(field, 'My unsaved reflection');
   store.external(`${NOTE}\n## Monthly reflection\nAnother person edited this.\n`);
-  await user.click(within(document.querySelector<HTMLElement>('[data-field="summary"]')!).getByRole('button', { name: 'Save' }));
   expect(await screen.findByText(/changed outside Epizen/)).toBeInTheDocument();
   expect(field).toHaveValue('My unsaved reflection');
   expect(store.read()).toContain('Another person edited this.');
@@ -85,7 +82,7 @@ it('saves the latest draft when leaving while an earlier save is still running',
   const view = render(<MonthlyReview path="month.md" text={NOTE} tab="Reflection" onSave={save} onRecover={recover} />);
   const field = screen.getByLabelText('The month in your own words');
   fireEvent.change(field, { target: { value: 'First version' } });
-  fireEvent.click(within(document.querySelector<HTMLElement>('[data-field="summary"]')!).getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(finishFirst).toBeDefined());
   fireEvent.change(field, { target: { value: 'Final version' } });
   view.unmount();
   act(() => { finishFirst?.(); });
@@ -104,12 +101,9 @@ it('can save twice while the parent has not yet delivered the updated note', asy
   });
   render(<MonthlyReview path="month.md" text={NOTE} tab="Reflection" onSave={save} onRecover={recover} />);
   const field = screen.getByLabelText('The month in your own words');
-  const button = within(document.querySelector<HTMLElement>('[data-field="summary"]')!).getByRole('button', { name: 'Save' });
   await user.type(field, 'First');
-  await user.click(button);
   await waitFor(() => expect(disk).toContain('First'));
   await user.type(field, ' and second');
-  await user.click(button);
   await waitFor(() => expect(disk).toContain('First and second'));
   expect(recover).not.toHaveBeenCalled();
 });
@@ -141,11 +135,9 @@ it('adds a selected photo without exposing image syntax, and removes only its li
   await waitFor(() => expect(importPhoto).toHaveBeenCalledOnce());
   expect(await screen.findByAltText('Calendar/_attachments/expense-1.png')).toBeInTheDocument();
   expect(field).toHaveValue('Rent and travel.');
-  await user.click(within(document.querySelector<HTMLElement>('[data-field="expenses"]')!).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(disk).toContain('![[Calendar/_attachments/expense-1.png]]'));
   expect(disk).toContain('![[old.png]]\nRent and travel.');
   await user.click(screen.getByRole('button', { name: 'Remove photo 2' }));
-  await user.click(within(document.querySelector<HTMLElement>('[data-field="expenses"]')!).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(disk).not.toContain('![[old.png]]'));
   expect(disk).toContain('![[Calendar/_attachments/expense-1.png]]');
   expect(disk).toContain('Rent and travel.');
@@ -214,9 +206,8 @@ it('retains an imported photo in the recovery draft when the note changes outsid
   const view = render(<MonthlyReview path="month.md" text={original} tab="Expenses" onSave={save} onRecover={recover}
     onImportPhoto={() => Promise.resolve('Calendar/_attachments/expense-1.png')} />);
   await user.upload(screen.getByLabelText('Add photo'), photo);
-  await screen.findByText('Photo added. Save to keep it with this month.');
+  await screen.findByText('Photo unavailable');
   disk = disk.replace('Keep my words.', 'Outside edit.');
-  await user.click(within(document.querySelector<HTMLElement>('[data-field="expenses"]')!).getByRole('button', { name: 'Save' }));
   expect(await screen.findByText(/changed outside Epizen/)).toBeInTheDocument();
   expect(disk).toContain('Outside edit.');
   view.unmount();
@@ -225,17 +216,18 @@ it('retains an imported photo in the recovery draft when the note changes outsid
   expect(recoveryText(source, section, value, expected)).toContain('![[Calendar/_attachments/expense-1.png]]');
 });
 
-it('saves spending and decisions separately and previews direct wheel ratings', async () => {
+it('saves the total and reflection together and keeps decisions and wheel ratings independent', async () => {
   const user = userEvent.setup();
   const store = fixture();
   const view = render(<Page store={store} tab="Expenses" />);
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  await user.type(screen.getByLabelText('Money reflection'), 'Rent and groceries.');
   await user.type(screen.getByLabelText('Amount spent'), '150,000');
   await user.type(screen.getByLabelText('Spending currency'), 'RUB');
-  await user.click(within(document.querySelector<HTMLElement>('[data-field="spending"]')!).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(store.read()).toContain('**Amount:** 150000\n**Currency:** RUB'));
+  await waitFor(() => expect(store.read()).toContain('Rent and groceries.'));
   view.rerender(<Page store={store} tab="Decisions" />);
   await user.type(screen.getByLabelText('Decisions'), 'Choose a quieter place.');
-  await user.click(within(document.querySelector<HTMLElement>('[data-field="decisions"]')!).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(store.read()).toContain('## Decisions\nChoose a quieter place.'));
   view.rerender(<Page store={store} tab="Wheel of Life" />);
   await user.click(screen.getByRole('button', { name: 'Rate Career/Work 8 out of 10' }));
@@ -243,4 +235,30 @@ it('saves spending and decisions separately and previews direct wheel ratings', 
   await user.click(screen.getByRole('button', { name: 'Select Finance, not rated' }));
   await user.click(screen.getByRole('button', { name: 'Rate Finance 0 out of 10' }));
   expect(screen.getByRole('button', { name: 'Select Finance, 0 out of 10' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('keeps both drafts when the spending amount is invalid and saves both after correction', async () => {
+  const user = userEvent.setup();
+  const store = fixture();
+  render(<Page store={store} tab="Expenses" />);
+  const editor = within(screen.getByRole('region', { name: 'Monthly expenses' }));
+  await user.type(editor.getByLabelText('Money reflection'), 'Unexpected repair');
+  await user.type(editor.getByLabelText('Amount spent'), 'invalid');
+  await waitFor(() => expect(editor.getByRole('status')).toHaveTextContent(/amount/i));
+  expect(store.read()).not.toContain('**Amount:** invalid');
+  await user.clear(editor.getByLabelText('Amount spent'));
+  await user.type(editor.getByLabelText('Amount spent'), '45');
+  await waitFor(() => expect(store.read()).toContain('Unexpected repair'));
+  await waitFor(() => expect(store.read()).toContain('**Amount:** 45'));
+});
+
+it('preserves a trailing paragraph break while the monthly reflection autosaves', async () => {
+  const store = fixture();
+  render(<Page store={store} tab="Reflection" />);
+  const field = screen.getByLabelText('The month in your own words');
+  fireEvent.change(field, { target: { value: 'First paragraph.\n\n' } });
+  await screen.findByText('Saved');
+  expect(store.read()).toContain('First paragraph.');
+  expect(field).toHaveValue('First paragraph.\n\n');
+  expect(store.save).toHaveBeenCalledTimes(1);
 });

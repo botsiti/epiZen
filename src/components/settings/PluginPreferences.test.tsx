@@ -1,3 +1,5 @@
+import { act } from '@testing-library/react';
+import { flushAll } from '../../lib/saving';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -14,11 +16,12 @@ it('configures plugins and selected check-ins, keeps failed drafts, and saves pe
   await user.click(screen.getByRole('button', { name: 'Configure Check-ins' }));
   for (const name of ['Energy', 'Focus', 'Social']) await user.click(screen.getByRole('checkbox', { name: new RegExp(`^${name}`) }));
   await user.click(screen.getByRole('switch', { name: 'Enable epiBase' }));
-  await user.click(screen.getByTestId('settings-save'));
+  await act(async () => { await flushAll(); });
   expect(screen.getByRole('alert')).toHaveTextContent('Settings are busy');
   expect(screen.getByRole('switch', { name: 'Enable epiBase' })).toBeChecked();
   expect(screen.getByRole('checkbox', { name: /^Focus/ })).not.toBeChecked();
-  await user.click(screen.getByTestId('settings-save'));
+  await user.click(screen.getByRole('button', { name: 'Retry' }));
+  await act(async () => { await flushAll(); });
   const saved = save.mock.calls[1]![0] as SettingsDraft;
   expect(saved.plugins).toEqual({ ...NO_PLUGINS, bases: true, periodic: true, checkins: true });
   expect(saved.features.checkIns).toEqual({ enabled: true, metrics: ['mood', 'sleep'] });
@@ -34,7 +37,7 @@ it('opens configuration for every plugin and preserves appearance drafts when vi
   await user.click(screen.getByRole('button', { name: 'Configure Periodic notes' }));
   await user.click(screen.getByRole('button', { name: 'Folders, dates & templates' }));
   expect(screen.getByRole('heading', { name: 'Periodic notes' })).toBeVisible();
-  await user.click(screen.getByTestId('settings-save'));
+  await act(async () => { await flushAll(); });
   const saved = save.mock.calls[0]![0] as SettingsDraft;
   expect(saved.pluginDisplay?.habits).toEqual({ density: 'compact', defaultView: 'History', sections: { today: false } });
 });
@@ -50,7 +53,7 @@ it('keeps independent homepage sections and exposes paused dependencies without 
   const panel = within(screen.getByTestId('plugin-settings'));
   expect(panel.getByRole('switch', { name: 'Enable Habits' })).toBeVisible();
   expect(panel.queryByRole('switch', { name: 'Enable Library' })).toBeNull();
-  await user.click(screen.getByTestId('settings-save'));
+  await act(async () => { await flushAll(); });
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ homeSections: { ...DEFAULT_HOME_SECTIONS, memento: false }, plugins: { ...ALL_PLUGINS, periodic: false } }));
 });
 
@@ -66,7 +69,7 @@ it('opens Spike setup from its plugin while retaining other unsaved preferences'
   }
   expect(screen.getByRole('switch', { name: 'Enable Spike' })).toBeChecked();
   expect(screen.getByRole('switch', { name: 'Enable Library' })).toBeChecked();
-  await user.click(screen.getByTestId('settings-save'));
+  await act(async () => { await flushAll(); });
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ plugins: { ...NO_PLUGINS, spike: true, library: true } }));
 });
 
@@ -97,9 +100,10 @@ it('edits life spheres and task rules from the quest plugin and keeps the draft 
   await user.click(screen.getByTestId('settings-nav-home'));
   expect(screen.queryByText('Library sources')).not.toBeInTheDocument();
   await user.click(screen.getByRole('checkbox', { name: 'Recent library' }));
-  await user.click(screen.getByTestId('settings-save'));
+  await act(async () => { await flushAll(); });
   expect(screen.getByRole('alert')).toHaveTextContent('XP settings are busy');
-  await user.click(screen.getByTestId('settings-save'));
+  await user.click(screen.getByRole('button', { name: 'Retry' }));
+  await act(async () => { await flushAll(); });
   const saved = save.mock.calls[1]![0] as SettingsDraft;
   expect(saved.plugins).toMatchObject({ quests: true, periodic: true, library: true });
   expect(saved.homeSections?.library).toBe(false);
@@ -119,13 +123,13 @@ it('manages daily categories with Quests off and returns name errors to the Dail
   await user.clear(swimming);
   await user.type(swimming, 'business');
   await user.click(screen.getByTestId('settings-nav-home'));
-  await user.click(screen.getByTestId('settings-save'));
+  await act(async () => { await flushAll(); });
   expect(save).not.toHaveBeenCalled();
   expect(screen.getByRole('alert')).toHaveTextContent('already belongs');
   expect(screen.getByTestId('task-category-list')).toBeVisible();
   const renamed = screen.getAllByRole('textbox', { name: 'Category name · business' }).at(-1)!;
   await user.clear(renamed); await user.type(renamed, 'Lap swim');
-  await user.click(screen.getByTestId('settings-save'));
+  await act(async () => { await flushAll(); });
   const settings = save.mock.calls[0]![0] as SettingsDraft;
   expect(settings.plugins?.quests).toBe(false);
   expect(settings.rewards?.value.categories).toContainEqual(expect.objectContaining({ name: 'lap-swim', tag: 'lap-swim', aliases: ['swimming'] }));
@@ -144,7 +148,7 @@ it('filters plugins by switch state and finds a section from the settings toolba
   await user.type(screen.getByRole('searchbox', { name: 'Search settings' }), 'music{Enter}');
   expect(screen.getByRole('heading', { name: 'Library' })).toBeVisible();
   expect(screen.getByLabelText('Search settings')).toHaveValue('');
-  await user.click(screen.getByTestId('settings-save'));
+  await act(async () => { await flushAll(); });
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ plugins: NO_PLUGINS }));
 });
 
@@ -157,7 +161,7 @@ it('saves a calendar zone chosen inside the plugin with the rest of the settings
   expect(save).not.toHaveBeenCalled();
   await user.type(screen.getByLabelText('Search settings'), 'library{Enter}');
   expect(screen.getByRole('heading', { name: 'Library' })).toBeVisible();
-  await user.click(screen.getByTestId('settings-save'));
+  await act(async () => { await flushAll(); });
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ calendarTimeZone: 'Asia/Tokyo' }));
 });
 
@@ -176,7 +180,22 @@ it('keeps the catalog and its draft usable when an individual plugin settings pa
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(screen.getByText('Connection ready')).toBeVisible();
     await user.click(screen.getByTestId('settings-nav-plugins'));
-    await user.click(screen.getByTestId('settings-save'));
+    await act(async () => { await flushAll(); });
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ plugins: { ...NO_PLUGINS, menubar: true } }));
   } finally { log.mockRestore(); }
+});
+
+it('opens a catalog module directly from the directory and keeps edits in the shared draft', async () => {
+  const user = userEvent.setup(), save = vi.fn().mockResolvedValue(undefined);
+  render(<SettingsScreen plugins={ALL_PLUGINS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} onSave={save} />);
+  const modules = within(screen.getByRole('group', { name: 'Built-in plugins' }));
+  for (const plugin of PLUGINS) expect(modules.getByRole('button', { name: plugin.name })).toBeVisible();
+  await user.type(screen.getByLabelText('Search settings'), 'timezone{Enter}');
+  expect(screen.getByRole('heading', { name: 'Calendar' })).toBeVisible();
+  await user.selectOptions(screen.getByLabelText('Calendar layout'), 'compact');
+  await user.click(screen.getByTestId('settings-nav-plugins'));
+  await user.click(screen.getByLabelText('Configure Calendar'));
+  expect(screen.getByLabelText('Calendar layout')).toHaveValue('compact');
+  await act(async () => { await flushAll(); });
+  expect((save.mock.calls[0]![0] as SettingsDraft).pluginDisplay?.calendar.density).toBe('compact');
 });

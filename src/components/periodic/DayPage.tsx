@@ -1,3 +1,4 @@
+import { useAutosave } from '../useAutosave';
 import { PluginAppearance, usePluginDisplay } from '../workspace/PluginDisplay';
 import { useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent } from 'react';
 import { HabitIcon } from '../habits/HabitIcon';
@@ -98,7 +99,7 @@ export function DayPage({ spec, path, text, actions }: Props) {
           </>
         }
       >
-        <Summary text={day.summary} onSave={actions.onSetSummary} />
+        <Summary path={path} text={day.summary} onSave={actions.onSetSummary} />
         {day.important && (
           <p className="hero-important" data-testid="important">
             <span className="kicker">Important</span> {day.important}
@@ -135,35 +136,40 @@ export function DayPage({ spec, path, text, actions }: Props) {
 
 /**
  * The day's summary under its date: a few words about the day, written in place. A click opens it
- * for writing; leaving the field or ⌘↩ saves it into the note's summary callout, Escape lets it go.
+ * for writing. Pausing or leaving saves it into the note's summary callout.
  */
-function Summary({ text, onSave }: { text?: string; onSave: (summary: string) => void }) {
+function Summary({ path, text, onSave }: { path: string; text?: string; onSave: PeriodicActions['onSetSummary'] }) {
   const [draft, setDraft] = useState<string>();
+  const [error, setError] = useState('');
+  const expected = useRef('');
+  const latest = useRef('');
+  const focused = useRef(false);
+  const schedule = useAutosave();
+  const change = (input: string) => {
+    latest.current = input;
+    setDraft(input); setError('');
+    schedule(async () => {
+      const next = input.trim();
+      if (next === expected.current) return undefined;
+      let problem;
+      try { problem = await onSave(next, expected.current); } catch (reason) { problem = String(reason); }
+      if (problem) { setError(problem); setDraft(latest.current); return path; }
+      expected.current = next;
+      if (!focused.current && latest.current === input) setDraft(undefined);
+      return undefined;
+    }, () => input);
+  };
   if (draft !== undefined) {
-    const save = () => {
-      if (draft.trim() !== (text ?? '').trim()) onSave(draft.trim());
-      setDraft(undefined);
-    };
-    return (
-      <textarea
-        className="hero-summary summary-field"
-        autoFocus
-        value={draft}
-        rows={Math.max(2, draft.split('\n').length)}
-        placeholder="A few words about the day: what happened, what came to mind."
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={save}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') setDraft(undefined);
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) event.currentTarget.blur();
-        }}
-        aria-label="Summary of the day"
-        data-testid="summary-field"
-      />
-    );
+    return <div>
+      <textarea className="hero-summary summary-field" autoFocus value={draft} rows={Math.max(2, draft.split('\n').length)}
+        placeholder="A few words about the day" aria-label="Summary of the day" data-testid="summary-field"
+        onChange={event => change(event.target.value)} onFocus={() => { focused.current = true; }} onBlur={() => { focused.current = false; if (!error && draft.trim() === expected.current) setDraft(undefined); }}
+        onKeyDown={event => { if (event.key === 'Escape' || event.key === 'Enter' && (event.metaKey || event.ctrlKey)) event.currentTarget.blur(); }} />
+      {error && <p role="alert">{error} <button type="button" onClick={() => change(draft)}>Retry</button></p>}
+    </div>;
   }
   return (
-    <button type="button" className="summary-button" onClick={() => setDraft(text ?? '')} title="Write about the day" data-testid="summary">
+    <button type="button" className="summary-button" onClick={() => { expected.current = text ?? ''; latest.current = expected.current; setDraft(expected.current); }} title="Write about the day" data-testid="summary">
       {/* The day's own words, the first thing to read on its page: there at once, never revealed word by word. */}
       {text ? <span className="hero-summary">{text}</span> : <span className="hero-summary faint">Write a few words about the day…</span>}
     </button>
@@ -425,10 +431,7 @@ function TaskActions({ open, isToday, categories, actions, onOpen }: { open: Ope
       <DeleteTask
         task={task}
         onCancel={close}
-        onConfirm={() => {
-          close();
-          actions.onDeleteTask(task);
-        }}
+        onConfirm={() => actions.onDeleteTask(task)}
       />
     );
   }

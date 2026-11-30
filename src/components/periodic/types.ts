@@ -1,5 +1,6 @@
 import type { Habit } from '../../lib/habits';
 import type { RecordInput, ThoughtRecord } from '../../lib/cbt';
+import type { DayTask } from '../../lib/day';
 import type { FocusHow } from '../calendar/FocusMenu';
 import type { MediaItem } from '../../lib/media';
 import type { Period, PeriodicFeatures } from '../../lib/periodic';
@@ -48,7 +49,7 @@ export interface PeriodicActions {
   onOpenNote: (path: string) => void;
   onEdit: () => void;
   /** Ticks or unticks the task or habit on that line, if it is still as it was shown. */
-  onToggle: (task: { line: number; done: boolean; habitId?: string }) => void;
+  onToggle: (task: DayTask) => void;
   onMeasureHabit?: (date: Date, habit: Habit, expected: number | undefined, value: number) => Promise<void>;
   onManageHabits?: () => void;
   /** Settles with a problem on failure, so a field can retain its unsaved draft. */
@@ -59,11 +60,11 @@ export interface PeriodicActions {
   /** A task's words, category and minutes, rewritten on its line. */
   onEditTask: (task: { line: number; label: string; category?: { name: string } }, edit: TaskEdit) => void;
   /** A task taken out of the note, with what is written under it. */
-  onDeleteTask: (task: { line: number }) => void;
+  onDeleteTask: (task: Pick<DayTask, 'line' | 'text' | 'done'>) => Promise<void>;
   /** A focus round on one of today's tasks (the timer logs into today's note). */
   onFocus: (task: { line: number; label: string; category?: string }, how: FocusHow) => void;
   /** The day's summary, the text of its `[!tldr]` callout. */
-  onSetSummary: (summary: string) => void;
+  onSetSummary: (summary: string, expected: string) => Promise<string | undefined>;
   /** Thought records in the day's stream: a new row, a rewritten row, a row taken out. */
   onAddRecord: (input: RecordInput) => void;
   onUpdateRecord: (record: ThoughtRecord, input: RecordInput) => void;
@@ -76,7 +77,8 @@ export interface PeriodicActions {
   /** A new quest's line, added to the open weekly or monthly note's Quest XP section. */
   onAddQuest: (line: string) => Promise<string | undefined>;
   /** The weekly note's Plus, Minus or Next, written in place. */
-  onSetSection: (heading: WeekHeading, value: string) => Promise<string | undefined>;
+  onSetSection: (heading: WeekHeading, value: string, expected: string) => Promise<string | undefined>;
+  onRecoverWeek?: (heading: WeekHeading, draft: string, problem: string) => void;
   /** A monthly section is saved only if the section shown to the user still matches. */
   onSetMonthlySection: (field: MonthlyField, value: string, expected: string) => Promise<string | undefined>;
   onRecoverMonthlySection: (field: MonthlyField, value: string, source: string, expected: string, problem: string) => void;
