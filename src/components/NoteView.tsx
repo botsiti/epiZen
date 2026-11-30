@@ -444,7 +444,7 @@ function NoteEditor({ editingToolbar, path, text, files, onOpenLink, onSaved, on
       )}
       {separator ? (
         <div className={mode === 'split' ? 'edit-panes' : undefined}>
-          <Editor onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={mode === 'live'} toolbar={editingToolbar} initial={text} lineSeparator={separator} onChange={change} linkTargets={linkTargets} />
+          <Editor formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={mode === 'live'} toolbar={editingToolbar} initial={text} lineSeparator={separator} onChange={change} linkTargets={linkTargets} />
           {mode === 'split' && <div className="preview" data-testid="preview">
             <NoteBody path={path} text={draft} files={files} onOpenLink={onOpenLink} />
           </div>}

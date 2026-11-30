@@ -137,7 +137,7 @@ describe('Spike conversations and second-brain actions', () => {
     const path = 'Inbox/A small idea.md';
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([`added: ${path}`]);
     expect(readFileSync(join(root, path), 'utf8')).toBe('---\r\ntags: [idea]\r\n---\r\n\r\n# A small idea\r\n\r\nKeep one useful thought each day.  \r\nLink it to [[00. Home 2026]].\r\n');
-    await expect($(`[data-testid="note"][data-path="${path}"]`)).toBeDisplayed();
+    await expect($(`[data-testid="note-editor"][data-path="${path}"]`)).toBeDisplayed();
     const saved = snapshotVault(root);
     await send('Create a note called A small idea again.');
     await expect($('[aria-label="Conversation with Spike"]')).toHaveText(expect.stringContaining('A file already exists'));
