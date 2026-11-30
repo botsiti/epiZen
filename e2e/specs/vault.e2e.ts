@@ -1915,6 +1915,11 @@ describe('the demo vault', () => {
     await $('[role="menuitem"]=Rename…').click();
     await $('[data-testid="note-action-name"]').setValue('Backlink rename check');
     await $('[data-testid="note-action-confirm"]').click();
+    // The move flushes the editor and remounts it with the rewritten note before closing the dialog.
+    await browser.waitUntil(() => browser.execute(() =>
+      !document.querySelector('[aria-modal="true"]') && !document.querySelector<HTMLElement>('.main')?.inert
+      && !!document.querySelector('[data-testid="tree-note"][data-path="Rating/music/Backlink rename check.md"]')
+      && !!document.querySelector('[data-testid="note-editor"] select.note-editor-mode')));
     await selectOption('[aria-label="Editing mode"]', 'split');
     // CodeMirror renders only visible lines. The live preview reflects the editor's full draft.
     await $('[data-testid="preview"] [data-wikilink="Backlink rename check"]').waitForExist();
@@ -2420,6 +2425,11 @@ describe('the demo vault', () => {
     await picker.$('[aria-label="Running shoe"]').waitForDisplayed();
     await screenshot('153-habit-icon-search');
     await picker.$('[aria-label="Running shoe"]').click();
+    await browser.waitUntil(() => browser.execute(() => {
+      const dialog = document.querySelector('[role="dialog"][aria-label="Personalize habit"]');
+      const done = Array.from(dialog?.querySelectorAll('button') ?? []).find(button => button.textContent === 'Done');
+      return !!done && !done.disabled && dialog?.querySelector('[aria-label="Running shoe"]')?.getAttribute('aria-pressed') === 'true';
+    }));
     await picker.$('button=Done').click();
     await expect(picker).not.toBeExisting();
     const before = snapshotVault(vaultCopy());
