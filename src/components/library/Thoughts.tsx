@@ -245,7 +245,7 @@ function ThoughtsEditor({ path, initial, lead, separator, hint, linkTargets, abo
         </p>
       )}
       <div className="media-thoughts-editor" ref={box}>
-        <Editor initial={initial} lineSeparator={separator} onChange={change} linkTargets={linkTargets} extensions={DONE_KEYS} placeholder={hint} />
+        <Editor live initial={initial} lineSeparator={separator} onChange={change} linkTargets={linkTargets} extensions={DONE_KEYS} placeholder={hint} />
       </div>
     </>
   );

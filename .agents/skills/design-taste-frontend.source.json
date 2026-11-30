@@ -1,0 +1,9 @@
+{
+  "skill": "design-taste-frontend",
+  "repository": "https://github.com/Leonxlnx/taste-skill",
+  "commit": "952435f63acece7d2fcb4b4d3c1786c1c43603e0",
+  "source_path": "skills/taste-skill",
+  "scope": "project",
+  "claude_alias": ".claude/skills/design-taste-frontend",
+  "version": "2.5.1"
+}

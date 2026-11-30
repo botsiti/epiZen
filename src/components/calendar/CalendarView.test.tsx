@@ -1,3 +1,4 @@
+import { flushAll } from '../../lib/saving';
 import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -85,7 +86,7 @@ const timer = (): TimerApi => ({
   retry: vi.fn(),
   retryAll: vi.fn(),
   discard: vi.fn(),
-  retask: vi.fn(),
+  retask: vi.fn(), holdWrites: vi.fn(), moveNote: vi.fn(),
   tick: vi.fn(),
 });
 
@@ -632,12 +633,14 @@ it('sets both day boundaries, preserves a failed draft, and temporarily unfolds 
   expect(end).toHaveFocus();
   await user.selectOptions(screen.getByLabelText('Day starts'), '480');
   await user.selectOptions(end, '1380');
-  await user.click(screen.getByRole('button', {name: 'Save hours'}));
+  await act(async () => { await flushAll(); });
   expect(screen.getByRole('alert')).toHaveTextContent('Settings busy');
   expect(end).toHaveValue('1380');
   expect(early).toHaveAttribute('title', 'Show 00:00–07:00');
-  await user.click(screen.getByRole('button', {name: 'Save hours'}));
+  await user.click(screen.getByRole('button', {name: 'Retry'}));
+  await act(async () => { await flushAll(); });
   expect(save).toHaveBeenLastCalledWith({ first: 480, last: 1380 });
+  await user.click(screen.getByLabelText('Close day hours'));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(early).toHaveAttribute('title', 'Show 00:00–08:00');
   expect(late).toHaveAttribute('title', 'Show 23:00–24:00');
@@ -649,7 +652,7 @@ it('sets both day boundaries, preserves a failed draft, and temporarily unfolds 
   await user.click(screen.getByTestId('cal-day-hours'));
   await user.selectOptions(screen.getByLabelText('Day starts'), '0');
   await user.selectOptions(screen.getByLabelText('Day ends'), '1440');
-  await user.click(screen.getByRole('button', {name: 'Save hours'}));
+  await act(async () => { await flushAll(); });
   expect(screen.queryByTestId('cal-fold-early')).toBeNull();
   expect(screen.queryByTestId('cal-fold-late')).toBeNull();
   expect(screen.getByTestId('cal-day-hours')).toHaveAttribute('aria-label', 'Day hours, 00:00 to 24:00');

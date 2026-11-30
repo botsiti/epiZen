@@ -40,8 +40,7 @@ describe('vault-backed music tables', () => {
     await $('[data-testid="open-settings"]').click();
     await $('[data-testid="settings-nav-plugins"]').click();
     await $('[aria-label="Enable epiBase"]').click();
-    await scrollIntoView('[data-testid="settings-save"]'); await $('[data-testid="settings-save"]').click();
-    await $('[data-testid="settings"] .save-state').waitForDisplayed();
+    await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved');
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
   });
   it('remembers disabled epiBase after restarting and opens its enable switch from the note', async () => {
@@ -56,8 +55,7 @@ describe('vault-backed music tables', () => {
     await $('button=Open plugin settings').click();
     await expect($('[aria-label="Enable epiBase"]')).not.toBeSelected();
     await $('[aria-label="Enable epiBase"]').click();
-    await scrollIntoView('[data-testid="settings-save"]'); await $('[data-testid="settings-save"]').click();
-    await $('[data-testid="settings"] .save-state').waitForDisplayed();
+    await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved');
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
   });
   it('remembers enabled epiBase after restarting and restores the cinema table without writing', async () => {

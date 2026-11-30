@@ -1,8 +1,9 @@
 import { autocompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { markdown } from '@codemirror/lang-markdown';
+import { livePreview, noteMarkdown } from './editor/livePreview';
+import { usePluginDisplay } from './workspace/PluginDisplay';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { EditorState, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { useEffect, useRef } from 'react';
@@ -12,6 +13,9 @@ import { NoteFormatting } from './NoteFormatting';
 
 interface Props {
   formatting?: boolean;
+  live?: boolean;
+  onOpenWikiLink?: (target: string) => void;
+  toolbar?: boolean;
   /** The text the editor starts with. Later changes to it are ignored; remount to load another note. */
   initial: string;
   /**
@@ -71,9 +75,13 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ formatting, initial, lineSeparator, onChange, linkTargets = [], extensions, placeholder: empty = 'Start writing…' }: Props) {
+export function Editor({ formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, linkTargets = [], extensions, placeholder: empty = 'Start writing…' }: Props) {
   const host = useRef<HTMLDivElement>(null);
-  const editor = useRef<EditorView>(null);
+  const editor = useRef<EditorView | null>(null);
+  const mode = useRef(new Compartment());
+  const density = usePluginDisplay('editingToolbar').density;
+  const openWiki = useRef(onOpenWikiLink);
+  useEffect(() => { openWiki.current = onOpenWikiLink; }, [onOpenWikiLink]);
   const report = useRef(onChange);
   const targets = useRef(linkTargets);
   useEffect(() => {
@@ -92,9 +100,16 @@ export function Editor({ formatting, initial, lineSeparator, onChange, linkTarge
         extensions: [
           history(),
           keymap.of([...MARKDOWN_KEYS, ...defaultKeymap, ...historyKeymap, indentWithTab]),
-          markdown(),
+          noteMarkdown,
+          mode.current.of([]),
           syntaxHighlighting(highlight),
           EditorView.lineWrapping,
+          EditorView.domEventHandlers({ mousedown(event) {
+            if (!event.metaKey || !openWiki.current || !(event.target instanceof Element)) return false;
+            const target = event.target.closest<HTMLElement>('[data-wikilink]')?.dataset.wikilink;
+            if (!target) return false;
+            event.preventDefault(); openWiki.current(target); return true;
+          } }),
           placeholder(hint),
           autocompletion({ override: [wikilinkSource(() => targets.current)], icons: false }),
           theme,
@@ -113,11 +128,19 @@ export function Editor({ formatting, initial, lineSeparator, onChange, linkTarge
     return () => { editor.current = null; view.destroy(); };
   }, []);
 
-  return <div className="editor">
+  useEffect(() => { editor.current?.dispatch({ effects: mode.current.reconfigure(live ? livePreview : []) }); }, [live]);
+  const glyphs: Record<string, string> = { Bold: 'B', Italic: 'I', Strikethrough: 'S', 'Inline code': '<>', Highlight: 'ab', 'Insert Markdown link': '↗' };
+  return <div className="note-writing-surface">
+    {toolbar && <div className="note-format-tools" role="group" aria-label="Text formatting" data-density={density}>
+      {MARKDOWN_KEYS.map(({ label, keys, run }) => <button type="button" key={label} aria-label={label} title={label + ' · ' + keys}
+        onMouseDown={(event) => event.preventDefault()} onClick={() => { if (editor.current) { run(editor.current); editor.current.focus(); } }}>
+        {glyphs[label]}
+      </button>)}
+    </div>}
     {formatting && <NoteFormatting apply={(command) => {
       const view = editor.current;
       if (view) { command(view); view.focus(); }
     }} />}
-    <div ref={host} data-testid="editor" />
+    <div className="editor" ref={host} data-testid="editor" />
   </div>;
 }

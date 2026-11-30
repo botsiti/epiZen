@@ -26,10 +26,15 @@ export function NoteActionDialog({ path, action, folders, updateLinks, onClose, 
   const title = noteTitle(path);
   const [name, setName] = useState(action === 'duplicate' ? `${title} copy` : title);
   const [query, setQuery] = useState('');
-  const [destination, setDestination] = useState<string>();
+  const [index, setIndex] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => { list.current?.children[index]?.scrollIntoView?.({ block: 'nearest' }); }, [index]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const run = async () => {
+  const queryInput = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (action === 'move' && error) queryInput.current?.focus(); }, [action, error]);
+  const run = async (destination?: string) => {
+    if (busy) return;
     const problem = action === 'move' ? destination === undefined ? 'Choose a destination folder.' : undefined : action === 'delete' ? undefined : noteNameProblem(name);
     if (problem) { setError(problem); return; }
     setBusy(true); setError('');
@@ -39,18 +44,31 @@ export function NoteActionDialog({ path, action, folders, updateLinks, onClose, 
   const close = () => { if (!busy) onClose(); };
   const verb = { rename: 'Rename', duplicate: 'Duplicate', delete: 'Delete', move: 'Move' }[action];
   const matching = ['', ...folders].filter((folder) => folder !== noteFolder(path) && textIdentity(folder || 'Top of the vault').includes(textIdentity(query)));
+  if (action === 'move') return <LibraryDialog title={`Move “${title}”`} className="note-move-picker" onClose={close}>
+    <input ref={queryInput} data-initial-focus type="search" aria-label="Find a folder" placeholder="Find a folder…" value={query} disabled={busy}
+      onChange={event => { setQuery(event.target.value); setIndex(0); setError(''); }}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault(); setIndex(Math.max(0, Math.min(matching.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1))));
+        } else if (event.key === 'Enter' && matching[index] !== undefined) {
+          event.preventDefault(); void run(matching[index]);
+        }
+      }} />
+    <div ref={list} className="move-folder-list" aria-label="Destination folders">
+      {matching.map((folder, n) => <button type="button" key={folder} disabled={busy} aria-pressed={index === n}
+        onClick={() => { setIndex(n); void run(folder); }}>{folder || 'Top of the vault'}</button>)}
+      {!matching.length && <p role="status">No matching folders.</p>}
+    </div>
+    {busy && <p role="status">Moving…</p>}
+    {error && <p role="alert">{error}</p>}
+  </LibraryDialog>;
   return <LibraryDialog title={`${verb} “${title}”`} onClose={close}>
     <form className="add-body" onSubmit={(event) => { event.preventDefault(); void run(); }}>
-      {action === 'move' ? <>
-        <label className="note-action-label">Find a folder<input type="search" autoFocus value={query} onChange={(event) => { setQuery(event.target.value); setDestination(undefined); }} /></label>
-        <div className="move-folder-list" aria-label="Destination folders">
-          {matching.map((folder) => <button type="button" className="quiet-button" key={folder} aria-pressed={destination === folder} onClick={() => setDestination(folder)}>{folder || 'Top of the vault'}</button>)}
-          {!matching.length && <p role="status" className="muted">No matching folders.</p>}
-        </div>
-      </> : action === 'delete' ? <p className="muted">The note will move to this vault’s .trash folder, where it can be restored.</p> : <label className="note-action-label">Filename<input autoFocus value={name} onChange={(event) => setName(event.target.value)} aria-label="Filename" data-testid="note-action-name" /></label>}
-      {(action === 'rename' || action === 'move') && updateLinks && <p className="muted">Links to this note will update automatically.</p>}
+      {action === 'delete' ? <p className="muted">The note will move to this vault’s .trash folder, where it can be restored.</p> : <label className="note-action-label">Filename<input autoFocus value={name} onChange={(event) => setName(event.target.value)} aria-label="Filename" data-testid="note-action-name" /></label>}
+      {action === 'rename' && updateLinks && <p className="muted">Links to this note will update automatically.</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
-      <div className="add-actions"><button type="button" className="nav-chip" disabled={busy} onClick={close}>Cancel</button><button type="submit" className="primary-button" disabled={busy || (action === 'move' && destination === undefined)} data-testid="note-action-confirm">{busy ? 'Working…' : action === 'delete' ? 'Move to trash' : verb}</button></div>
+      <div className="add-actions"><button type="button" className="nav-chip" disabled={busy} onClick={close}>Cancel</button><button type="submit" className="primary-button" disabled={busy} data-testid="note-action-confirm">{busy ? 'Working…' : action === 'delete' ? 'Move to trash' : verb}</button></div>
     </form>
   </LibraryDialog>;
 }

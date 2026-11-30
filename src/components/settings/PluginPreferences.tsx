@@ -7,11 +7,8 @@ import { manifests, pluginDependencies, type PluginSetupPage } from '../../lib/p
 
 interface Props { calendarZoneControl?: ReactNode; value: PluginConfiguration; onChange: (next: PluginConfiguration) => void; onSetup?: (section: PluginSetupPage) => void }
 export function PluginPreferences({ calendarZoneControl, value: configuration, onChange: update, onSetup }: Props) {
-  const { enabled: value, checks, home, display } = configuration;
+  const value = configuration.enabled;
   const onChange = (enabled: PluginSettings) => update({ ...configuration, enabled });
-  const onChecks = (checks: CheckInSettings) => update({ ...configuration, checks });
-  const onHome = (home: HomeSections) => update({ ...configuration, home });
-  const onDisplay = (display: PluginDisplays) => update({ ...configuration, display });
   const [expanded, setExpanded] = useState<PluginId>();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'All' | 'Enabled' | 'Disabled'>('All');
@@ -29,17 +26,7 @@ export function PluginPreferences({ calendarZoneControl, value: configuration, o
           </button>
           <input className="preference-switch" type="checkbox" role="switch" aria-label={`Enable ${plugin.name}`} checked={value[plugin.id]} onChange={(event) => onChange(setPlugin(value, plugin.id, event.target.checked))} />
         </div>
-        {expanded === plugin.id && plugin.id !== 'spike' && <div className="plugin-options plugin-display-options" aria-label={`${plugin.name} display settings`}>
-          <label>Layout<select aria-label={`${plugin.name} layout`} value={display[plugin.id].density} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], density: event.target.value as 'comfortable' | 'compact' } })}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
-          {plugin.views && <label>{plugin.viewLabel}<select aria-label={`${plugin.name} default view`} value={display[plugin.id].defaultView} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], defaultView: event.target.value } })}>{plugin.views.map((view) => <option key={view}>{view}</option>)}</select></label>}
-          {plugin.id === 'calendar' && calendarZoneControl && <div className="plugin-zone-setting"><span>Calendar time zone</span>{calendarZoneControl}</div>}
-          <div className="plugin-checks">{plugin.sections?.map(({ key, label }) => <label key={key}><input type="checkbox" checked={display[plugin.id].sections[key]} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], sections: { ...display[plugin.id].sections, [key]: event.target.checked } } })} />{label}</label>)}</div>
-          {plugin.setup && onSetup && <button type="button" className="quiet-button" onClick={() => onSetup(plugin.setup!.page)}>{plugin.setup.label}</button>}
-
-        </div>}
-        {expanded === 'spike' && plugin.id === 'spike' && <div className="plugin-options"><p>Set up your connection, desktop companion and voice.</p><button type="button" className="quiet-button" onClick={() => onSetup?.(manifests.spike.setup!.page)}>{manifests.spike.setup!.label}</button><p className="preferences-footnote">⌘8 opens and closes the Spike sidebar. Disabling the plugin keeps your conversations and preferences.</p></div>}
-        {expanded === plugin.id && plugin.id === 'checkins' && <div className="plugin-options"><p>Show these fields on your daily note. Past entries remain in statistics.</p><div className="plugin-checks">{CHECK_INS.map(({ key, label }) => <label key={key}><input type="checkbox" aria-label={label} checked={checks.metrics.includes(key)} onChange={(event) => onChecks({ ...checks, metrics: event.target.checked ? [...checks.metrics, key] : checks.metrics.filter((item) => item !== key) })} />{label}<small>{key === 'sleep' ? 'Hours & minutes' : 'Daily rating'}</small></label>)}</div></div>}
-        {expanded === plugin.id && plugin.id === 'home' && <div className="plugin-options"><p>Homepage sections</p><div className="plugin-checks">{HOME_SECTIONS.map(({ key, label }) => <label key={key}><input type="checkbox" checked={home[key]} onChange={(event) => onHome({ ...home, [key]: event.target.checked })} />{label}</label>)}</div><p className="preferences-footnote">Library, Quests and daily sections appear when their corresponding plugins are enabled.</p></div>}
+        {expanded === plugin.id && <PluginOptions plugin={plugin} value={configuration} onChange={update} onSetup={onSetup} calendarZoneControl={calendarZoneControl} />}
       </div>)}</div></section>;
   };
   return <div className="plugin-preferences" data-testid="plugin-settings">
@@ -52,4 +39,23 @@ export function PluginPreferences({ calendarZoneControl, value: configuration, o
       groups.some((group) => shown.some((item) => item.group === group)) && <div className="plugin-column" key={groups[0]}>{groups.map(groupList)}</div>)}</div>
     {!shown.length && <p className="muted" role="status">No matching plugins.</p>}
   </div>;
+}
+
+export function PluginOptions({ plugin, calendarZoneControl, value: configuration, onChange: update, onSetup }: Props & { plugin: (typeof PLUGINS)[number] }) {
+  const { checks, home, display } = configuration;
+  const onChecks = (checks: CheckInSettings) => update({ ...configuration, checks });
+  const onHome = (home: HomeSections) => update({ ...configuration, home });
+  const onDisplay = (display: PluginDisplays) => update({ ...configuration, display });
+  return <>
+    {plugin.id !== 'spike' && <div className="plugin-options plugin-display-options" aria-label={`${plugin.name} display settings`}>
+      <label>Layout<select aria-label={`${plugin.name} layout`} value={display[plugin.id].density} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], density: event.target.value as 'comfortable' | 'compact' } })}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
+      {plugin.views && <label>{plugin.viewLabel}<select aria-label={`${plugin.name} default view`} value={display[plugin.id].defaultView} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], defaultView: event.target.value } })}>{plugin.views.map((view) => <option key={view}>{view}</option>)}</select></label>}
+      {plugin.id === 'calendar' && calendarZoneControl && <div className="plugin-zone-setting"><span>Calendar time zone</span>{calendarZoneControl}</div>}
+      <div className="plugin-checks">{plugin.sections?.map(({ key, label }) => <label key={key}><input type="checkbox" checked={display[plugin.id].sections[key]} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], sections: { ...display[plugin.id].sections, [key]: event.target.checked } } })} />{label}</label>)}</div>
+      {plugin.setup && onSetup && <button type="button" className="quiet-button" onClick={() => onSetup(plugin.setup!.page)}>{plugin.setup.label}</button>}
+    </div>}
+    {plugin.id === 'spike' && <div className="plugin-options"><p>Set up your connection, desktop companion and voice.</p><button type="button" className="quiet-button" onClick={() => onSetup?.(manifests.spike.setup!.page)}>{manifests.spike.setup!.label}</button><p className="preferences-footnote">⌘8 opens and closes the Spike sidebar. Disabling the plugin keeps your conversations and preferences.</p></div>}
+    {plugin.id === 'checkins' && <div className="plugin-options"><p>Show these fields on your daily note. Past entries remain in statistics.</p><div className="plugin-checks">{CHECK_INS.map(({ key, label }) => <label key={key}><input type="checkbox" aria-label={label} checked={checks.metrics.includes(key)} onChange={(event) => onChecks({ ...checks, metrics: event.target.checked ? [...checks.metrics, key] : checks.metrics.filter((item) => item !== key) })} />{label}<small>{key === 'sleep' ? 'Hours & minutes' : 'Daily rating'}</small></label>)}</div></div>}
+    {plugin.id === 'home' && <div className="plugin-options"><p>Homepage sections</p><div className="plugin-checks">{HOME_SECTIONS.map(({ key, label }) => <label key={key}><input type="checkbox" checked={home[key]} onChange={(event) => onHome({ ...home, [key]: event.target.checked })} />{label}</label>)}</div><p className="preferences-footnote">Library, Quests and daily sections appear when their corresponding plugins are enabled.</p></div>}
+  </>;
 }

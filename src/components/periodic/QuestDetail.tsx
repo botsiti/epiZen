@@ -1,7 +1,8 @@
+import { useAutosave } from '../useAutosave';
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { formatDate, parseDate } from '../../lib/dates';
-import { dueDate, earned, MYTHIC, penalty, progress, sphereColor, sphereXp, TIERS, type LogEntry, type Quest, type QuestChange, type QuestEntry } from '../../lib/quests';
+import { editQuest, parseQuests, dueDate, earned, MYTHIC, penalty, progress, sphereColor, sphereXp, TIERS, type LogEntry, type Quest, type QuestChange, type QuestEntry } from '../../lib/quests';
 import { VaultImage } from '../VaultImage';
 import { spark } from './effects';
 import { steps, timeChip } from './questTime';
@@ -54,10 +55,13 @@ export function QuestDetail({ entry, art, today, onToggle, onProgress, onChange,
   const [deadline, setDeadline] = useState<string>();
   const [edit, setEdit] = useState<Extract<QuestChange, { kind: 'edit' }>>();
   const [deleting, setDeleting] = useState(false);
+  const scheduleQuest = useAutosave();
+  const scheduleChapter = useAutosave();
+  const chapterBase = useRef(quest);
   const editBase = useRef<Quest>(quest);
   const deleteBase = useRef<Quest>(quest);
   const [discarding, setDiscarding] = useState(false);
-  const requestClose = () => { if (busy) return; if (edit || draft.trim() || editing) setDiscarding(true); else onClose(); };
+  const requestClose = () => { if (busy) return; if (draft.trim() || problem && (edit || editing)) setDiscarding(true); else onClose(); };
 
   // A delete asks once; left alone, it stops asking.
   useEffect(() => {
@@ -73,13 +77,13 @@ export function QuestDetail({ entry, art, today, onToggle, onProgress, onChange,
       event.preventDefault();
       if (busy) return;
       if (deleting) setDeleting(false);
-      else if (edit || editing || draft.trim()) setDiscarding(true);
+      else if (draft.trim() || problem && (edit || editing)) setDiscarding(true);
       else if (deadline !== undefined) setDeadline(undefined);
       else onClose();
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [editing, deadline, onClose, busy, deleting, edit, draft]);
+  }, [editing, deadline, onClose, busy, deleting, edit, draft, problem]);
 
   const send = (change: QuestChange, after?: () => void, expected = quest) => {
     setBusy(true);
@@ -93,11 +97,36 @@ export function QuestDetail({ entry, art, today, onToggle, onProgress, onChange,
     if (!draft.trim() || busy) return;
     send({ kind: 'add-chapter', words: draft }, () => setDraft(''));
   };
-  const saveChapter = () => {
-    if (!editing || !editing.words.trim() || busy) return;
-    if (editing.words.trim() === editing.entry.text) return setEditing(undefined);
-    send({ kind: 'edit-chapter', entry: editing.entry, words: editing.words }, () => setEditing(undefined));
-  };
+  function updateQuest(next: Extract<QuestChange, { kind: 'edit' }>) {
+    setEdit(next); setProblem(undefined);
+    scheduleQuest(async () => {
+      const base = editBase.current;
+      try {
+        const raw = editQuest(base.raw, { ...base, line: 0 }, next);
+        const changed = parseQuests(base.path, raw)[0];
+        if (!changed) throw new Error('The edited quest could not be read.');
+        const why = await onChange(base, next);
+        if (why) throw new Error(why);
+        editBase.current = { ...changed, line: base.line, log: base.log };
+        return undefined;
+      } catch (error) { setProblem(error instanceof Error ? error.message : String(error)); return base.path; }
+    }, () => JSON.stringify(next, null, 2));
+  }
+  const beginChapter = (item: LogEntry) => { chapterBase.current = quest; setEditing({ entry: item, words: item.text }); };
+  function updateChapter(item: LogEntry, words: string) {
+    setEditing({ entry: item, words }); setProblem(undefined);
+    scheduleChapter(async () => {
+      const base = chapterBase.current;
+      const entry = base.log.find(row => row.line === item.line);
+      try {
+        if (!entry) throw new Error('The chapter is missing.');
+        const why = await onChange(base, { kind: 'edit-chapter', entry, words });
+        if (why) throw new Error(why);
+        chapterBase.current = { ...base, log: base.log.map(row => row === entry ? { ...row, text: words.trim() } : row) };
+        return undefined;
+      } catch (error) { setProblem(error instanceof Error ? error.message : String(error)); return base.path; }
+    }, () => words);
+  }
   const saveDeadline = (date?: string) => send({ kind: 'deadline', date }, () => setDeadline(undefined));
   const chapters = quest.log.filter((item) => item.xp === undefined).length;
 
@@ -127,10 +156,10 @@ export function QuestDetail({ entry, art, today, onToggle, onProgress, onChange,
           <div className="quest-manage" hidden={Boolean(edit)}><button type="button" className="quiet-chip" disabled={busy || Boolean(edit)} onClick={() => { setDeleting(false); editBase.current = quest; setEdit({ kind: 'edit', title: quest.title, description: quest.desc ?? '', xp: quest.xp, tier: quest.tier, target: quest.target }); }}>Edit quest</button><button type="button" className="quiet-chip" disabled={busy} onClick={() => { deleteBase.current = quest; setDeleting(true); }}>Delete quest</button></div>
           {discarding && <div className="quest-manage-confirm" role="alert"><p>Discard the unsaved changes?</p><button type="button" className="quiet-chip" onClick={() => setDiscarding(false)}>Keep editing</button><button type="button" className="primary-button" onClick={onClose}>Discard and close</button></div>}
           {deleting && <div className="quest-manage-confirm" role="alert"><h3>Delete this quest?</h3><p>Its adventure log will also be removed. The rest of the note stays as it is.</p><button type="button" className="quiet-chip" disabled={busy} onClick={() => setDeleting(false)}>Keep quest</button><button type="button" className="primary-button" disabled={busy} onClick={() => send({ kind: 'delete' }, onClose, deleteBase.current)}>Confirm deletion</button></div>}
-          {edit && <form id="quest-edit-form" className="quest-edit-form" onSubmit={(event) => { event.preventDefault(); send(edit, () => { setEdit(undefined); onClose(); }, editBase.current); }}>
-            <label>Title<input autoFocus aria-label="Quest title" value={edit.title} onChange={(event) => setEdit({ ...edit, title: event.target.value })} /></label>
-            <label>Description<textarea aria-label="Quest description" value={edit.description} onChange={(event) => setEdit({ ...edit, description: event.target.value })} /></label>
-            <div className="quest-edit-numbers"><label>XP reward<input aria-label="XP reward" type="number" min="0" step="1" value={edit.xp} onChange={(event) => setEdit({ ...edit, xp: event.target.valueAsNumber })} /></label><label>Tier<select aria-label="Quest tier" value={edit.tier} onChange={(event) => setEdit({ ...edit, tier: event.target.value as typeof edit.tier })}>{Object.keys(TIERS).map((name) => <option key={name} value={name}>{name}</option>)}</select></label><label>Target · optional<input aria-label="Quest target" type="number" min={Math.max(1, quest.current ?? 0)} step="1" value={edit.target ?? ''} onChange={(event) => setEdit({ ...edit, target: event.target.value === '' ? undefined : event.target.valueAsNumber })} /></label></div>
+          {edit && <form id="quest-edit-form" className="quest-edit-form" onSubmit={(event) => event.preventDefault()}>
+            <label>Title<input autoFocus aria-label="Quest title" value={edit.title} onChange={(event) => updateQuest({ ...edit, title: event.target.value })} /></label>
+            <label>Description<textarea aria-label="Quest description" value={edit.description} onChange={(event) => updateQuest({ ...edit, description: event.target.value })} /></label>
+            <div className="quest-edit-numbers"><label>XP reward<input aria-label="XP reward" type="number" min="0" step="1" value={edit.xp} onChange={(event) => updateQuest({ ...edit, xp: event.target.valueAsNumber })} /></label><label>Tier<select aria-label="Quest tier" value={edit.tier} onChange={(event) => updateQuest({ ...edit, tier: event.target.value as typeof edit.tier })}>{Object.keys(TIERS).map((name) => <option key={name} value={name}>{name}</option>)}</select></label><label>Target · optional<input aria-label="Quest target" type="number" min={Math.max(1, quest.current ?? 0)} step="1" value={edit.target ?? ''} onChange={(event) => updateQuest({ ...edit, target: event.target.value === '' ? undefined : event.target.valueAsNumber })} /></label></div>
             <p className="faint">Progress and log entries are kept. Changing the reward or target updates the XP totals.</p>
           </form>}
           <div hidden={Boolean(edit)}>
@@ -165,14 +194,12 @@ export function QuestDetail({ entry, art, today, onToggle, onProgress, onChange,
                 <input
                   type="date"
                   value={deadline}
-                  onChange={(event) => setDeadline(event.target.value)}
+                  onChange={(event) => { setDeadline(event.target.value); if (event.target.value) saveDeadline(event.target.value); }}
                   onKeyDown={(event) => event.key === 'Enter' && deadline && saveDeadline(deadline)}
                   aria-label="Deadline"
                   data-testid="quest-deadline-field"
                 />
-                <button type="button" className="primary-button" disabled={!deadline || busy} onClick={() => saveDeadline(deadline)} data-testid="quest-deadline-save">
-                  Save
-                </button>
+                {problem && deadline && <button type="button" onClick={() => saveDeadline(deadline)}>Retry</button>}
                 {quest.deadline && (
                   <button type="button" className="quiet-chip" disabled={busy} onClick={() => saveDeadline(undefined)} data-testid="quest-deadline-clear">
                     Clear
@@ -244,22 +271,20 @@ export function QuestDetail({ entry, art, today, onToggle, onProgress, onChange,
                         <textarea
                           autoFocus
                           value={editing.words}
-                          onChange={(event) => setEditing({ entry: item, words: event.target.value })}
+                          onChange={(event) => updateChapter(item, event.target.value)}
                           onKeyDown={(event) => {
                             if (!sends(event)) return;
                             event.preventDefault();
-                            saveChapter();
+                            setEditing(undefined);
                           }}
                           aria-label="The chapter"
                           data-testid="chapter-edit-field"
                         />
                         <span className="quest-log-buttons">
                           <button type="button" className="quiet-chip" onClick={() => setEditing(undefined)}>
-                            Cancel
+                            Done
                           </button>
-                          <button type="button" className="primary-button" disabled={!editing.words.trim() || busy} onClick={saveChapter} data-testid="chapter-edit-save">
-                            Save
-                          </button>
+                          {problem && <button type="button" onClick={() => updateChapter(editing.entry, editing.words)}>Retry</button>}
                         </span>
                       </div>
                     </li>
@@ -267,11 +292,11 @@ export function QuestDetail({ entry, art, today, onToggle, onProgress, onChange,
                     <li key={item.line} className="quest-log-entry" data-testid="chapter" data-line={item.line}>
                       <span className="quest-log-dot" aria-hidden="true" />
                       <span className="quest-log-date">{item.date}</span>
-                      <button type="button" className="quest-log-words" onClick={() => setEditing({ entry: item, words: item.text })} title="Click to rewrite">
+                      <button type="button" className="quest-log-words" onClick={() => beginChapter(item)} title="Click to rewrite">
                         {item.text}
                       </button>
                       <span className="quest-log-actions">
-                        <button type="button" className="quest-log-action" onClick={() => setEditing({ entry: item, words: item.text })} aria-label="Rewrite this chapter" title="Rewrite" data-testid="chapter-edit">
+                        <button type="button" className="quest-log-action" onClick={() => beginChapter(item)} aria-label="Rewrite this chapter" title="Rewrite" data-testid="chapter-edit">
                           ✎
                         </button>
                         <button
@@ -323,7 +348,7 @@ export function QuestDetail({ entry, art, today, onToggle, onProgress, onChange,
         </div>
 
         <footer className="wizard-foot">
-          {edit ? <><button type="button" className="quiet-chip" disabled={busy} onClick={() => setEdit(undefined)}>Cancel edit</button><button type="submit" form="quest-edit-form" className="wizard-continue" disabled={busy || !edit.title.trim()}>{busy ? 'Saving…' : 'Save quest'}</button></> : <>
+          {edit ? <><button type="button" className="quiet-chip" onClick={onClose}>Done</button>{problem && <button type="button" onClick={() => updateQuest(edit)}>Retry</button>}</> : <>
           <span className="wizard-step">{quest.done ? (quest.doneOn ? `Done ${formatDate(parseDate(quest.doneOn, 'YYYY-MM-DD') ?? today, 'D MMM')}` : 'Done') : when ? `Open · ${when}` : 'Open'}</span>
           <button
             type="button"

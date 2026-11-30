@@ -73,7 +73,6 @@ describe('Obsidian .base migration and editable views', () => {
     const path = 'Rating/music/Seven Bells for Nobody.md', original = readFileSync(join(root, path), 'utf8');
     await $('[aria-label="Edit rating in Seven Bells for Nobody"]').click();
     await $('.base-cell-editor textarea').setValue('91');
-    await $('.base-cell-editor').$('button=Save').click();
     await browser.waitUntil(() => readFileSync(join(root, path), 'utf8').includes('rating: 91'));
     expect(readFileSync(join(root, path), 'utf8')).toBe(original.replace('rating: 90', 'rating: 91'));
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([`changed: ${path}`]);

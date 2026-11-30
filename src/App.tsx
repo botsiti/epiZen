@@ -1,3 +1,4 @@
+import { AutosaveRecovery } from './components/useAutosave';
 import { applyHabitRewards } from './lib/habitRewards';
 import { checkWallpaper } from './components/settings/checkWallpaper';
 import { LiveWallpaper } from './components/settings/WallpaperMedia';
@@ -47,7 +48,7 @@ import { useLibraryFilters } from './components/library/useLibraryFilters';
 import type { PeriodicSpec } from './components/periodic/types';
 import { MissingNote, NoVault, Problem, Unsaved } from './components/Screens';
 import { VaultSetup } from './components/workspace/VaultSetup';
-import { createStarterVault, starterNotes, vaultPreferences, vaultPreferencesPatch } from './lib/vaultSetup';
+import { changedPeriodicLocations, calendarLocations, createStarterVault, starterNotes, vaultPreferences, vaultPreferencesPatch } from './lib/vaultSetup';
 import { librarySources } from './lib/librarySources';
 import { attachmentLocation, creationFolder } from './lib/filePreferences';
 import { noteLinkTargets } from './lib/fileLinks';
@@ -278,7 +279,8 @@ export function App() {
   const fileKeys = useMemo(() => readFileKeys(settings.fileKeys), [settings.fileKeys]);
   const notes = useMemo(() => files.filter((file) => file.kind === 'note').map((file) => file.path.replace(/\.md$/i, '')), [files]);
   const dailyNaming = status?.state === 'open' ? status.dailyNaming : undefined;
-  const preferences = useMemo(() => vaultPreferences(settings, vault ?? '', dailyNaming), [settings, vault, dailyNaming]);
+  const locations = useMemo(() => calendarLocations(files), [files]);
+  const preferences = useMemo(() => vaultPreferences(settings, vault ?? '', dailyNaming, locations), [settings, vault, dailyNaming, locations]);
   const persistLibraryFilters = useCallback((filters: LibraryFilters) => updateSettings({ libraryFilters: filters }).then(() => undefined), []);
   const savedLibraryFilters = useLibraryFilters(settings.libraryFilters, status?.state === 'open', preferences.complete, persistLibraryFilters);
   const periodic = preferences.periodic;
@@ -466,6 +468,7 @@ export function App() {
     const spec = plugins.library && view.kind === 'note' ? kindOfPath(view.path) : undefined;
     return spec && { spec, onOpenLibrary: () => openLibrary(spec.kind), onCoverSaved: refresh };
   }, [view, openLibrary, refresh, plugins.library]);
+  const editingNote = view.kind === 'note' && /\.md$/i.test(view.path) && (view.editing ?? (!periodicPage && !mediaPage));
   const noteSaved = useCallback((path: string, text: string) => {
     setTexts((prev) => new Map(prev).set(path, text));
     setFiles((prev) => prev.map((file) => file.path === path ? { ...file, modified: Date.now(), size: new TextEncoder().encode(text).length } : file));
@@ -640,7 +643,7 @@ export function App() {
     newTab,
     closeTab: () => update(closeActive),
     closeOthers: () => update((previous) => closeOtherTabs(previous)),
-    editNote: () => { if (view.kind === 'note' && /\.md$/i.test(view.path)) setEditing(tab.id, !view.editing); },
+    editNote: () => { if (view.kind === 'note' && /\.md$/i.test(view.path)) setEditing(tab.id, !editingNote); },
     toggleLeftSidebar: toggleLeft,
     toggleRightSidebar: toggleRight,
     toggleAssistant: () => { if (plugins.spike) setAssistantOpen((open) => !open); else go({ kind: 'settings', section: 'plugins' }); },
@@ -684,13 +687,13 @@ export function App() {
       if (status?.state !== 'open') throw new Error('No vault is open.');
       if (next.plugins && plugins.timer && !effectivePlugins(next.plugins).timer && timerBusy.current) throw new Error('Stop the focus timer and resolve its pending saves before disabling this plugin.');
       if (plugins.spike && next.plugins?.spike === false) {
-        const unsaved = await flushAll();
+        const unsaved = await flushAll('note');
         if (unsaved.length) throw new Error(`Save or recover ${unsaved.join(', ')} before disabling Spike.`);
         setAssistantOpen(false);
       }
       if (next.rewards) await saveRewards(next.rewards.revision, next.rewards.value);
       const latest = await getSettings();
-      const patch = vaultPreferencesPatch(latest, status.root, rememberPeriodic(periodic, next.periodic), next.recognition ?? recognition, next.fileDefaults);
+      const patch = vaultPreferencesPatch(latest, status.root, changedPeriodicLocations(vaultPreferences(latest, status.root).periodic, periodic, next.periodic), next.recognition ?? recognition, next.fileDefaults);
       const pluginPatch = next.plugins ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, next.plugins, next.homeSections ?? homeSections, next.features.checkIns, next.pluginDisplay) : {};
       setSettings(await updateSettings({ ...patch, ...pluginPatch, ...(next.calendarTimeZone !== undefined ? { calendarTimeZone: next.calendarTimeZone } : {}), ...(!preferences.complete && settings.libraryFilters === undefined ? { libraryFilters: DEFAULT_FILTERS } : {}), librarySources: next.sources, lifetimeYears: next.lifetimeYears, birthDate: next.birthDate.trim() || null, podcasts: next.podcasts, periodicFeatures: next.features }));
     },
@@ -760,7 +763,7 @@ export function App() {
   );
   // The note open in the editor, if one is. The timer doesn't write into it under the editor's
   // hands (the editor's next save would be refused); its blocks wait until Done.
-  const editingPath = view.kind === 'note' && view.editing ? view.path : undefined;
+  const editingPath = view.kind === 'note' && editingNote ? view.path : undefined;
   const editing = useRef(editingPath);
   useEffect(() => {
     editing.current = editingPath;
@@ -802,14 +805,15 @@ export function App() {
     if (!vault || fileOperation.current) throw new Error('Wait for the current file action to finish.');
     fileOperation.current = true;
     setFileBusy(true);
+    const resumeTimerWrites = await timer.holdWrites();
     try {
       const unsaved = await flushAll();
       if (unsaved.length) throw new Error('Save or recover the unsaved notes before changing files.');
       await edits.current;
       const isDaily = catalog.byPath.get(path)?.period === 'day';
-      const timerOwnsNote = timer.state.session?.task.path === path || timer.state.pending.some((block) => block.task.path === path);
-      if (action !== 'duplicate' && (timerOwnsNote || (isDaily && (timer.state.session || timer.state.pending.length)))) {
-        throw new Error('Finish the focus timer and save its pending time before changing this note.');
+      const timerOwnsNote = timer.state.session?.task.path === path || timer.state.pending.some(block => block.task.path === path);
+      if (action === 'delete' && (timerOwnsNote || (isDaily && (timer.state.session || timer.state.pending.length)))) {
+        throw new Error('Finish the focus timer and resolve its pending time before deleting this note.');
       }
       if (action === 'delete') {
         const expected = await readNote(path, vault);
@@ -836,7 +840,7 @@ export function App() {
       const [snapshot, found, latest] = await Promise.all([readAllNotes(), listFiles(), getSettings()]);
       const source = snapshot.find((note) => note.path === path);
       if (!source) throw new Error('This note is no longer in the vault.');
-      const scoped = vaultPreferences(latest, vault, dailyNaming);
+      const scoped = vaultPreferences(latest, vault, dailyNaming, locations);
       const linkEdits = renameLinkEdits(scoped.fileDefaults.updateLinks ? snapshot : [source], found, path, destination);
       const patch = relocatedNoteSettings(latest, vault, path, destination, source.text, scoped.periodic, scoped.recognition);
       try {
@@ -848,6 +852,8 @@ export function App() {
         finally { setNoteVersion((version) => version + 1); }
         throw err;
       }
+      try { await timer.moveNote(vault, path, destination); }
+      catch (error) { setFileActionError(`Moved the note. Timer state could not be saved: ${reason(error)}`); }
       if (patch) {
         try { setSettings(await updateSettings(patch)); }
         catch (err) {
@@ -869,10 +875,12 @@ export function App() {
       setNoteVersion((version) => version + 1);
       if (action === 'move') revealExplorerFolder(folder);
     } finally {
+      // Pending blocks, including midnight splits, must see the updated note and date indexes.
       fileOperation.current = false;
-      setFileBusy(false);
+      try { flushSync(() => setFileBusy(false)); }
+      finally { resumeTimerWrites(); }
     }
-  }, [vault, dailyNaming, timer.state.session, timer.state.pending, catalog, update, go, refresh, revealExplorerFolder]);
+  }, [vault, dailyNaming, locations, timer, catalog, update, go, refresh, revealExplorerFolder]);
   const moveFromExplorer = (path: string, folder: string) => {
     if (fileOperation.current) return;
     setFileActionError(undefined);
@@ -1082,6 +1090,7 @@ export function App() {
           onAssistant={plugins.spike ? () => setAssistantOpen((open) => !open) : undefined}
           assistantOpen={assistantOpen}
         />
+        <AutosaveRecovery value={(path, draft, why) => showUnsaved(tab.id, path, draft, why)}>
         <main className={view.kind === 'graph' ? 'main is-graph' : view.kind === 'settings' ? 'main is-preferences' : view.kind === 'calendar' ? 'main is-calendar' : 'main'} ref={main} onScroll={onScroll} inert={fileBusy}>
           {/* Only the tab in front is drawn, afresh for each tab: an editor leaving saves as it goes. */}
           <Fragment key={tab.id}>
@@ -1138,11 +1147,12 @@ export function App() {
                 path={view.path}
                 vaultRoot={status.root}
                 expenseAttachmentFolder={attachmentLocation(preferences.fileDefaults, view.path)}
+                editingToolbar={plugins.editingToolbar}
                 basesEnabled={plugins.bases}
                 onImageAdded={(path) => setFiles((previous) => previous.some((file) => file.path === path) ? previous : [...previous, { path, kind: 'image' }])}
                 files={files}
                 onOpenLink={openLink}
-                editing={Boolean(view.editing)}
+                editing={editingNote}
                 onEditingChange={(editing) => setEditing(tab.id, editing)}
                 onRename={() => chooseNoteAction(view.path, 'rename')}
                 onSaved={noteSaved}
@@ -1232,6 +1242,7 @@ export function App() {
             </PluginRoute>
           </Fragment>
         </main>
+        </AutosaveRecovery>
       </div>
       {noteMenu && <NoteMenu {...noteMenu} onClose={() => setNoteMenu(undefined)} onPick={(action) => chooseNoteAction(noteMenu.path, action)} />}
       {noteAction && <NoteActionDialog key={`${noteAction.action}:${noteAction.path}`} {...noteAction} folders={folders} updateLinks={preferences.fileDefaults.updateLinks} onClose={() => setNoteAction(undefined)} onRun={runNoteAction} />}

@@ -1,5 +1,5 @@
 import { PluginAppearance } from '../workspace/PluginDisplay';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { groupRows, parseBase, queryBase, type BaseDefinition, type BaseSort } from '../../lib/bases/bases';
 import { patchBase, type BasePatch } from '../../lib/bases/document';
 import { parseDataview } from '../../lib/bases/dataview';
@@ -8,7 +8,7 @@ import { ErrorBoundary } from '../ErrorBoundary';
 import { BaseControls } from './BaseControls';
 import { BaseRows } from './BaseRows';
 import { useBases } from './context';
-import { flushBeforeClose } from '../../lib/saving';
+import { flushBeforeClose, trackSave } from '../../lib/saving';
 import { filterFolder } from '../../lib/bases/filterRules';
 import { noteFolder } from '../../lib/links';
 import './bases.css';
@@ -67,16 +67,31 @@ export function BaseBlock({ source, language = 'base', path, defaultView, onOpen
     pending.current = job;
     await job;
   };
-  useEffect(() => flushBeforeClose(async () => {
-    if (pending.current) await pending.current;
-    return recovery.current.revision.draft === recovery.current.revision.expected ? undefined : path;
-  }), [path]);
-  useEffect(() => () => {
-    void Promise.resolve(pending.current).then(() => {
+  const saveLatest = useRef(save);
+  const canSave = writable && !parsed.error && !error;
+  const valid = useRef(canSave);
+  useLayoutEffect(() => { saveLatest.current = save; valid.current = canSave; });
+  useEffect(() => {
+    if (!dirty || !canSave || busy) return;
+    const timer = setTimeout(() => void saveLatest.current(), 450);
+    return () => clearTimeout(timer);
+  }, [revision, dirty, canSave, busy]);
+  useEffect(() => {
+    const flush = async () => {
+      if (pending.current) await pending.current;
       const current = recovery.current;
-      if (current.revision.draft !== current.revision.expected) current.onRecover?.(current.revision.draft, current.error);
-    });
-  }, []);
+      if (current.revision.draft !== current.revision.expected && valid.current) await saveLatest.current(current.revision.draft);
+      return recovery.current.revision.draft !== recovery.current.revision.expected ? path : undefined;
+    };
+    const stop = flushBeforeClose(flush);
+    return () => {
+      stop();
+      void trackSave(flush().then(problem => {
+        if (problem) recovery.current.onRecover?.(recovery.current.revision.draft, recovery.current.error);
+        return problem;
+      }));
+    };
+  }, [path]);
   const apply = (patch: BasePatch) => {
     try {
       const draft = patchBase(revision.draft, patch); parseBase(draft, { rows: data?.rows, path });
@@ -104,7 +119,7 @@ export function BaseBlock({ source, language = 'base', path, defaultView, onOpen
       <button type="button" className="base-tool" aria-pressed={sourceOpen} onClick={() => setSourceOpen(!sourceOpen)} aria-label="Base source">&lt;/&gt;</button>
     </div>}
     {error && <div className="base-message" role="alert">{error}{dirty && <p>Your changes are still here. Copy the source or save again after resolving the conflict.</p>}<button type="button" className="quiet-button" onClick={() => void (dirty ? save() : refresh())}>Try again</button></div>}
-    {dirty && writable && <div className="base-unsaved"><span>Unsaved base changes</span><button type="button" className="quiet-button" disabled={busy || Boolean(parsed.error)} onClick={() => void save()}>Save changes</button><button type="button" className="quiet-button" disabled={busy} onClick={() => { setRevision({ expected: source, draft: source }); setError(undefined); }}>Discard changes</button></div>}
+    {dirty && writable && (error || parsed.error) && <div className="base-unsaved"><button type="button" className="quiet-button" disabled={busy} onClick={() => { setRevision({ expected: source, draft: source }); setError(undefined); }}>Discard changes</button></div>}
     {parsed.error ? <p className="base-message" role="alert">This base can’t be displayed. {parsed.error}</p> : data?.enabled === false ? <div className="base-message" role="status">epiBase is disabled. Enable it in Settings → Plugins to display this base.{data.onOpenSettings && <button type="button" className="quiet-button" onClick={data.onOpenSettings}>Open plugin settings</button>}</div> : !data ? <p className="base-message" role="status">Open a vault to see this base.</p> : view && <ErrorBoundary label="This base view">
       {unavailable > 0 && <p className="base-message">{unavailable} {unavailable === 1 ? 'note has' : 'notes have'} unreadable properties and could not be included.</p>}
       {view.unavailable || result.error ? <p className="base-message" role="alert">{view.unavailable ?? result.error}</p> : <>
@@ -118,6 +133,6 @@ export function BaseBlock({ source, language = 'base', path, defaultView, onOpen
         <div className="base-footer">{sortOverride && <button type="button" className="quiet-button" onClick={() => setSortOverride(undefined)}>Restore saved sort</button>}{result.rows.length > 100 && <nav aria-label="Table pages"><button type="button" className="quiet-button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button><span>{currentPage + 1} / {Math.ceil(result.rows.length / 100)}</span><button type="button" className="quiet-button" disabled={(currentPage + 1) * 100 >= result.rows.length} onClick={() => setPage(currentPage + 1)}>Next</button></nav>}</div>
       </>}
     </ErrorBoundary>}
-    {(sourceOpen || parsed.error || view?.unavailable || !data || data.enabled === false) && <details className="base-source" open={data?.enabled !== false}><summary>Base source</summary>{writable ? <textarea aria-label="Base YAML source" spellCheck={false} disabled={busy} value={revision.draft} onChange={(event) => setRevision({ ...revision, draft: event.target.value })} /> : <pre><code>{revision.draft}</code></pre>}</details>}
+    {(sourceOpen || parsed.error || view?.unavailable || !data || data.enabled === false) && <details className="base-source" open={data?.enabled !== false}><summary>Base source</summary>{writable ? <textarea aria-label="Base YAML source" spellCheck={false} disabled={busy} value={revision.draft} onChange={(event) => { setError(undefined); setRevision({ ...revision, draft: event.target.value }); }} /> : <pre><code>{revision.draft}</code></pre>}</details>}
   </section></PluginAppearance>;
 }

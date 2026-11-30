@@ -15,8 +15,12 @@ async function select(css: string, value: string) {
   }, css, value);
   await expect($(css)).toHaveValue(value);
 }
-async function section(name: string) { await $(`[data-testid="settings-nav-${name}"]`).click(); }
-async function save() { await scrollIntoView('[data-testid="settings-save"]'); await $('[data-testid="settings-save"]').click(); await $('[data-testid="settings"] .save-state').waitForDisplayed(); }
+async function section(name: string) {
+  const target = $(`[data-testid="settings-nav-${name}"]`);
+  if (!await target.isDisplayed()) await $('[aria-label="Browse settings sections"]').click();
+  await target.click();
+}
+async function save() { await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved'); }
 
 async function saveColorTheme(name: string) {
   const radio = 'input[name="color-theme"][aria-label="' + name + '"]';
@@ -24,7 +28,7 @@ async function saveColorTheme(name: string) {
   await scrollIntoView(label);
   await $(label).click();
   await expect($(radio)).toBeSelected();
-  await $('button=Save appearance').click();
+  await $('.appearance-form .preferences-local-action [role="status"]').waitForDisplayed();
   await expect($('.appearance-form .preferences-local-action [role="status"]')).toHaveText('Appearance saved for the whole app.');
   await expect($('html')).toHaveAttribute('data-color-theme', name);
 }
@@ -156,6 +160,8 @@ describe('focused preferences and file creation', () => {
       await $('[data-testid="open-settings"]').click();
       await $('[aria-label="Browse settings sections"]').click();
       await expect($('[aria-label="Browse settings sections"]')).toHaveAttribute('aria-expanded', 'true');
+      await expect($('.settings-directory [aria-label="Application"]')).toBeDisplayed();
+      await expect($('.settings-directory [aria-label="Built-in plugins"]')).toBeDisplayed();
       await screenshot('176-settings-section-browser');
       await section('home');
       await $('[data-testid="settings-lifetime-years"]').setValue('95');
@@ -220,7 +226,8 @@ describe('focused preferences and file creation', () => {
     if (await folder.getAttribute('data-open') !== 'true') await folder.click();
     const source = '[data-testid="tree-note"][data-path="Fresh ideas/First thought.md"]';
     await $(source).click();
-    await pressCommand('e');
+    await expect($('[aria-label="Editing mode"]')).toHaveValue('live');
+    await expect($('[data-testid="preview"]')).not.toBeExisting();
     const target = '[data-testid="editor"] .cm-content';
     await $(target).waitForDisplayed();
     await $(target).click();

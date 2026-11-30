@@ -32,8 +32,7 @@ export function MonthlyReview({ path, text, tab, files = [], onSave, onRecover, 
     </div>
     <div hidden={tab !== 'Decisions'}><ReviewField field="decisions" path={path} text={text} onSave={onSave} onRecover={onRecover} title="Decisions" hint="The choices that changed your direction. Record what you chose, why, and what happens next." /></div>
     <div hidden={tab !== 'Expenses'}>
-      <ReviewField field="spending" path={path} text={text} onSave={onSave} onRecover={onRecover} title="Total spent" hint="Your monthly total, also shown in Home summaries." />
-      <ReviewField field="expenses" path={path} text={text} files={files} active={tab === 'Expenses'} onSave={onSave} onRecover={onRecover} onImportPhoto={onImportPhoto} title="Money" hint="A little space to reflect on what came in, what went out, and what matters next." />
+      <ExpenseEditor path={path} text={text} files={files} active={tab === 'Expenses'} onSave={onSave} onRecover={onRecover} onImportPhoto={onImportPhoto} />
     </div>
     <div hidden={tab !== 'Wheel of Life'}>
       <section className="card glass monthly-areas">
@@ -64,12 +63,11 @@ interface FieldProps {
   hint: string;
   sphere?: boolean;
   onRating?: (name: string, rating: string) => void;
-  files?: VaultFile[];
-  active?: boolean;
-  onImportPhoto?: Props['onImportPhoto'];
 }
 
-function ReviewField({ field, path, text, onSave, onRecover, title, hint, sphere, onRating, files = [], active, onImportPhoto }: FieldProps) {
+type DraftProps = Pick<FieldProps, 'path' | 'text' | 'field' | 'onSave' | 'onRecover'> & Pick<Props, 'onImportPhoto'>;
+
+function useMonthlyDraft({ field, path, text, onSave, onRecover, onImportPhoto }: DraftProps) {
   const section = readMonthlySection(text, field);
   if (field === 'spending' && !section.problem) { try { readSpending(section.value); } catch (err) { section.problem = String((err as Error).message); } }
   const [draft, setDraft] = useState(section.value);
@@ -129,7 +127,7 @@ function ReviewField({ field, path, text, onSave, onRecover, title, hint, sphere
     const problem = await work;
     pending.current = undefined;
     if (problem) {
-      if (recover || !mounted.current) callbacks.current.onRecover(field, value, source, seen.snapshot, problem);
+      if (recover || !mounted.current) callbacks.current.onRecover(field, state.current.draft, source, seen.snapshot, problem);
       else setStatus({ message: problem, failed: true });
       return path;
     }
@@ -141,8 +139,9 @@ function ReviewField({ field, path, text, onSave, onRecover, title, hint, sphere
       callbacks.current.onRecover(field, state.current.draft, source, seen.snapshot, message);
       return path;
     }
-    const updated = readMonthlySection(savedText, field);
-    if (state.current.draft === entered) { state.current.draft = value; if (mounted.current) setDraft(value); }
+    // Markdown sections may trim whitespace or normalize amounts on disk. Keep the exact
+    // input as the clean editor baseline so a pause never moves the caret or drops a blank line.
+    const updated = { ...readMonthlySection(savedText, field), value: entered };
     state.current.base = updated;
     state.current.source = savedText;
     if (mounted.current) {
@@ -162,7 +161,18 @@ function ReviewField({ field, path, text, onSave, onRecover, title, hint, sphere
     };
   }, [persist]);
 
-  const update = (value: string) => { state.current.draft = value; setDraft(value); setStatus({}); };
+  useEffect(() => {
+    if (draft === base.value || addingPhoto || status.failed) return;
+    const timer = setTimeout(() => void persist(), 450);
+    return () => clearTimeout(timer);
+  }, [draft, base.value, persist, addingPhoto, status.failed]);
+
+  const update = (edit: string | ((draft: string) => string)) => {
+    const value = typeof edit === 'string' ? edit : edit(state.current.draft);
+    state.current.draft = value;
+    setDraft(value);
+    setStatus({});
+  };
   const addPhoto = (file: File | undefined) => {
     if (!file || pendingPhoto.current) return;
     setAddingPhoto(true);
@@ -175,7 +185,7 @@ function ReviewField({ field, path, text, onSave, onRecover, title, hint, sphere
         const saved = await callbacks.current.onImportPhoto(bytes);
         const value = addExpensePhoto(state.current.draft, saved);
         state.current.draft = value;
-        if (mounted.current) { setDraft(value); setStatus({ message: 'Photo added. Save to keep it with this month.' }); }
+        if (mounted.current) { setDraft(value); setStatus({}); }
         return undefined;
       } catch (err) {
         const problem = err instanceof Error ? err.message : String(err);
@@ -188,29 +198,61 @@ function ReviewField({ field, path, text, onSave, onRecover, title, hint, sphere
     void work.then(() => { if (pendingPhoto.current === work) pendingPhoto.current = undefined; if (mounted.current) setAddingPhoto(false); });
     void trackSave(work.then((problem) => problem ? path : undefined));
   };
+  return { draft, dirty: draft !== base.value, problem: section.problem, status, persist, update, addPhoto, addingPhoto };
+}
+
+function ExpenseEditor({ path, text, files, active, onSave, onRecover, onImportPhoto }: Omit<Props, 'tab' | 'files'> & { files: VaultFile[]; active: boolean }) {
+  const props = { path, text, onSave, onRecover };
+  const total = useMonthlyDraft({ ...props, field: 'spending' });
+  const journal = useMonthlyDraft({ ...props, field: 'expenses', onImportPhoto });
+  const { amount, currency } = spendingInputs(total.draft);
+  const saving = total.status.saving || journal.status.saving;
+  const problem = total.problem || (total.status.failed && total.status.message)
+    || journal.problem || (journal.status.failed && journal.status.message);
+  const message = problem || (saving ? 'Saving…' : total.dirty || journal.dirty ? '' : journal.status.message || total.status.message);
+  return <section className="card glass monthly-field money-field" data-field="expenses" aria-label="Monthly expenses">
+    <h2>Expenses</h2>
+    <div className="money-total-inputs">
+      <label><span className="money-label">Amount spent</span>
+        <input inputMode="decimal" aria-label="Amount spent" placeholder="0" value={amount}
+          onChange={(event) => total.update(`**Amount:** ${event.target.value}\n**Currency:** ${currency}`)} /></label>
+      <label><span className="money-label" title="Optional three-letter currency code">Currency</span>
+        <input aria-label="Spending currency" placeholder="—" maxLength={3} value={currency}
+          onChange={(event) => total.update(`**Amount:** ${amount}\n**Currency:** ${event.target.value.toUpperCase()}`)} /></label>
+    </div>
+    <label className="money-writing"><span className="money-label">Reflection</span>
+      <textarea aria-label="Money reflection" rows={4} value={expenseText(journal.draft)}
+        onChange={(event) => journal.update((draft) => editExpenseText(draft, event.target.value))} />
+    </label>
+    {active && expensePhotos(journal.draft).length > 0 && <ExpenseImages text={journal.draft} path={path} files={files} disabled={journal.addingPhoto}
+      onRemove={(index) => journal.update((draft) => removeExpensePhoto(draft, index))} />}
+    <div className="money-actions">
+      <label className="money-photo-add" title="PNG, JPEG, GIF or WebP · up to 10 MB"><span aria-hidden="true">+</span>{journal.addingPhoto ? 'Adding…' : 'Add photo'}
+        <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" aria-label="Add photo" disabled={journal.addingPhoto || Boolean(journal.problem)}
+          onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; journal.addPhoto(file); }} />
+      </label>
+      <span role="status" className="monthly-status">{message}</span>
+      {(total.status.failed || journal.status.failed) && <button type="button" onClick={() => { void total.persist(); void journal.persist(); }}>Retry</button>}
+    </div>
+  </section>;
+}
+
+function ReviewField({ sphere, onRating, title, hint, ...props }: FieldProps) {
+  const { field } = props;
+  const { draft, problem, status, persist, update } = useMonthlyDraft(props);
   const current = sphere ? readSphere(draft) : undefined;
   useEffect(() => { if (sphere && onRating) onRating(title, current?.rating ?? ''); }, [sphere, onRating, title, current?.rating]);
-  const spending = spendingInputs(draft);
-  const label = sphere ? `${title} reflection` : field === 'expenses' ? 'Money reflection' : title;
-  const hasImages = field === 'expenses' && active && expensePhotos(draft).length > 0;
-  return <div className={sphere ? 'monthly-field is-area' : field === 'expenses' ? 'card glass monthly-field money-field' : 'card glass monthly-field'} data-testid="monthly-field" data-field={field}>
-    <div className="monthly-field-head"><div><h2>{title}</h2><p className="monthly-hint">{hint}</p></div><span role="status" className={status.failed ? 'monthly-status is-error' : 'monthly-status'}>{status.message}</span></div>
+  const label = sphere ? `${title} reflection` : title;
+  return <div className={sphere ? 'monthly-field is-area' : 'card glass monthly-field'} data-testid="monthly-field" data-field={field}>
+    <div className="monthly-field-head"><div><h2>{title}</h2><p className="monthly-hint">{hint}</p></div><span role="status" className={status.failed ? 'monthly-status is-error' : 'monthly-status'}>{status.saving ? 'Saving…' : status.message}</span></div>
     {sphere && <div className="wheel-rating"><div className="wheel-rating-heading"><span>How fulfilled do you feel?</span><strong>{current?.rating || '—'}<small> / 10</small></strong></div>
       <div className="wheel-rating-steps" role="group" aria-label={`${title} rating`}>{Array.from({ length: 11 }, (_, i) => <button type="button" key={i} aria-label={`Rate ${title} ${i} out of 10`} aria-pressed={current?.rating === String(i)} onClick={() => update(sphereValue(String(i), current?.notes ?? ''))}>{i}</button>)}</div>
       <div className="wheel-rating-captions"><span>Needs attention</span><button type="button" onClick={() => update(sphereValue('', current?.notes ?? ''))}>Clear rating</button><span>Fulfilled</span></div>
     </div>}
-    {field === 'spending' ? <div className="money-total-inputs"><label><span className="money-label">Amount spent</span><input inputMode="decimal" aria-label="Amount spent" placeholder="150,000" value={spending.amount} onChange={(event) => update(`**Amount:** ${event.target.value}\n**Currency:** ${spending.currency}`)} /></label><label><span className="money-label">Currency · optional</span><input aria-label="Spending currency" placeholder="RUB" maxLength={3} value={spending.currency} onChange={(event) => update(`**Amount:** ${spending.amount}\n**Currency:** ${event.target.value.toUpperCase()}`)} /></label></div> : <>
-    <div className={field === 'expenses' ? 'money-layout' : undefined}>
-      {field === 'expenses' && <div className="money-photos"><div className="money-photos-head"><div><span className="money-label">Photos</span><p>Keep a receipt or a snapshot of the month alongside your reflection.</p><small>PNG, JPEG, GIF or WebP · up to 10 MB</small></div><label className={addingPhoto || section.problem ? 'money-photo-add is-disabled' : 'money-photo-add'}><span aria-hidden="true">＋</span>{addingPhoto ? 'Adding…' : 'Add photo'}<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" aria-label="Add photo" disabled={addingPhoto || Boolean(section.problem)} onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; addPhoto(file); }} /></label></div>
-        {hasImages ? <><ExpenseImages text={draft} path={path} files={files} disabled={addingPhoto} onRemove={(index) => update(removeExpensePhoto(state.current.draft, index))} /><p className="money-photo-hint">Removing a photo here keeps its file in your vault.</p></> : <p className="money-photos-empty">No photos yet <span>· optional</span></p>}
-      </div>}
-      <label className="money-writing">{field === 'expenses' && <span className="money-label">Your reflection</span>}
-        <textarea aria-label={label} value={field === 'expenses' ? expenseText(draft) : current?.notes ?? draft} onChange={(event) => update(field === 'expenses' ? editExpenseText(state.current.draft, event.target.value) : sphere ? sphereValue(current?.rating ?? '', event.target.value) : event.target.value)} placeholder={field === 'expenses' ? 'How did the month feel financially?' : sphere ? 'Write a reflection…' : 'Write here…'} rows={sphere ? 6 : field === 'expenses' ? 7 : 10} />
-      </label>
-    </div>
-    </>}
-    {section.problem && <p className="monthly-problem" role="alert">{section.problem}</p>}
-    <div className="monthly-actions"><span>{draft === base.value ? 'Stored in this month’s note' : 'Unsaved changes'}</span><button type="button" className="primary-button" data-testid="monthly-save" disabled={draft === base.value || Boolean(status.saving) || addingPhoto || Boolean(section.problem)} onClick={() => void persist()}>{status.saving ? 'Saving…' : 'Save'}</button></div>
+    <textarea aria-label={label} value={current?.notes ?? draft} onChange={(event) => update(sphere ? sphereValue(current?.rating ?? '', event.target.value) : event.target.value)}
+      placeholder={sphere ? 'Write a reflection…' : 'Write here…'} rows={sphere ? 6 : 10} />
+    {problem && <p className="monthly-problem" role="alert">{problem}</p>}
+    {status.failed && <button type="button" className="quiet-button" onClick={() => void persist()}>Retry</button>}
   </div>;
 }
 

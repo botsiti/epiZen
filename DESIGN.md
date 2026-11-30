@@ -71,7 +71,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   order. A note indents one step past its folder's name. Long names end in "…". The selected
   note gets an accent bar and a soft accent background.
 - **File actions**: a note or media title opens a filename editor. A right-click on a note in the
-  sidebar offers Duplicate, Reveal in Finder, Rename, Move to folder and Delete. Drag a note to a
+  sidebar offers Duplicate, Reveal in Finder, Rename, Move to folder and Delete. Move to folder opens a searchable list. Click a destination or use the arrow keys and Enter to move it. A running focus session follows the note and keeps its elapsed time. Drag a note to a
   folder or to the Files header to move it to the vault root. Folder targets highlight and expand
   briefly after hover. Rename and move update open tabs and, by default, links to the note, preserving link labels,
   headings, block references and all text outside the link destinations. Conflicts keep outside
@@ -117,10 +117,10 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 - **Calendar**: a month above the notes in the sidebar, Monday first, with faint ISO week numbers.
   A small accent dot under a day or week that has its note; today in accent; the open note's day
   gets the soft accent background. Days of other months are faint.
-- **Editor**: the note's source on the left and a live preview on the right, with space between them
-  and no line. Headings and emphasis show in the source; Markdown's own marks are faint. Obsidian
-  highlights and coloured text render in the preview and reading view, with softly rounded highlights;
-  `==text==` uses sage while explicit note colours are preserved. Format text offers the study palette, custom hex colours, bold, underline and superscript. A faint "Saving…" or "Saved" sits by the title.
+- **Editor**: ordinary Markdown notes open in a single editable reading column. Live preview
+  reveals Markdown markers at the selection. The mode menu also offers Source and Split preview.
+  The built-in Editing toolbar formats the selection and uses the editor's undo history. Note
+  edits save after a short pause. A failed write keeps the draft available for recovery.
 - **Tabs and the right sidebar**: see "Tabs and the right sidebar" below. Backlinks live there now,
   not under the note.
 - **Link suggestions**: after `[[` in the editor, a surface list with a hairline; the matched letters
@@ -506,7 +506,7 @@ nothing cramped, nothing cut off without "…", chevrons that match their folder
 ### Monthly decisions, spending and Wheel of Life
 
 Monthly reviews have a dedicated **Decisions** tab, distinct from the reflection: choices, reasons
-and next steps. **Expenses** includes a manually entered total and optional three-letter currency,
+and next steps. **Expenses** uses one autosaving card for the total, reflection and photo links. The attachment control sits beneath the full-width reflection. The card includes a manually entered total and optional three-letter currency,
 kept separately from photos and finance prose. Home Summaries shows Decisions in its own column
 and Expenses beside the month's metrics; unrecorded totals remain empty, including on months with
 no daily notes. These values live in ordinary `## Decisions` and `## Monthly spending` sections.
@@ -558,10 +558,9 @@ all past months. Archive, resume and create forms retain failed drafts and repor
 
 ### Focused preferences and file creation
 
-Settings uses a searchable horizontal section strip beneath a sticky toolbar. All nine sections
-share a serif page title, a short description and a common reading edge. The compact browse
-control expands the strip into a directory when the pane is narrow. Workspace drafts share the
-toolbar Save action. Appearance, assistant connection and voice use their own save actions.
+Settings uses a searchable sidebar. Application groups Appearance, Hotkeys and Files & links.
+Built-in plugins groups the plugin manager and module preferences. In narrow panes, Sections opens
+the same grouped directory above the current page. Workspace and appearance preferences apply automatically. Assistant connection and voice credentials have explicit setup actions.
 Plugins supports search, on/off filtering and inline configuration. Calendar configuration also
 offers the application-wide time zone. Periodic notes uses a Daily / Weekly / Monthly selector.
 Homepage shows lifetime progress while editing. Library owns catalogue sources and podcast
@@ -570,6 +569,11 @@ artwork. Appearance compares solid and glass surfaces before saving.
 Daily notes offers a folder-scoped preview of existing notes before connecting their calendar dates.
 The date-order choice uses an actual example. Duplicate-date choices and individual date corrections
 sit behind Review existing notes. Connecting saves only app preferences; it never moves or edits notes.
+
+Manual notes default to the current note’s folder. Each periodic note type has its own destination.
+For an old vault-root default, use the vault’s Daily Notes configuration and recognized Calendar year
+folders. New layouts use dedicated days, weeks and months folders under Calendar. A previously
+configured location or naming pattern takes precedence.
 
 The explorer has distinct New note, New folder and Collapse actions. A folder gets an inline name
 field with Enter to create and Escape to cancel. Failed creation retains its draft. Empty folders

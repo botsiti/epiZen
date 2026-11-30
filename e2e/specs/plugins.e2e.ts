@@ -5,7 +5,7 @@ import { vaultCopy } from '../paths';
 import { openFolders, openNote, prepareWindow, screenshot, scrollIntoView, showTab, selectOption } from '../support';
 const root = join(dirname(vaultCopy()), 'plugins-vault');
 const DAY = 'Journal/24.11.2026.md';
-async function save() { await scrollIntoView('[data-testid="settings-save"]'); await $('[data-testid="settings-save"]').click(); await $('[data-testid="settings"] .save-state').waitForDisplayed(); }
+async function save() { await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved'); }
 async function toggle(name: string) { await $(`[aria-label="Enable ${name}"]`).click(); }
 describe('a Markdown core with optional workflows', () => {
   before(prepareWindow);

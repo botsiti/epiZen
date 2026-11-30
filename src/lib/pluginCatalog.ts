@@ -1,3 +1,4 @@
+import { editingToolbarPlugin } from './builtins/editingToolbar';
 import { homePlugin } from './builtins/home';
 import { basesPlugin } from './builtins/bases';
 import { libraryPlugin } from './builtins/library';
@@ -15,6 +16,7 @@ import { menubarPlugin } from './builtins/menubar';
 import type { View } from './tabs';
 
 const modules = {
+  editingToolbar: editingToolbarPlugin,
   home: homePlugin,
   bases: basesPlugin,
   library: libraryPlugin,

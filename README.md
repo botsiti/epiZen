@@ -9,6 +9,8 @@ Built with Tauri 2, Rust, React and TypeScript.
 [Download the latest release](https://github.com/botsiti/epiZen/releases/latest) ·
 [All features & shortcuts](docs/FEATURES.md) · [Changelog](CHANGELOG.md) · [Release process](RELEASING.md)
 
+Ordinary notes open in single-pane Live Preview. The optional Editing toolbar formats selected text, and Settings has a searchable directory of built-in modules.
+
 ## What you can do
 
 - **Write and connect notes.** Frontmatter, wikilinks, embeds, callouts, tasks, highlights and a live

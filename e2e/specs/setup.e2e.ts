@@ -17,9 +17,7 @@ describe('vault setup and notes from other apps', () => {
     await screenshot('110-empty-markdown-vault');
     await $('[data-testid="open-settings"]').click();
     for (const name of ['Homepage', 'Periodic notes', 'Library', 'Check-ins']) await $(`[aria-label="Enable ${name}"]`).click();
-    await scrollIntoView('[data-testid="settings-save"]');
-    await $('[data-testid="settings-save"]').click();
-    await $('[data-testid="settings"] .save-state').waitForDisplayed();
+    await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved');
     await $('[data-testid="sidebar-vault"]').click();
     await $('[data-testid="home"]').waitForDisplayed();
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
@@ -58,9 +56,7 @@ describe('vault setup and notes from other apps', () => {
     await $('[data-testid="settings-day-format"]').setValue('[Day ]DD.MM.YYYY');
     await scrollIntoView('[data-testid="settings-day"]');
     await screenshot('115-future-name-preferences');
-    await scrollIntoView('[data-testid="settings-save"]');
-    await $('[data-testid="settings-save"]').click();
-    await $('[data-testid="settings"] .save-state').waitForDisplayed();
+    await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved');
     await showMonth('May 2025');
     await $('[data-testid="calendar-day"][data-date="2025-05-22"]').click();
     await expect($('[data-testid="note"]')).toHaveAttribute('data-path', imported[0]!.path);
@@ -113,9 +109,7 @@ describe('vault setup and notes from other apps', () => {
     await $('[data-testid="periodic-recognition"] summary').click();
     await $('[data-testid="periodic-recognition"] summary').click();
     await $('button=Apply link').click();
-    await scrollIntoView('[data-testid="settings-save"]');
-    await $('[data-testid="settings-save"]').click();
-    await $('[data-testid="settings"] .save-state').waitForDisplayed();
+    await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved');
     await $('[data-testid="calendar-day"][data-date="2025-05-22"]').click();
     await expect($('[data-testid="note"]')).toHaveAttribute('data-path', duplicate);
     await $('[data-testid="calendar-day"][data-date="2025-05-21"]').click();

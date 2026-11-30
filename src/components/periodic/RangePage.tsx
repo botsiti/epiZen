@@ -1,4 +1,5 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useAutosave } from '../useAutosave';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { metricColor, metricMean } from '../../lib/metricStatus';
 import { habitColor, METRICS } from '../../lib/categories';
 import { noteTitle } from '../../lib/links';
@@ -89,7 +90,7 @@ export function WeekPage({ spec, path, text, actions }: Props) {
                 ))}
               </div>
             </Section>
-            <WeekReflections text={text} i={13} onSave={actions.onSetSection} />
+            <WeekReflections path={path} onRecover={actions.onRecoverWeek} text={text} i={13} onSave={actions.onSetSection} />
             <Media days={days} spec={spec} actions={actions} title="Listened and watched this week" />
           </>
         )}
@@ -290,12 +291,12 @@ function DayCard({ entry, i, spec, actions }: { entry: DayEntry; i: number; spec
 }
 
 /** The weekly note's Plus, Minus and Next, three cards to write in, as the Obsidian weekly dashboard has them. */
-function WeekReflections({ text, i, onSave }: { text: string; i: number; onSave: PeriodicActions['onSetSection'] }) {
+function WeekReflections({ path, onRecover, text, i, onSave }: { path: string; onRecover: PeriodicActions['onRecoverWeek']; text: string; i: number; onSave: PeriodicActions['onSetSection'] }) {
   return (
     <Section title="The week, looking back" i={i} testId="reflections">
       <div className="reflections">
         {WEEK_HEADINGS.map((heading, n) => (
-          <Reflection key={heading} heading={heading} value={readSection(text, heading)} n={n} onSave={onSave} />
+          <Reflection path={path} onRecover={onRecover} key={heading} heading={heading} value={readSection(text, heading)} n={n} onSave={onSave} />
         ))}
       </div>
     </Section>
@@ -303,16 +304,30 @@ function WeekReflections({ text, i, onSave }: { text: string; i: number; onSave:
 }
 
 /** One of Plus, Minus and Next: what the note says, to rewrite and save. */
-function Reflection({ heading, value, n, onSave }: { heading: WeekHeading; value: string; n: number; onSave: PeriodicActions['onSetSection'] }) {
+function Reflection({ path, onRecover, heading, value, n, onSave }: { path: string; onRecover: PeriodicActions['onRecoverWeek']; heading: WeekHeading; value: string; n: number; onSave: PeriodicActions['onSetSection'] }) {
   const [draft, setDraft] = useState(value);
   const [seen, setSeen] = useState(value);
   const [state, setState] = useState<{ saving?: boolean; saved?: boolean; problem?: string }>({});
   // The note changed (this save, or another): show what it says now, unless something else is typed.
   if (value !== seen) {
     setSeen(value);
-    if (sectionWords(draft) === sectionWords(seen) || sectionWords(draft) === sectionWords(value)) setDraft(value);
+    if (sectionWords(draft) === sectionWords(seen) && sectionWords(draft) !== sectionWords(value)) setDraft(value);
   }
-  const changed = sectionWords(draft) !== sectionWords(value);
+  const expected = useRef(value);
+  const mounted = useRef(true);
+  const current = useRef(draft);
+  const failed = useRef<string | undefined>(undefined);
+  const schedule = useAutosave();
+  const recover = useRef(onRecover);
+  useEffect(() => { recover.current = onRecover; }, [onRecover]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (failed.current) recover.current?.(heading, current.current, failed.current);
+    };
+  }, [heading]);
+  useLayoutEffect(() => { if (draft === value) expected.current = value; }, [draft, value]);
   const field = useRef<HTMLTextAreaElement>(null);
   // Tall enough to show all of it.
   useLayoutEffect(() => {
@@ -321,9 +336,23 @@ function Reflection({ heading, value, n, onSave }: { heading: WeekHeading; value
     box.style.height = 'auto';
     box.style.height = `${box.scrollHeight}px`;
   }, [draft]);
-  const save = () => {
-    setState({ saving: true });
-    void onSave(heading, draft).then((problem) => setState(problem ? { problem } : { saved: true }));
+  const edit = (next: string) => {
+    current.current = next;
+    failed.current = undefined;
+    setDraft(next);
+    setState({});
+    schedule(async () => {
+      if (sectionWords(next) === expected.current) return undefined;
+      if (mounted.current) setState({ saving: true });
+      let problem;
+      try { problem = await onSave(heading, next, expected.current); }
+      catch (error) { problem = String(error); }
+      if (!problem) expected.current = sectionWords(next);
+      if (next === current.current) failed.current = problem;
+      if (mounted.current && current.current === next) setState(problem ? { problem } : { saved: true });
+      if (problem && !mounted.current) onRecover?.(heading, next, problem);
+      return problem ? path : undefined;
+    });
   };
   const kind = heading.toLowerCase();
   return (
@@ -331,24 +360,19 @@ function Reflection({ heading, value, n, onSave }: { heading: WeekHeading; value
       <div className="reflection-head">
         <p className="tile-label">{heading}</p>
         <span className={state.problem ? 'reflection-status is-problem' : 'reflection-status'} role="status">
-          {state.problem ?? (state.saved ? 'Saved' : '')}
+          {state.problem ?? (state.saving ? 'Saving…' : state.saved ? 'Saved' : '')}
         </span>
       </div>
       <textarea
         ref={field}
         rows={2}
         value={draft}
-        onChange={(event) => {
-          setDraft(event.target.value);
-          setState({});
-        }}
+        onChange={(event) => edit(event.target.value)}
         placeholder={`${heading}…`}
         aria-label={heading}
         data-testid="reflection-field"
       />
-      <button type="button" className="primary-button reflection-save" disabled={!changed || Boolean(state.saving)} onClick={save} data-testid="reflection-save">
-        Save
-      </button>
+      {state.problem && <button type="button" className="quiet-button" onClick={() => edit(draft)}>Retry</button>}
     </div>
   );
 }

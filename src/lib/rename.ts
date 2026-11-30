@@ -1,28 +1,33 @@
 import { escaped, linkSpans, type Span } from './linkSpans';
 import type { NoteEdit, NoteText, VaultFile } from './api';
-import { encodeLinkPath, findWikilinks, noteTitle, relativeLinkPath, resolveLink } from './links';
+import { encodeLinkPath, findWikilinks, noteTitle, relativeLinkPath, linkResolver } from './links';
 
 interface Replacement extends Span { text: string }
 const normalized = (path: string) => path.normalize('NFC').toLowerCase();
 const samePath = (a: string | undefined, b: string) => a !== undefined && normalized(a) === normalized(b);
 const covered = (at: number, spans: Span[]) => spans.some(({ from, to }) => at >= from && at < to);
 
-function resolveTarget(target: string, from: string, files: VaultFile[], markdown: boolean) {
+function resolveTarget(target: string, from: string, resolve: ReturnType<typeof linkResolver>, markdown: boolean) {
   if (!target) return undefined;
-  if (markdown && !/^(?:\.{1,2}\/|\/)/.test(target)) return resolveLink(`./${target}`, files, from);
-  return resolveLink(target, files, from);
+  if (markdown && !/^(?:\.{1,2}\/|\/)/.test(target)) return resolve(`./${target}`, from);
+  return resolve(target, from);
 }
 
 /** Updates only link destinations. Labels, fragments, formatting, code and line endings stay intact. */
 export function renameLinks(text: string, from: string, oldPath: string, newPath: string, files: VaultFile[]): string {
   const after = files.map((file) => samePath(file.path, oldPath) ? { ...file, path: newPath } : file);
+  return rewriteLinks(text, from, oldPath, newPath, linkResolver(files), linkResolver(after));
+}
+
+function rewriteLinks(text: string, from: string, oldPath: string, newPath: string, before: ReturnType<typeof linkResolver>, after: ReturnType<typeof linkResolver>): string {
+  if (!text.includes('[') && !text.includes('<')) return text;
   const nextFrom = samePath(from, oldPath) ? newPath : from;
   const { blocked, wikiBlocked, urls } = linkSpans(text);
   const replacements: Replacement[] = [];
   for (const link of findWikilinks(text)) {
     const bracket = link.index + (link.embed ? 1 : 0);
     if (!link.target || escaped(text, bracket) || covered(link.index, blocked) || covered(link.index, wikiBlocked)) continue;
-    const found = resolveTarget(link.target, from, files, false);
+    const found = resolveTarget(link.target, from, before, false);
     if (!found) continue;
     const renamed = samePath(found.path, oldPath);
     const wanted = renamed ? newPath : found.path;
@@ -40,6 +45,7 @@ export function renameLinks(text: string, from: string, oldPath: string, newPath
     const start = bracket + 2;
     const raw = /^[^#|\]]*/.exec(text.slice(start))?.[0] ?? '';
     const leading = raw.length - raw.trimStart().length;
+    if (target === raw.trim()) continue;
     replacements.push({ from: start + leading, to: start + raw.trimEnd().length, text: target });
   }
   for (const span of urls) {
@@ -54,7 +60,7 @@ export function renameLinks(text: string, from: string, oldPath: string, newPath
     let decoded: string;
     try { decoded = decodeURIComponent(path.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, '$1').replace(/&amp;/g, '&')); }
     catch { continue; }
-    const found = resolveTarget(decoded, from, files, true);
+    const found = resolveTarget(decoded, from, before, true);
     if (!found) continue;
     const renamed = samePath(found.path, oldPath);
     const wanted = renamed ? newPath : found.path;
@@ -70,8 +76,10 @@ export function renameLinks(text: string, from: string, oldPath: string, newPath
 
 /** A fresh vault snapshot becomes conditional, minimal edits for the native rename operation. */
 export function renameLinkEdits(notes: NoteText[], files: VaultFile[], from: string, to: string): NoteEdit[] {
+  const before = linkResolver(files);
+  const after = linkResolver(files.map(file => samePath(file.path, from) ? { ...file, path: to } : file));
   return notes.flatMap(({ path, text: expected }) => {
-    const text = renameLinks(expected, path, from, to, files);
+    const text = rewriteLinks(expected, path, from, to, before, after);
     return text === expected ? [] : [{ path, expected, text }];
   });
 }

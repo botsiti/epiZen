@@ -45,6 +45,7 @@ export function pluginSettings(settings: Settings, root: string): PluginSettings
   const assistant = record(vault.assistant);
   return Object.fromEntries(PLUGINS.map(({ id }) => {
     if (typeof saved[id] === 'boolean') return [id, saved[id]];
+    if (id === 'editingToolbar') return [id, existing];
     if (id === 'spike') return [id, assistant.enabled === true || assistant.desktopPet === true];
     if (id === 'habits' && legacyDefaults) return [id, legacy.habits !== false];
     if (id === 'cbt' && legacyDefaults) return [id, legacy.thoughtRecords !== false];

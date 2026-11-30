@@ -1,3 +1,5 @@
+import { act } from '@testing-library/react';
+import { flushAll } from '../../lib/saving';
 import { useState } from 'react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -38,13 +40,13 @@ it('keeps the schedule editable after a write fails and restores the same routin
   expect(screen.getByRole('button', { name: 'Archive Take a walk' })).toBeVisible();
   await user.click(screen.getByTestId('settings-nav-plugins'));
   await user.click(screen.getByRole('switch', { name: 'Enable Periodic notes' }));
-  await user.click(screen.getByTestId('settings-save'));
+  await act(async () => { await flushAll(); });
   await user.click(screen.getByTestId('settings-nav-habits'));
   expect(screen.queryByRole('button', { name: 'Add habit' })).toBeNull();
   expect(screen.getByText('Paused')).toBeVisible();
   await user.click(screen.getByTestId('settings-nav-plugins'));
   await user.click(screen.getByRole('switch', { name: 'Enable Periodic notes' }));
-  await user.click(screen.getByTestId('settings-save'));
+  await act(async () => { await flushAll(); });
   await user.click(screen.getByTestId('settings-nav-habits'));
   expect(screen.getByRole('button', { name: 'Archive Take a walk' })).toBeVisible();
   expect(write.mock.calls).toEqual([['Take a walk', '2026-11-18'], ['Take a walk', '2026-11-18']]);

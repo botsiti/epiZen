@@ -1,3 +1,4 @@
+import { useAutosave } from '../useAutosave';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { formatMinutes } from '../../lib/day';
 import type { Rollup } from '../../lib/rollup';
@@ -75,26 +76,30 @@ export function CalendarDayHours({ value, focus, onSave, ...dialog }: {
   const [draft, setDraft] = useState(value);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const save = async () => {
-    if (saving) return;
-    setSaving(true); setError('');
-    try { await onSave(draft); dialog.onClose(); }
-    catch (reason) { setError(`Couldn’t save day hours. ${String(reason)}`); setSaving(false); }
+  const schedule = useAutosave('preferences');
+  const change = (next: Hours) => {
+    setDraft(next); setError('');
+    schedule(async () => {
+      setSaving(true);
+      try { await onSave(next); return undefined; }
+      catch (reason) { setError(`Couldn’t save day hours. ${String(reason)}`); return 'Day hours'; }
+      finally { setSaving(false); }
+    }, () => JSON.stringify(next));
   };
   return <CalendarDialog {...dialog} title="Day hours" saving={saving}>
-    <form className="cal-hours-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+    <form className="cal-hours-form" onSubmit={(event) => event.preventDefault()}>
       <fieldset disabled={saving}>
         <label>Day starts<select data-initial-focus={focus === 'start' ? '' : undefined} value={draft.first}
-          onChange={(event) => setDraft({ ...draft, first: Number(event.target.value) })}>
+          onChange={(event) => change({ ...draft, first: Number(event.target.value) })}>
           {HOURS.filter((minute) => minute < draft.last).map((minute) => <option key={minute} value={minute}>{calendarHourLabel(minute)}</option>)}
         </select></label>
         <label>Day ends<select data-initial-focus={focus === 'end' ? '' : undefined} value={draft.last}
-          onChange={(event) => setDraft({ ...draft, last: Number(event.target.value) })}>
+          onChange={(event) => change({ ...draft, last: Number(event.target.value) })}>
           {HOURS.filter((minute) => minute > draft.first).map((minute) => <option key={minute} value={minute}>{calendarHourLabel(minute)}</option>)}
         </select></label>
       </fieldset>
       {error && <p role="alert">{error}</p>}
-      <button type="submit" className="cal-details-save" disabled={saving}>{saving ? 'Saving…' : 'Save hours'}</button>
+      {error && <button type="button" onClick={() => change(draft)}>Retry</button>}
     </form>
   </CalendarDialog>;
 }

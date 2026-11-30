@@ -12,7 +12,7 @@ export function PeriodicFolders({ value, folders, onChange, periods = PERIODS }:
   return <>{periods.map((period) => <fieldset className="settings-group periodic-location" key={period} data-testid={`settings-${period}`}>
     <legend className="eyebrow">New {period === 'day' ? 'daily' : period === 'week' ? 'weekly' : 'monthly'} notes</legend>
     <div className="preferences-card">
-      <SettingRow title="New note location" description="Choose a folder in this vault."><input aria-label={`${PERIOD_TITLES[period]} folder`} value={value[period].folder} onChange={(event) => onChange({ ...value, [period]: { ...value[period], folder: event.target.value } })} list={`${id}-folders`} placeholder="Top of the vault" /></SettingRow>
+      <SettingRow title="Calendar folder" description="New notes for this period are created here."><input aria-label={`${PERIOD_TITLES[period]} folder`} value={value[period].folder} onChange={(event) => onChange({ ...value, [period]: { ...value[period], folder: event.target.value } })} list={`${id}-folders`} placeholder="Top of the vault" /></SettingRow>
       <SettingRow title="Date format" description="Use YYYY for year, MM for month and DD for day."><input aria-label={`${PERIOD_TITLES[period]} date format`} value={value[period].format} onChange={(event) => onChange({ ...value, [period]: { ...value[period], format: event.target.value } })} data-testid={`settings-${period}-format`} list={`${id}-${period}`} /></SettingRow>
     </div>
     <small className="field-hint">This {period}: {periodicPath(period, today(), value)}<br />Applies to new notes. Existing notes keep their names and content.</small>

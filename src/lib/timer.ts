@@ -158,6 +158,17 @@ function seal(state: TimerState, session: Session, end: number): TimerState {
  * category, so they still find it there. Tasks are matched as the timer would find them: by
  * their note, words and category.
  */
+export function moveTimerNote(state: TimerState, vault: string, from: string, to: string): TimerState {
+  const matches = (task: TimerTask) => task.vault === vault && task.path === from;
+  const session = state.session;
+  if (!(session && matches(session.task)) && !state.pending.some(block => matches(block.task))) return state;
+  return {
+    ...state,
+    session: session && matches(session.task) ? { ...session, task: { ...session.task, path: to } } : session,
+    pending: state.pending.map(block => matches(block.task) ? { ...block, task: { ...block.task, path: to } } : block),
+  };
+}
+
 export function retask(state: TimerState, path: string, before: { label: string; category?: string }, after: { label: string; category?: string }): TimerState {
   const category = (name?: string) => name?.toLowerCase() ?? '';
   const follows = (task: TimerTask) => task.path === path && task.label === before.label && category(task.category) === category(before.category);

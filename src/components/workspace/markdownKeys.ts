@@ -43,5 +43,6 @@ export const MARKDOWN_KEYS = [
   { key: 'Mod-i', run: wrap('_'), label: 'Italic', keys: '⌘I' },
   { key: 'Mod-Shift-x', run: wrap('~~'), label: 'Strikethrough', keys: '⇧⌘X' },
   { key: 'Mod-Alt-c', run: wrap('`'), label: 'Inline code', keys: '⌥⌘C' },
+  { key: 'Mod-Alt-Shift-h', run: wrap('=='), label: 'Highlight', keys: '⌥⇧⌘H' },
   { key: 'Mod-k', run: insertLink, label: 'Insert Markdown link', keys: '⌘K' },
 ];

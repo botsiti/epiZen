@@ -7,7 +7,7 @@ export function LibraryDialog({ title, onClose, children, footer, className = ''
   useEscape(onClose);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    panel.current?.focus();
+    (panel.current?.querySelector<HTMLElement>('[data-initial-focus]') ?? panel.current)?.focus();
     return () => { if (previous?.isConnected) previous.focus(); };
   }, []);
   return <Layer><div className="add-backdrop periodic-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>

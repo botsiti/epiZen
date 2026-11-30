@@ -64,7 +64,7 @@ export interface PeriodicActions {
   /** A focus round on one of today's tasks (the timer logs into today's note). */
   onFocus: (task: { line: number; label: string; category?: string }, how: FocusHow) => void;
   /** The day's summary, the text of its `[!tldr]` callout. */
-  onSetSummary: (summary: string) => void;
+  onSetSummary: (summary: string, expected: string) => Promise<string | undefined>;
   /** Thought records in the day's stream: a new row, a rewritten row, a row taken out. */
   onAddRecord: (input: RecordInput) => void;
   onUpdateRecord: (record: ThoughtRecord, input: RecordInput) => void;
@@ -77,7 +77,8 @@ export interface PeriodicActions {
   /** A new quest's line, added to the open weekly or monthly note's Quest XP section. */
   onAddQuest: (line: string) => Promise<string | undefined>;
   /** The weekly note's Plus, Minus or Next, written in place. */
-  onSetSection: (heading: WeekHeading, value: string) => Promise<string | undefined>;
+  onSetSection: (heading: WeekHeading, value: string, expected: string) => Promise<string | undefined>;
+  onRecoverWeek?: (heading: WeekHeading, draft: string, problem: string) => void;
   /** A monthly section is saved only if the section shown to the user still matches. */
   onSetMonthlySection: (field: MonthlyField, value: string, expected: string) => Promise<string | undefined>;
   onRecoverMonthlySection: (field: MonthlyField, value: string, source: string, expected: string, problem: string) => void;

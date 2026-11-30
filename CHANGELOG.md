@@ -3,6 +3,12 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.23.0 — 2026-11-30
+
+Ordinary notes open in single-pane Live Preview. Monthly and weekly reflections autosave,
+Settings groups application preferences and built-in modules, and a searchable folder picker
+moves notes while focus sessions keep running. [Full release notes](releases/0.23.0.md).
+
 ## 0.22.0 — 2026-11-28
 
 Notes display coloured highlights, underlines and superscripts alongside Markdown. **Format text**

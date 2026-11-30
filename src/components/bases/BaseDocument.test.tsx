@@ -28,10 +28,10 @@ it('opens a .base file, saves a new layout conditionally and retains changes aft
   await user.click(screen.getByRole('button', { name: 'Apply' }));
   await screen.findByText(/Changed on disk/);
   expect(document.querySelector('.base-card')).toBeInTheDocument();
-  expect(screen.getByText('Unsaved base changes')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Discard changes' })).toBeVisible();
   expect(writeBase).toHaveBeenCalledWith('/vault', 'Music.base', expect.stringContaining('type: cards'), SOURCE);
   await user.click(screen.getByRole('button', { name: 'Try again' }));
-  await waitFor(() => expect(screen.queryByText('Unsaved base changes')).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Discard changes' })).toBeNull());
   expect(vi.mocked(writeBase).mock.calls[1]![3]).toBe(SOURCE);
 });
 it('selects a named .base embed and keeps normal note content around it', async () => {
@@ -48,7 +48,6 @@ it('edits a single property through the scoped note writer and preserves the not
   await user.click(await screen.findByRole('button', { name: 'Edit rating in Album' }));
   await user.clear(screen.getByRole('textbox', { name: 'rating' }));
   await user.type(screen.getByRole('textbox', { name: 'rating' }), '95');
-  await user.click(screen.getByRole('button', { name: /^Save$/ }));
   await waitFor(() => expect(onSaved).toHaveBeenCalled());
   expect(writeNoteScoped).toHaveBeenCalledWith('/vault', 'Album.md', TEXT.replace('rating: 88', 'rating: 95'), TEXT);
 });

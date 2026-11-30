@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { addDays, sameDay, today } from '../../lib/dates';
@@ -65,7 +65,7 @@ const actions = (): PeriodicActions => ({
   onToggle: vi.fn(),
   onSetProperty: vi.fn(),
   onAddTask: vi.fn(),
-  onSetSummary: vi.fn(),
+  onSetSummary: vi.fn().mockResolvedValue(undefined),
   onSetMinutes: vi.fn(),
   onEditTask: vi.fn(),
   onDeleteTask: vi.fn(),
@@ -131,7 +131,7 @@ describe('the day page', () => {
     await user.clear(field);
     await user.type(field, 'Shipped the page.');
     await user.tab();
-    expect(act.onSetSummary).toHaveBeenCalledWith('Shipped the page.');
+    await waitFor(() => expect(act.onSetSummary).toHaveBeenCalledWith('Shipped the page.', 'Busy but calm.'));
   });
 
   it('ticks a task, and adds one in the chosen category', async () => {
@@ -342,10 +342,10 @@ describe('the week page writes', () => {
     if (!plus) throw new Error('no Plus card');
     // The template's "Goals" and lone "-" aren't words.
     expect(within(plus).getByTestId('reflection-field')).toHaveValue('');
-    expect(within(plus).getByTestId('reflection-save')).toBeDisabled();
+    expect(act.onSetSection).not.toHaveBeenCalled();
     await user.type(within(plus).getByTestId('reflection-field'), 'Two deep mornings');
-    await user.click(within(plus).getByTestId('reflection-save'));
-    expect(act.onSetSection).toHaveBeenCalledWith('Plus', 'Two deep mornings');
+    await within(plus).findByText('Saved');
+    expect(act.onSetSection).toHaveBeenCalledWith('Plus', 'Two deep mornings', '');
     expect(await within(plus).findByText('Saved')).toBeInTheDocument();
   });
 
@@ -428,7 +428,6 @@ describe('the week page writes', () => {
     await user.click(screen.getByRole('button', { name: 'Details of Two long runs' }));
     await user.click(screen.getByTestId('quest-deadline-edit'));
     fireEvent.change(screen.getByTestId('quest-deadline-field'), { target: { value: '2026-10-02' } });
-    await user.click(screen.getByTestId('quest-deadline-save'));
     expect(act.onQuestChange).toHaveBeenCalledWith(expect.objectContaining({ title: 'Two long runs' }), { kind: 'deadline', date: '2026-10-02' });
     expect(await screen.findByTestId('quest-detail-problem')).toHaveTextContent('That quest has changed in its note.');
   });

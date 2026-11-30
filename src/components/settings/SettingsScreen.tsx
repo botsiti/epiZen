@@ -1,5 +1,6 @@
+import { useAutosave } from '../useAutosave';
 import { ErrorBoundary } from '../ErrorBoundary';
-import { manifests, type PluginId } from '../../lib/pluginCatalog';
+import { PLUGINS, manifests, type PluginId } from '../../lib/pluginCatalog';
 import { PluginSurface } from '../workspace/PluginDisplay';
 import type { WallpaperLibrary } from './useWallpapers';
 import { CalendarZonePicker } from '../calendar/CalendarZonePicker';
@@ -15,7 +16,7 @@ import type { QuestRulesDocument } from './useQuestRules';
 import type { RewardSettings } from '../../lib/rewardRules';
 import { AppearancePreferences } from './AppearancePreferences';
 import type { Appearance } from '../../lib/appearance';
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type FormEvent } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { today } from '../../lib/dates';
 import { DEFAULT_LIFETIME_YEARS, parseBirthDate, validLifetimeYears } from '../../lib/home';
 import { DEFAULT_RECOGNITION, periodicNamingError, type Period, type PeriodicRecognition, type PeriodicSettings, type PeriodicFeatures } from '../../lib/periodic';
@@ -29,7 +30,7 @@ import { DEFAULT_FILE_PREFERENCES, folderProblem, type FilePreferences } from '.
 import { SettingRow } from './SettingRow';
 import { DailyImport } from './DailyImport';
 import { ALL_PLUGINS, DEFAULT_HOME_SECTIONS, checkInSettings, effectivePlugins, setPlugin, type PluginConfiguration, type PluginSettings, type HomeSections } from '../../lib/plugins';
-import { PluginPreferences } from './PluginPreferences';
+import { PluginOptions, PluginPreferences } from './PluginPreferences';
 import { pluginDisplays, type PluginDisplays } from '../../lib/pluginDisplay';
 import './settings.css';
 import './questRules.css';
@@ -109,45 +110,51 @@ export function SettingsScreen({ fileKeys, onSaveFileKeys, menuBarNotice, habitS
   const initialRules = useMemo(() => rewardDocument && rewardDate ? editQuestPreferences(rewardDocument.value, rewardDocument.revision, rewardDate, observedTags) : undefined, [rewardDocument, rewardDate, observedTags]);
   const [rulesDraft, setRulesDraft] = useState<QuestPreferences>();
   const rules = rulesDraft ?? initialRules;
-  const [dirty, setDirty] = useState(false);
-  const changed = () => { setState({}); setDirty(true); };
-  const save = async (event?: FormEvent) => {
-    event?.preventDefault();
-    if (saving) return;
+  const schedule = useAutosave('preferences');
+  const [revision, setRevision] = useState(0);
+  const changed = () => { setState({}); setRevision((value) => value + 1); };
+  const save = async (): Promise<string | undefined> => {
     const broken = periodicNamingError(draft);
-    if (broken) { setSection('periodic'); setState({ error: broken }); return; }
+    if (broken) { setSection('periodic'); setState({ error: broken }); return 'Settings'; }
     const born = parseBirthDate(birth);
-    if (birth.trim() && (!born || born > today())) { setSection('home'); setState({ error: 'Enter a birth date in the past, such as 1990-04-21.' }); return; }
-    if (!validLifetimeYears(Number(years))) { setSection('home'); setState({ error: 'Enter a positive whole number of years within the calendar range.' }); return; }
+    if (birth.trim() && (!born || born > today())) { setSection('home'); setState({ error: 'Enter a birth date in the past, such as 1990-04-21.' }); return 'Settings'; }
+    if (!validLifetimeYears(Number(years))) { setSection('home'); setState({ error: 'Enter a positive whole number of years within the calendar range.' }); return 'Settings'; }
     const invalidFolder = folderProblem(fileDraft.noteFolder) ?? folderProblem(fileDraft.folderParent) ?? folderProblem(fileDraft.attachmentFolder);
-    if (invalidFolder) { setSection('files'); setState({ error: invalidFolder }); return; }
+    if (invalidFolder) { setSection('files'); setState({ error: invalidFolder }); return 'Settings'; }
     let rewards: SettingsDraft['rewards'];
     if (rulesDraft) {
       try {
-        if (rewardDate && rulesDraft.effectiveFrom < rewardDate) throw new Error(`The next available date for XP changes is ${rewardDate}. Save again to apply the rules from that day.`);
+        if (rewardDate && rulesDraft.effectiveFrom < rewardDate) throw new Error(`The next available date for XP changes is ${rewardDate}. Retry to apply the rules from that day.`);
         rewards = { revision: rulesDraft.revision, value: saveQuestPreferences(rulesDraft, observedTags) };
       } catch (error) {
         if (rewardDate && rulesDraft.effectiveFrom < rewardDate) setRulesDraft({ ...rulesDraft, effectiveFrom: rewardDate });
         if (error instanceof CategoryNameError) { setSection('periodic'); setSelectedPeriod('day'); }
         else setSection('quests');
-        setState({ error: error instanceof Error ? error.message : String(error) }); return;
+        setState({ error: error instanceof Error ? error.message : String(error) }); return 'Settings';
       }
     }
     setSaving(true); setState({});
     try {
       const nextFeatures = plugins ? { ...featureDraft, habits: pluginDraft.enabled.habits, thoughtRecords: pluginDraft.enabled.cbt, checkIns: { ...pluginDraft.checks, enabled: pluginDraft.enabled.checkins } } : featureDraft;
       await onSave({ ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display } : {}), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
-      setRulesDraft(undefined); setZoneDraft(undefined); setDirty(false); setState({ saved: true });
-    } catch (error) { setState({ error: String(error) }); }
+      setRulesDraft(undefined); setZoneDraft(undefined); setState({ saved: true });
+    } catch (error) { setState({ error: String(error) }); return 'Settings'; }
     finally { setSaving(false); }
+    return undefined;
   };
+  const describe = () => JSON.stringify({ periodic: draft, birth, years, plugins: pluginDraft, recognition: recognitionDraft, sources: sourceDraft, podcasts: podcastDraft, files: fileDraft, rewards: rulesDraft, features: featureDraft, zone: zoneDraft }, null, 2);
+  const recoveryText = useRef(describe);
+  const saveLatest = useRef(save);
+  useLayoutEffect(() => { saveLatest.current = save; recoveryText.current = describe; });
+  useLayoutEffect(() => {
+    if (revision) schedule(() => saveLatest.current(), () => recoveryText.current());
+  }, [revision, schedule]);
   const active = SECTIONS.find((item) => item.id === section)!;
   useLayoutEffect(() => { heading.current?.closest('.main')?.scrollTo?.(0, 0); }, [section]);
   const navigate = (next: Section) => { setSection(next); setQuery(''); };
   const owner = Object.hasOwn(manifests, section) ? section as PluginId : undefined;
   const running = effectivePlugins(pluginDraft.enabled);
   const liveSettings = section === 'habits' || section === 'timer';
-  const ownForm = liveSettings || section === 'hotkeys' || section === 'spike' || section === 'appearance' && !!appearance && !!onSaveAppearance;
   const period = section === 'periodic' ? selectedPeriod : undefined;
   const changeRules = (next: QuestPreferences) => { setRulesDraft(next); changed(); };
   const manageCategories = () => { navigate('periodic'); setSelectedPeriod('day'); };
@@ -155,12 +162,19 @@ export function SettingsScreen({ fileKeys, onSaveFileKeys, menuBarNotice, habitS
     ? <p role="alert">{rewardError} <button type="button" className="quiet-button" onClick={retryRewards}>Retry settings</button></p>
     : <p role="status">Loading categories and rewards…</p>;
   const setReading = (next: PeriodicRecognition) => { setRecognitionDraft(next); changed(); };
-  return <section className="preferences" data-testid="settings" data-section={section}>
+  const inlinePlugin = PLUGINS.find((plugin) => plugin.id === section && !plugin.setup);
+  const pluginControls = {
+    value: pluginDraft,
+    onChange: (next: PluginConfiguration) => { setPluginDraft(next); changed(); },
+    onSetup: navigate,
+    calendarZoneControl: <CalendarZonePicker value={zoneDraft === undefined ? calendarTimeZone : zoneDraft ?? undefined} instant={today().getTime()}
+      onSave={(zone) => { setZoneDraft(zone ?? null); changed(); return Promise.resolve(); }} />,
+  };
+  return <section className="preferences" data-testid="settings" data-section={section} data-save-state={saving ? 'saving' : state.error ? 'failed' : state.saved ? 'saved' : 'idle'}>
+    <div className="settings-layout">
     <SettingsToolbar section={section} query={query} onQuery={setQuery} onNavigate={navigate}
-      action={(!ownForm || dirty) && <button type={ownForm ? 'button' : 'submit'} form={ownForm ? undefined : id}
-        className="preferences-commit" data-dirty={dirty} disabled={saving} data-testid="settings-save"
-        onClick={ownForm ? () => void save() : undefined}>{section === 'appearance' || section === 'spike' ? 'Save workspace changes' : 'Save changes'}</button>}
-      status={saving ? 'Saving…' : state.saved ? 'Saved' : dirty ? 'Unsaved changes' : ''} error={state.error} />
+      action={state.error && <button type="button" className="preferences-commit" disabled={saving} onClick={changed}>Retry</button>}
+      status={saving ? 'Saving…' : state.saved ? 'Saved' : ''} error={state.error} />
     <div className="preferences-main">
       <header className="preferences-heading" ref={heading}>
         <div className="preferences-heading-copy"><h2>{active.title}</h2></div>
@@ -176,13 +190,12 @@ export function SettingsScreen({ fileKeys, onSaveFileKeys, menuBarNotice, habitS
       <ErrorBoundary key={section} label={active.title + ' settings'}>
       {liveSettings ? <PluginSurface id={section}>{running[section] && (!plugins || effectivePlugins(plugins)[section])
         ? section === 'habits' ? habitSettings : timerSettings?.()
-        : <p className="preferences-footnote">Enable {active.title} and save changes to use these controls.</p>}</PluginSurface>
-        : section === 'appearance' && appearance && onSaveAppearance ? <AppearancePreferences library={wallpaperLibrary} value={appearanceDraft ?? appearance} onChange={setAppearanceDraft} onSave={async (next) => { await onSaveAppearance(next); setAppearanceDraft(undefined); }} nativeError={appearanceError} /> : section === 'spike' ? null : section === 'hotkeys' ? <ShortcutReference fileKeys={fileKeys} onSave={onSaveFileKeys} /> : <form id={id} className="preferences-form" onSubmit={(event) => void save(event)}>
+        : <p className="preferences-footnote">Enable {active.title} to use these controls.</p>}</PluginSurface>
+        : section === 'appearance' && appearance && onSaveAppearance ? <AppearancePreferences library={wallpaperLibrary} value={appearanceDraft ?? appearance} onChange={setAppearanceDraft} onSave={onSaveAppearance} nativeError={appearanceError} /> : section === 'spike' ? null : section === 'hotkeys' ? <ShortcutReference fileKeys={fileKeys} onSave={onSaveFileKeys} /> : <form id={id} className="preferences-form" onSubmit={(event) => event.preventDefault()}>
         <fieldset className="preferences-fields" disabled={saving}>
-          {section === 'plugins' && menuBarNotice}
-          {section === 'plugins' && <PluginPreferences value={pluginDraft} onChange={(next) => { setPluginDraft(next); changed(); }} onSetup={navigate}
-            calendarZoneControl={<CalendarZonePicker value={zoneDraft === undefined ? calendarTimeZone : zoneDraft ?? undefined} instant={today().getTime()}
-              onSave={(zone) => { setZoneDraft(zone ?? null); changed(); return Promise.resolve(); }} />} />}
+          {(section === 'plugins' || section === 'menubar') && menuBarNotice}
+          {section === 'plugins' && <PluginPreferences {...pluginControls} />}
+          {inlinePlugin && <div className="plugin-list"><PluginOptions {...pluginControls} plugin={inlinePlugin} /></div>}
           {period && <>
             <div className="preferences-periods" role="group" aria-label="Periodic note type">
               {(['day', 'week', 'month'] as const).map((value) => <button type="button" key={value} aria-pressed={period === value} data-testid={`settings-period-${value}`} onClick={() => setSelectedPeriod(value)}>{value === 'day' ? 'Daily' : value === 'week' ? 'Weekly' : 'Monthly'}</button>)}
@@ -206,6 +219,7 @@ export function SettingsScreen({ fileKeys, onSaveFileKeys, menuBarNotice, habitS
         </fieldset>
       </form>}
       </ErrorBoundary>
+    </div>
     </div>
   </section>;
 }

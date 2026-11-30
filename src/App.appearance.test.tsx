@@ -1,3 +1,4 @@
+import { flushAll } from './lib/saving';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -54,7 +55,7 @@ it('keeps the live workspace when an appearance save returns older plugin settin
   const library = screen.getByTestId('open-library');
   expect(screen.getByRole('radio', { name: 'Nord' })).toBeChecked();
   await user.click(screen.getByRole('radio', { name: 'Matrix' }));
-  await user.click(screen.getByRole('button', { name: 'Save appearance' }));
+  await act(async () => { await flushAll(); });
   await screen.findByText('Appearance saved for the whole app.');
   expect(document.documentElement).toHaveAttribute('data-color-theme', 'Matrix');
   expect(appearancePatches.map(Object.keys)).toEqual([['appearance']]);
