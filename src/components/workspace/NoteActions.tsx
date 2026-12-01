@@ -6,18 +6,19 @@ import { useEscape } from '../calendar/useEscape';
 import { LibraryDialog } from '../library/LibraryDialog';
 
 export type NoteAction = 'rename' | 'move' | 'duplicate' | 'delete' | 'reveal';
-export function NoteMenu({ path, x, y, onPick, onClose }: { path: string; x: number; y: number; onPick: (action: NoteAction) => void; onClose: () => void }) {
+export function NoteMenu({ path, x, y, onPick, onClose, navigation = [], fileActions = true }: { navigation?: { label: string; run: () => void }[]; fileActions?: boolean; path: string; x: number; y: number; onPick: (action: NoteAction) => void; onClose: () => void }) {
   const menu = useRef<HTMLDivElement>(null);
   useEscape(onClose);
   useEffect(() => { menu.current?.querySelector('button')?.focus(); }, []);
   return <Layer><div className="tab-menu-backdrop" onMouseDown={onClose} onContextMenu={(event) => event.preventDefault()}>
-    <div ref={menu} className="tab-menu" role="menu" aria-label={noteTitle(path)} style={{ left: Math.max(8, Math.min(x, window.innerWidth - 200)), top: Math.max(8, Math.min(y, window.innerHeight - 215)) }} onMouseDown={(event) => event.stopPropagation()} data-testid="note-menu" onKeyDown={(event) => {
+    <div ref={menu} className="tab-menu" role="menu" aria-label={noteTitle(path)} style={{ left: Math.max(8, Math.min(x, window.innerWidth - 200)), top: Math.max(8, Math.min(y, window.innerHeight - 18 - ((fileActions ? 5 : 0) + navigation.length) * 34)) }} onMouseDown={(event) => event.stopPropagation()} data-testid="note-menu" onKeyDown={(event) => {
       const buttons = [...event.currentTarget.querySelectorAll('button')];
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); buttons[(index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus(); }
       if (event.key === 'Tab') onClose();
     }}>
-      {([['duplicate', 'Duplicate'], ['reveal', 'Reveal in Finder'], ['rename', 'Rename…'], ['move', 'Move to folder…'], ['delete', 'Delete…']] as const).map(([action, label]) => <button type="button" role="menuitem" key={action} onClick={() => onPick(action)}>{label}</button>)}
+      {navigation.map(({ label, run }) => <button type="button" key={label} role="menuitem" onClick={() => { onClose(); run(); }}>{label}</button>)}
+      {fileActions && ([['duplicate', 'Duplicate'], ['reveal', 'Reveal in Finder'], ['rename', 'Rename…'], ['move', 'Move to folder…'], ['delete', 'Delete…']] as const).map(([action, label]) => <button type="button" role="menuitem" key={action} onClick={() => onPick(action)}>{label}</button>)}
     </div>
   </div></Layer>;
 }

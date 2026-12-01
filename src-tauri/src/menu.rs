@@ -102,6 +102,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                 "View",
                 true,
                 &[
+                    &MenuItem::with_id(app, "open-graph", "Open Graph View", true, None::<&str>)?,
+                    &MenuItem::with_id(app, "open-local-graph", "Open Local Graph", true, None::<&str>)?,
+                    &separator()?,
                     &MenuItem::with_id(
                         app,
                         LEFT_SIDEBAR,
@@ -166,7 +169,7 @@ pub fn handle<R: Runtime>(app: &AppHandle<R>, id: &str) {
     }
     match id {
         NEW_TAB | CLOSE_TAB | CLOSE_OTHER_TABS | LEFT_SIDEBAR | RIGHT_SIDEBAR | SPIKE_SIDEBAR | COLLAPSE_FOLDERS | NEW_NOTE
-        | SETTINGS | HOME | LIBRARY | TODAY | "new-folder" | "reveal-current" | "show-explorer" | "recent-files" | "search-files" => {
+        | SETTINGS | HOME | LIBRARY | TODAY | "open-graph" | "open-local-graph" | "new-folder" | "reveal-current" | "show-explorer" | "recent-files" | "search-files" => {
             // A shortcut in the timer panel must not navigate the workspace behind it.
             if let Some(window) = app.get_webview_window("main")
                 && window.is_focused().unwrap_or(false)

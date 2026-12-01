@@ -319,3 +319,12 @@ it('keeps recent files in visit order across closed tabs, renames and a workspac
   expect(fromStored(stored, { vault: '/copy', notes: new Set([ALBUM]) }).recentFiles).toEqual([ALBUM]);
   expect(fromStored(stored, { vault: '/other', notes: new Set([ALBUM]) }).recentFiles).toBeUndefined();
 });
+
+it('keeps distinct local graph centers through rename and workspace restore', () => {
+  let ws = newWorkspace({ kind: 'graph', center: 'One.md' });
+  ws = open(ws, { kind: 'graph', center: 'Two.md' });
+  expect(currentView(activeTab(ws))).toEqual({ kind: 'graph', center: 'Two.md' });
+  ws = renameNoteViews(ws, 'Two.md', 'New.md');
+  const restored = fromStored(toStored(ws, '/v'), { vault: '/v', notes: new Set(['One.md', 'New.md']) });
+  expect(currentView(activeTab(restored))).toEqual({ kind: 'graph', center: 'New.md' });
+});

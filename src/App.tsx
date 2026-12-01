@@ -66,7 +66,8 @@ import { AssistantConfiguration } from './components/assistant/AssistantConfigur
 import { AssistantWorkspace } from './components/assistant/AssistantWorkspace';
 import { vaultAssistantSettings, assistantPreferencesPatch } from './lib/assistant/types';
 import { TabBar } from './components/workspace/TabBar';
-import { useLocalGraph } from './components/workspace/useLocalGraph';
+import { useGraphProjection } from './components/graph/useGraphProjection';
+import { useGraphPreferences } from './components/graph/useGraphPreferences';
 import { useScrollMemory } from './components/workspace/useScrollMemory';
 import { flushSync } from 'react-dom';
 import { FileFinder } from './components/workspace/FileFinder';
@@ -103,7 +104,8 @@ import { parseDay, type Day } from './lib/day';
 import { addTask } from './lib/edits';
 import { addBlock, addTaskWithBlock, findTask, focusIdOf, hasTask, newTaskLabel } from './lib/timeblocks';
 import { dayKey, dayOfKey, type PendingBlock } from './lib/timer';
-import { buildGraph } from './lib/graph';
+import type { GraphNode } from './lib/graph';
+import { buildVaultGraph } from './lib/graphData';
 import { DEFAULT_LIFETIME_YEARS, parseBirthDate, validLifetimeYears } from './lib/home';
 import { buildLinkIndex } from './lib/linkIndex';
 import { renameLinkEdits } from './lib/rename';
@@ -316,11 +318,18 @@ export function App() {
       ? { ...next, editing: false } : next;
     update((prev) => open(prev, destination, { newTab }));
   }, [editorPrefs.defaultView, update]);
-  const links = useMemo(() => buildLinkIndex([...texts].map(([path, text]) => ({ path, text })), files), [texts, files]);
-  const graph = useMemo(
-    () => buildGraph(plugins.graph ? files.filter((file) => file.kind === 'note').map((file) => file.path) : [], links.outgoing),
-    [files, links, plugins.graph],
-  );
+  const frontNote = notePath(view);
+  const showLocal = plugins.graph && !!frontNote && right.open && !assistantOpen && !right.closed.includes('graph');
+  const showGraph = plugins.graph && view.kind === 'graph';
+  const graphVisible = showGraph || showLocal;
+  const links = useMemo(() => buildLinkIndex([...texts].map(([path, text]) => ({ path, text })), files, graphVisible), [texts, files, graphVisible]);
+  const graph = useMemo(() => graphVisible ? buildVaultGraph(files, texts, links) : undefined, [files, texts, links, graphVisible]);
+  const graphPrefs = useGraphPreferences(vault, settings);
+  const center = view.kind === 'graph' ? view.center : undefined;
+  const graphMode = center ? 'local' : 'global';
+  const inheritedExclusions = status?.state === 'open' ? status.graphExclusions : undefined;
+  const shownGraph = useGraphProjection(showGraph ? graph : undefined, graphPrefs.views[graphMode], center, inheritedExclusions);
+  const local = useGraphProjection(showLocal ? graph : undefined, graphPrefs.views.local, frontNote, inheritedExclusions);
   const openNote = useCallback((path: string, newTab?: boolean) => go({ kind: 'note', path }, newTab), [go]);
   const shelves = useMemo(() => collectMedia(plugins.library ? [...texts].map(([path, text]) => ({ path, text })) : [], files), [texts, files, plugins.library]);
   const library = useMemo(() => collectLibrary(plugins.library ? [...texts].map(([path, text]) => ({ path, text })) : [], files), [texts, files, plugins.library]);
@@ -532,20 +541,21 @@ export function App() {
     (id: number, path: string, text: string, message: string) => update((prev) => showIn(prev, id, { kind: 'unsaved', path, text, message })),
     [update],
   );
-  const toggleRight = useCallback(() => {
-    setAssistantOpen(false);
-    const next = { ...right, open: !right.open };
+  const changeRight = useCallback((next: RightSidebarState) => {
     setRight(next);
     void updateSettings({ rightSidebar: next }).catch(() => undefined);
-  }, [right]);
+  }, []);
+  const toggleRight = useCallback(() => {
+    setAssistantOpen(false);
+    changeRight({ ...right, open: !right.open });
+  }, [changeRight, right]);
   const togglePanel = useCallback(
     (panel: PanelId) => {
       const closed = right.closed.includes(panel) ? right.closed.filter((p) => p !== panel) : [...right.closed, panel];
       const next = { ...right, closed };
-      setRight(next);
-      void updateSettings({ rightSidebar: next }).catch(() => undefined);
+      changeRight(next);
     },
-    [right],
+    [right, changeRight],
   );
   const newTab = useCallback(() => update((prev) => openTab(prev, HOME)), [update]);
   const explorer = useExplorer(tree, view.kind === 'note' ? view.path : undefined);
@@ -657,6 +667,12 @@ export function App() {
     newTab,
     closeTab: () => update(closeActive),
     closeOthers: () => update((previous) => closeOtherTabs(previous)),
+    graph: () => go(plugins.graph ? { kind: 'graph' } : { kind: 'settings', section: 'plugins' }),
+    localGraph: () => {
+      if (!plugins.graph) { go({ kind: 'settings', section: 'plugins' }); return; }
+      if (frontNote) go({ kind: 'graph', center: frontNote }, true);
+      else { setAssistantOpen(false); changeRight({ open: true, closed: right.closed.filter((panel) => panel !== 'graph') }); }
+    },
     editNote: () => { if (view.kind === 'note' && /\.md$/i.test(view.path)) setEditing(tab.id, !editingNote); },
     toggleLeftSidebar: toggleLeft,
     toggleRightSidebar: toggleRight,
@@ -803,7 +819,7 @@ export function App() {
   const timerDeps = useMemo((): TimerDeps => ({ save: (state) => updateSettings({ timer: state }), write: writeBlock, chime }), [writeBlock]);
   const timer = useTimer(timerDeps, settings.timer, status?.state === 'open', plugins.timer);
   useEffect(() => { timerBusy.current = Boolean(timer.state.session || timer.state.rest || timer.state.pending.length || timer.saveError); }, [timer.state, timer.saveError]);
-  const [noteMenu, setNoteMenu] = useState<{ path: string; x: number; y: number }>();
+  const [noteMenu, setNoteMenu] = useState<{ path: string; x: number; y: number; node?: GraphNode }>();
   const [noteAction, setNoteAction] = useState<{ path: string; action: Exclude<NoteAction, 'reveal'> }>();
   const [fileActionError, setFileActionError] = useState<string>();
   const [noteVersion, setNoteVersion] = useState(0);
@@ -1023,10 +1039,18 @@ export function App() {
   };
   const menuBar = useTrayBridge(timer, trayView, { onStart: startFromTray, onStale: staleFromTray, onOpen: openFromTray }, !!vault && plugins.menubar);
   const textOf = useCallback((path: string) => texts.get(path), [texts]);
-  const frontNote = notePath(view);
-  // Laid out only while it can be seen.
-  const local = useLocalGraph(graph, frontNote, plugins.graph && right.open && !right.closed.includes('graph'));
-
+  const openLocal = (path: string) => go({ kind: 'graph', center: path }, true);
+  const openNode = (node: GraphNode, newTab: boolean) => {
+    if (node.kind === 'missing') {
+      if (node.path && /\.md$/i.test(node.path)) go({ kind: 'new', folder: noteFolder(node.path), name: noteTitle(node.path) }, newTab);
+      else go({ kind: 'missing', target: node.path ?? node.title }, newTab);
+    } else if (node.kind === 'tag') {
+      graphPrefs.change('global', { ...graphPrefs.views.global, query: 'tag:' + node.title });
+      go({ kind: 'graph' }, newTab);
+    } else openNote(node.id, newTab);
+  };
+  const graphActions = { onVault: () => go({ kind: 'graph' }), onOpen: openNode, onLocal: openLocal, textOf, onRetry: graphPrefs.retry, saveError: graphPrefs.error,
+    onContextMenu: (node: GraphNode, x: number, y: number) => setNoteMenu({ path: node.path ?? node.title, x, y, node }) };
   if (!status) return null;
   if (status.state !== 'open') {
     return (
@@ -1112,6 +1136,7 @@ export function App() {
           {/* Only the tab in front is drawn, afresh for each tab: an editor leaving saves as it goes. */}
           <Fragment key={tab.id}>
             {plugins.quests && ['home', 'quests', 'statistics', 'summaries', 'note'].includes(view.kind) && (rewardError || scoringIssue) && <p className="note-warning" role="status">{rewardError ? 'Custom XP settings are unavailable. Check Settings → Quests.' : `XP excluded for ${scoringIssue?.[0]} · ${scoringIssue?.[1].rewardProblem}`}</p>}
+            {graphPrefs.error && !graphVisible && <p className="note-warning" role="alert">{graphPrefs.error} <button type="button" onClick={graphPrefs.retry}>Retry</button></p>}
             {missedImport && <div className="note-warning" role="status">
               Calendar tasks couldn’t be imported into {formatDate(missedImport.date, 'D MMM YYYY')}. {missedImport.message}{' '}
               <button type="button" className="quiet-chip" disabled={retryingImport || !plugins.calendar || editingPath === missedImport.path} onClick={() => void retryImport()}>Retry import</button>{' '}
@@ -1250,8 +1275,9 @@ export function App() {
             {view.kind === 'missing' && <MissingNote target={view.target} onBack={back} />}
             {view.kind === 'unsaved' && <Unsaved path={view.path} text={view.text} message={view.message} />}
             {view.kind === 'new' && view.item === 'base' && <NewBase root={status.root} folder={view.folder} folders={folders} onCreated={async (path) => { await refresh(); openNote(path); }} />}
-            {view.kind === 'new' && view.item !== 'base' && <NewNote key={tab.index} folders={folders} folder={view.folder} onCreate={create} />}
-            {view.kind === 'graph' && <GraphView graph={graph} onOpen={openNote} />}
+            {view.kind === 'new' && view.item !== 'base' && <NewNote key={tab.index} folders={folders} folder={view.folder} initialName={view.name} onCreate={create} />}
+            {view.kind === 'graph' && shownGraph && <GraphView key={JSON.stringify([vault, center])} graph={shownGraph} center={center} {...graphActions}
+              options={graphPrefs.views[graphMode]} onChange={(next) => graphPrefs.change(graphMode, next)} />}
             {view.kind === 'settings' && <SettingsScreen editor={editorPrefs} key={status.root} fileKeys={fileKeys} onSaveFileKeys={async (keys) => {
                 await updateSettings({ fileKeys: keys });
                 setSettings((current) => ({ ...current, fileKeys: keys }));
@@ -1267,7 +1293,11 @@ export function App() {
         </main>
         </AutosaveRecovery>
       </div>
-      {noteMenu && <NoteMenu {...noteMenu} onClose={() => setNoteMenu(undefined)} onPick={(action) => chooseNoteAction(noteMenu.path, action)} />}
+      {noteMenu && <NoteMenu {...noteMenu} fileActions={!noteMenu.node || noteMenu.node.kind === 'note'}
+        navigation={[
+          ...(noteMenu.node ? [{ label: noteMenu.node.kind === 'missing' ? 'Open unresolved link…' : noteMenu.node.kind === 'tag' ? 'Filter by tag' : 'Open in new tab', run: () => openNode(noteMenu.node!, true) }] : []),
+          ...(plugins.graph && (!noteMenu.node || noteMenu.node.kind === 'note') ? [{ label: 'Open local graph', run: () => openLocal(noteMenu.path) }] : []),
+        ]} onClose={() => setNoteMenu(undefined)} onPick={(action) => chooseNoteAction(noteMenu.path, action)} />}
       {noteAction && <NoteActionDialog key={`${noteAction.action}:${noteAction.path}`} {...noteAction} folders={folders} updateLinks={preferences.fileDefaults.updateLinks} onClose={() => setNoteAction(undefined)} onRun={runNoteAction} />}
       {right.open && !assistantOpen && (
         <RightSidebar
@@ -1275,6 +1305,7 @@ export function App() {
           note={frontNote}
           backlinks={frontNote === undefined ? [] : (links.backlinks.get(frontNote) ?? [])}
           graph={local}
+          graphControls={{ ...graphActions, options: graphPrefs.views.local, onChange: (next) => graphPrefs.change('local', next) }}
           closed={right.closed}
           onTogglePanel={togglePanel}
           onOpen={openNote}

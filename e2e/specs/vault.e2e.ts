@@ -1108,6 +1108,18 @@ describe('the demo vault', () => {
       timeout: 20_000,
       timeoutMsg: 'the layout never settled',
     });
+    await $('[aria-label="Graph settings"]').click();
+    const inspector = $('.graph-inspector[role="dialog"]');
+    await inspector.$('[role="tab"]=Groups').click();
+    await inspector.$('button=Add group').click();
+    await inspector.$('[aria-label="Group 1 query"]').setValue('path:Rating');
+    await screenshot('19-graph-groups');
+    await inspector.$('button=Restore defaults').click();
+    await inspector.$('[aria-label="Close graph settings"]').click();
+    await $('[aria-label="Play time-lapse"]').click();
+    await expect($('[aria-label="Time-lapse position"]')).toBeDisplayed();
+    await $('[aria-label="Pause time-lapse"]').click();
+    await $('[aria-label="Close time-lapse"]').click();
     await screenshot('19-graph');
     await $('[data-testid="graph-search"]').setValue('Glasshouse');
     await expect(graph).toHaveAttribute('data-focus', 'Rating/music/Glasshouse Weather.md');

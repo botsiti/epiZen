@@ -18,11 +18,10 @@ Tokens live in `:root` in `src/styles.css`. Use them. A new colour gets added he
 | `--accent`     | `#8fbcaa` | links, the selected note, focus, checkboxes |
 | `--rest`       | `#86d8ac` | the timer's rest, so a break never reads as focus |
 
-The accent is sage, and it is the only colour, with one exception: the graph colours its dots by
-top-level folder, from `--graph-1` to `--graph-8`, the accent's own lightness and softness at
-seven other hues.
+Sage is the default workspace accent. Ungrouped graph nodes are neutral. A user-defined
+query group gives matching nodes a shared colour, while the theme accent traces the active note’s connections.
 
-The second exception is the daily, weekly and monthly pages (below): their charts colour each
+On the daily, weekly and monthly pages, their charts colour each
 task category, daily number and habit, in the jewel set the vault's Obsidian dashboards use
 (`src/lib/categories.ts`), so time and moods can be told apart at a glance. Colour there is data,
 never decoration. The homepage shares that look, and adds one set: each life sphere in its colour
@@ -111,11 +110,15 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   metrics are shown as empty rather than zero. A row opens or explicitly creates its monthly note.
   The older Obsidian Home dashboard's JSON summary table is not read or changed; this view reads
   the monthly Markdown notes.
-- **Graph**: the whole main pane, no padding. Dots in their folder's colour, sized by how many links
-  they have; links as faint hairlines that thin out as they grow in number. Pointing at a note (or
-  finding it) lights it and its neighbours up, its links in accent, and dims the rest; their names
-  show then, and for every note once zoomed in. A small legend top left, the search top right, a
-  faint hint at the bottom.
+- **Graph**. The canvas fills the workspace. Neutral dots show files, tags and unresolved links,
+  with colour reserved for ordered query groups and the focused node. Direct links brighten
+  on hover. Labels compete for screen space by priority, so a busy hub keeps its name while
+  its neighbours stay dots. Drag a dot to move its neighborhood, drag the background to pan,
+  and use the wheel or +/− to zoom. Arrow keys pan and Shift speeds up movement. The inspector
+  holds filters, groups, display and forces. Creation-time playback accepts pause and scrubbing.
+  The local graph adds depth, incoming/outgoing traversal and links among neighbours.
+  Global and local settings persist per vault. Excluded paths apply to both views.
+
 - **Calendar**: a month above the notes in the sidebar, Monday first, with faint ISO week numbers.
   A small accent dot under a day or week that has its note; today in accent; the open note's day
   gets the soft accent background. Days of other months are faint.
@@ -475,7 +478,7 @@ Obsidian's workspace in Epizen's own chrome: the sidebar's dark, hairlines, no g
   level with the tab bar, names the note in front in the label style. Below, panels that fold like
   folders, with the same chevron, a label and a count: **Backlinks** (each linking note's title in
   accent, its folder faint beside it, and up to two lines of the line that links) and **Local graph**
-  (the graph's look in a framed 248px panel: the note lit, its neighbours named, a faint hint under
+  (the graph's look in a framed 248px panel: the note lit, its neighbours highlighted, a faint hint under
   it). When the tab in front isn't a note, each panel says so in one faint line.
 - Hover, a tab coming forward and a panel folding take 120ms; nothing else moves.
 

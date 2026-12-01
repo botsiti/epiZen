@@ -4,6 +4,8 @@ import { DEFAULT_FILE_KEYS, FILE_COMMANDS, fileChord, keyOf, type FileKeys, type
 import { SHORTCUTS, type ShortcutAction } from './shortcuts';
 
 export interface ShortcutActions extends Record<ShortcutAction | FileCommand, () => void> {
+  graph?: () => void;
+  localGraph?: () => void;
   back: () => void;
   forward: () => void;
   /** The next tab (1) or the one before (-1). */
@@ -81,6 +83,7 @@ export function useShortcuts(actions: ShortcutActions, enabled = true, fileKeys:
         'search-files': act.searchFiles,
         'new-tab': act.newTab,
         'close-tab': act.closeTab,
+        'open-graph': act.graph, 'open-local-graph': act.localGraph,
         'close-other-tabs': act.closeOthers,
         'left-sidebar': act.toggleLeftSidebar,
         'right-sidebar': act.toggleRightSidebar,

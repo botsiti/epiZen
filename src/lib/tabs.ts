@@ -7,10 +7,10 @@ export type View =
   | { kind: 'home' }
   | { kind: 'note'; path: string; editing?: boolean; baseView?: string }
   | { kind: 'missing'; target: string }
-  | { kind: 'new'; folder: string; item?: 'base' }
+  | { kind: 'new'; folder: string; name?: string; item?: 'base' }
   | { kind: 'unsaved'; path: string; text: string; message: string }
   | { kind: 'settings'; section?: PluginSetupPage | 'plugins' | 'files' | 'hotkeys' | 'appearance' }
-  | { kind: 'graph' }
+  | { kind: 'graph'; center?: string }
   | { kind: 'calendar' }
   | { kind: 'quests' }
   | { kind: 'statistics' }
@@ -75,8 +75,8 @@ export function sameView(a: View, b: View): boolean {
     case 'library':
       return b.kind === 'library' && a.tab === b.tab;
     case 'settings': return b.kind === 'settings' && a.section === b.section;
+    case 'graph': return b.kind === 'graph' && a.center === b.center;
     case 'home':
-    case 'graph':
     case 'calendar':
     case 'quests':
     case 'habits':
@@ -133,7 +133,7 @@ export function open(ws: Workspace, view: View, options: { newTab?: boolean } = 
 
 /** Every open and historical view of a renamed note follows its new path. */
 export function renameNoteViews(ws: Workspace, from: string, to: string): Workspace {
-  return { ...ws, recentFiles: ws.recentFiles?.map((path) => path === from ? to : path), tabs: ws.tabs.map((tab) => ({ ...tab, history: tab.history.map((view) => view.kind === 'note' && view.path === from ? { ...view, path: to } : view) })) };
+  return { ...ws, recentFiles: ws.recentFiles?.map((path) => path === from ? to : path), tabs: ws.tabs.map((tab) => ({ ...tab, history: tab.history.map((view) => view.kind === 'note' && view.path === from ? { ...view, path: to } : view.kind === 'graph' && view.center === from ? { ...view, center: to } : view) })) };
 }
 
 /** Changes the screen a tab shows in place, without a step in its history: the editor opening, the library's tab. */
@@ -221,7 +221,7 @@ export function tabTitle(view: View): string {
     case 'settings':
       return 'Settings';
     case 'graph':
-      return 'Graph';
+      return view.center ? 'Graph · ' + noteTitle(view.center) : 'Graph';
     case 'calendar':
       return 'Calendar';
     case 'library':
@@ -269,9 +269,9 @@ function storable(view: View): View | undefined {
       return { kind: 'note', path: view.path };
     case 'library':
       return { kind: 'library', tab: view.tab };
+    case 'graph': return view;
     case 'home':
     case 'settings':
-    case 'graph':
     case 'calendar':
     case 'quests':
     case 'habits':
@@ -299,9 +299,9 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 export function parseView(value: unknown, notes: ReadonlySet<string>): View | undefined {
   if (!isObject(value)) return undefined;
   switch (value.kind) {
+    case 'graph': return typeof value.center === 'string' && notes.has(value.center) ? { kind: 'graph', center: value.center } : { kind: 'graph' };
     case 'home':
     case 'settings':
-    case 'graph':
     case 'calendar':
     case 'quests':
     case 'habits':
