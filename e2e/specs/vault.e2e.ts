@@ -1787,6 +1787,33 @@ describe('the demo vault', () => {
     expect(diffSnapshots(before, snapshotVault(vaultCopy()))).toEqual([]);
   });
 
+  it('shows the same time zone in Calendar and the menu bar', async () => {
+    const expectTrayClock = async (timeZone?: string) => {
+      await openTray();
+      await browser.waitUntil(() => browser.execute((zone) => {
+        const clock = new Intl.DateTimeFormat('en-GB', { timeZone: zone ?? undefined, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+        return document.querySelector('.tray-clock')?.textContent === clock.format(Date.now());
+      }, timeZone ?? null), { timeoutMsg: 'the tray clock did not follow the Calendar time zone' });
+      await $('[data-testid="tray-open-calendar"]').click();
+      await browser.switchToWindow('main');
+    };
+    await $('[data-testid="open-calendar"]').click();
+    const zone = await browser.execute(() => {
+      const now = new Date();
+      return now.getHours() === now.getUTCHours() && now.getMinutes() === now.getUTCMinutes() ? 'Pacific/Kiritimati' : 'UTC';
+    });
+    const picker = $('[data-testid="cal-time-zone"]');
+    await picker.click();
+    await $('[aria-label="Search time zones"]').setValue(zone);
+    await $(`button=${zone}`).click();
+    await expect(picker).toHaveAttribute('title', `Calendar time zone · ${zone}`);
+    await expectTrayClock(zone);
+    await picker.click();
+    await $('button*=Follow Mac time zone').click();
+    await expect(picker).toHaveAttribute('title', expect.stringContaining('Mac time zone'));
+    await expectTrayClock();
+  });
+
   it("times a new task of today's with the stopwatch, shown on the timer's card and in the sidebar", async () => {
     await $('[data-testid="open-calendar"]').click();
     const back = $('[data-testid="cal-today"]');

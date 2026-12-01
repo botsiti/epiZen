@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseDay } from './day';
 import { initialTimer, pause, start, startRest, type TimerState, type TimerTask } from './timer';
-import { customMinutes, dayShare, isSessionTask, panelNow, panelView, readCommand, startCommand, trayClock, trayTooltip, type PanelView } from './tray';
+import { customMinutes, isSessionTask, panelNow, panelView, readCommand, startCommand, trayClock, trayTooltip, type PanelView } from './tray';
 
 // The tasks of demo-vault/Calendar/2026/days 2026/01.09.2026.md, as they are, the last one given a focus-id.
 const TEXT = `### Tasks
@@ -87,9 +87,12 @@ describe('the panel’s view', () => {
 });
 
 describe('the panel at a moment', () => {
-  it('places now on the day by the clock', () => {
-    expect(dayShare(new Date(2026, 8, 1, 0, 0))).toBe(0);
-    expect(dayShare(new Date(2026, 8, 1, 18, 0))).toBe(0.75);
+  it('rolls the date and timeline over at midnight in the Calendar time zone', () => {
+    const panel = view(initialTimer(), { calendarTimeZone: 'Asia/Kathmandu' });
+    const midnight = Date.parse('2026-09-01T18:15:00Z');
+    expect(panelNow(panel, midnight - 30_000)).toMatchObject({ date: 'Tue, 1 Sep', clock: '23:59', share: 86_370 / 86_400, percent: 99 });
+    expect(panelNow(panel, midnight)).toMatchObject({ date: 'Wed, 2 Sep', clock: '00:00', share: 0, percent: 0, focused: '3h 32m' });
+    expect(panel.day).toBe('2026-09-01');
   });
 
   it('shows the round’s time, the day’s focus with the stretch under way, and the day gone', () => {

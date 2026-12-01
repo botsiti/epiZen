@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useEscape } from '../components/calendar/useEscape';
 import { useNow } from '../components/calendar/useNow';
 import { hideTray, onTrayHidden, onTrayShown, onTrayState, openMainWindow, quitApp, trayCommand, trayState } from '../lib/api';
+import { calendarZonePreference } from '../lib/calendarZone';
 import type { PanelView } from '../lib/tray';
 import { TrayPanel } from './TrayPanel';
 
@@ -21,7 +22,7 @@ export function TrayApp() {
     let closed = false;
     let version = 0;
     const take = (value: unknown) => {
-      if (!closed) setView(isView(value) ? value : undefined);
+      if (!closed) setView(isView(value) ? { ...value, calendarTimeZone: calendarZonePreference(value.calendarTimeZone) } : undefined);
     };
     const fetch = () => {
       const requested = ++version;
