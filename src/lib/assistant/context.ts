@@ -28,7 +28,7 @@ export function routingContext(context: AssistantContext) {
     library: Object.fromEntries(KINDS.map((kind) => [kind.kind, `${LIBRARY_ROOT}/${kind.folder}`])),
     calendarTimeZone: calendarZone,
     calendarNow: calendarMoment(context.now.getTime(), calendarZone).toString({ smallestUnit: 'minute' }),
-    calendar: 'Use calendarNow and calendarTimeZone for Apple Calendar dates and times. Use list_calendars before scheduling; never invent calendar identifiers.',
+    calendar: 'Use calendarNow and calendarTimeZone for calendar dates and times. Use list_calendars before scheduling; never invent calendar identifiers.',
     profile: context.settings.profilePath,
     inbox: context.settings.inboxFolder,
   };

@@ -1496,6 +1496,18 @@ describe('the demo vault', () => {
     // The day's five tasks: the one the day page added, it deleted again.
     expect(await $$('[data-testid="cal-day-task"]').length).toBe(5);
     await browser.execute(() => document.querySelector('.main')?.scrollTo(0, 0));
+    await $('[data-testid="cal-sources"]').click();
+    const sources = $('dialog[open]');
+    await expect(sources).toHaveText(expect.stringContaining('On this Mac'));
+    await expect(sources).toHaveText(expect.stringContaining('Google'));
+    await screenshot('45-calendar-accounts');
+    await sources.$('label*=Holidays').click();
+    await sources.$('button[aria-label="Close calendars"]').click();
+    await expect($('[data-testid="cal-allday"]')).not.toBeExisting();
+    await $('[data-testid="cal-sources"]').click();
+    await sources.$('label*=Holidays').click();
+    await sources.$('button[aria-label="Close calendars"]').click();
+    await expect($('[data-testid="cal-allday"]')).toHaveText(expect.stringContaining('Summer holiday'));
     await screenshot('45-calendar-day');
     await $('[data-testid="cal-mode-week"]').click();
     await expect(calendar).toHaveAttribute('data-mode', 'week');

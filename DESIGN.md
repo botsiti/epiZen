@@ -235,8 +235,11 @@ draft recoverable and leaves any newly copied attachment available in the vault.
 
 ## Calendar and timer
 
-Apple Calendar, on a week or a day, as Calendar and Senioro show it, with Senioro's focus timer. It
-opens from "Calendar" in the sidebar. A single toolbar sits above an edge-to-edge schedule.
+Calendar combines Epizen’s on-device Personal calendar with the calendars selected from macOS accounts.
+The Calendars button groups iCloud, Google and other EventKit calendars under their account names.
+Personal works before permission is granted. Its task category names and colours are editable in Daily preferences.
+Each plan has one destination. The picker shows the account, calendar name and colour.
+
 
 - **Top**. Baskerville gives the Calendar’s date headings a distinct display face. SF Pro uses
   tabular figures for times and durations. A single underlined logged-time control opens the

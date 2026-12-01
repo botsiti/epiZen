@@ -23,14 +23,10 @@ export function useTaskPlans(writeNote: NoteChange, root?: string, vaultName?: s
     const { signal } = current;
     const access = await calendarAccess();
     if (signal.aborted) return { signal, events: [] };
-    if (access !== 'allowed') {
-      if (selected) throw new Error('Epizen couldn’t access Calendar. Reconnect it and try again.');
-      return;
-    }
     const { from, to } = planWindow(date);
-    let found = await calendarEvents(from, to);
+    let found = await calendarEvents(from, to, access !== 'allowed');
     if (selected && (selected.start >= to || selected.end <= from) && !signal.aborted) {
-      found = [...found, ...await calendarEvents(selected.start, selected.start + 1)];
+      found = [...found, ...await calendarEvents(selected.start, selected.start + 1, access !== 'allowed')];
     }
     const link = { vault: vaultName, note: path, id: focusId };
     const events = found.filter((event) => {

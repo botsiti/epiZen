@@ -52,11 +52,7 @@ export class AssistantController {
         const found = parseSearch(source, answers).slice(0, 8);
         return Promise.all(found.map((result) => readDetails(result, api.lookupJson).catch(() => result)));
       },
-      listCalendars: async () => {
-        const access = await api.calendarAccess();
-        if (access !== 'allowed' && await api.requestCalendarAccess() !== 'allowed') throw new Error('Calendar access is unavailable. Enable it in macOS settings to schedule with Spike.');
-        return api.listCalendars();
-      },
+      listCalendars: api.listCalendars,
       listEvents: api.calendarEvents,
       searchConversations: (root, query) => api.assistantSearchChats(root, query, this.snapshot.thread.messages.at(-1)?.id),
     });

@@ -1,3 +1,5 @@
+import { CalendarGlyph } from './CalendarGlyph';
+import { useTaskColor } from '../CategoryColors';
 import { usePluginDisplay } from '../workspace/PluginDisplay';
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { addDays, formatDate, isoWeek, parseDate, sameDay, startOfWeek } from '../../lib/dates';
@@ -6,6 +8,7 @@ import type { CalendarEvent } from '../../lib/api';
 import { allDayOn, calendarFor, planText, planTimes, plansOn, taskUrl, type PlanBlock, type TaskLink } from '../../lib/plans';
 import { rollup, type DayEntry } from '../../lib/rollup';
 import { calendarDay, calendarDayStart, calendarQueryRange, systemCalendarZone } from '../../lib/calendarZone';
+import { CalendarSources } from './CalendarSources';
 import { CalendarZonePicker } from './CalendarZonePicker';
 import { useNow } from './useNow';
 import { DEFAULT_HOURS, shownHours, type Hours } from '../../lib/schedule';
@@ -32,6 +35,7 @@ interface Props {
   focusDate?: { time: number; token: number };
   onFocusDate?: () => void;
   timerEnabled?: boolean;
+  onManageCategories?: () => void;
   timeZone?: string;
   dayHours?: Hours;
   onSaveDayHours?: (hours: Hours) => Promise<void>;
@@ -96,7 +100,8 @@ function column(entry: DayEntry, textOf: Props['textOf'], events: CalendarEvent[
  * Calendar, never minutes in the note. The note's time blocks aren't drawn: they are the timer's
  * record, and the minutes are what counts.
  */
-export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, planCalendars, onChooseCalendar, warning }: Props) {
+export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, planCalendars, onChooseCalendar, warning }: Props) {
+  const toneOf = useTaskColor();
   const display = usePluginDisplay('calendar');
   const [mode, setMode] = useState<Mode>(display.defaultView === 'Week' ? 'week' : display.defaultView === 'Day' ? 'day' : remembered.mode);
   const clock = useNow(true, 30_000);
@@ -114,6 +119,7 @@ export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNot
     setSeenFocus(focusDate.token); setDate(dayKey(date)); setMode('day');
   }
   useEffect(() => { if (focusDate?.token === seenFocus && focusDate !== undefined) onFocusDate?.(); }, [focusDate, seenFocus, onFocusDate]);
+  const [sources, setSources] = useState<HTMLElement>();
   const [details, setDetails] = useState<{ panel: 'activity' | 'start' | 'end'; trigger: HTMLElement }>();
   const [early, setEarly] = useState(false);
   const [late, setLate] = useState(false);
@@ -200,9 +206,9 @@ export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNot
       'The task wasn’t planned',
     );
     if (!path || !made.focusId) return;
-    if (choice.category) onChooseCalendar(choice.category.toLowerCase(), calendar);
     const text = planText(choice.category, choice.kind === 'task' ? choice.label : newTaskLabel(choice.words));
-    await plans.create({ calendar, ...text, ...times, timeZone, url: taskUrl({ vault, note: path, id: made.focusId }) });
+    const saved = await plans.create({ calendar, ...text, ...times, timeZone, url: taskUrl({ vault, note: path, id: made.focusId }) });
+    if (saved && choice.category) onChooseCalendar(choice.category.toLowerCase(), calendar);
   };
   const focus = (ref: DayTaskRef['ref'], task: DayTaskRef['task'], how: FocusHow) =>
     onStartTimer({ kind: 'task', ref, label: task.label, category: task.category?.name }, how);
@@ -273,18 +279,8 @@ export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNot
                 Open daily note
               </button>
             )}
-            <span className="nav-space" />
-            {plans.access && plans.access !== 'allowed' && (
-              <button
-                type="button"
-                className="nav-chip"
-                onClick={plans.ask}
-                title={plans.access === 'denied' ? 'Epizen can’t use your calendars: allow it in System Settings' : 'Show your Apple Calendar here, and plan tasks into it'}
-                data-testid="cal-connect"
-              >
-                {plans.access === 'denied' ? 'Calendar is off ›' : 'Connect Apple Calendar'}
-              </button>
-            )}
+            <button type="button" className="nav-chip cal-sources-trigger" aria-haspopup="dialog" data-testid="cal-sources"
+              onClick={(event) => setSources(event.currentTarget)}><CalendarGlyph name="calendars" />Calendars</button>
             <button type="button" className="nav-chip cal-add-task" onClick={() => setAdding(true)} data-testid="cal-new-task">
               + New task
             </button>
@@ -308,7 +304,8 @@ export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNot
         {timerEnabled && <TimerCard timeZone={zone} timer={timer} tasks={todayTasks} categories={categories} onStart={onStartTimer} />}
       </div>
 
-      {details?.panel === 'activity' && <CalendarActivity mode={mode} title={title} totals={summary} events={plans.access === 'allowed' ? events : undefined}
+      {sources && <CalendarSources trigger={sources} onClose={() => setSources(undefined)} onChange={plans.refresh} onManageCategories={sources.closest('form') ? undefined : onManageCategories} />}
+      {details?.panel === 'activity' && <CalendarActivity mode={mode} title={title} totals={summary} events={plans.access ? events : undefined}
         returnFocus={details.trigger} onClose={() => setDetails(undefined)} onOpenWeek={weekPath && onOpenLinkedNote ? () => onOpenLinkedNote(weekPath) : undefined} />}
       {details && details.panel !== 'activity' && onSaveDayHours && <CalendarDayHours value={dayHours} focus={details.panel}
         returnFocus={details.trigger} onClose={() => setDetails(undefined)} onSave={async (next) => {
@@ -334,6 +331,7 @@ export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNot
           wide={Boolean(single)}
           highlight={highlight}
           plans={plans}
+          onManageCalendars={setSources}
           calendarFor={(category) => calendarFor(category, plans.calendars, planCalendars)}
           onPlan={plan}
           onMovePlan={async (day, item, start, finish, edge) => {
@@ -372,7 +370,7 @@ export function CalendarView({ dayHours = DEFAULT_HOURS, onSaveDayHours, weekNot
                   <li
                     key={ref.line}
                     className={task.done ? 'is-done' : undefined}
-                    style={{ '--tone': task.category?.color ?? 'var(--accent)' } as CSSProperties}
+                    style={{ '--tone': toneOf(task.category?.name) } as CSSProperties}
                     onContextMenu={(event) => {
                       event.preventDefault();
                       if (single.path) setMenu({ x: event.clientX, y: event.clientY, date: single.date, path: single.path, item: { task, ref } });

@@ -45,7 +45,7 @@ Ordinary notes open in single-pane Live Preview. The optional Editing toolbar fo
 - **Build your library.** Albums, films, books, podcast episodes and videos, with covers, ratings,
   metadata, advanced filters, paginated covers and a calendar view. Mixed shelves identify each kind with a small cover badge.
   Add notes, find covers, suggest existing genres, and keep favorite album tracks and thoughts.
-- **Plan and focus.** Built-in daily, weekly and monthly pages, local Apple Calendar integration,
+- **Plan and focus.** Built-in daily, weekly and monthly pages, an offline Personal calendar and a choice of iCloud and Google calendars through macOS,
   and a focus timer. Calendar can use a different time zone from the Mac. The optional menu-bar
   timer shows the active category beside the time. Its panel opens your daily note or calendar
   and plays white or brown noise. Logged time stays in your daily notes.

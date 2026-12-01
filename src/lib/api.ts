@@ -192,6 +192,8 @@ export type CalendarAccess = 'unknown' | 'allowed' | 'denied';
 
 /** Mirrors `CalendarInfo`. */
 export interface CalendarInfo {
+  source?: string;
+  sourceId?: string;
   id: string;
   title: string;
   /** `#rrggbb`. */
@@ -209,6 +211,7 @@ export interface CalendarEvent {
   start: number;
   end: number;
   allDay: boolean;
+  recurring?: boolean;
   /** Where Senioro and Epizen put the task's words; the title is its category. */
   notes?: string | null;
   url?: string | null;
@@ -230,14 +233,16 @@ export type Occurrence = Pick<CalendarEvent, 'id' | 'start'>;
 export const calendarAccess = () => invoke<CalendarAccess>('calendar_access');
 /** Shows the system's prompt the first time, and resolves with the answer. */
 export const requestCalendarAccess = () => invoke<CalendarAccess>('calendar_request_access');
-export const listCalendars = () => invoke<CalendarInfo[]>('calendar_list');
-export const calendarEvents = (from: number, to: number) => invoke<CalendarEvent[]>('calendar_events', { from, to });
+export const listCalendars = (localOnly = false) => invoke<CalendarInfo[]>('calendar_list', { localOnly });
+export const calendarCatalog = () => invoke<CalendarInfo[]>('calendar_catalog');
+export const connectCalendar = (id: string, enabled: boolean) => invoke<void>('calendar_connect', { id, enabled });
+export const calendarEvents = (from: number, to: number, localOnly = false) => invoke<CalendarEvent[]>('calendar_events', { from, to, localOnly });
 export const createEvent = (event: NewCalendarEvent) => invoke<CalendarEvent>('calendar_create', { event });
 export const updateEvent = (at: Occurrence, change: { start?: number; end?: number; title?: string; notes?: string }) =>
   invoke<CalendarEvent>('calendar_update', { at: { id: at.id, start: at.start }, change });
 export const deleteEvent = (at: Occurrence) => invoke<void>('calendar_delete', { at: { id: at.id, start: at.start } });
 /** System Settings, at Privacy & Security, Calendars. */
-export const openCalendarSettings = () => invoke<void>('calendar_open_settings');
+export const openCalendarSettings = (accounts = false) => invoke<void>('calendar_open_settings', { accounts });
 
 export const onPetWake = (handler: () => void) => listen('epizen://pet-wake', handler);
 

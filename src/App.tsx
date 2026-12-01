@@ -929,7 +929,9 @@ export function App() {
   const chooseCalendar = useCallback(
     (category: string, calendar: string) => {
       if (planCalendars[category] === calendar) return;
-      void updateSettings({ planCalendars: { ...planCalendars, [category]: calendar } }).then(setSettings);
+      void updateSettings({ planCalendars: { ...planCalendars, [category]: calendar } })
+        .then((saved) => setSettings((current) => ({ ...current, planCalendars: saved.planCalendars })))
+        .catch((error: unknown) => setCalendarWarning(`The calendar preference couldn’t be saved. ${reason(error)}`));
     },
     [planCalendars],
   );
@@ -1197,6 +1199,7 @@ export function App() {
                 onTaskChanged={taskChanged}
                 onDeleteDailyTask={deleteDailyTask}
                 vault={status.name}
+                onManageCategories={() => go({ kind: 'settings', section: 'periodic' })}
                 planCalendars={planCalendars}
                 onChooseCalendar={chooseCalendar}
                 warning={calendarWarning}

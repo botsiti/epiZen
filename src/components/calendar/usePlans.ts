@@ -5,8 +5,6 @@ import {
   createEvent,
   deleteEvent,
   listCalendars,
-  openCalendarSettings,
-  requestCalendarAccess,
   updateEvent,
   type CalendarAccess,
   type CalendarEvent,
@@ -24,13 +22,11 @@ export interface PlansApi {
   events: CalendarEvent[];
   /** Why the last read or change of Calendar didn't happen, if it didn't. */
   error?: string;
-  /** Shows the system's prompt (the first time), or System Settings once it was refused. */
-  ask: () => void;
   refresh: () => void;
-  create: (event: NewCalendarEvent) => Promise<void>;
-  move: (at: Occurrence, start: number, end: number) => Promise<void>;
+  create: (event: NewCalendarEvent) => Promise<boolean>;
+  move: (at: Occurrence, start: number, end: number) => Promise<boolean>;
   edit: (at: Occurrence, fields: { title?: string; notes?: string }) => Promise<CalendarEvent>;
-  remove: (at: Occurrence) => Promise<void>;
+  remove: (at: Occurrence) => Promise<boolean>;
 }
 
 /** How often the events on show are read again while the window is open: Calendar changes them too. */
@@ -45,6 +41,7 @@ export function usePlans(from: number, to: number): PlansApi {
   const [access, setAccess] = useState<CalendarAccess>();
   const [calendars, setCalendars] = useState<CalendarInfo[]>([]);
   const [snapshot, setSnapshot] = useState<{ from: number; to: number; events: CalendarEvent[] }>();
+  const [writeError, setWriteError] = useState<string>();
   const [error, setError] = useState<string>();
   const [reads, setReads] = useState(0);
   const revision = useRef(0);
@@ -57,23 +54,25 @@ export function usePlans(from: number, to: number): PlansApi {
     // Only the latest read lands: one for an earlier range that answers late is dropped.
     let current = true;
     const readable = () => current && reads === revision.current;
-    calendarAccess()
-      .then(async (now) => {
-        if (!readable()) return;
-        setAccess(now);
-        if (now !== 'allowed') {
-          setSnapshot(undefined);
-          return;
-        }
-        const [all, found] = await Promise.all([listCalendars(), calendarEvents(from, to)]);
-        if (!readable()) return;
-        setCalendars(all);
-        setSnapshot({ from, to, events: found });
-        setError(undefined);
-      })
-      .catch((err: unknown) => {
-        if (readable()) setError(`Calendar couldn’t be read: ${reason(err)}`);
+    const readRange = (localOnly: boolean) => Promise.all([listCalendars(localOnly), calendarEvents(from, to, localOnly)]);
+    const load = async () => {
+      const permission = await calendarAccess();
+      if (!readable()) return;
+      setAccess(permission);
+      let warning: string | undefined;
+      const [all, found] = await readRange(permission !== 'allowed').catch((error: unknown) => {
+        if (permission !== 'allowed') throw error;
+        warning = `Account calendars couldn’t be read. ${reason(error)}`;
+        return readRange(true);
       });
+      if (!readable()) return;
+      setCalendars(all);
+      setSnapshot({ from, to, events: found });
+      setError(warning);
+    };
+    void load().catch((err: unknown) => {
+      if (readable()) { setSnapshot(undefined); setCalendars([]); setError(`Calendar couldn’t be read: ${reason(err)}`); }
+    });
     return () => {
       current = false;
     };
@@ -100,11 +99,14 @@ export function usePlans(from: number, to: number): PlansApi {
       try {
         const apply = await work();
         publish(apply);
-        setError(undefined);
+        setWriteError(undefined);
       } catch (err) {
-        setError(`${failed}: ${reason(err)}`);
+        setWriteError(`${failed}: ${reason(err)}`);
+        reload();
+        return false;
       }
       reload();
+      return true;
     },
     [publish, reload],
   );
@@ -112,17 +114,13 @@ export function usePlans(from: number, to: number): PlansApi {
     access,
     calendars,
     events: snapshot?.from === from && snapshot.to === to ? snapshot.events : EMPTY_EVENTS,
-    error,
+    error: [writeError, error].filter(Boolean).join(' ') || undefined,
     refresh: reload,
-    ask: () => {
-      if (access === 'denied') void openCalendarSettings();
-      else void requestCalendarAccess().then(reload, (err: unknown) => setError(`Calendar couldn’t be asked: ${reason(err)}`));
-    },
     create: (event) =>
       change(async () => {
         const made = await createEvent(event);
         return (list) => [...list.filter((event) => !same(made)(event)), made];
-      }, 'The plan wasn’t added to Calendar'),
+      }, 'The task is saved in its note. Calendar could not confirm the plan'),
     move: (at, start, end) =>
       change(async () => {
         const moved = await updateEvent(at, { start, end });

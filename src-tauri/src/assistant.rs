@@ -108,12 +108,12 @@ pub async fn assistant_has_message(window: tauri::WebviewWindow, settings: State
 }
 
 #[tauri::command]
-pub async fn assistant_apply_calendar(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, state: State<'_, std::sync::RwLock<crate::VaultState>>, settings: State<'_, crate::Settings>, calendars: State<'_, Box<dyn crate::Calendars>>, action: crate::assistant_writes::CalendarAction) -> Result<String, String> {
+pub async fn assistant_apply_calendar(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, state: State<'_, std::sync::RwLock<crate::VaultState>>, settings: State<'_, crate::Settings>, calendars: State<'_, crate::CalendarWorkspace>, action: crate::assistant_writes::CalendarAction) -> Result<String, String> {
     workspace_only(&window)?;
     let _write = assistant.writes.lock().unwrap_or_else(|p| p.into_inner());
     let guard = state.read().unwrap_or_else(|p| p.into_inner());
     if guard.vault()?.root() != action.root { return Err("The vault changed. This event was not created.".to_owned()); }
-    crate::assistant_writes::apply_calendar(calendars.as_ref(), &settings, &action)
+    crate::assistant_writes::apply_calendar(calendars.inner(), &settings, &action)
 }
 #[derive(Serialize)]
 pub struct ConnectionStatus { configured: bool }

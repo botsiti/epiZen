@@ -95,6 +95,7 @@ fn event(event: &EKEvent) -> Option<Event> {
             start: ms(&event.startDate()),
             end: ms(&event.endDate()),
             all_day: event.isAllDay(),
+            recurring: event.hasRecurrenceRules() || event.isDetached(),
             notes: event.notes().map(|notes| notes.to_string()).filter(|notes| !notes.is_empty()),
             url: event.URL().and_then(|url| url.absoluteString()).map(|url| url.to_string()),
             writable: calendar.is_some_and(|c| c.allowsContentModifications()),
@@ -184,7 +185,10 @@ impl Calendars for EventKit {
                     .map(|i| {
                         let calendar = all.objectAtIndex(i);
                         let id = calendar.calendarIdentifier().to_string();
+                        let source = calendar.source();
                         CalendarInfo {
+                            source: source.as_ref().map_or_else(|| "Apple Calendar".into(), |s| s.title().to_string()),
+                            source_id: source.as_ref().map_or_else(|| "system".into(), |s| s.sourceIdentifier().to_string()),
                             default: default.as_deref() == Some(id.as_str()),
                             title: calendar.title().to_string(),
                             color: color(&calendar),
@@ -198,13 +202,29 @@ impl Calendars for EventKit {
     }
 
     fn events(&self, from: i64, to: i64) -> Result<Vec<Event>, String> {
-        if to <= from || to - from > 62 * DAY_MS {
+        if to <= from || to.abs_diff(from) > (62 * DAY_MS) as u64 {
             return Err("Epizen reads at most two months of events at a time.".to_owned());
         }
         self.with(|store| {
             let mut found: Vec<Event> = events_between(store, from, to).iter().filter_map(|e| event(e)).collect();
             found.sort_by_key(|e| (e.start, e.end));
             Ok(found)
+        })
+    }
+
+    fn events_in(&self, from: i64, to: i64, selection: Option<&std::collections::BTreeSet<String>>) -> Result<Vec<Event>, String> {
+        let Some(ids) = selection else { return self.events(from, to); };
+        if to <= from || to.abs_diff(from) > (62 * DAY_MS) as u64 { return Err("Invalid calendar range.".into()); }
+        self.with(|store| {
+            // SAFETY: the predicate receives calendars resolved from this same store.
+            unsafe {
+                let calendars: Vec<_> = ids.iter().filter_map(|id| store.calendarWithIdentifier(&NSString::from_str(id))).collect();
+                if calendars.is_empty() { return Ok(Vec::new()); }
+                let selected = objc2_foundation::NSArray::from_retained_slice(&calendars);
+                let predicate = store.predicateForEventsWithStartDate_endDate_calendars(&date(from), &date(to), Some(&selected));
+                let matches = store.eventsMatchingPredicate(&predicate);
+                Ok((0..matches.count()).filter_map(|i| event(&matches.objectAtIndex(i))).collect())
+            }
         })
     }
 
