@@ -179,10 +179,11 @@ describe('Spike conversations and second-brain actions', () => {
     await send('Add a monthly biology quest.'); await apply();
     await send('Save my monthly decisions: I chose to focus on biology.'); await apply();
     await screenshot('231-spike-monthly-plan');
-    await send('Plan two hours of code on 2026-12-01 in the morning.');
+    const planningDay = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+    await send(`Plan two hours of code on ${planningDay} in the morning.`);
     await expect($('.assistant-action.is-review')).toHaveText(expect.stringContaining('09:00'));
     await screenshot('232-spike-calendar-plan'); await apply();
-    await expect($('[data-testid="cal-view"]')).toHaveAttribute('data-start', '2026-12-01');
+    await expect($('[data-testid="cal-view"]')).toHaveAttribute('data-start', planningDay);
     await screenshot('235-spike-calendar-result');
     expect(diffSnapshots(before, snapshotVault(root))).toHaveLength(2);
   });

@@ -339,7 +339,8 @@ mod fixtures {
             }
             if lower.contains("plan two hours") {
                 let calendar = result["value"].as_array().and_then(|items| items.iter().find(|item| item["writable"] == true)).and_then(|item| item["id"].as_str()).ok_or("No fixture calendar.")?;
-                return Ok(call("plan_block", json!({ "calendar": calendar, "date": "2026-12-01", "title": "code", "notes": "Feature X for Mr Suit", "minutes": 120, "start": "", "window": "morning" })));
+                let date = user.split_whitespace().find(|word| word.len() == 10 && word.as_bytes()[4] == b'-' && word.as_bytes()[7] == b'-').ok_or("Missing fixture planning date.")?;
+                return Ok(call("plan_block", json!({ "calendar": calendar, "date": date, "title": "code", "notes": "Feature X for Mr Suit", "minutes": 120, "start": "", "window": "morning" })));
             }
             if lower.contains("schedule") {
                 let calendar = result["value"].as_array().and_then(|items| items.iter().find(|item| item["writable"] == true)).and_then(|item| item["id"].as_str()).ok_or("No fixture calendar.")?;
