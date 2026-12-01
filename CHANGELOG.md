@@ -3,6 +3,13 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.24.0 — 2026-12-01
+
+Plan with a built-in calendar or selected account calendars, import recurring events into
+daily notes, and play offline focus sounds from the menu bar. The note editor, plugin sidebar,
+yearly statistics and interactive graph have new controls and clearer layouts.
+[Full release notes](releases/0.24.0.md).
+
 ## 0.23.0 — 2026-11-30
 
 Ordinary notes open in single-pane Live Preview. Monthly and weekly reflections autosave,
