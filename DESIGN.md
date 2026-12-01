@@ -295,9 +295,9 @@ The menu bar shows the main window’s focus timer and gives quick access to the
   round or rest, compact tabular digits show elapsed or remaining time. The current task’s category
   sits beside the focus time, including when paused. The tooltip carries
   the round’s name and paused or resting state. The clock keeps time while the workspace is hidden.
-- **Panel**. Clicking the item opens a 360 × 502 point panel under it. Escape, a second click,
-  or loss of focus dismisses it. The panel uses a solid theme background, neutral dividers and a muted timeline.
-  Compact system type, one timer readout, and a thin 00–24 timeline keep the day scannable.
+- **Panel**. Clicking the item opens a 392 × 568 point panel under it. Escape, a second click,
+  or loss of focus dismisses it. The panel uses a solid theme background, neutral dividers and an accent timeline.
+  The timeline marks the current time above three figures for the session, daily focus and elapsed day.
 - **Shortcuts**. Daily note opens today’s note using the usual daily-note action. Calendar opens
   Epizen’s calendar with its tasks and events. These shortcuts are available when their features
   and the vault are ready. Open Epizen and Quit sit in the footer.
@@ -305,7 +305,8 @@ The menu bar shows the main window’s focus timer and gives quick access to the
   slider controls the sound independently of the timer. Playback is generated locally and continues
   while the panel is closed. Quitting or disabling the tray stops playback.
 - **Tasks**. The active timer has one place to pause, resume, stop, or skip rest. The task list
-  shows open tasks in note order with their category and logged time. Completed tasks sit under
+  shows open tasks in note order with their category and logged time. The category label uses the
+  first linked plan’s calendar colour for today, falling back to the task category’s colour. Completed tasks sit under
   a closed disclosure with a count and show struck-through titles when expanded. Ready tasks
   retain 25 min, 42 min, Custom, and Live. Starting a round uses the same timer and note writes as the calendar.
 

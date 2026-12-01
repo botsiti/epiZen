@@ -58,6 +58,7 @@ import { relocatedNoteSettings, taskPathResolver } from './lib/noteRelocation';
 import { SettingsScreen, type SettingsDraft } from './components/SettingsScreen';
 import { Sidebar } from './components/Sidebar';
 import { NoteActionDialog, NoteMenu, type NoteAction } from './components/workspace/NoteActions';
+import { useTrayTaskColors } from './components/tray/useTrayTaskColors';
 import { useTrayBridge } from './components/tray/useTrayBridge';
 import { RightSidebar } from './components/workspace/RightSidebar';
 import { AssistantConfiguration } from './components/assistant/AssistantConfiguration';
@@ -988,6 +989,7 @@ export function App() {
   const hasLoggedToday = todayEntry.day?.tasks.some((task) => task.minutes || task.blocks.length);
   const rewardDate = formatDate(hasLoggedToday ? addDays(now, 1) : now, 'YYYY-MM-DD');
   const unwritten = timer.state.pending.filter((block) => timer.failures.has(block.id)).length;
+  const trayColors = useTrayTaskColors(plugins.menubar && plugins.calendar ? vault : undefined, vaultName, todayEntry.path, now, resolveTaskPath, taskColor);
   const trayView = useMemo(
     () =>
       panelView({
@@ -996,6 +998,7 @@ export function App() {
         options: { timer: plugins.timer, tasks: plugins.periodic, sound: pluginDisplay.menubar.sections.sound !== false, density: pluginDisplay.menubar.density },
         navigation: { dailyNote: Boolean(vaultName && !setup && plugins.periodic), calendar: Boolean(vaultName && !setup && plugins.calendar) },
         today: now,
+        planColors: trayColors, taskColor,
         path: todayEntry.path,
         text: todayEntry.path === undefined ? undefined : texts.get(todayEntry.path),
         day: todayEntry.day,
@@ -1003,7 +1006,7 @@ export function App() {
         unwritten,
         problem: startProblem ?? (timer.saveError && `The timer couldn’t save itself: ${timer.saveError}`),
       }),
-    [vault, vaultName, setup, pluginDisplay.menubar, plugins.timer, plugins.periodic, plugins.calendar, now, todayEntry, texts, timer.state, timer.saveError, unwritten, startProblem],
+    [taskColor, trayColors, vault, vaultName, setup, pluginDisplay.menubar, plugins.timer, plugins.periodic, plugins.calendar, now, todayEntry, texts, timer.state, timer.saveError, unwritten, startProblem],
   );
   const startFromTray = useCallback((choice: TaskChoice, how: FocusHow) => void startTimer(choice, how), [startTimer]);
   // Opening the panel had it show today's list again; the start was on the day before's.

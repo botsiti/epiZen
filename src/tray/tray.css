@@ -8,7 +8,7 @@ body.tray-body {
   --tray-line: color-mix(in srgb, var(--text) 14%, var(--bg));
   --tray-control: color-mix(in srgb, var(--text) 6%, var(--bg));
   --tray-hover: color-mix(in srgb, var(--text) 12%, var(--bg));
-  --tray-ink: color-mix(in srgb, var(--accent) 35%, var(--text-muted));
+  --tray-ink: color-mix(in srgb, var(--accent) 83%, var(--text));
 
   display: flex;
   flex-direction: column;
@@ -25,7 +25,7 @@ body.tray-body {
 
 .tray p, .tray h1, .tray h2 { margin: 0; }
 
-.tray-head { padding: 16px var(--tray-gutter) 12px; }
+.tray-head { padding: 16px var(--tray-gutter) 12px; background: var(--surface); }
 
 .tray-title-row,
 .tray-tasks-head,
@@ -65,11 +65,12 @@ body.tray-body {
   font-variant-numeric: tabular-nums;
 }
 
-.tray-timeline { margin-top: 12px; }
+.tray-timeline { margin-top: 24px; }
 
 .tray-track {
   position: relative;
-  height: 2px;
+  height: 3px;
+  border-radius: 2px;
   background: var(--tray-line);
 }
 
@@ -99,10 +100,12 @@ body.tray-body {
 }
 
 .tray-now { margin-top: 12px; }
-.tray-now-summary { align-items: center; }
+.tray-now-summary { display: grid; grid-template-columns: 1.12fr 1fr .88fr; align-items: start; }
 .tray-now-main { min-width: 0; }
 .tray-now-main .tray-caption, .tray-total .tray-caption { display: block; }
-.tray-total { margin-left: auto; }
+.tray-total strong { font-size: 20px; line-height: 1.2; }
+.tray-now-time { color: var(--tray-ink); }
+.tray-now-actions { margin-top: 8px; }
 .tray-focused strong, .tray-total strong { color: var(--text); font-weight: 600; }
 .tray-focused strong, .tray-total strong, .tray-now-time { font-variant-numeric: tabular-nums; }
 
@@ -146,7 +149,7 @@ body.tray-body {
 }
 
 .tray-nav {
-  padding: 4px calc(var(--tray-gutter) - 8px);
+  padding: 8px var(--tray-gutter);
   border-block: 1px solid var(--tray-line);
 }
 
@@ -212,13 +215,13 @@ body.tray-body {
   list-style: none;
 }
 
-.tray-task { padding-block: 12px; }
-.tray-task + .tray-task, .tray-completed { border-top: 1px solid var(--tray-line); }
+.tray-task { padding: 12px; border: 1px solid var(--tray-line); background: var(--surface); border-radius: 12px; }
+.tray-task + .tray-task, .tray-completed { margin-top: 8px; }
 
 .tray-task-label {
   min-width: 0;
-  font-size: 14px;
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -229,19 +232,19 @@ body.tray-body {
 }
 
 .tray-current { flex: none; }
-.tray-task-meta { margin-top: 2px; }
-.tray-category { min-width: 0; overflow-wrap: anywhere; }
+.tray-task-meta { margin-bottom: 4px; }
+.tray-category { min-width: 0; font-weight: 650; color: color-mix(in srgb, var(--category-color) 80%, var(--text)); overflow-wrap: anywhere; }
+.tray-category::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--category-color); }
 .tray-task-meta span:not(.tray-category) { flex: none; }
 
 .tray-starts {
   display: flex;
-  padding: 2px;
-  margin-top: 8px;
-  border-radius: var(--radius);
-  background: var(--tray-control);
+  gap: 5px;
+  margin-top: 10px;
 }
 
 .tray-start {
+  background: var(--tray-control);
   flex: 1;
   padding-inline: 4px;
   color: var(--text);
@@ -308,3 +311,11 @@ body.tray-body {
 
 .tray[data-density="compact"] { --tray-gutter: 12px; }
 .tray[data-density="compact"] .tray-task { padding-block: 6px; }
+
+.tray-clock { position: absolute; bottom: 7px; left: clamp(21px, calc(var(--share) * 100%), calc(100% - 21px)); transform: translateX(-50%); padding: 1px 5px; color: var(--tray-ink); background: var(--accent-soft); border-radius: 6px; font-size: 10px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.tray-caption, .tray-sound-player small, .tray-volume-label { display: block; font-size: 10px; letter-spacing: .045em; color: var(--text-muted); }
+.tray-nav .tray-button { background: var(--tray-control); padding-inline: 10px; }
+.tray-nav [aria-expanded=true], .tray-sound-controls [aria-pressed=true] { color: var(--tray-ink); background: var(--accent-soft); }
+.tray-starts > :first-child, .tray-transport { background: var(--tray-ink); color: var(--bg); font-weight: 650; }
+.tray-starts > :first-child:hover, .tray-transport:hover { background: var(--text); color: var(--bg); }
+.tray-button:focus-visible, .tray-transport:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

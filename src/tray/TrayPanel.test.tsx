@@ -36,10 +36,11 @@ describe('the menu bar’s panel', () => {
   it('shows today, the day gone, the day’s focus and today’s tasks', () => {
     setup();
     expect(screen.getByRole('heading', { name: 'Today' })).toBeInTheDocument();
-    expect(screen.getByText(/Tue, 1 Sep/)).toHaveTextContent('Tue, 1 Sep · 14:30');
+    expect(screen.getByText(/Tue, 1 Sep/)).toHaveTextContent('Tue, 1 Sep');
     expect(screen.getByRole('img', { name: '14:30, 60% of the day gone' })).toBeInTheDocument();
     expect(screen.getByText('1h 3m')).toBeInTheDocument();
     expect(screen.getByTestId('tray-now')).toHaveAttribute('data-state', 'idle');
+    expect(reviewRow().getByText('kaizen')).toHaveStyle('--category-color: #e06681');
     expect(screen.getByText('1 open')).toBeVisible();
     expect(screen.getByText('draft the weekly review')).toBeVisible();
     expect(screen.getByText('refactor the settings screen')).not.toBeVisible();

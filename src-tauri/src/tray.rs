@@ -36,8 +36,8 @@ const SHOWN_EVENT: &str = "epizen://tray-shown";
 const HIDDEN_EVENT: &str = "epizen://tray-hidden";
 
 /// The panel's size, in points.
-const PANEL_WIDTH: f64 = 360.0;
-const PANEL_HEIGHT: f64 = 502.0;
+const PANEL_WIDTH: f64 = 392.0;
+const PANEL_HEIGHT: f64 = 568.0;
 /// Space between the menu bar and the panel, and between the panel and the screen's edge.
 const PANEL_GAP: f64 = 6.0;
 /// The clock template, in pixels: drawn at 2×, macOS shows it 18 points high.
