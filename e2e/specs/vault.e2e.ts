@@ -1748,20 +1748,20 @@ describe('the demo vault', () => {
       slider.dispatchEvent(new Event('change', { bubbles: true }));
     });
     await expect(volume).toHaveValue('0');
-    await $('button=White noise').click();
-    await expect($('button=White noise')).toHaveAttribute('aria-pressed', 'true');
+    await $('button=Rain').click();
+    await $('[aria-label="Play Rain"]').click();
+    await expect($('[aria-label="Pause Rain"]')).toBeDisplayed();
     await screenshot('tray-focus-sounds');
     await $('[data-testid="tray-open-calendar"]').click();
     await browser.switchToWindow('main');
     await expect($('[data-testid="cal-view"]')).toBeDisplayed();
 
     await openTray();
-    await expect($('button=White noise')).toHaveAttribute('aria-pressed', 'true');
+    await expect($('[aria-label="Pause Rain"]')).toBeDisplayed();
     await $('button=Brown noise').click();
-    await expect($('button=White noise')).toHaveAttribute('aria-pressed', 'false');
-    await expect($('button=Brown noise')).toHaveAttribute('aria-pressed', 'true');
-    await $('button=Brown noise').click();
-    await expect($('button=Brown noise')).toHaveAttribute('aria-pressed', 'false');
+    await expect($('button=Rain')).toHaveAttribute('aria-pressed', 'false');
+    await $('[aria-label="Pause Brown noise"]').click();
+    await expect($('[aria-label="Play Brown noise"]')).toBeDisplayed();
     await $('[data-testid="tray-open-daily"]').click();
     await browser.switchToWindow('main');
     await expect(title()).toHaveText(TODAY);

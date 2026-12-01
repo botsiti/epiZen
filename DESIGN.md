@@ -301,9 +301,9 @@ The menu bar shows the main window’s focus timer and gives quick access to the
 - **Shortcuts**. Daily note opens today’s note using the usual daily-note action. Calendar opens
   Epizen’s calendar with its tasks and events. These shortcuts are available when their features
   and the vault are ready. Open Epizen and Quit sit in the footer.
-- **Sound**. Select White noise or Brown noise to play it, then select it again to stop. The volume
-  slider controls the sound independently of the timer. Playback is generated locally and continues
-  while the panel is closed. Quitting or disabling the tray stops playback.
+- **Sound**. Choose White noise, Brown noise, Rain or Forest birds. The player has a dedicated Play/Pause
+  control and volume slider. The two field recordings ship with their CC0 credits. Playback
+  continues while the panel is closed. Quitting or disabling the tray stops playback.
 - **Tasks**. The active timer has one place to pause, resume, stop, or skip rest. The task list
   shows open tasks in note order with their category and logged time. The category label uses the
   first linked plan’s calendar colour for today, falling back to the task category’s colour. Completed tasks sit under

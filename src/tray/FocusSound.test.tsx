@@ -19,6 +19,7 @@ function mockAudio() {
       return { getChannelData: () => samples };
     });
     resume = resume;
+    suspend = vi.fn(() => Promise.resolve());
     close = vi.fn(() => Promise.resolve());
 
     constructor() {
@@ -40,6 +41,8 @@ describe('focus sounds', () => {
     expect(contexts).toHaveLength(0);
 
     await user.click(white);
+    expect(contexts).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Play White noise' }));
     const active = contexts[0]!;
     expect(white).toHaveAttribute('aria-pressed', 'true');
     expect(active.createBuffer).toHaveBeenCalledWith(1, 8000, 1000);
@@ -53,9 +56,11 @@ describe('focus sounds', () => {
     rerender(<FocusSound expanded />);
     fireEvent.change(screen.getByRole('slider', { name: 'Sound volume' }), { target: { value: '50' } });
     expect(active.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(0.25, 1, 0.03);
-    await user.click(white);
-    expect(white).toHaveAttribute('aria-pressed', 'false');
-    expect(active.close).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('button', { name: 'Pause White noise' }));
+    expect(active.suspend).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('button', { name: 'Play White noise' }));
+    expect(contexts).toHaveLength(1);
+    expect(active.resume).toHaveBeenCalledTimes(2);
   });
 
   it('recovers from a failed start and keeps one sound active when switching', async () => {
@@ -66,10 +71,10 @@ describe('focus sounds', () => {
     const brown = screen.getByRole('button', { name: 'Brown noise' });
     const white = screen.getByRole('button', { name: 'White noise' });
 
-    await user.click(brown);
+    await user.click(screen.getByRole('button', { name: 'Play Brown noise' }));
     expect(screen.getByRole('status')).toHaveTextContent('Sound couldn’t start');
     expect(contexts[0]?.close).toHaveBeenCalledOnce();
-    await user.click(brown);
+    await user.click(screen.getByRole('button', { name: 'Play Brown noise' }));
     expect(brown).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByRole('status')).toBeNull();
     await user.click(white);
@@ -79,4 +84,30 @@ describe('focus sounds', () => {
     unmount();
     expect(contexts[2]?.close).toHaveBeenCalledOnce();
   });
+});
+
+it('plays a bundled recording, keeps the playhead on pause, and releases it on a track change', async () => {
+  const user = userEvent.setup();
+  const tracks: Media[] = [];
+  class Media {
+    play = vi.fn().mockResolvedValue(undefined);
+    pause = vi.fn(); removeAttribute = vi.fn(); load = vi.fn();
+    volume = 1; loop = false;
+    constructor(readonly url: string) { tracks.push(this); }
+  }
+  vi.stubGlobal('Audio', Media);
+  const { unmount } = render(<FocusSound expanded />);
+  await user.click(screen.getByRole('button', { name: 'Rain' }));
+  await user.click(screen.getByRole('button', { name: 'Play Rain' }));
+  expect(tracks[0]).toMatchObject({ url: '/sounds/rain.mp3', loop: true });
+  await user.click(screen.getByRole('button', { name: 'Pause Rain' }));
+  expect(tracks[0]?.pause).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole('button', { name: 'Play Rain' }));
+  expect(tracks[0]?.play).toHaveBeenCalledTimes(2);
+  await user.click(screen.getByRole('button', { name: 'Forest birds' }));
+  expect(tracks[0]?.load).toHaveBeenCalledOnce();
+  expect(tracks[1]?.url).toBe('/sounds/forest.mp3');
+  expect(tracks[1]?.play).toHaveBeenCalledOnce();
+  unmount();
+  expect(tracks[1]?.pause).toHaveBeenCalledOnce();
 });

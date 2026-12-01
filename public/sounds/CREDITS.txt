@@ -1,0 +1,10 @@
+Rain — ForestRainShower1a.mp3 by AlanCat
+https://freesound.org/people/AlanCat/sounds/383064/
+
+Forest birds — sfx_amb_forest_spring_afternoon-01.wav by bajko
+https://freesound.org/people/bajko/sounds/385280/
+
+Both recordings are dedicated to the public domain under CC0 1.0.
+https://creativecommons.org/publicdomain/zero/1.0/
+Epizen bundles the trimmed, level-matched MP3 excerpts from Meditation Sounds.
+https://github.com/graphoflife/meditation-sounds/blob/6aa742d1c1d5aa3308cc1ee3905626b4516e5d3a/CREDITS.md

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-const SOUNDS = { white: 'White noise', brown: 'Brown noise' } as const;
+const SOUNDS = { white: 'White noise', brown: 'Brown noise', rain: 'Rain', forest: 'Forest birds' } as const;
 type Sound = keyof typeof SOUNDS;
 
 function makeLoop(context: AudioContext, sound: Sound) {
@@ -25,89 +25,112 @@ function makeLoop(context: AudioContext, sound: Sound) {
   return buffer;
 }
 
-interface Playback {
-  sound: Sound;
-  context: AudioContext;
-  gain: GainNode;
+interface Player {
+  play: () => Promise<void>;
+  pause: () => void;
+  volume: (value: number) => void;
+  close: () => void;
 }
 
-function close(playback: Playback) {
-  void playback.context.close().catch(() => undefined);
+function playerFor(sound: Sound, failed: () => void): Player {
+  if (sound === 'rain' || sound === 'forest') {
+    const audio = new Audio(`/sounds/${sound}.mp3`);
+    audio.loop = true;
+    audio.onerror = failed;
+    return {
+      play: () => audio.play(),
+      pause: () => audio.pause(),
+      volume: (value) => { audio.volume = value; },
+      close: () => { audio.onerror = null; audio.pause(); audio.removeAttribute('src'); audio.load(); },
+    };
+  }
+  const context = new AudioContext();
+  const close = () => { void context.close().catch(() => undefined); };
+  try {
+    const gain = context.createGain();
+    gain.gain.value = 0;
+    gain.connect(context.destination);
+    const source = context.createBufferSource();
+    source.buffer = makeLoop(context, sound);
+    source.loop = true;
+    source.connect(gain);
+    source.start();
+    return {
+      play: () => context.resume(),
+      pause: () => { void context.suspend().catch(failed); },
+      volume: (value) => gain.gain.setTargetAtTime(value, context.currentTime, 0.03),
+      close,
+    };
+  } catch (error) { close(); throw error; }
 }
 
-/** This component stays mounted while the tray window is hidden, so the loop keeps playing. */
+/** Hiding the sound controls leaves the player alive. Changing vault or disabling sound disposes it. */
 export function FocusSound({ expanded }: { expanded: boolean }) {
-  const playback = useRef<Playback>(undefined);
-  const [playing, setPlaying] = useState<Sound>();
+  const player = useRef<Player>(undefined);
+  const generation = useRef(0);
+  const [selected, setSelected] = useState<Sound>('brown');
+  const [playing, setPlaying] = useState(false);
   const [problem, setProblem] = useState<string>();
   const [volume, setVolume] = useState(35);
-  useEffect(() => () => {
-    if (playback.current) {
-      close(playback.current);
-      playback.current = undefined;
-    }
-  }, []);
+  useEffect(() => () => { generation.current++; player.current?.close(); player.current = undefined; }, []);
 
-  async function toggle(sound: Sound) {
-    setProblem(undefined);
-    const previous = playback.current;
-    if (previous) close(previous);
-    playback.current = undefined;
-    setPlaying(undefined);
-    if (previous?.sound === sound) return;
-
-    let context: AudioContext | undefined;
-    let next: Playback | undefined;
+  function start(sound: Sound) {
+    const request = ++generation.current;
+    let next = player.current;
+    const failed = () => {
+      if (request !== generation.current && (!next || player.current !== next)) return;
+      generation.current++;
+      player.current?.close();
+      player.current = undefined;
+      setPlaying(false);
+      setProblem('Sound couldn’t start. Try again.');
+    };
     try {
-      context = new AudioContext();
-      const gain = context.createGain();
-      gain.gain.value = 0;
-      gain.connect(context.destination);
-      next = { context, gain, sound };
-      playback.current = next;
+      next ??= playerFor(sound, failed);
+      player.current = next;
+      next.volume((volume / 100) ** 2);
+      setProblem(undefined);
+      setPlaying(true);
+      void next.play().catch(() => { if (request === generation.current) failed(); });
+    } catch { failed(); }
+  }
 
-      const source = context.createBufferSource();
-      source.buffer = makeLoop(context, sound);
-      source.loop = true;
-      source.connect(gain);
-      source.start();
-      gain.gain.setTargetAtTime((volume / 100) ** 2, context.currentTime, 0.03);
-      // Request playback in the click handler, while WebKit has the user gesture.
-      await context.resume();
-      if (playback.current === next) setPlaying(sound);
-    } catch {
-      if (playback.current === next) {
-        if (context) void context.close().catch(() => undefined);
-        playback.current = undefined;
-        setProblem('Sound couldn’t start. Try again.');
-      }
-    }
+  function select(sound: Sound) {
+    if (sound === selected) return;
+    generation.current++;
+    player.current?.close();
+    player.current = undefined;
+    setSelected(sound);
+    setProblem(undefined);
+    if (playing) start(sound);
+  }
+
+  function transport() {
+    if (!playing) { start(selected); return; }
+    generation.current++;
+    player.current?.pause();
+    setPlaying(false);
   }
 
   return (
-    <div className="tray-sounds" id="tray-sounds" hidden={!expanded}>
-      <div className="tray-sound-controls" role="group" aria-label="Focus sounds">
-        {(Object.keys(SOUNDS) as Sound[]).map((sound) => (
-          <button key={sound} type="button" className="tray-button" aria-pressed={playing === sound} onClick={() => void toggle(sound)}>
-            {SOUNDS[sound]}
-          </button>
-        ))}
-        <input
-          className="tray-volume"
-          type="range"
-          aria-label="Sound volume"
-          min={0}
-          max={100}
-          value={volume}
-          onChange={(event) => {
-            const level = Number(event.target.value);
-            setVolume(level);
-            const active = playback.current;
-            if (active) active.gain.gain.setTargetAtTime((level / 100) ** 2, active.context.currentTime, 0.03);
-          }}
-        />
+    <section className="tray-sounds" id="tray-sounds" hidden={!expanded} aria-label="Focus sounds">
+      <div className="tray-sound-player">
+        <button className="tray-transport" type="button" aria-label={`${playing ? 'Pause' : 'Play'} ${SOUNDS[selected]}`} onClick={transport}>
+          <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="currentColor">
+            <path d={playing ? 'M5 3h4v14H5z M12 3h4v14h-4z' : 'M5 3l12 7-12 7z'} />
+          </svg>
+        </button>
+        <div><small>Focus sound</small><strong>{SOUNDS[selected]}</strong></div>
+        <label className="tray-volume-label">Volume
+          <input className="tray-volume" type="range" aria-label="Sound volume" min={0} max={100} value={volume}
+            onChange={(event) => { const level = Number(event.target.value); setVolume(level); player.current?.volume((level / 100) ** 2); }} />
+        </label>
+      </div>
+      <div className="tray-sound-controls" role="group" aria-label="Choose sound">
+        {(Object.keys(SOUNDS) as Sound[]).map((sound) => <button key={sound} type="button" className="tray-button"
+          aria-pressed={selected === sound} onClick={() => select(sound)}>{SOUNDS[sound]}</button>)}
       </div>
       {problem && <p className="tray-sound-error" role="status">{problem}</p>}
-    </div>
+    </section>
   );
 }

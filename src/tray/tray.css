@@ -319,3 +319,10 @@ body.tray-body {
 .tray-starts > :first-child, .tray-transport { background: var(--tray-ink); color: var(--bg); font-weight: 650; }
 .tray-starts > :first-child:hover, .tray-transport:hover { background: var(--text); color: var(--bg); }
 .tray-button:focus-visible, .tray-transport:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tray-sound-player { display: flex; gap: 10px; align-items: center; margin: 2px 0 8px; }
+.tray-sound-player strong { font-size: 14px; }
+.tray-transport { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; }
+.tray-volume-label { margin-left: auto; }
+.tray-volume { display: block; width: 84px; }
+.tray-sound-controls { flex-wrap: wrap; }
+.tray-sound-controls .tray-button { font-size: 11px; }
