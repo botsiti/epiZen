@@ -246,7 +246,7 @@ Each plan has one destination. The picker shows the account, calendar name and c
   tabular figures for times and durations. A single underlined logged-time control opens the
   period’s activity, including productive time, recovery, completed tasks, events and every
   category. A weekly summary links to the existing weekly note when available. The toolbar
-  keeps date navigation, Week and Day, New task and the timer close to the schedule.
+  keeps the date arrows beside the heading and groups calendar selection, Week and Day, and New task together.
 - **Time zone**. The city and UTC offset beside the date open a searchable zone picker. The app
   follows the Mac by default. A saved zone applies to timed events, scheduling and the
   current-time line across vaults. All-day entries stay on their calendar dates and daily
@@ -256,7 +256,7 @@ Each plan has one destination. The picker shows the account, calendar name and c
   range is 07:00 to 22:00. A click expands the earlier or later band for the current visit.
   Each band marks the events it folds away. All-day events sit above the hours. The grid
   marks each hour with a hairline, with stronger marks every three hours. Today’s column is
-  faintly lit and a line marks the current time. Hour heights follow the available workspace.
+  faintly lit. A timestamp in the hour gutter and a fine line behind the events mark the current time. Hour heights follow the available workspace.
   In a short window or when night hours expand, the grid scrolls with the dates and
   late-hours control pinned.
 - **Events**: soft rounded fills in their calendar's colour with a solid rail down the left, side by
@@ -274,10 +274,10 @@ Each plan has one destination. The picker shows the account, calendar name and c
   are what counts, and the calendar is Calendar.
 - **Day**: one wide column and, beside it, the day's tasks with their minutes; pointing at one
   lights its events.
-- **Timer**: a thin ring with a glowing dot that goes round once per pomodoro, or 60 ticks that fill
-  with the stopwatch's seconds, and big light tabular numerals; in the task's colour while focusing,
-  in `--rest` while resting. While it runs, a pill at the top of the sidebar carries the task and
-  the time, its dot breathing.
+- **Timer**. A compact digital readout shows remaining or elapsed time, the timer mode and the task.
+  The session colour ties the progress rail and primary transport control to the category. Paused
+  rounds show Resume. Rest has its own colour and duration choices. The sidebar pill carries the
+  task and time while the session is active.
 - **Writes**: drawing on empty time (a drag, or a click for half an hour, on 15-minute marks) plans
   a task: an event in Calendar written as Senioro writes one (the category as its title, the task's
   words as its notes, in the category's calendar), linked to the task. The note only gets the task

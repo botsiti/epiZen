@@ -10,7 +10,8 @@ import { parseDay } from '../../lib/day';
 import { at, taskUrl } from '../../lib/plans';
 import type { DayEntry } from '../../lib/rollup';
 import { DEFAULT_HOURS, type Hours } from '../../lib/schedule';
-import { dayKey, initialTimer } from '../../lib/timer';
+import { dayKey, initialTimer, pause, start } from '../../lib/timer';
+import { TimerCard } from './Timer';
 import { CalendarView } from './CalendarView';
 import { useTaskPlans } from './useTaskPlans';
 import type { NoteChange } from './useNoteWriter';
@@ -693,4 +694,22 @@ it('sets both day boundaries, preserves a failed draft, and temporarily unfolds 
   expect(screen.queryByTestId('cal-fold-early')).toBeNull();
   expect(screen.queryByTestId('cal-fold-late')).toBeNull();
   expect(screen.getByTestId('cal-day-hours')).toHaveAttribute('aria-label', 'Day hours, 00:00 to 24:00');
+});
+
+it('keeps a paused countdown and an elapsed stopwatch distinct in the timer readout', async () => {
+  const api = timer();
+  const task = { path: 'day.md', day: '2026-12-01', line: 1, label: 'Review the schedule', category: 'code' };
+  const since = Date.now() - 2_123_000;
+  const props = { timer: api, tasks: [], categories: ['code'], onStart: vi.fn() };
+  api.state = pause(start(initialTimer(), since, { id: 'round', task, mode: 'pomodoro', minutes: 42 }), since + 2_123_000);
+  const { rerender } = render(<TimerCard {...props} />);
+  expect(screen.getByRole('timer', { name: 'Time remaining' })).toHaveTextContent('6:37');
+  expect(screen.getByRole('progressbar', { name: 'Round elapsed' })).toHaveAttribute('aria-valuenow', '84');
+  expect(screen.getByText('Paused')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Resume' }));
+  expect(api.resume).toHaveBeenCalledOnce();
+  api.state = pause(start(initialTimer(), since, { id: 'watch', task, mode: 'stopwatch' }), since + 2_123_000);
+  rerender(<TimerCard {...props} />);
+  expect(screen.getByRole('timer', { name: 'Time elapsed' })).toHaveTextContent('35:23');
+  expect(screen.queryByRole('progressbar')).toBeNull();
 });

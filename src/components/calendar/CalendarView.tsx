@@ -249,7 +249,22 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
       <div className="cal-top">
         <header className="cal-hero" data-testid="hero">
           <div className="cal-heading">
-            <h1 className="cal-title" data-testid="cal-title">{title}</h1>
+            <div className="cal-heading-row">
+              <h1 className="cal-title" data-testid="cal-title">{title}</h1>
+              <div className="cal-date-nav" role="group" aria-label="Date navigation">
+                <button type="button" className="nav-chip cal-step" aria-label={`Previous ${mode}`} onClick={() => step(-1)} title={mode === 'week' ? 'The week before' : 'The day before'} data-testid="cal-prev">
+                  <CalendarGlyph name="previous" />
+                </button>
+                <button type="button" className="nav-chip cal-step" aria-label={`Next ${mode}`} onClick={() => step(1)} title={mode === 'week' ? 'The week after' : 'The day after'} data-testid="cal-next">
+                  <CalendarGlyph name="next" />
+                </button>
+                {!shown && (
+                  <button type="button" className="nav-chip" onClick={() => show(mode, now)} data-testid="cal-today">
+                    Today
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="cal-heading-meta">
               <button type="button" className="cal-activity-trigger" aria-haspopup="dialog" aria-label={`Show ${mode === 'week' ? 'weekly' : 'daily'} activity`}
                 onClick={(event) => setDetails({ panel: 'activity', trigger: event.currentTarget })} data-testid="cal-activity">
@@ -263,17 +278,6 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
             </div>
           </div>
           <nav className="cal-toolbar" aria-label="Calendar controls">
-            <button type="button" className="nav-chip cal-step" aria-label={`Previous ${mode}`} onClick={() => step(-1)} title={mode === 'week' ? 'The week before' : 'The day before'} data-testid="cal-prev">
-              ‹
-            </button>
-            <button type="button" className="nav-chip cal-step" aria-label={`Next ${mode}`} onClick={() => step(1)} title={mode === 'week' ? 'The week after' : 'The day after'} data-testid="cal-next">
-              ›
-            </button>
-            {!shown && (
-              <button type="button" className="nav-chip" onClick={() => show(mode, now)} data-testid="cal-today">
-                Today
-              </button>
-            )}
             {single && (
               <button type="button" className="nav-chip is-action" onClick={() => onOpenDay(single.date)} data-testid="cal-open-day">
                 Open daily note
@@ -281,9 +285,6 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
             )}
             <button type="button" className="nav-chip cal-sources-trigger" aria-haspopup="dialog" data-testid="cal-sources"
               onClick={(event) => setSources(event.currentTarget)}><CalendarGlyph name="calendars" />Calendars</button>
-            <button type="button" className="nav-chip cal-add-task" onClick={() => setAdding(true)} data-testid="cal-new-task">
-              + New task
-            </button>
             <div className="switch" role="radiogroup" aria-label="Show">
               {(['week', 'day'] as const).map((option) => (
                 <button
@@ -299,6 +300,9 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
                 </button>
               ))}
             </div>
+            <button type="button" className="nav-chip cal-add-task" onClick={() => setAdding(true)} data-testid="cal-new-task">
+              <CalendarGlyph name="plus" /> New task
+            </button>
           </nav>
         </header>
         {timerEnabled && <TimerCard timeZone={zone} timer={timer} tasks={todayTasks} categories={categories} onStart={onStartTimer} />}

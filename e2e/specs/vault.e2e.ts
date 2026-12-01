@@ -1786,6 +1786,12 @@ describe('the demo vault', () => {
       document.querySelector('.sidebar')?.scrollTo(0, 0);
     });
     await screenshot('47-calendar-timer');
+    await $('[data-testid="timer-pause"]').click();
+    await expect($('[data-testid="timer"]')).toHaveAttribute('data-state', 'paused');
+    await expect($('[role="timer"][aria-label="Time elapsed"]')).toBeDisplayed();
+    await screenshot('47-calendar-timer-paused');
+    await $('[data-testid="timer-resume"]').click();
+    await expect($('[data-testid="timer"]')).toHaveAttribute('data-state', 'running');
     // Stopped within a minute: nothing to write.
     await $('[data-testid="timer-stop"]').click();
     await expect($('[data-testid="timer"]')).toHaveAttribute('data-state', 'idle');

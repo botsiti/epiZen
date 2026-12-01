@@ -137,6 +137,7 @@ export function TimeGrid(props: Props) {
   const hourHeight = measuredHeight ? Math.max(MIN_HOUR_HEIGHT, measuredHeight / hourCount) : wide ? 52 : 44;
   const y = (minutes: number) => ((minutes - hours.first) / 60) * hourHeight;
   const height = y(hours.last);
+  const showNow = nowMinute >= hours.first && nowMinute <= hours.last && columns.some((col) => col.key === todayKey);
   const minuteAt = (clientY: number) => {
     const top = body.current?.getBoundingClientRect().top ?? 0;
     return Math.max(hours.first, Math.min(hours.last, hours.first + ((clientY - top) / hourHeight) * 60));
@@ -301,11 +302,12 @@ export function TimeGrid(props: Props) {
 
       <div className="cal-body" ref={body} style={{ minHeight: hourCount * MIN_HOUR_HEIGHT }}>
         <div className="cal-hours" aria-hidden="true">
-          {hourMarks.map((minute) => (
+          {hourMarks.filter((minute) => !showNow || Math.abs(y(minute) - y(nowMinute)) > 15).map((minute) => (
             <span key={minute} className={minute % 180 === 0 ? 'cal-hour is-third' : 'cal-hour'} style={{ top: y(minute) }}>
               {calendarHourLabel(minute)}
             </span>
           ))}
+          {showNow && <span className="cal-hour is-now" style={{ top: y(nowMinute) }}>{clock(Math.floor(nowMinute))}</span>}
         </div>
         <div className="cal-lines" aria-hidden="true">
           {hourMarks.map((minute) => (
@@ -345,6 +347,7 @@ export function TimeGrid(props: Props) {
                   if (drag?.key === plan.key) classes.push('is-dragging');
                   if (held.has(plan.key)) classes.push('is-saving');
                   if (tall < 40) classes.push('is-thin');
+                  if (tall >= 60) classes.push('is-roomy');
                   if (plan.task?.task.done) classes.push('is-complete');
                   if (fixed) classes.push('is-fixed');
                   if (highlight !== undefined && plan.here && plan.task?.task.line === highlight) classes.push('is-lit');
@@ -397,7 +400,7 @@ export function TimeGrid(props: Props) {
                     </span>
                   </div>
                 )}
-                {col.key === todayKey && <NowLine minute={nowMinute} hours={hours} hourHeight={hourHeight} />}
+                {showNow && col.key === todayKey && <div className="cal-now" style={{ top: y(nowMinute) }} aria-hidden="true" data-testid="cal-now" />}
               </div>
             );
           })}
@@ -487,12 +490,6 @@ function Fold({ edge, open, from, to, hidden, onToggle, onConfigure }: { edge: '
       ))}
     </button>
   );
-}
-
-/** A glowing line at the time now, on today's column. */
-function NowLine({ hours, hourHeight, minute }: { hours: Hours; hourHeight: number; minute: number }) {
-  if (minute < hours.first || minute > hours.last) return null;
-  return <div className="cal-now" style={{ top: ((minute - hours.first) / 60) * hourHeight }} aria-hidden="true" data-testid="cal-now" />;
 }
 
 /**
