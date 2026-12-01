@@ -810,7 +810,11 @@ describe('the demo vault', () => {
     await $('[aria-label="Highlight colors"]').click();
     const mint = $('.format-palette button[aria-label="Highlight · Mint"]');
     await mint.click();
-    await expect($('[data-testid="editor"] .cm-content')).toHaveText(expect.stringContaining('<span style="background:#affad1"></span>'));
+    const saved = () => readFileSync(join(vaultCopy(), 'Inbox idea.md'), 'utf8');
+    await browser.waitUntil(() => saved() === '<span style="background:#affad1"></span>', {
+      timeout: 5000, timeoutMsg: 'the toolbar did not save the selected highlight color',
+    });
+    await expect($('[data-testid="editor"] .cm-content')).not.toHaveText(expect.stringContaining('<span'));
     await $('.format-edge').moveTo();
     await $('[aria-label="Highlight colors"]').click();
     await mint.click();
@@ -834,7 +838,6 @@ describe('the demo vault', () => {
       document.querySelector('.cm-tooltip-autocomplete li')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     });
     const typed = highlights + 'Hello from Epizen, see [[Someday maybe]] and [[Glasshouse Weather]]';
-    const saved = () => readFileSync(join(vaultCopy(), 'Inbox idea.md'), 'utf8');
     await browser.waitUntil(() => saved() === typed, { timeout: 5000, timeoutMsg: 'the link was never completed and saved' });
     await expect($('[data-testid="save-state"]')).toHaveText('Saved');
     await expect(preview).toHaveText(expect.stringContaining('Hello from Epizen'));
