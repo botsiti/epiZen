@@ -1,3 +1,4 @@
+import { dailyCalendarImport, type DailyCalendarImport } from './dailyCalendarImport';
 import type { Settings } from './api';
 import type { PluginDisplays } from './pluginDisplay';
 
@@ -62,9 +63,9 @@ export function setPlugin(configured: PluginSettings, id: PluginId, enabled: boo
   if (enabled) for (const parent of pluginDependencies[id]) next[parent] = true;
   return next;
 }
-export function pluginPreferencesPatch(settings: Settings, root: string, plugins: PluginSettings, sections: HomeSections, checks?: CheckInSettings, display?: PluginDisplays): Settings {
+export function pluginPreferencesPatch(settings: Settings, root: string, plugins: PluginSettings, sections: HomeSections, checks?: CheckInSettings, display?: PluginDisplays, imports?: DailyCalendarImport): Settings {
   const vaults = record(settings.vaults);
-  return { vaults: { ...vaults, [root]: { ...record(vaults[root]), plugins, homeSections: sections, ...(checks ? { checkIns: checks } : {}), ...(display ? { pluginDisplay: display } : {}) } } };
+  return { vaults: { ...vaults, [root]: { ...record(vaults[root]), plugins, homeSections: sections, ...(checks ? { checkIns: checks } : {}), ...(display ? { pluginDisplay: display } : {}), ...(imports ? { dailyCalendarImport: imports } : {}) } } };
 }
 export function savedCheckIns(settings: Settings, root: string): CheckInSettings {
   const vault = record(record(settings.vaults)[root]);
@@ -75,4 +76,8 @@ export function savedHomeSections(settings: Settings, root: string): HomeSection
 }
 export function visibleHomeSections(sections: HomeSections, active: PluginSettings): HomeSections {
   return Object.fromEntries(HOME_SECTIONS.map(({ key, owner }) => [key, sections[key] && active[owner]])) as HomeSections;
+}
+
+export function savedCalendarImport(settings: Settings, root: string) {
+  return dailyCalendarImport(record(record(settings.vaults)[root]).dailyCalendarImport);
 }

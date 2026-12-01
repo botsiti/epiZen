@@ -240,6 +240,7 @@ The Calendars button groups iCloud, Google and other EventKit calendars under th
 Personal works before permission is granted. Its task category names and colours are editable in Daily preferences.
 Each plan has one destination. The picker shows the account, calendar name and colour.
 
+- **Daily note tasks**. Calendar plugin settings select sources for this vault. Each account calendar can contribute all events or just repeating ones. An event whose title matches a task category uses that category, with its first description line as the task. Other titles use the source’s chosen category or are skipped. Category exclusions apply across the selected calendars. Each occurrence is copied on its start date when the note is created. The copy begins unchecked with zero logged minutes. Calendar read failures leave the day usable with an explicit retry.
 
 - **Top**. Baskerville gives the Calendar’s date headings a distinct display face. SF Pro uses
   tabular figures for times and durations. A single underlined logged-time control opens the

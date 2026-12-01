@@ -1,7 +1,7 @@
 import { withSavedCover } from './changes';
 import { parseNote } from '../frontmatter';
 import { expect, it, vi } from 'vitest';
-import { DEFAULT_PERIODIC } from '../periodic';
+import { builtInPeriodicText, DEFAULT_PERIODIC } from '../periodic';
 import { DEFAULT_ASSISTANT, type AssistantContext, type ToolCall } from './types';
 import { createToolHandler, type AssistantToolPorts } from './tools';
 const context: AssistantContext = { root: '/copy', now: new Date(2026, 10, 8, 12), periodic: DEFAULT_PERIODIC, settings: DEFAULT_ASSISTANT, files: [{ path: 'Keep.md', kind: 'note' }], texts: new Map([['Keep.md', 'Original text.']]) };
@@ -94,4 +94,23 @@ it('keeps entries without a catalogue cover usable and rejects an unsafe artwork
   vi.mocked(ports.lookupMedia).mockResolvedValue([{ id: 'unsafe', title: 'Unsafe Film', genres: [], cover: 'http://localhost/private' }]);
   await execute(call('lookup_media', { kind: 'film', query: 'Unsafe Film' }), signal());
   await expect(execute(call('add_lookup_media', { id: 'film:unsafe', date: '', rating: '', thoughts: '' }), signal())).rejects.toThrow('unsupported cover');
+});
+
+it('includes calendar tasks in the reviewed daily-note creation and preserves an existing day', async () => {
+  const { ports, execute } = setup();
+  const seed = builtInPeriodicText('day', context.now).replace('### Tasks', '### Tasks\n- [ ] #daily/sport — Swim');
+  ports.newDayText = vi.fn().mockResolvedValue(seed);
+  const add = call('add_tasks', { date: '', tasks: [{ category: 'code', title: 'Refactor' }] });
+  const created = await execute(add, signal());
+  if (created.change?.kind !== 'note') throw new Error('Expected a reviewed note creation');
+  expect(created.change.before).toBeNull();
+  expect(created.change.after).toContain('#daily/sport — Swim');
+  expect(created.change.after).toContain('#daily/code — Refactor');
+  ports.context = () => ({ ...context, dailyPath: 'Today.md', files: [{ path: 'Today.md', kind: 'note' }] });
+  vi.mocked(ports.readNote).mockResolvedValue(builtInPeriodicText('day', context.now));
+  const existing = await execute(add, signal());
+  if (existing.change?.kind !== 'note') throw new Error('Expected a reviewed note edit');
+  expect(existing.change.before).toBe(builtInPeriodicText('day', context.now));
+  expect(existing.change.after).not.toContain('Swim');
+  expect(ports.newDayText).toHaveBeenCalledTimes(1);
 });

@@ -435,6 +435,11 @@ async fn calendar_events(calendar: Calendar<'_>, from: i64, to: i64, local_only:
 }
 
 #[tauri::command]
+async fn calendar_import_events(calendar: Calendar<'_>, from: i64, to: i64, calendar_ids: Vec<String>) -> Result<Vec<Event>, String> {
+    calendar.import_events(from, to, calendar_ids)
+}
+
+#[tauri::command]
 async fn calendar_create(calendar: Calendar<'_>, event: NewEvent) -> Result<Event, String> {
     calendar.create(&event)
 }
@@ -619,6 +624,7 @@ pub fn run() {
             calendar_catalog,
             calendar_connect,
             calendar_events,
+            calendar_import_events,
             calendar_create,
             calendar_update,
             calendar_delete,

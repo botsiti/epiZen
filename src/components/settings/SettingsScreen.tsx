@@ -3,6 +3,8 @@ import { ErrorBoundary } from '../ErrorBoundary';
 import { PLUGINS, manifests, type PluginId } from '../../lib/pluginCatalog';
 import { PluginSurface } from '../workspace/PluginDisplay';
 import type { WallpaperLibrary } from './useWallpapers';
+import { CalendarImportPreferences } from './CalendarImportPreferences';
+import { NO_CALENDAR_IMPORT, type DailyCalendarImport } from '../../lib/dailyCalendarImport';
 import { CalendarZonePicker } from '../calendar/CalendarZonePicker';
 import { HomepagePreferences } from './HomepagePreferences';
 import { LibraryPreferences } from './LibraryPreferences';
@@ -36,6 +38,7 @@ import './settings.css';
 import './questRules.css';
 
 export interface SettingsDraft {
+  calendarImport?: DailyCalendarImport;
   calendarTimeZone?: string | null;
   rewards?: { revision: number; value: RewardSettings };
   pluginDisplay?: PluginDisplays;
@@ -55,6 +58,8 @@ interface Props {
   onSaveFileKeys?: (keys: FileKeys) => Promise<void>;
   wallpaperLibrary?: WallpaperLibrary;
   calendarTimeZone?: string;
+  calendarImport?: DailyCalendarImport;
+  taskCategories?: string[];
   rewardDocument?: QuestRulesDocument;
   rewardError?: string;
   retryRewards?: () => void;
@@ -83,7 +88,7 @@ interface Props {
   onSave: (settings: SettingsDraft) => Promise<void>;
 }
 
-export function SettingsScreen({ fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, spikeSettings, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, sources = DEFAULT_SOURCES, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
+export function SettingsScreen({ fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, spikeSettings, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, sources = DEFAULT_SOURCES, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
   const id = useId();
   const heading = useRef<HTMLElement>(null);
   const [section, setSection] = useState<Section>(initialSection ?? (plugins ? 'plugins' : 'periodic'));
@@ -97,6 +102,7 @@ export function SettingsScreen({ fileKeys, onSaveFileKeys, menuBarNotice, habitS
   if (section === 'spike' && !visitedSpike) setVisitedSpike(true);
   const [draft, setDraft] = useState(periodic);
   const [recognitionDraft, setRecognitionDraft] = useState(recognition ?? DEFAULT_RECOGNITION);
+  const [importsDraft, setImportsDraft] = useState<DailyCalendarImport>();
   const [zoneDraft, setZoneDraft] = useState<string | null>();
   const [years, setYears] = useState(String(lifetimeYears));
   const [birth, setBirth] = useState(birthDate);
@@ -136,13 +142,13 @@ export function SettingsScreen({ fileKeys, onSaveFileKeys, menuBarNotice, habitS
     setSaving(true); setState({});
     try {
       const nextFeatures = plugins ? { ...featureDraft, habits: pluginDraft.enabled.habits, thoughtRecords: pluginDraft.enabled.cbt, checkIns: { ...pluginDraft.checks, enabled: pluginDraft.enabled.checkins } } : featureDraft;
-      await onSave({ ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display } : {}), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
-      setRulesDraft(undefined); setZoneDraft(undefined); setState({ saved: true });
+      await onSave({ ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display } : {}), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
+      setRulesDraft(undefined); setZoneDraft(undefined); setImportsDraft(undefined); setState({ saved: true });
     } catch (error) { setState({ error: String(error) }); return 'Settings'; }
     finally { setSaving(false); }
     return undefined;
   };
-  const describe = () => JSON.stringify({ periodic: draft, birth, years, plugins: pluginDraft, recognition: recognitionDraft, sources: sourceDraft, podcasts: podcastDraft, files: fileDraft, rewards: rulesDraft, features: featureDraft, zone: zoneDraft }, null, 2);
+  const describe = () => JSON.stringify({ periodic: draft, birth, years, plugins: pluginDraft, recognition: recognitionDraft, sources: sourceDraft, podcasts: podcastDraft, files: fileDraft, rewards: rulesDraft, features: featureDraft, zone: zoneDraft, calendarImport: importsDraft }, null, 2);
   const recoveryText = useRef(describe);
   const saveLatest = useRef(save);
   useLayoutEffect(() => { saveLatest.current = save; recoveryText.current = describe; });
@@ -167,6 +173,8 @@ export function SettingsScreen({ fileKeys, onSaveFileKeys, menuBarNotice, habitS
     value: pluginDraft,
     onChange: (next: PluginConfiguration) => { setPluginDraft(next); changed(); },
     onSetup: navigate,
+    calendarImportControl: taskCategories && <CalendarImportPreferences value={importsDraft ?? calendarImport ?? NO_CALENDAR_IMPORT} categories={taskCategories}
+      onChange={(next) => { setImportsDraft(next); changed(); }} />,
     calendarZoneControl: <CalendarZonePicker value={zoneDraft === undefined ? calendarTimeZone : zoneDraft ?? undefined} instant={today().getTime()}
       onSave={(zone) => { setZoneDraft(zone ?? null); changed(); return Promise.resolve(); }} />,
   };

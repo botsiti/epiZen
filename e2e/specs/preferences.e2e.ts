@@ -260,4 +260,41 @@ describe('focused preferences and file creation', () => {
     await pressCommand('o', { control: true, shift: true });
     expect(await $$('[role="tab"][data-pinned="false"]').length).toBe(1);
   });
+  it('copies selected calendar occurrences only when a daily note is created', async () => {
+    const before = snapshotVault(root);
+    await $('[data-testid="open-settings"]').click();
+    await section('calendar');
+    const source = '[aria-label="Import from Google · Work"]';
+    await $(source).click();
+    await select('[aria-label="Other event titles in Google · Work"]', 'sport');
+    await $('.import-exclusions summary').click();
+    await $('[aria-label="Exclude routine"]').click();
+    await save();
+    await screenshot('calendar-daily-note-import');
+    const empty = '[data-testid="calendar-day"]:not(.has-note):not(.is-outside)';
+    for (let i = 0; i < 24 && !await $(empty).isExisting(); i++) await $('[data-testid="calendar-next"]').click();
+    const date = await $(empty).getAttribute('data-date');
+    if (!date) throw new Error('Expected a day without a note');
+    await browser.execute(async (date) => {
+      const api = (window as unknown as { __TAURI__: { core: { invoke: (cmd: string, args: unknown) => Promise<unknown> } } }).__TAURI__.core;
+      const start = Date.parse(date + 'T12:00:00');
+      for (const [calendar, title] of [['work', 'Weekly swim'], ['work', 'routine'], ['home', 'Other appointment']]) {
+        await api.invoke('calendar_create', { event: { calendar, title, start, end: start + 3600000 } });
+      }
+    }, date);
+    const cell = `[data-testid="calendar-day"][data-date="${date}"]`;
+    await $(cell).click();
+    const day = $('[data-testid="periodic"]');
+    await expect(day).toBeDisplayed();
+    const path = await day.getAttribute('data-path');
+    if (!path) throw new Error('The created daily note did not open');
+    const contents = readFileSync(join(root, path), 'utf8');
+    expect(contents).toContain('- [ ] #daily/sport — Weekly swim');
+    expect(contents).not.toContain('Other appointment');
+    expect(contents).not.toContain('#daily/routine');
+    await $(cell).click();
+    expect(readFileSync(join(root, path), 'utf8')).toBe(contents);
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([`added: ${path}`]);
+  });
+
 });

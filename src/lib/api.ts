@@ -237,6 +237,8 @@ export const listCalendars = (localOnly = false) => invoke<CalendarInfo[]>('cale
 export const calendarCatalog = () => invoke<CalendarInfo[]>('calendar_catalog');
 export const connectCalendar = (id: string, enabled: boolean) => invoke<void>('calendar_connect', { id, enabled });
 export const calendarEvents = (from: number, to: number, localOnly = false) => invoke<CalendarEvent[]>('calendar_events', { from, to, localOnly });
+export const calendarImportEvents = (from: number, to: number, calendarIds: string[]) =>
+  invoke<CalendarEvent[]>('calendar_import_events', { from, to, calendarIds });
 export const createEvent = (event: NewCalendarEvent) => invoke<CalendarEvent>('calendar_create', { event });
 export const updateEvent = (at: Occurrence, change: { start?: number; end?: number; title?: string; notes?: string }) =>
   invoke<CalendarEvent>('calendar_update', { at: { id: at.id, start: at.start }, change });
