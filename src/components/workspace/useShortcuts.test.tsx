@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react';
 import { DEFAULT_FILE_KEYS, FILE_COMMANDS } from './fileShortcuts';
 
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
@@ -145,4 +146,15 @@ it('dispatches the configured file shortcuts, keeps the two defaults, and routes
   command('щ', { code: 'KeyO' });
   for (const name of ['new-folder', 'recent-files', 'reveal-current', 'show-explorer', 'search-files'] as const) menu(name);
   for (const { id } of FILE_COMMANDS) expect(callbacks[id]).toHaveBeenCalledTimes(2);
+});
+
+it('uses a newly displayed binding before passive effects run', () => {
+  const callbacks = actions();
+  const changed = { ...DEFAULT_FILE_KEYS, recentFiles: ['⌘O'] };
+  const { rerender } = renderHook(({ keys }) => {
+    useShortcuts(callbacks, true, keys);
+    useLayoutEffect(() => { if (keys === changed) command('o'); }, [keys]);
+  }, { initialProps: { keys: DEFAULT_FILE_KEYS } });
+  rerender({ keys: changed });
+  expect(callbacks.recentFiles).toHaveBeenCalledOnce();
 });

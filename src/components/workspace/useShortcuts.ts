@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { onMenu } from '../../lib/api';
 import { DEFAULT_FILE_KEYS, FILE_COMMANDS, fileChord, keyOf, type FileKeys, type FileCommand } from './fileShortcuts';
 import { SHORTCUTS, type ShortcutAction } from './shortcuts';
@@ -22,16 +22,16 @@ const inField = (target: EventTarget | null) => target instanceof HTMLElement &&
  * dialogs pause workspace actions; recognized keys are still consumed to avoid native fallback.
  */
 export function useShortcuts(actions: ShortcutActions, enabled = true, fileKeys: FileKeys = DEFAULT_FILE_KEYS) {
-  const latest = useRef(actions);
-  useEffect(() => {
-    latest.current = actions;
-  }, [actions]);
+  const latest = useRef({ actions, enabled, fileKeys });
+  useLayoutEffect(() => {
+    latest.current = { actions, enabled, fileKeys };
+  }, [actions, enabled, fileKeys]);
 
   useEffect(() => {
     const dialogOpen = () => document.querySelector('[aria-modal="true"], [data-recording-shortcut="true"]') !== null;
     const press = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
-      const act = latest.current;
+      const { actions: act, enabled, fileKeys } = latest.current;
       const key = keyOf(event);
       const run = (action: () => void) => {
         event.preventDefault();
@@ -73,7 +73,7 @@ export function useShortcuts(actions: ShortcutActions, enabled = true, fileKeys:
     let stopMenu: (() => void) | undefined;
     let gone = false;
     onMenu((item) => {
-      const act = latest.current;
+      const { actions: act, enabled } = latest.current;
       if (gone || !enabled || dialogOpen()) return;
       const action = {
         'new-folder': act.newFolder,
@@ -104,5 +104,5 @@ export function useShortcuts(actions: ShortcutActions, enabled = true, fileKeys:
       window.removeEventListener('keydown', press);
       stopMenu?.();
     };
-  }, [enabled, fileKeys]);
+  }, []);
 }
