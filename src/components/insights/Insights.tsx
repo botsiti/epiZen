@@ -1,3 +1,4 @@
+import { useTaskColor } from '../CategoryColors';
 import { usePluginDisplay } from '../workspace/PluginDisplay';
 import { useMemo, useState } from 'react';
 import { sphereXp } from '../../lib/home';
@@ -61,6 +62,7 @@ function MonthNavigation({ month, onChange, today }: { month: Date; onChange: (d
 type Range = 'Weekly' | 'Monthly' | 'Yearly';
 export function StatisticsPage({ days, dayOf, today, showHabits, showQuestXp, rewards }: { showQuestXp?: boolean; rewards?: RewardSettings; days: DayEntry[]; dayOf: (date: Date) => DayEntry; today: Date; showHabits: boolean }) {
   const display = usePluginDisplay('statistics');
+  const taskColor = useTaskColor();
   const [period, setPeriod] = useState(today);
   const [range, setRange] = useState<Range>(display.defaultView as Range);
   const start = range === 'Weekly' ? startOfWeek(period) : range === 'Monthly' ? startOfMonth(period) : day(period.getFullYear(), 0, 1);
@@ -75,7 +77,7 @@ export function StatisticsPage({ days, dayOf, today, showHabits, showQuestXp, re
     {display.sections.activity && <FocusActivity dayOf={dayOf} today={today} />}
     <section className="card glass insight-card"><div className="insight-card-head"><h2>Focus time by category</h2><div className="insight-range" role="group" aria-label="Focus period">{(['Weekly', 'Monthly', 'Yearly'] as const).map((item) => <button key={item} className={range === item ? 'chip-filter is-on' : 'chip-filter'} aria-pressed={range === item} onClick={() => setRange(item)}>{item}</button>)}</div></div>
       <div className="insight-period"><button className="shelf-all" onClick={() => changePeriod(-1)} aria-label="Previous focus period">←</button><strong>{periodLabel}</strong><button className="shelf-all" onClick={() => changePeriod(1)} aria-label="Next focus period">→</button></div>
-      <div className="focus-analysis"><Donut parts={summary.byCategory.map(([meta, value]) => ({ color: meta.color, value, label: `${meta.name}: ${formatMinutes(value)}` }))} center={<><strong>{formatMinutes(summary.totals.logged)}</strong><span>Focus time</span></>} /><div className="focus-breakdown">{summary.byCategory.length === 0 ? <p className="empty-line">No time logged in this period.</p> : summary.byCategory.map(([meta, value]) => <div className="focus-category" key={meta.name}><span style={{ color: meta.color }}>{meta.name}</span><span className="focus-track"><i style={{ width: `${summary.totals.logged ? value / summary.totals.logged * 100 : 0}%`, background: meta.color }} /></span><small>{Math.round(value / summary.totals.logged * 100)}% · {formatMinutes(value)}</small></div>)}</div></div>
+      <div className="focus-analysis"><Donut parts={summary.byCategory.map(([meta, value]) => ({ color: taskColor(meta.name), value, label: `${meta.name}: ${formatMinutes(value)}` }))} center={<><strong>{formatMinutes(summary.totals.logged)}</strong><span>Focus time</span></>} /><div className="focus-breakdown">{summary.byCategory.length === 0 ? <p className="empty-line">No time logged in this period.</p> : summary.byCategory.map(([meta, value]) => <div className="focus-category" key={meta.name}><span style={{ color: taskColor(meta.name) }}>{meta.name}</span><span className="focus-track"><i style={{ width: `${summary.totals.logged ? value / summary.totals.logged * 100 : 0}%`, background: taskColor(meta.name) }} /></span><small>{Math.round(value / summary.totals.logged * 100)}% · {formatMinutes(value)}</small></div>)}</div></div>
       <div className="insight-totals"><div><span>Hours</span><strong>{(summary.totals.logged / 60).toFixed(1)}</strong></div><div><span>Tasks</span><strong>{summary.totals.tasks}</strong></div><div><span>Top category</span><strong>{summary.byCategory[0]?.[0].name ?? '—'}</strong></div></div>
       {showQuestXp && <TaskSphereCredits days={summary.days} rewards={rewards} />}
     </section>

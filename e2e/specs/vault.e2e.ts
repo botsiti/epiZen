@@ -170,8 +170,9 @@ describe('the demo vault', () => {
     const before = await geometry();
     // Populated and empty days keep the pointer's next target in the same place. The demo's
     // dated notes eventually leave the 52-week window, so fall back to its first day then.
+    await expect($('[aria-label="Daily focus hours"]')).toHaveText(expect.stringContaining('5h+'));
     const populated = '.activity-dot:not([data-level="0"])';
-    const firstDay = (await $(populated).isExisting()) ? populated : '.activity-dot:first-child';
+    const firstDay = (await $(populated).isExisting()) ? populated : '.activity-dot';
     for (const selector of [firstDay, '.activity-dot[data-level="0"]']) {
       await browser.execute((css) => document.querySelector<HTMLElement>(css)?.focus({ preventScroll: true }), selector);
       await expect($(selector)).toHaveAttribute('aria-pressed', 'true');
