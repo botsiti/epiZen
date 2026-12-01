@@ -1020,6 +1020,7 @@ export function App() {
         options: { timer: plugins.timer, tasks: plugins.periodic, sound: pluginDisplay.menubar.sections.sound !== false, density: pluginDisplay.menubar.density },
         navigation: { dailyNote: Boolean(vaultName && !setup && plugins.periodic), calendar: Boolean(vaultName && !setup && plugins.calendar) },
         today: now,
+        calendarTimeZone,
         planColors: trayColors, taskColor,
         path: todayEntry.path,
         text: todayEntry.path === undefined ? undefined : texts.get(todayEntry.path),
@@ -1028,7 +1029,7 @@ export function App() {
         unwritten,
         problem: startProblem ?? (timer.saveError && `The timer couldn’t save itself: ${timer.saveError}`),
       }),
-    [taskColor, trayColors, vault, vaultName, setup, pluginDisplay.menubar, plugins.timer, plugins.periodic, plugins.calendar, now, todayEntry, texts, timer.state, timer.saveError, unwritten, startProblem],
+    [taskColor, trayColors, vault, vaultName, setup, pluginDisplay.menubar, plugins.timer, plugins.periodic, plugins.calendar, now, calendarTimeZone, todayEntry, texts, timer.state, timer.saveError, unwritten, startProblem],
   );
   const startFromTray = useCallback((choice: TaskChoice, how: FocusHow) => void startTimer(choice, how), [startTimer]);
   // Opening the panel had it show today's list again; the start was on the day before's.

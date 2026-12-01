@@ -1,7 +1,8 @@
-import { formatDate } from './dates';
-import { formatMinutes, type Day } from './day';
+import { calendarMoment, systemCalendarZone } from './calendarZone';
+import { day, formatDate } from './dates';
+import { clock, formatMinutes, type Day } from './day';
 import { focusIdOf } from './timeblocks';
-import { CUSTOM_MINUTES, dayKey, dayOfKey, elapsed, formatSeconds, restLeft, shownSeconds, type Rest, type SessionTime, type TimerMode, type TimerPrefs, type TimerState, type TimerTask } from './timer';
+import { CUSTOM_MINUTES, dayKey, elapsed, formatSeconds, restLeft, shownSeconds, type Rest, type SessionTime, type TimerMode, type TimerPrefs, type TimerState, type TimerTask } from './timer';
 
 // The menu bar item and its panel (src-tauri/src/tray.rs), as the main window shapes them. The
 // timer is the main window's: it publishes what the item and the panel show, and the panel's
@@ -71,8 +72,10 @@ export interface PanelView {
   navigation?: TrayNavigation;
   /** The open vault's name. Without one there is nothing to start. */
   vault?: string;
-  /** The main window's today, `YYYY-MM-DD`. */
+  /** The daily note's date in the Mac's time zone, `YYYY-MM-DD`. */
   day: string;
+  /** The timeline's display zone. An absent preference follows the Mac. */
+  calendarTimeZone?: string;
   /** Today has its note. */
   note: boolean;
   tasks: PanelTask[];
@@ -101,6 +104,7 @@ export interface PanelInput {
   navigation?: TrayNavigation;
   vault?: string;
   today: Date;
+  calendarTimeZone?: string;
   /** Today's note, its text and what it holds, when it has one. */
   path?: string;
   text?: string;
@@ -112,7 +116,7 @@ export interface PanelInput {
   problem?: string;
 }
 
-export function panelView({ planColors, taskColor, scope, options, navigation, vault, today, path, text, day, timer, unwritten, problem }: PanelInput): PanelView {
+export function panelView({ planColors, taskColor, scope, options, navigation, vault, today, calendarTimeZone, path, text, day, timer, unwritten, problem }: PanelInput): PanelView {
   const lines = text?.split('\n').map((line) => line.replace(/\r$/, '')) ?? [];
   const { session, rest, prefs } = timer;
   const tasks = day && path !== undefined && vault
@@ -139,6 +143,7 @@ export function panelView({ planColors, taskColor, scope, options, navigation, v
     ...(navigation ? { navigation } : {}),
     ...(vault ? { vault } : {}),
     day: dayKey(today),
+    ...(calendarTimeZone ? { calendarTimeZone } : {}),
     note: path !== undefined,
     tasks,
     logged: vault ? (day?.totals.logged ?? 0) : 0,
@@ -159,9 +164,6 @@ export function panelView({ planColors, taskColor, scope, options, navigation, v
     ...(warning ? { warning } : {}),
   };
 }
-
-/** Where now is in the day, by the clock: 0 at midnight, 1 at the next. */
-export const dayShare = (now: Date) => (now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds()) / 86_400;
 
 /** What the panel shows at `now`, from what was published: the parts that move with the clock. */
 export interface PanelNow {
@@ -187,8 +189,9 @@ export interface PanelNow {
 }
 
 export function panelNow(view: PanelView, now: number): PanelNow {
-  const at = new Date(now);
-  const share = dayShare(at);
+  const at = calendarMoment(now, view.calendarTimeZone ?? systemCalendarZone());
+  const minutes = at.hour * 60 + at.minute;
+  const share = (minutes * 60 + at.second) / 86_400;
   const { session, rest } = view;
   // The stretch under way isn't in the note until it ends; it counts today if it began today.
   const open = session && dayKey(new Date(session.stretchStartedAt)) === view.day ? Math.max(0, Math.floor(((session.pausedAt ?? now) - session.stretchStartedAt) / 60_000)) : 0;
@@ -199,8 +202,8 @@ export function panelNow(view: PanelView, now: number): PanelNow {
     ...(session.planned ? { progress: Math.min(1, elapsed(session, now) / 1000 / session.planned) } : {}),
   };
   return {
-    date: formatDate(dayOfKey(view.day), 'ddd, D MMM'),
-    clock: formatDate(at, 'HH:mm'),
+    date: formatDate(day(at.year, at.month - 1, at.day), 'ddd, D MMM'),
+    clock: clock(minutes),
     share,
     percent: Math.floor(share * 100),
     focused: formatMinutes(view.logged + open),

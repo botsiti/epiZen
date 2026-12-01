@@ -117,6 +117,19 @@ describe('the main window’s side of the menu bar', () => {
     expect(vi.mocked(publishTray).mock.calls[1]?.[0]).toMatchObject({ clock: { kind: 'idle' }, tooltip: 'Epizen' });
   });
 
+  it('publishes Calendar zone changes and removes the override when following the Mac', () => {
+    const api = timer();
+    const initialProps: { zone?: string } = { zone: 'UTC' };
+    const { rerender } = renderHook(({ zone }) => useTrayBridge(api, panelView({
+      today: DAY, timer: api.state, unwritten: 0, calendarTimeZone: zone,
+    }), actions()), { initialProps });
+    rerender({ zone: 'Asia/Tokyo' });
+    expect(vi.mocked(publishTray).mock.lastCall?.[0].panel).toHaveProperty('calendarTimeZone', 'Asia/Tokyo');
+    rerender({ zone: undefined });
+    expect(vi.mocked(publishTray).mock.lastCall?.[0].panel).not.toHaveProperty('calendarTimeZone');
+    expect(publishTray).toHaveBeenCalledTimes(3);
+  });
+
   it('applies the panel’s commands once checked, and ticks when the item says time is up', () => {
     const api = timer();
     const onStart = vi.fn();

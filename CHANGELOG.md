@@ -3,6 +3,11 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.24.1 — 2026-12-01
+
+The menu-bar clock, date and day-progress bar now follow the time zone selected in Calendar.
+[Full release notes](releases/0.24.1.md).
+
 ## 0.24.0 — 2026-12-01
 
 Plan with a built-in calendar or selected account calendars, import recurring events into
