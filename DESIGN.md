@@ -120,7 +120,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   A small accent dot under a day or week that has its note; today in accent; the open note's day
   gets the soft accent background. Days of other months are faint.
 - **Editor**: ordinary Markdown notes open in a single editable reading column. Live preview
-  reveals Markdown markers at the selection. The mode menu also offers Source and Split preview.
+  renders Obsidian highlights, ink colours, underline and superscript in place. The pencil/book control and ⌘E switch between writing and reading. Settings → Editor controls the initial view and the editing mode (Live Preview by default, or Source).
   The built-in Editing toolbar formats the selection and uses the editor's undo history. Note
   edits save after a short pause. A failed write keeps the draft available for recovery.
 - **Tabs and the right sidebar**: see "Tabs and the right sidebar" below. Backlinks live there now,
@@ -287,7 +287,7 @@ Each plan has one destination. The picker shows the account, calendar name and c
   Calendar. Deleting a linked task from a timed block or a task list asks once and removes the task,
   its logged minutes and its linked events. Deleting an ordinary event only changes Calendar.
   The timer writes each finished stretch under its task, with its minutes; while that
-  note is open in the editor, the stretch waits for Done.
+  note is open in the editor, the stretch waits until editing ends.
 
 ## Menu bar item and panel
 

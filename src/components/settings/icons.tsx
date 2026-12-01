@@ -25,5 +25,5 @@ export function PreferenceIcon({ name }: { name: string }) {
     note: 'M5 2h7l4 4v12H5zM12 2v5h4M8 11h5m-5 3h5',
     folder: 'M2 6V4h6l2 2h8v11H2zM10 9v5m-2.5-2.5h5',
   };
-  return <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name] ?? paths.files} /></svg>;
+  return <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name === 'editor' ? 'edit' : name] ?? paths.files} /></svg>;
 }

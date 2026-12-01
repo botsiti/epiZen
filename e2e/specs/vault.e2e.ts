@@ -788,7 +788,7 @@ describe('the demo vault', () => {
     await $('[data-testid="edit-note"]').click();
     // Waiting on the editor's text would scroll it into view, past the title.
     await $('[data-testid="note-editor"]').waitForDisplayed();
-    await expect($('[aria-label="Editing mode"]')).toHaveValue('live');
+    await expect($('[data-testid="note-editor"]')).toHaveAttribute('data-editing-mode', 'live');
     await expect($('[data-testid="preview"]')).not.toBeExisting();
     // Reading the preview's text scrolls it into view; show the editor as it opens.
     await browser.execute(() => document.querySelector('.main')?.scrollTo(0, 0));
@@ -813,12 +813,11 @@ describe('the demo vault', () => {
     await mint.click();
     // Highlights appear as soon as their closing markup is typed.
     const highlights = '==A quiet thought== and <mark style="background: #FFF3A3A6;">a warm highlight</mark> and <font color="#00b050">green words</font>\n<span style="background:#b1ffff">Знать наизусть</span> — ф<sup></sup>акт, <u>действие</u>\n\n';
-    await selectOption('[aria-label="Editing mode"]', 'split');
     await typeInEditor(highlights + 'Hello from Epizen, see [[Someday maybe]] and [[Glass');
-    const preview = $('[data-testid="preview"]');
+    const preview = $('[data-testid="editor"] .cm-content');
     await expect(preview.$$('mark')[0]).toHaveText('A quiet thought');
     await expect(preview.$$('mark')[1]).toHaveText('a warm highlight');
-    await expect(preview.$('.note-colored-text')).toHaveText('green words');
+    await expect(preview.$('span.cm-note-study')).toHaveText('green words');
     await expect(preview.$$('mark')[2]).toHaveText('Знать наизусть');
     await expect(preview.$('u')).toHaveText('действие');
     await screenshot('13a-live-highlights');
@@ -834,7 +833,7 @@ describe('the demo vault', () => {
     const saved = () => readFileSync(join(vaultCopy(), 'Inbox idea.md'), 'utf8');
     await browser.waitUntil(() => saved() === typed, { timeout: 5000, timeoutMsg: 'the link was never completed and saved' });
     await expect($('[data-testid="save-state"]')).toHaveText('Saved');
-    await expect($('[data-testid="preview"]')).toHaveText(expect.stringContaining('Hello from Epizen'));
+    await expect(preview).toHaveText(expect.stringContaining('Hello from Epizen'));
     await expect($('[data-testid="tree-note"][data-path="Inbox idea.md"]')).toBeDisplayed();
     await $('[data-testid="edit-done"]').click();
     await expect($('[data-testid="note"] .note-body mark')).toHaveText('A quiet thought');
@@ -1938,11 +1937,7 @@ describe('the demo vault', () => {
     await browser.waitUntil(() => browser.execute(() =>
       !document.querySelector('[aria-modal="true"]') && !document.querySelector<HTMLElement>('.main')?.inert
       && !!document.querySelector('[data-testid="tree-note"][data-path="Rating/music/Backlink rename check.md"]')
-      && !!document.querySelector('[data-testid="note-editor"] select.note-editor-mode')));
-    await selectOption('[aria-label="Editing mode"]', 'split');
-    // CodeMirror renders only visible lines. The live preview reflects the editor's full draft.
-    await $('[data-testid="preview"] [data-wikilink="Backlink rename check"]').waitForExist();
-    await expect($('[data-testid="preview"] [data-wikilink="Backlink rename check"]')).not.toHaveElementClass('is-missing');
+      && !!document.querySelector('[data-testid="note-editor"] .cm-content')));
     for (const [i, path] of references.entries()) {
       expect(readFileSync(join(vaultCopy(), path), 'utf8')).toBe(originals[i]!.replaceAll('[[Glasshouse Weather', '[[Backlink rename check'));
     }

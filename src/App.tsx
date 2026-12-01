@@ -1,3 +1,4 @@
+import { editorPreferences } from './lib/editorPreferences';
 import { AutosaveRecovery } from './components/useAutosave';
 import { applyHabitRewards } from './lib/habitRewards';
 import { checkWallpaper } from './components/settings/checkWallpaper';
@@ -309,7 +310,12 @@ export function App() {
   const assistantCatalog = useMemo(() => plugins.periodic || !plugins.spike ? catalog : periodicCatalog(files, periodic, texts, recognition), [plugins.periodic, plugins.spike, catalog, files, periodic, texts, recognition]);
   const periodicNotes = catalog.index;
   // Opens a screen in the tab in front, or in a new tab (⌘-click, or when the tab in front is pinned).
-  const go = useCallback((next: View, newTab?: boolean) => update((prev) => open(prev, next, { newTab })), [update]);
+  const editorPrefs = useMemo(() => editorPreferences(settings.editor), [settings.editor]);
+  const go = useCallback((next: View, newTab?: boolean) => {
+    const destination = next.kind === 'note' && next.editing === undefined && editorPrefs.defaultView === 'reading'
+      ? { ...next, editing: false } : next;
+    update((prev) => open(prev, destination, { newTab }));
+  }, [editorPrefs.defaultView, update]);
   const links = useMemo(() => buildLinkIndex([...texts].map(([path, text]) => ({ path, text })), files), [texts, files]);
   const graph = useMemo(
     () => buildGraph(plugins.graph ? files.filter((file) => file.kind === 'note').map((file) => file.path) : [], links.outgoing),
@@ -703,7 +709,7 @@ export function App() {
       const latest = await getSettings();
       const patch = vaultPreferencesPatch(latest, status.root, changedPeriodicLocations(vaultPreferences(latest, status.root).periodic, periodic, next.periodic), next.recognition ?? recognition, next.fileDefaults);
       const pluginPatch = next.plugins ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, next.plugins, next.homeSections ?? homeSections, next.features.checkIns, next.pluginDisplay, next.calendarImport) : {};
-      setSettings(await updateSettings({ ...patch, ...pluginPatch, ...(next.calendarTimeZone !== undefined ? { calendarTimeZone: next.calendarTimeZone } : {}), ...(!preferences.complete && settings.libraryFilters === undefined ? { libraryFilters: DEFAULT_FILTERS } : {}), librarySources: next.sources, lifetimeYears: next.lifetimeYears, birthDate: next.birthDate.trim() || null, podcasts: next.podcasts, periodicFeatures: next.features }));
+      setSettings(await updateSettings({ ...patch, ...pluginPatch, ...(next.editor ? { editor: next.editor } : {}), ...(next.calendarTimeZone !== undefined ? { calendarTimeZone: next.calendarTimeZone } : {}), ...(!preferences.complete && settings.libraryFilters === undefined ? { libraryFilters: DEFAULT_FILTERS } : {}), librarySources: next.sources, lifetimeYears: next.lifetimeYears, birthDate: next.birthDate.trim() || null, podcasts: next.podcasts, periodicFeatures: next.features }));
     },
     [settings, status, periodic, recognition, homeSections, plugins.timer, plugins.spike, preferences.complete, saveRewards],
   );
@@ -783,7 +789,7 @@ export function App() {
       const own = block.day === block.task.day;
       const date = dayOfKey(block.day);
       const target = own ? block.task.path : (periodicNotes.get(periodKey('day', date)) ?? periodicPath('day', date, periodic));
-      if (target === editing.current) throw new Error('its note is open in the editor; it goes in when you click Done');
+      if (target === editing.current) throw new Error('its note is open in the editor; it goes in when you switch to reading mode');
       const edit = (text: string) =>
         own || hasTask(text, block.task)
           ? addBlock(text, findTask(text, block.task), block.start, block.end)
@@ -1163,7 +1169,7 @@ export function App() {
                 path={view.path}
                 vaultRoot={status.root}
                 expenseAttachmentFolder={attachmentLocation(preferences.fileDefaults, view.path)}
-                editingToolbar={plugins.editingToolbar}
+                editingMode={editorPrefs.editingMode} editingToolbar={plugins.editingToolbar}
                 basesEnabled={plugins.bases}
                 onImageAdded={(path) => setFiles((previous) => previous.some((file) => file.path === path) ? previous : [...previous, { path, kind: 'image' }])}
                 files={files}
@@ -1246,7 +1252,7 @@ export function App() {
             {view.kind === 'new' && view.item === 'base' && <NewBase root={status.root} folder={view.folder} folders={folders} onCreated={async (path) => { await refresh(); openNote(path); }} />}
             {view.kind === 'new' && view.item !== 'base' && <NewNote key={tab.index} folders={folders} folder={view.folder} onCreate={create} />}
             {view.kind === 'graph' && <GraphView graph={graph} onOpen={openNote} />}
-            {view.kind === 'settings' && <SettingsScreen key={status.root} fileKeys={fileKeys} onSaveFileKeys={async (keys) => {
+            {view.kind === 'settings' && <SettingsScreen editor={editorPrefs} key={status.root} fileKeys={fileKeys} onSaveFileKeys={async (keys) => {
                 await updateSettings({ fileKeys: keys });
                 setSettings((current) => ({ ...current, fileKeys: keys }));
               }}

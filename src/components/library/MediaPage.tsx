@@ -1,3 +1,4 @@
+import { NoteViewToggle } from '../editor/NoteViewToggle';
 import { useCallback, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import type { VaultFile } from '../../lib/api';
@@ -154,9 +155,7 @@ export function MediaPage(props: Props) {
           <span className="media-path" title="The note">
             {path}
           </span>
-          <button type="button" className="nav-chip is-action" onClick={edit} data-testid="edit-note">
-            Edit note
-          </button>
+          <NoteViewToggle editing={false} onClick={edit} />
         </nav>
       </header>
 

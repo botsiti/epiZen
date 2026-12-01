@@ -1,3 +1,4 @@
+import { editorPreferences, type EditorPreferences } from '../../lib/editorPreferences';
 import { useAutosave } from '../useAutosave';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { PLUGINS, manifests, type PluginId } from '../../lib/pluginCatalog';
@@ -38,6 +39,7 @@ import './settings.css';
 import './questRules.css';
 
 export interface SettingsDraft {
+  editor?: EditorPreferences;
   calendarImport?: DailyCalendarImport;
   calendarTimeZone?: string | null;
   rewards?: { revision: number; value: RewardSettings };
@@ -54,6 +56,7 @@ export interface SettingsDraft {
   fileDefaults: FilePreferences;
 }
 interface Props {
+  editor?: EditorPreferences;
   fileKeys?: FileKeys;
   onSaveFileKeys?: (keys: FileKeys) => Promise<void>;
   wallpaperLibrary?: WallpaperLibrary;
@@ -88,7 +91,7 @@ interface Props {
   onSave: (settings: SettingsDraft) => Promise<void>;
 }
 
-export function SettingsScreen({ fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, spikeSettings, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, sources = DEFAULT_SOURCES, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
+export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, spikeSettings, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, sources = DEFAULT_SOURCES, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
   const id = useId();
   const heading = useRef<HTMLElement>(null);
   const [section, setSection] = useState<Section>(initialSection ?? (plugins ? 'plugins' : 'periodic'));
@@ -102,6 +105,8 @@ export function SettingsScreen({ fileKeys, onSaveFileKeys, menuBarNotice, habitS
   if (section === 'spike' && !visitedSpike) setVisitedSpike(true);
   const [draft, setDraft] = useState(periodic);
   const [recognitionDraft, setRecognitionDraft] = useState(recognition ?? DEFAULT_RECOGNITION);
+  const [editorDraft, setEditorDraft] = useState<EditorPreferences>();
+  const editorValue = editorDraft ?? editor ?? editorPreferences();
   const [importsDraft, setImportsDraft] = useState<DailyCalendarImport>();
   const [zoneDraft, setZoneDraft] = useState<string | null>();
   const [years, setYears] = useState(String(lifetimeYears));
@@ -142,13 +147,13 @@ export function SettingsScreen({ fileKeys, onSaveFileKeys, menuBarNotice, habitS
     setSaving(true); setState({});
     try {
       const nextFeatures = plugins ? { ...featureDraft, habits: pluginDraft.enabled.habits, thoughtRecords: pluginDraft.enabled.cbt, checkIns: { ...pluginDraft.checks, enabled: pluginDraft.enabled.checkins } } : featureDraft;
-      await onSave({ ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display } : {}), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
-      setRulesDraft(undefined); setZoneDraft(undefined); setImportsDraft(undefined); setState({ saved: true });
+      await onSave({ ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display } : {}), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
+      setRulesDraft(undefined); setEditorDraft(undefined); setZoneDraft(undefined); setImportsDraft(undefined); setState({ saved: true });
     } catch (error) { setState({ error: String(error) }); return 'Settings'; }
     finally { setSaving(false); }
     return undefined;
   };
-  const describe = () => JSON.stringify({ periodic: draft, birth, years, plugins: pluginDraft, recognition: recognitionDraft, sources: sourceDraft, podcasts: podcastDraft, files: fileDraft, rewards: rulesDraft, features: featureDraft, zone: zoneDraft, calendarImport: importsDraft }, null, 2);
+  const describe = () => JSON.stringify({ periodic: draft, birth, years, plugins: pluginDraft, recognition: recognitionDraft, sources: sourceDraft, podcasts: podcastDraft, files: fileDraft, rewards: rulesDraft, features: featureDraft, zone: zoneDraft, calendarImport: importsDraft, editor: editorDraft }, null, 2);
   const recoveryText = useRef(describe);
   const saveLatest = useRef(save);
   useLayoutEffect(() => { saveLatest.current = save; recoveryText.current = describe; });
@@ -202,6 +207,18 @@ export function SettingsScreen({ fileKeys, onSaveFileKeys, menuBarNotice, habitS
         : section === 'appearance' && appearance && onSaveAppearance ? <AppearancePreferences library={wallpaperLibrary} value={appearanceDraft ?? appearance} onChange={setAppearanceDraft} onSave={onSaveAppearance} nativeError={appearanceError} /> : section === 'spike' ? null : section === 'hotkeys' ? <ShortcutReference fileKeys={fileKeys} onSave={onSaveFileKeys} /> : <form id={id} className="preferences-form" onSubmit={(event) => event.preventDefault()}>
         <fieldset className="preferences-fields" disabled={saving}>
           {(section === 'plugins' || section === 'menubar') && menuBarNotice}
+          {section === 'editor' && <div className="preferences-card">
+            <SettingRow title="Default view for notes" description="How existing Markdown notes open.">
+              <select aria-label="Default view for notes" value={editorValue.defaultView} onChange={(event) => {
+                setEditorDraft({ ...editorValue, defaultView: event.target.value === 'reading' ? 'reading' : 'editing' }); changed();
+              }}><option value="editing">Editing view</option><option value="reading">Reading view</option></select>
+            </SettingRow>
+            <SettingRow title="Default editing mode" description="Live Preview shows formatting as you write. Source shows the Markdown.">
+              <select aria-label="Default editing mode" value={editorValue.editingMode} onChange={(event) => {
+                setEditorDraft({ ...editorValue, editingMode: event.target.value === 'source' ? 'source' : 'live' }); changed();
+              }}><option value="live">Live Preview</option><option value="source">Source mode</option></select>
+            </SettingRow>
+          </div>}
           {section === 'plugins' && <PluginPreferences {...pluginControls} />}
           {inlinePlugin && <div className="plugin-list"><PluginOptions {...pluginControls} plugin={inlinePlugin} /></div>}
           {period && <>

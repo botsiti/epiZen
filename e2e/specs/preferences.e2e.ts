@@ -226,7 +226,7 @@ describe('focused preferences and file creation', () => {
     if (await folder.getAttribute('data-open') !== 'true') await folder.click();
     const source = '[data-testid="tree-note"][data-path="Fresh ideas/First thought.md"]';
     await $(source).click();
-    await expect($('[aria-label="Editing mode"]')).toHaveValue('live');
+    await expect($('[data-testid="note-editor"]')).toHaveAttribute('data-editing-mode', 'live');
     await expect($('[data-testid="preview"]')).not.toBeExisting();
     const target = '[data-testid="editor"] .cm-content';
     await $(target).waitForDisplayed();

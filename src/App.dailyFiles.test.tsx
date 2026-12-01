@@ -213,3 +213,25 @@ it('saves calendar import choices in plugin settings and retries a failed read i
   expect(events).toHaveBeenCalledTimes(3);
 
 });
+
+it('opens ordinary notes in the chosen view and uses the saved editor mode behind the pencil/book toggle', async () => {
+  const path = 'Notes/Projects/Idea.md';
+  const { user, settings, notes } = workspace([[path, '<u>A distinct line</u>']]);
+  await screen.findByTestId('markdown-home');
+  command(',');
+  await user.click(await screen.findByTestId('settings-nav-editor'));
+  const mode = screen.getByRole('combobox', { name: 'Default editing mode' });
+  expect(mode).toHaveValue('live');
+  await user.selectOptions(mode, 'source');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Default view for notes' }), 'reading');
+  await waitFor(() => expect(settings.editor).toEqual({ defaultView: 'reading', editingMode: 'source' }));
+  command('f', true);
+  await user.type(await screen.findByRole('searchbox', { name: 'Search in all files' }), 'distinct line{Enter}');
+  await user.click(await screen.findByRole('button', { name: 'Edit note' }));
+  expect(await screen.findByTestId('note-editor')).toHaveAttribute('data-editing-mode', 'source');
+  expect(screen.getByTestId('editor')).toHaveTextContent('<u>A distinct line</u>');
+  expect(screen.queryByRole('combobox', { name: 'Editing mode' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Switch to reading mode' }));
+  expect((await screen.findByTestId('note')).querySelector('u')).toHaveTextContent('A distinct line');
+  expect(notes.get(path)).toBe('<u>A distinct line</u>');
+});

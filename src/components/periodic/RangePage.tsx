@@ -1,3 +1,4 @@
+import { NoteViewToggle } from '../editor/NoteViewToggle';
 import { useAutosave } from '../useAutosave';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { metricColor, metricMean } from '../../lib/metricStatus';
@@ -68,9 +69,7 @@ export function WeekPage({ spec, path, text, actions }: Props) {
             <NavButton label={formatDate(month, 'MMMM')} title="This month's note" onClick={() => actions.onOpenPeriod('month', month)} exists={spec.exists('month', month)} testId="nav-month" />
             {!sameDay(monday, thisWeek) && <NavButton label="This week" title="This week's note" onClick={() => actions.onOpenPeriod('week', thisWeek)} exists={spec.exists('week', thisWeek)} testId="nav-today" />}
             <span className="nav-space" />
-            <button type="button" className="nav-chip is-action" onClick={actions.onEdit} data-testid="edit-note">
-              Edit note
-            </button>
+            <NoteViewToggle editing={false} onClick={actions.onEdit} />
           </>
         }
       >
@@ -151,9 +150,7 @@ export function MonthPage({ spec, path, text, actions, files }: Props) {
             <NavButton label="›" title="The month after" onClick={() => actions.onOpenPeriod('month', next)} exists={spec.exists('month', next)} testId="nav-next" />
             {!current && <NavButton label="This month" title="This month's note" onClick={() => actions.onOpenPeriod('month', startOfMonth(now))} exists={spec.exists('month', startOfMonth(now))} testId="nav-today" />}
             <span className="nav-space" />
-            <button type="button" className="nav-chip is-action" onClick={actions.onEdit} data-testid="edit-note">
-              Edit note
-            </button>
+            <NoteViewToggle editing={false} onClick={actions.onEdit} />
           </>
         }
       >

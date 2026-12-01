@@ -1,6 +1,6 @@
 import { PLUGINS, type PluginId } from '../../lib/pluginCatalog';
 
-export type Section = 'appearance' | 'files' | 'hotkeys' | 'plugins' | PluginId;
+export type Section = 'editor' | 'appearance' | 'files' | 'hotkeys' | 'plugins' | PluginId;
 
 const keywords: Partial<Record<PluginId, string>> = {
   home: 'birth birthday memento lifetime years sections dashboard',
@@ -16,6 +16,7 @@ const keywords: Partial<Record<PluginId, string>> = {
 
 export const SECTIONS: { id: Section; title: string; group: string; words: string }[] = [
   { id: 'appearance', title: 'Appearance', group: 'Application', words: 'glass transparent opacity animation background theme' },
+  { id: 'editor', title: 'Editor', group: 'Application', words: 'notes reading editing source mode live preview default view' },
   { id: 'hotkeys', title: 'Hotkeys', group: 'Application', words: 'keyboard shortcuts commands' },
   { id: 'files', title: 'Files & links', group: 'Application', words: 'new note create folder location attachments wikilinks markdown move rename' },
   { id: 'plugins', title: 'Plugins', group: 'Built-in plugins', words: 'manage enable disable' },

@@ -1,3 +1,4 @@
+import { NoteViewToggle } from '../editor/NoteViewToggle';
 import { useAutosave } from '../useAutosave';
 import { PluginAppearance, usePluginDisplay } from '../workspace/PluginDisplay';
 import { useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent } from 'react';
@@ -94,9 +95,7 @@ export function DayPage({ spec, path, text, actions }: Props) {
             {thoughtRecords && <button type="button" className="nav-chip" onClick={() => setWizard({})} data-testid="hero-record">
               Thought record
             </button>}
-            <button type="button" className="nav-chip is-action" onClick={actions.onEdit} data-testid="edit-note">
-              Edit note
-            </button>
+            <NoteViewToggle editing={false} onClick={actions.onEdit} />
           </>
         }
       >
