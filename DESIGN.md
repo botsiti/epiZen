@@ -121,7 +121,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   gets the soft accent background. Days of other months are faint.
 - **Editor**: ordinary Markdown notes open in a single editable reading column. Live preview
   renders Obsidian highlights, ink colours, underline and superscript in place. The pencil/book control and ⌘E switch between writing and reading. Settings → Editor controls the initial view and the editing mode (Live Preview by default, or Source).
-  The built-in Editing toolbar formats the selection and uses the editor's undo history. Note
+  Hover along the top of the note pane or keyboard-focus the Editing toolbar for formatting and colour palettes. A selection’s native context menu offers the same formatting commands and a display math block. Both use the editor’s undo history. Note
   edits save after a short pause. A failed write keeps the draft available for recovery.
 - **Tabs and the right sidebar**: see "Tabs and the right sidebar" below. Backlinks live there now,
   not under the note.

@@ -806,10 +806,13 @@ describe('the demo vault', () => {
     await screenshot('12-new-note');
     await $('[data-testid="new-note-create"]').click();
     await $('[data-testid="editor"] .cm-content').waitForDisplayed();
-    await $('.note-format summary').click();
-    const mint = $('.note-format button[aria-label="Highlight · Mint"]');
+    await $('.format-edge').moveTo();
+    await $('[aria-label="Highlight colors"]').click();
+    const mint = $('.format-palette button[aria-label="Highlight · Mint"]');
     await mint.click();
     await expect($('[data-testid="editor"] .cm-content')).toHaveText(expect.stringContaining('<span style="background:#affad1"></span>'));
+    await $('.format-edge').moveTo();
+    await $('[aria-label="Highlight colors"]').click();
     await mint.click();
     // Highlights appear as soon as their closing markup is typed.
     const highlights = '==A quiet thought== and <mark style="background: #FFF3A3A6;">a warm highlight</mark> and <font color="#00b050">green words</font>\n<span style="background:#b1ffff">Знать наизусть</span> — ф<sup></sup>акт, <u>действие</u>\n\n';

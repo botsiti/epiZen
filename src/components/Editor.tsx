@@ -6,7 +6,9 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
-import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { selectionMenu } from './editor/formatMenu';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { wikilinkSource, type LinkTarget } from '../lib/completion';
 import { MARKDOWN_KEYS } from './workspace/markdownKeys';
 import { NoteFormatting } from './NoteFormatting';
@@ -78,6 +80,9 @@ const theme = EditorView.theme(
 export function Editor({ formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, linkTargets = [], extensions, placeholder: empty = 'Start writing…' }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
+  const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
+  const [menuError, setMenuError] = useState<string>();
+  const menu = useRef<ReturnType<typeof selectionMenu> | undefined>(undefined);
   const mode = useRef(new Compartment());
   const density = usePluginDisplay('editingToolbar').density;
   const openWiki = useRef(onOpenWikiLink);
@@ -125,22 +130,38 @@ export function Editor({ formatting, live = false, onOpenWikiLink, toolbar = fal
     // Focus without scrolling the pane past the note's title.
     view.contentDOM.focus({ preventScroll: true });
     editor.current = view;
-    return () => { editor.current = null; view.destroy(); };
+    setWorkspace(view.dom.closest('.workspace'));
+    menu.current = selectionMenu();
+    return () => { menu.current?.close(); menu.current = undefined; editor.current = null; view.destroy(); };
   }, []);
 
   useEffect(() => { editor.current?.dispatch({ effects: mode.current.reconfigure(live ? livePreview : []) }); }, [live]);
-  const glyphs: Record<string, string> = { Bold: 'B', Italic: 'I', Strikethrough: 'S', 'Inline code': '<>', Highlight: 'ab', 'Insert Markdown link': '↗' };
+  const focusEditor = useCallback(() => editor.current?.focus(), []);
+  const controls = toolbar && <NoteFormatting density={density} returnFocus={focusEditor} apply={(command) => {
+    if (editor.current) { command(editor.current); editor.current.focus(); }
+  }} />;
+  const openMenu = (x: number, y: number) => {
+    const current = editor.current;
+    if (!current) return;
+    setMenuError(undefined);
+    void menu.current?.show(current, x, y).catch((error: unknown) => {
+      if (editor.current === current) setMenuError('Couldn’t open the formatting menu. ' + String(error));
+    });
+  };
   return <div className="note-writing-surface">
-    {toolbar && <div className="note-format-tools" role="group" aria-label="Text formatting" data-density={density}>
-      {MARKDOWN_KEYS.map(({ label, keys, run }) => <button type="button" key={label} aria-label={label} title={label + ' · ' + keys}
-        onMouseDown={(event) => event.preventDefault()} onClick={() => { if (editor.current) { run(editor.current); editor.current.focus(); } }}>
-        {glyphs[label]}
-      </button>)}
-    </div>}
-    {formatting && <NoteFormatting apply={(command) => {
+    {workspace && controls ? createPortal(controls, workspace) : controls}
+    {menuError && <p className="note-warning" role="status">{menuError}</p>}
+    <div className="editor" ref={host} data-testid="editor" onContextMenu={(event) => {
       const view = editor.current;
-      if (view) { command(view); view.focus(); }
-    }} />}
-    <div className="editor" ref={host} data-testid="editor" />
+      if (!formatting || !view || view.state.selection.main.empty || !view.contentDOM.contains(event.target as Node)) return;
+      event.preventDefault();
+      openMenu(event.clientX, event.clientY);
+    }} onKeyDown={(event) => {
+      const view = editor.current;
+      if (!formatting || !view || view.state.selection.main.empty || !(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return;
+      event.preventDefault();
+      const at = view.coordsAtPos(view.state.selection.main.head) ?? view.dom.getBoundingClientRect();
+      openMenu(at.left, at.bottom);
+    }} />
   </div>;
 }

@@ -705,17 +705,6 @@ code {
   color: var(--text-muted);
 }
 .note-view-toggle:hover, .note-view-toggle:focus-visible { color: var(--accent); background: var(--accent-soft); }
-.note-format { margin-bottom: var(--space-3); color: var(--text-muted); font-size: 13px; }
-.note-format summary { cursor: pointer; width: fit-content; }
-.note-format-controls { display: grid; gap: 8px; margin-top: 8px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
-.note-format-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.note-format-row > span { min-width: 68px; }
-.note-format-row button, .note-format-row input { color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 8px; font: inherit; }
-.note-format-row button:disabled { opacity: 0.45; }
-.note-format-row input { width: 9ch; font-family: var(--font-mono); }
-.note-format-row .note-format-swatch { width: 26px; height: 26px; padding: 4px; }
-.note-format-swatch::before { content: ''; display: block; height: 100%; border-radius: 3px; background: var(--swatch); }
-
 .editor .cm-editor {
   min-height: 50vh;
 }
@@ -1280,13 +1269,5 @@ button.dash-row:hover {
 @media (prefers-reduced-transparency: reduce) { :root[data-appearance="glass"] { --bg: var(--palette-bg); --bg-sidebar: var(--palette-sidebar); --surface: var(--palette-surface); } :root[data-appearance="glass"] body { background: var(--bg); } }
 
 .note-writing-surface { min-width: 0; }
-.note-format-tools { display: flex; width: fit-content; flex-wrap: wrap; align-items: center; gap: 2px; margin-bottom: 16px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
-.note-format-tools button { min-width: 32px; height: 30px; color: var(--text); border-radius: 4px; font-size: 14px; }
-.note-format-tools[data-density="compact"] button { min-width: 26px; height: 24px; }
-.note-format-tools button:hover, .note-format-tools button:focus-visible { background: var(--accent-soft); color: var(--accent); }
-.note-format-tools [aria-label="Bold"] { font-weight: 750; }
-.note-format-tools [aria-label="Italic"] { font-family: Georgia, serif; font-style: italic; }
-.note-format-tools [aria-label="Strikethrough"] { text-decoration: line-through; }
-.note-format-tools [aria-label="Highlight"] { text-decoration: underline 3px var(--accent); text-underline-offset: 2px; }
 .cm-note-highlight { background: var(--accent-soft); color: var(--text); border-radius: 3px; }
 .cm-note-link { color: var(--accent); }
