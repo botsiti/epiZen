@@ -10,24 +10,27 @@ type Kind = 'mark' | 'span' | 'font' | 'u' | 'sup' | 'equals';
 type Element = 'mark' | 'span' | 'u' | 'sup';
 type Token = { node: PhrasingContent; open?: Kind; close?: Kind; element?: Element; color?: string };
 
-function tokens(node: PhrasingContent, source: string): Token[] {
-  if (node.type === 'html') {
-    const styled = styledOpen.exec(node.value);
-    if (styled) {
-      const open = styled[1]!.toLowerCase() as 'mark' | 'span';
-      const foreground = styled[3]!.toLowerCase() === 'color';
-      if (open === 'span' || !foreground) return [{ node, open, element: foreground ? 'span' : 'mark', color: styled[4] }];
-    }
-    const font = fontOpen.exec(node.value);
-    if (font) return [{ node, open: 'font', element: 'span', color: font[2] }];
-    const plain = /^<(mark|u|sup)\s*>$/i.exec(node.value);
-    if (plain) {
-      const tag = plain[1]!.toLowerCase() as 'mark' | 'u' | 'sup';
-      return [{ node, open: tag, element: tag }];
-    }
-    const closing = /^<\/(mark|span|font|u|sup)\s*>$/i.exec(node.value);
-    if (closing) return [{ node, close: closing[1]!.toLowerCase() as Kind }];
+/** Only these tag shapes can become formatting, in either the reader or the editor. */
+export function studyTag(value: string): Omit<Token, 'node'> | undefined {
+  const styled = styledOpen.exec(value);
+  if (styled) {
+    const open = styled[1]!.toLowerCase() as 'mark' | 'span';
+    const foreground = styled[3]!.toLowerCase() === 'color';
+    if (open === 'span' || !foreground) return { open, element: foreground ? 'span' : 'mark', color: styled[4] };
   }
+  const font = fontOpen.exec(value);
+  if (font) return { open: 'font', element: 'span', color: font[2] };
+  const plain = /^<(mark|u|sup)\s*>$/i.exec(value);
+  if (plain) {
+    const tag = plain[1]!.toLowerCase() as 'mark' | 'u' | 'sup';
+    return { open: tag, element: tag };
+  }
+  const closing = /^<\/(mark|span|font|u|sup)\s*>$/i.exec(value);
+  if (closing) return { close: closing[1]!.toLowerCase() as Kind };
+}
+
+function tokens(node: PhrasingContent, source: string): Token[] {
+  if (node.type === 'html') return [{ node, ...studyTag(node.value) }];
   if (node.type !== 'text' || !node.value.includes('==')) return [{ node }];
   // An escaped equals sign is literal. Conservatively leave this text node alone.
   const raw = source.slice(node.position?.start.offset, node.position?.end.offset);

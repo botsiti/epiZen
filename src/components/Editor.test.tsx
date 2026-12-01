@@ -82,3 +82,28 @@ describe('Editor', () => {
     expect(view.state.selection.main.head).toBe(15);
   });
 });
+
+it('renders editable Obsidian color and underline wrappers while preserving the exact source', () => {
+  const initial = 'Heading\n\n<span style="background:#d3f8b6">Color **here**</span>\n- <font color="#00b050"><u>green</u></font> and <sup>2</sup>\n\n`<u>literal</u>`\n\n<u>unfinished';
+  const onChange = vi.fn();
+  const page = render(<Editor initial={initial} lineSeparator={'\n'} onChange={onChange} live />);
+  const view = EditorView.findFromDOM(screen.getByTestId('editor').querySelector<HTMLElement>('.cm-editor')!)!;
+  const dom = view.contentDOM;
+  expect(dom.querySelector('mark')).toHaveStyle({ backgroundColor: '#d3f8b6', color: '#171a1d' });
+  expect(dom.querySelector('u')).toHaveTextContent('green');
+  expect(dom.querySelector('span[style*="color:"] u, u span[style*="color:"]')).toBeTruthy();
+  expect(dom.querySelector('sup')).toHaveTextContent('2');
+  expect(dom.textContent).toContain('<u>literal</u>');
+  expect(dom.textContent).toContain('<u>unfinished');
+  act(() => view.dispatch({ selection: { anchor: initial.indexOf('green') + 2 } }));
+  expect(dom.textContent).not.toContain('<font');
+  expect(dom.textContent).not.toContain('background:');
+  expect(onChange).not.toHaveBeenCalled();
+  act(() => view.dispatch({ changes: { from: view.state.selection.main.head, insert: 'X' } }));
+  expect(onChange).toHaveBeenLastCalledWith(initial.replace('green', 'grXeen'));
+  page.rerender(<Editor initial={initial} lineSeparator={'\n'} onChange={onChange} live={false} />);
+  expect(dom.textContent).toContain('<span style="background:#d3f8b6">');
+  expect(dom.querySelector('mark')).toBeNull();
+  act(() => { undo(view); });
+  expect(view.state.doc.toString()).toBe(initial);
+});
