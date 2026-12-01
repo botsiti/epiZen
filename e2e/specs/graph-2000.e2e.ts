@@ -32,6 +32,7 @@ describe('a vault of 2,000 notes', () => {
           requestAnimationFrame(frame);
         }),
     );
+    console.info(`2,000-note graph with pointer movement: ${fps.toFixed(1)} FPS`);
     expect(fps).toBeGreaterThan(30);
     await browser.waitUntil(async () => (await graph.getAttribute('data-settled')) === 'true', {
       timeout: 30_000,

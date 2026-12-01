@@ -1,4 +1,5 @@
-import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationLinkDatum } from 'd3-force';
+import type { SimulationLinkDatum } from 'd3-force';
+import { configureLayout, graphSimulation, type LayoutFrame, type LayoutRequest } from './graphLayout';
 import type { Graph, GraphNode } from '../../lib/graph';
 import type { GraphOptions } from '../../lib/graphOptions';
 import { opensInNewTab } from '../../lib/tabs';
@@ -21,7 +22,7 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 /** One scene per canvas. Simulated coordinates, gesture state and the camera stay out of React
  * so moving the pointer never rebuilds the layout or mutates a shared vault graph. */
 export class GraphScene {
-  private readonly simulation = forceSimulation<ProjectedNode>().alphaDecay(.045).velocityDecay(.36).stop();
+  private readonly simulation = graphSimulation<ProjectedNode>();
   private readonly listeners = new AbortController();
   private readonly resizeObserver: ResizeObserver;
   private readonly themeObserver: MutationObserver;
@@ -45,6 +46,9 @@ export class GraphScene {
   private dpr = 1;
   private frame = 0;
   private physics = false;
+  private worker?: Worker;
+  private awaitingLayout = false;
+  private layoutRevision = 0;
   private dirty = true;
   private edgeLayer?: CanvasRenderingContext2D;
   private edgesDirty = true;
@@ -75,6 +79,8 @@ export class GraphScene {
     this.listeners.abort();
     this.resizeObserver.disconnect();
     this.themeObserver.disconnect();
+    this.worker?.terminate();
+    this.worker = undefined;
     this.simulation.stop();
     cancelAnimationFrame(this.frame);
   }
@@ -108,7 +114,6 @@ export class GraphScene {
           const source = this.byId.get(endId(link.source)), target = this.byId.get(endId(link.target));
           return source && target ? [{ source, target, reverse: link.reverse }] : [];
         });
-        this.simulation.force('link', null).nodes(this.nodes);
       } else {
         // A new group colour or timestamp should reach the canvas without moving any note.
         graph.nodes.forEach((node, i) => {
@@ -132,12 +137,8 @@ export class GraphScene {
     }
     this.focus = focus;
     if (layoutChanged || !previous || physicsChanged(options, previous)) {
-      const distance = options.linkDistance * (center ? 1.4 : 1);
-      const attraction = options.centerForce * .09;
-      this.simulation.force('link', forceLink<ProjectedNode, Edge>(this.edges).distance(distance).strength(options.linkForce * .65))
-        .force('repel', forceManyBody<ProjectedNode>().strength(-options.repelForce * (center ? 330 : 180)).distanceMax(Math.max(180, distance * 6)).theta(1))
-        .force('collision', forceCollide<ProjectedNode>().radius((node) => this.radius(node) + 2).strength(.55))
-        .force('x', forceX<ProjectedNode>(0).strength(attraction)).force('y', forceY<ProjectedNode>(0).strength(attraction));
+      configureLayout(this.simulation, this.nodes, this.edges, options, !!center);
+      this.startWorker(options);
       if (this.nodes.length) this.heat(previous ? .38 : .9);
       else { this.physics = false; this.events.settle(true); }
     }
@@ -195,6 +196,53 @@ export class GraphScene {
     this.camera = { k, x: this.width / 2 - (left + right) * k / 2, y: this.height / 2 - (top + bottom) * k / 2 };
   }
 
+  private startWorker(options: GraphOptions) {
+    this.worker?.terminate();
+    this.worker = undefined;
+    this.awaitingLayout = false;
+    if (this.nodes.length < 1000 || typeof Worker === 'undefined') return;
+    // Pass only geometry. The UI owns the camera, hit testing and the dragged position.
+    try {
+      const worker = new Worker(new URL('./graphLayout.worker.ts', import.meta.url), { type: 'module' });
+      this.worker = worker;
+      worker.onmessage = ({ data }: MessageEvent<LayoutFrame>) => {
+        if (this.worker !== worker) return;
+        this.awaitingLayout = false;
+        if (data.revision === this.layoutRevision) {
+          this.nodes.forEach((node, i) => {
+            node.x = node.fx ?? data.positions[i * 2]; node.y = node.fy ?? data.positions[i * 2 + 1];
+          });
+          if (data.settled) { this.physics = false; this.events.settle(true); }
+          this.edgesDirty = true;
+          const reduced = this.motion.matches || document.documentElement.dataset.motion === 'off';
+          if (!reduced || !this.physics || this.gesture?.dragged) this.dirty = true;
+        }
+        this.queue();
+      };
+      worker.onerror = () => {
+        if (this.worker !== worker) return;
+        worker.terminate(); this.worker = undefined; this.awaitingLayout = false;
+        this.heat(.38);
+      };
+      const { centerForce, linkForce, linkDistance, repelForce, nodeSize } = options;
+      this.postLayout({
+        type: 'start', local: !!this.center, options: { centerForce, linkForce, linkDistance, repelForce, nodeSize },
+        nodes: this.nodes.map(({ x, y, radius }) => ({ x, y, radius })),
+        edges: this.edges.map(({ source, target }) => ({ source: source.index!, target: target.index! })),
+      });
+    } catch {
+      this.worker?.terminate(); this.worker = undefined;
+    }
+  }
+
+  private postLayout(request: LayoutRequest) { this.worker?.postMessage(request); }
+
+  private moveLayoutNode(node: ProjectedNode, release: boolean) {
+    if (!this.worker) return;
+    this.layoutRevision++;
+    this.postLayout({ type: 'move', index: node.index!, x: node.x!, y: node.y!, release });
+  }
+
   private heat(alpha: number) {
     if (!this.physics) this.events.settle(false);
     this.physics = true;
@@ -207,7 +255,12 @@ export class GraphScene {
     this.frame = 0;
     if (!this.width || !this.height || !this.options) return;
     const reduced = this.motion.matches || document.documentElement.dataset.motion === 'off';
-    if (this.physics) {
+    if (this.physics && this.worker) {
+      if (!this.awaitingLayout) {
+        this.awaitingLayout = true;
+        this.postLayout({ type: 'step', revision: this.layoutRevision });
+      }
+    } else if (this.physics) {
       this.edgesDirty = true;
       // Reduced motion solves between paints, then presents the finished positions. Yield to
       // the event loop between batches even when a 2,000-note layout needs several frames.
@@ -217,11 +270,11 @@ export class GraphScene {
         this.physics = false; this.events.settle(true);
       }
     }
-    if (this.dirty || !reduced || !this.physics || this.gesture?.dragged) {
+    if (this.dirty || !this.worker && (!reduced || !this.physics || this.gesture?.dragged)) {
       if (this.fitting) this.fitBounds();
       this.draw(); this.dirty = false;
     }
-    if (this.physics) this.queue();
+    if (this.physics && !this.worker) this.queue();
   };
 
   private draw() {
@@ -254,10 +307,10 @@ export class GraphScene {
     // Thousands of intersecting subpixel lines are expensive to rasterize together at 2×.
     // Keep the quiet overview links in their own CSS-pixel layer. Points, highlighted
     // directions and labels stay at the display's resolution, including while dragging.
-    if (this.dpr > 1 && this.edges.length > 1200) {
+    if (this.edges.length > 1200) {
       this.edgeLayer ??= document.createElement('canvas').getContext('2d') ?? undefined;
     }
-    const layer = this.dpr > 1 && this.edges.length > 1200 ? this.edgeLayer : undefined;
+    const layer = this.edges.length > 1200 ? this.edgeLayer : undefined;
     if (layer) {
       if (layer.canvas.width !== Math.ceil(this.width) || layer.canvas.height !== Math.ceil(this.height)) {
         layer.canvas.width = Math.ceil(this.width); layer.canvas.height = Math.ceil(this.height);
@@ -353,7 +406,11 @@ export class GraphScene {
     ctx.strokeStyle = color; ctx.globalAlpha = opacity; ctx.lineWidth = width * options.linkThickness;
     ctx.beginPath();
     let segments = 0;
-    for (const { source, target, reverse } of this.edges) {
+    // During relaxation the overview conveys density. Paint every incident edge on
+    // focus and restore all of the background links on the final, cached frame.
+    const stride = this.physics && !active ? Math.max(1, Math.ceil(this.edges.length / 1200)) : 1;
+    for (let i = 0; i < this.edges.length; i += stride) {
+      const { source, target, reverse } = this.edges[i]!;
       if (source.order >= this.visible || target.order >= this.visible || (active && source !== active && target !== active)) continue;
       const x = source.sx, y = source.sy, x2 = target.sx, y2 = target.sy;
       if (Math.max(x, x2) < 0 || Math.min(x, x2) > this.width || Math.max(y, y2) < 0 || Math.min(y, y2) > this.height) continue;
@@ -420,6 +477,7 @@ export class GraphScene {
       const node = drag.node;
       node.fx = node.x = (point.x + drag.offset.x - this.camera.x) / this.camera.k;
       node.fy = node.y = (point.y + drag.offset.y - this.camera.y) / this.camera.k;
+      this.moveLayoutNode(node, false);
       this.heat(.18);
     } else {
       this.camera.x += point.x - drag.previous.x; this.camera.y += point.y - drag.previous.y;
@@ -445,7 +503,10 @@ export class GraphScene {
     if (!this.gesture) return;
     if (this.gesture.node) {
       this.gesture.node.fx = null; this.gesture.node.fy = null;
-      if (this.gesture.dragged && this.gesture.button === 0) this.heat(.12);
+      if (this.gesture.dragged && this.gesture.button === 0) {
+        this.moveLayoutNode(this.gesture.node, true);
+        this.heat(.12);
+      }
     }
     this.gesture = undefined;
     this.canvas.style.cursor = this.hovered ? 'pointer' : 'grab';
