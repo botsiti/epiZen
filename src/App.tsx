@@ -1044,6 +1044,8 @@ export function App() {
       {wallpaper && <LiveWallpaper item={wallpaper} still={appearance.wallpaperStill} />}
       {finder && <FileFinder key={status.root} mode={finder} root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} />}
       {leftOpen && <Sidebar ref={sidebar} revealedFile={revealedFile}
+        currentView={view.kind}
+        onManagePlugins={(newTab) => go({ kind: 'settings', section: 'plugins' }, newTab)}
         plugins={plugins}
         vaultName={status.name}
         tree={tree}

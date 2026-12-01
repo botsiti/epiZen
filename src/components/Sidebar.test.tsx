@@ -1,7 +1,8 @@
 import userEvent from '@testing-library/user-event';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
+import { ALL_PLUGINS } from '../lib/plugins';
 import { buildTree } from '../lib/tree';
 import { Sidebar } from './Sidebar';
 import { useExplorer } from './workspace/useExplorer';
@@ -88,4 +89,25 @@ it('accepts a drag from this explorer and ignores foreign and same-folder drops'
   fireEvent.dragStart(source, { dataTransfer: transfer });
   fireEvent.drop(screen.getByTestId('tree-root-drop'), { dataTransfer: transfer });
   expect(move).toHaveBeenLastCalledWith('Notes/Projects/Selected.md', '');
+});
+
+it('distinguishes plugin destinations from notes and keeps modified clicks and tab selection', () => {
+  const open = vi.fn(), manage = vi.fn();
+  const props = { vaultName: 'Test', tree, isFolderOpen: () => false, onToggleFolder: noop, onCollapseFolders: noop,
+    onOpenNote: noop, onHome: noop, onNewNote: noop, onOpenFolder: noop, onSettings: noop, onGraph: noop, onCalendar: open,
+    onLibrary: noop, onQuests: noop, onStatistics: noop, onHabits: noop, onNoteMenu: noop, onManagePlugins: manage };
+  const { rerender } = render(<Sidebar {...props} plugins={{ ...ALL_PLUGINS, library: false }} currentView="calendar" />);
+  const launcher = within(screen.getByRole('region', { name: 'Plugins' }));
+  const calendar = launcher.getByRole('button', { name: 'Calendar', current: 'page' });
+  expect(launcher.queryByRole('button', { name: 'Library' })).toBeNull();
+  fireEvent.click(calendar, { metaKey: true });
+  fireEvent.click(calendar);
+  expect(open.mock.calls).toEqual([[true], [false]]);
+  fireEvent.click(launcher.getByRole('button', { name: 'Manage plugins' }), { metaKey: true });
+  expect(manage).toHaveBeenCalledWith(true);
+  rerender(<Sidebar {...props} currentView="summaries" />);
+  expect(launcher.getByRole('button', { name: 'Statistics', current: 'page' })).toBeVisible();
+  rerender(<Sidebar {...props} currentView="settings" />);
+  expect(launcher.queryByRole('button', { current: 'page' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Settings', current: 'page' })).toBeVisible();
 });

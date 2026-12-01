@@ -1783,7 +1783,7 @@ describe('the demo vault', () => {
     expect(readFileSync(today, 'utf8')).toContain('\n- [ ] #daily/code — e2e focus [minutes::0]\n');
     await browser.execute(() => {
       document.querySelector('.main')?.scrollTo(0, 0);
-      document.querySelector('.sidebar')?.scrollTo(0, 0);
+      document.querySelector('.sidebar-explorer')?.scrollTo(0, 0);
     });
     await screenshot('47-calendar-timer');
     await $('[data-testid="timer-pause"]').click();
