@@ -34,6 +34,7 @@ export function trayTooltip({ session, rest }: TimerState): string {
 
 /** One of today's tasks, as the panel lists it. `line` and `text` are its line as the main window read it. */
 export interface PanelTask {
+  color?: string;
   line: number;
   text: string;
   label: string;
@@ -93,6 +94,8 @@ export function isSessionTask(task: TimerTask, path: string, line: string, label
 }
 
 export interface PanelInput {
+  taskColor?: (tag?: string) => string;
+  planColors?: Map<string, string>;
   scope?: string;
   options?: PanelOptions;
   navigation?: TrayNavigation;
@@ -109,7 +112,7 @@ export interface PanelInput {
   problem?: string;
 }
 
-export function panelView({ scope, options, navigation, vault, today, path, text, day, timer, unwritten, problem }: PanelInput): PanelView {
+export function panelView({ planColors, taskColor, scope, options, navigation, vault, today, path, text, day, timer, unwritten, problem }: PanelInput): PanelView {
   const lines = text?.split('\n').map((line) => line.replace(/\r$/, '')) ?? [];
   const { session, rest, prefs } = timer;
   const tasks = day && path !== undefined && vault
@@ -117,6 +120,7 @@ export function panelView({ scope, options, navigation, vault, today, path, text
         const line = lines[task.line] ?? '';
         const category = task.category?.name;
         return {
+          color: planColors?.get(focusIdOf(line) ?? '') ?? taskColor?.(category) ?? task.category?.color,
           line: task.line,
           text: line,
           label: task.label,

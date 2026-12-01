@@ -24,6 +24,8 @@ pub enum Access {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarInfo {
+    pub source: String,
+    pub source_id: String,
     pub id: String,
     pub title: String,
     /// `#rrggbb`.
@@ -33,7 +35,7 @@ pub struct CalendarInfo {
     pub default: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
     pub id: String,
@@ -42,6 +44,8 @@ pub struct Event {
     pub start: i64,
     pub end: i64,
     pub all_day: bool,
+    #[serde(default)]
+    pub recurring: bool,
     /// What Senioro and Epizen put the task's words in.
     pub notes: Option<String>,
     pub url: Option<String>,
@@ -84,6 +88,9 @@ pub trait Calendars: Send + Sync {
     fn calendars(&self) -> Result<Vec<CalendarInfo>, String>;
     /// Every event that overlaps `from`..`to`, all-day ones too, in every calendar.
     fn events(&self, from: i64, to: i64) -> Result<Vec<Event>, String>;
+    fn events_in(&self, from: i64, to: i64, selection: Option<&std::collections::BTreeSet<String>>) -> Result<Vec<Event>, String> {
+        Ok(self.events(from, to)?.into_iter().filter(|e| selection.is_none_or(|ids| ids.contains(&e.calendar))).collect())
+    }
     fn create(&self, event: &NewEvent) -> Result<Event, String>;
     fn update(&self, at: &Occurrence, change: &EventChange) -> Result<Event, String>;
     fn delete(&self, at: &Occurrence) -> Result<(), String>;
@@ -98,7 +105,7 @@ pub fn check_times(start: i64, end: i64) -> Result<(), String> {
     if end <= start {
         return Err("An event ends after it starts.".to_owned());
     }
-    if end - start > 7 * DAY_MS {
+    if end.abs_diff(start) > (7 * DAY_MS) as u64 {
         return Err("An event from Epizen is at most a week long.".to_owned());
     }
     Ok(())
@@ -138,6 +145,8 @@ impl MemoryCalendars {
     /// vault's) and a holiday all that day.
     pub fn demo() -> Self {
         let calendar = |id: &str, title: &str, color: &str, writable: bool, default: bool| CalendarInfo {
+            source: if id == "work" { "Google" } else { "iCloud" }.into(),
+            source_id: if id == "work" { "demo-google" } else { "demo-icloud" }.into(),
             id: id.to_owned(),
             title: title.to_owned(),
             color: color.to_owned(),
@@ -163,6 +172,7 @@ impl MemoryCalendars {
                     start: noon,
                     end: noon + hour,
                     all_day: false,
+                    recurring: false,
                     notes: Some("check-up".to_owned()),
                     url: None,
                     writable: true,
@@ -174,6 +184,7 @@ impl MemoryCalendars {
                     start: noon - hour,
                     end: noon + hour,
                     all_day: true,
+                    recurring: false,
                     notes: None,
                     url: None,
                     writable: false,
@@ -250,6 +261,7 @@ impl Calendars for MemoryCalendars {
             start: event.start,
             end: event.end,
             all_day: false,
+            recurring: false,
             notes: event.notes.clone(),
             url: event.url.clone(),
             writable: true,

@@ -36,8 +36,8 @@ const SHOWN_EVENT: &str = "epizen://tray-shown";
 const HIDDEN_EVENT: &str = "epizen://tray-hidden";
 
 /// The panel's size, in points.
-const PANEL_WIDTH: f64 = 360.0;
-const PANEL_HEIGHT: f64 = 502.0;
+const PANEL_WIDTH: f64 = 392.0;
+const PANEL_HEIGHT: f64 = 568.0;
 /// Space between the menu bar and the panel, and between the panel and the screen's edge.
 const PANEL_GAP: f64 = 6.0;
 /// The clock template, in pixels: drawn at 2×, macOS shows it 18 points high.
@@ -421,6 +421,18 @@ pub fn tray_publish(app: AppHandle, tray: State<'_, Tray>, status: Publish) -> R
         let _ = app.emit_to(PANEL, STATE_EVENT, status.panel);
     }
     Ok(())
+}
+
+/// Serve complete local recordings over the binary bridge. The WebKit audio engine can
+/// decode them without depending on HTTP range requests to the app's custom URL scheme.
+#[tauri::command]
+pub fn tray_recording(sound: &str) -> Result<tauri::ipc::Response, String> {
+    let data: &[u8] = match sound {
+        "rain" => include_bytes!("../../assets/sounds/rain.mp3"),
+        "forest" => include_bytes!("../../assets/sounds/forest.mp3"),
+        _ => return Err("Unknown focus recording.".into()),
+    };
+    Ok(tauri::ipc::Response::new(data.to_vec()))
 }
 
 /// What the panel shows, as last published; `null` before the main window has published.

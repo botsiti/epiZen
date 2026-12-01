@@ -56,6 +56,8 @@ export function category(name: string): Category {
   return { name, color: PALETTE[hash % PALETTE.length] ?? '#8fbcaa', kind: 'main', multiplier: 1, spheres: { 'Personal Growth': 100 } };
 }
 
+export const defaultTaskColor = (name?: string) => name ? category(name).color : 'var(--accent)';
+
 /** The daily metrics, in the order the day shows them, with what they measure. */
 export const METRICS = [
   { key: 'mood', label: 'Mood', color: '#e0707f' },

@@ -48,6 +48,8 @@ jobs:
         run: npm run tauri -- build --target aarch64-apple-darwin --bundles app
       - name: Sign locally and package
         run: npm run release:package -- src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Epizen.app
+      - name: Smoke-check the signed production app on a vault copy
+        run: python3 scripts/smoke-release.py src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Epizen.app
       - name: Publish versioned release
         env:
           GH_TOKEN: ${{ github.token }}

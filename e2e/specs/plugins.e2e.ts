@@ -80,6 +80,7 @@ describe('a Markdown core with optional workflows', () => {
     await selectOption('[aria-label="Periodic notes default view"]', 'Tasks');
     await save();
     await $('[data-testid="open-habits"]').click();
+    await expect($('[data-testid="open-habits"]')).toHaveAttribute('aria-current', 'page');
     await expect($('[data-plugin-display="habits"]')).toHaveAttribute('data-density', 'compact');
     await expect($('[aria-label="Habit collection"]').$('button*=History')).toHaveAttribute('aria-pressed', 'true');
     await expect($('.habits-today')).not.toBeExisting();

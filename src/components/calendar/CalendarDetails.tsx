@@ -1,3 +1,4 @@
+import { useTaskColor } from '../CategoryColors';
 import { useAutosave } from '../useAutosave';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { formatMinutes } from '../../lib/day';
@@ -13,7 +14,7 @@ interface DialogProps {
   children: ReactNode;
 }
 
-function CalendarDialog({ title, onClose, returnFocus, saving, children }: DialogProps) {
+export function CalendarDialog({ title, onClose, returnFocus, saving, children }: DialogProps) {
   const heading = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -25,6 +26,7 @@ function CalendarDialog({ title, onClose, returnFocus, saving, children }: Dialo
   }, [returnFocus]);
   return <Layer>
     <dialog ref={dialog} className="calendar-details" aria-modal="true" aria-labelledby={heading}
+      onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}
       onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}
       onClick={(event) => { if (event.target === dialog.current && !saving) onClose(); }}>
       <div className="calendar-details-body">
@@ -41,6 +43,7 @@ function CalendarDialog({ title, onClose, returnFocus, saving, children }: Dialo
 export function CalendarActivity({ mode, title, totals, events, onOpenWeek, ...dialog }: {
   mode: 'day' | 'week'; title: string; totals: Rollup; events?: number; onOpenWeek?: () => void;
 } & Pick<DialogProps, 'onClose' | 'returnFocus'>) {
+  const taskColor = useTaskColor();
   const { logged, main, recovery, tasksDone, tasks } = totals.totals;
   return <CalendarDialog {...dialog} title={mode === 'week' ? 'Weekly activity' : 'Daily activity'}>
     <p className="cal-activity-date">{title}</p>
@@ -51,7 +54,7 @@ export function CalendarActivity({ mode, title, totals, events, onOpenWeek, ...d
     </p>
     {logged > 0 ? <>
       <div className="cal-activity-bar" aria-hidden="true">
-        {totals.byCategory.map(([category, minutes]) => <span key={category.name} style={{ flexGrow: minutes, backgroundColor: category.color }} />)}
+        {totals.byCategory.map(([category, minutes]) => <span key={category.name} style={{ flexGrow: minutes, backgroundColor: taskColor(category.name) }} />)}
       </div>
       <dl className="cal-activity-split">
         <div><dt>Productive</dt><dd>{formatMinutes(main)}</dd></div>
@@ -59,7 +62,7 @@ export function CalendarActivity({ mode, title, totals, events, onOpenWeek, ...d
       </dl>
       <dl className="cal-activity-categories" aria-label="Logged time by category">
         {totals.byCategory.map(([category, minutes]) => <div key={category.name}>
-          <dt><span aria-hidden="true" style={{ backgroundColor: category.color }} />{category.name}</dt>
+          <dt><span aria-hidden="true" style={{ backgroundColor: taskColor(category.name) }} />{category.name}</dt>
           <dd>{formatMinutes(minutes)}</dd>
         </div>)}
       </dl>

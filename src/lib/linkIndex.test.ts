@@ -62,3 +62,10 @@ describe('buildLinkIndex', () => {
     expect(index.backlinks.has('Calendar/2026/months 2026/08.26 RPG.md')).toBe(false);
   });
 });
+
+it('can skip graph-only metadata while preserving note links and backlink context', () => {
+  const plain = buildLinkIndex(notes, files, false), full = buildLinkIndex(notes, files);
+  expect(plain.outgoing).toEqual(full.outgoing);
+  expect(plain.backlinks).toEqual(full.backlinks);
+  expect(plain.graphReferences.size).toBe(0);
+});

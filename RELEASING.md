@@ -34,7 +34,7 @@ git push origin "v$VERSION"
 ```
 
 The `release` workflow verifies the tag/version and that the commit is on `main`, runs the fast
-gate, builds the production Apple Silicon app, signs it ad hoc, and publishes its ZIP and
+gate, builds the production Apple Silicon app, signs it ad hoc, opens a temporary demo-vault copy with that app on the hosted runner, verifies the workspace loaded and the vault files stayed byte-identical, and publishes its ZIP and
 `SHA256SUMS` using the notes in `releases/VERSION.md`. Watch the workflow until it finishes and
 verify the release assets. A queued workflow is not a published release.
 

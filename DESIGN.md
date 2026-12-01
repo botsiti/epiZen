@@ -18,11 +18,10 @@ Tokens live in `:root` in `src/styles.css`. Use them. A new colour gets added he
 | `--accent`     | `#8fbcaa` | links, the selected note, focus, checkboxes |
 | `--rest`       | `#86d8ac` | the timer's rest, so a break never reads as focus |
 
-The accent is sage, and it is the only colour, with one exception: the graph colours its dots by
-top-level folder, from `--graph-1` to `--graph-8`, the accent's own lightness and softness at
-seven other hues.
+Sage is the default workspace accent. Ungrouped graph nodes are neutral. A user-defined
+query group gives matching nodes a shared colour, while the theme accent traces the active note’s connections.
 
-The second exception is the daily, weekly and monthly pages (below): their charts colour each
+On the daily, weekly and monthly pages, their charts colour each
 task category, daily number and habit, in the jewel set the vault's Obsidian dashboards use
 (`src/lib/categories.ts`), so time and moods can be told apart at a glance. Colour there is data,
 never decoration. The homepage shares that look, and adds one set: each life sphere in its colour
@@ -69,7 +68,9 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 
 - **Sidebar**: notes only, with image-only folders hidden. Folders first, numbers in natural
   order. A note indents one step past its folder's name. Long names end in "…". The selected
-  note gets an accent bar and a soft accent background.
+  note gets an accent bar and a soft accent background. Below the scrolling explorer, enabled
+  plugin destinations have labelled two-tone symbols in a compact grid. The current destination
+  has an accent outline. Manage opens the plugin catalog, which uses the same symbols.
 - **File actions**: a note or media title opens a filename editor. A right-click on a note in the
   sidebar offers Duplicate, Reveal in Finder, Rename, Move to folder and Delete. Move to folder opens a searchable list. Click a destination or use the arrow keys and Enter to move it. A running focus session follows the note and keeps its elapsed time. Drag a note to a
   folder or to the Files header to move it to the vault root. Folder targets highlight and expand
@@ -109,17 +110,21 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   metrics are shown as empty rather than zero. A row opens or explicitly creates its monthly note.
   The older Obsidian Home dashboard's JSON summary table is not read or changed; this view reads
   the monthly Markdown notes.
-- **Graph**: the whole main pane, no padding. Dots in their folder's colour, sized by how many links
-  they have; links as faint hairlines that thin out as they grow in number. Pointing at a note (or
-  finding it) lights it and its neighbours up, its links in accent, and dims the rest; their names
-  show then, and for every note once zoomed in. A small legend top left, the search top right, a
-  faint hint at the bottom.
+- **Graph**. The canvas fills the workspace. Neutral dots show files, tags and unresolved links,
+  with colour reserved for ordered query groups and the focused node. Direct links brighten
+  on hover. Labels compete for screen space by priority, so a busy hub keeps its name while
+  its neighbours stay dots. Drag a dot to move its neighborhood, drag the background to pan,
+  and use the wheel or +/− to zoom. Arrow keys pan and Shift speeds up movement. The inspector
+  holds filters, groups, display and forces. Creation-time playback accepts pause and scrubbing.
+  The local graph adds depth, incoming/outgoing traversal and links among neighbours.
+  Global and local settings persist per vault. Excluded paths apply to both views.
+
 - **Calendar**: a month above the notes in the sidebar, Monday first, with faint ISO week numbers.
   A small accent dot under a day or week that has its note; today in accent; the open note's day
   gets the soft accent background. Days of other months are faint.
 - **Editor**: ordinary Markdown notes open in a single editable reading column. Live preview
-  reveals Markdown markers at the selection. The mode menu also offers Source and Split preview.
-  The built-in Editing toolbar formats the selection and uses the editor's undo history. Note
+  renders Obsidian highlights, ink colours, underline and superscript in place. The pencil/book control and ⌘E switch between writing and reading. Settings → Editor controls the initial view and the editing mode (Live Preview by default, or Source).
+  Hover along the top of the note pane or keyboard-focus the Editing toolbar for formatting and colour palettes. A selection’s native context menu offers the same formatting commands and a display math block. Both use the editor’s undo history. Note
   edits save after a short pause. A failed write keeps the draft available for recovery.
 - **Tabs and the right sidebar**: see "Tabs and the right sidebar" below. Backlinks live there now,
   not under the note.
@@ -235,14 +240,18 @@ draft recoverable and leaves any newly copied attachment available in the vault.
 
 ## Calendar and timer
 
-Apple Calendar, on a week or a day, as Calendar and Senioro show it, with Senioro's focus timer. It
-opens from "Calendar" in the sidebar. A single toolbar sits above an edge-to-edge schedule.
+Calendar combines Epizen’s on-device Personal calendar with the calendars selected from macOS accounts.
+The Calendars button groups iCloud, Google and other EventKit calendars under their account names.
+Personal works before permission is granted. Its task category names and colours are editable in Daily preferences.
+Each plan has one destination. The picker shows the account, calendar name and colour.
+
+- **Daily note tasks**. Calendar plugin settings select sources for this vault. Each account calendar can contribute all events or just repeating ones. An event whose title matches a task category uses that category, with its first description line as the task. Other titles use the source’s chosen category or are skipped. Category exclusions apply across the selected calendars. Each occurrence is copied on its start date when the note is created. The copy begins unchecked with zero logged minutes. Calendar read failures leave the day usable with an explicit retry.
 
 - **Top**. Baskerville gives the Calendar’s date headings a distinct display face. SF Pro uses
   tabular figures for times and durations. A single underlined logged-time control opens the
   period’s activity, including productive time, recovery, completed tasks, events and every
   category. A weekly summary links to the existing weekly note when available. The toolbar
-  keeps date navigation, Week and Day, New task and the timer close to the schedule.
+  keeps the date arrows beside the heading and groups calendar selection, Week and Day, and New task together.
 - **Time zone**. The city and UTC offset beside the date open a searchable zone picker. The app
   follows the Mac by default. A saved zone applies to timed events, scheduling and the
   current-time line across vaults. All-day entries stay on their calendar dates and daily
@@ -252,7 +261,7 @@ opens from "Calendar" in the sidebar. A single toolbar sits above an edge-to-edg
   range is 07:00 to 22:00. A click expands the earlier or later band for the current visit.
   Each band marks the events it folds away. All-day events sit above the hours. The grid
   marks each hour with a hairline, with stronger marks every three hours. Today’s column is
-  faintly lit and a line marks the current time. Hour heights follow the available workspace.
+  faintly lit. A timestamp in the hour gutter and a fine line behind the events mark the current time. Hour heights follow the available workspace.
   In a short window or when night hours expand, the grid scrolls with the dates and
   late-hours control pinned.
 - **Events**: soft rounded fills in their calendar's colour with a solid rail down the left, side by
@@ -270,10 +279,10 @@ opens from "Calendar" in the sidebar. A single toolbar sits above an edge-to-edg
   are what counts, and the calendar is Calendar.
 - **Day**: one wide column and, beside it, the day's tasks with their minutes; pointing at one
   lights its events.
-- **Timer**: a thin ring with a glowing dot that goes round once per pomodoro, or 60 ticks that fill
-  with the stopwatch's seconds, and big light tabular numerals; in the task's colour while focusing,
-  in `--rest` while resting. While it runs, a pill at the top of the sidebar carries the task and
-  the time, its dot breathing.
+- **Timer**. A compact digital readout shows remaining or elapsed time, the timer mode and the task.
+  The session colour ties the progress rail and primary transport control to the category. Paused
+  rounds show Resume. Rest has its own colour and duration choices. The sidebar pill carries the
+  task and time while the session is active.
 - **Writes**: drawing on empty time (a drag, or a click for half an hour, on 15-minute marks) plans
   a task: an event in Calendar written as Senioro writes one (the category as its title, the task's
   words as its notes, in the category's calendar), linked to the task. The note only gets the task
@@ -281,7 +290,7 @@ opens from "Calendar" in the sidebar. A single toolbar sits above an edge-to-edg
   Calendar. Deleting a linked task from a timed block or a task list asks once and removes the task,
   its logged minutes and its linked events. Deleting an ordinary event only changes Calendar.
   The timer writes each finished stretch under its task, with its minutes; while that
-  note is open in the editor, the stretch waits for Done.
+  note is open in the editor, the stretch waits until editing ends.
 
 ## Menu bar item and panel
 
@@ -291,17 +300,18 @@ The menu bar shows the main window’s focus timer and gives quick access to the
   round or rest, compact tabular digits show elapsed or remaining time. The current task’s category
   sits beside the focus time, including when paused. The tooltip carries
   the round’s name and paused or resting state. The clock keeps time while the workspace is hidden.
-- **Panel**. Clicking the item opens a 360 × 502 point panel under it. Escape, a second click,
-  or loss of focus dismisses it. The panel uses a solid theme background, neutral dividers and a muted timeline.
-  Compact system type, one timer readout, and a thin 00–24 timeline keep the day scannable.
+- **Panel**. Clicking the item opens a 392 × 568 point panel under it. Escape, a second click,
+  or loss of focus dismisses it. The panel uses a solid theme background, neutral dividers and an accent timeline.
+  The timeline marks the current time above three figures for the session, daily focus and elapsed day.
 - **Shortcuts**. Daily note opens today’s note using the usual daily-note action. Calendar opens
   Epizen’s calendar with its tasks and events. These shortcuts are available when their features
   and the vault are ready. Open Epizen and Quit sit in the footer.
-- **Sound**. Select White noise or Brown noise to play it, then select it again to stop. The volume
-  slider controls the sound independently of the timer. Playback is generated locally and continues
-  while the panel is closed. Quitting or disabling the tray stops playback.
+- **Sound**. Choose White noise, Brown noise, Rain or Forest birds. The player has a dedicated Play/Pause
+  control and volume slider. The two field recordings ship with their CC0 credits. Playback
+  continues while the panel is closed. Quitting or disabling the tray stops playback.
 - **Tasks**. The active timer has one place to pause, resume, stop, or skip rest. The task list
-  shows open tasks in note order with their category and logged time. Completed tasks sit under
+  shows open tasks in note order with their category and logged time. The category label uses the
+  first linked plan’s calendar colour for today, falling back to the task category’s colour. Completed tasks sit under
   a closed disclosure with a count and show struck-through titles when expanded. Ready tasks
   retain 25 min, 42 min, Custom, and Live. Starting a round uses the same timer and note writes as the calendar.
 
@@ -468,7 +478,7 @@ Obsidian's workspace in Epizen's own chrome: the sidebar's dark, hairlines, no g
   level with the tab bar, names the note in front in the label style. Below, panels that fold like
   folders, with the same chevron, a label and a count: **Backlinks** (each linking note's title in
   accent, its folder faint beside it, and up to two lines of the line that links) and **Local graph**
-  (the graph's look in a framed 248px panel: the note lit, its neighbours named, a faint hint under
+  (the graph's look in a framed 248px panel: the note lit, its neighbours highlighted, a faint hint under
   it). When the tab in front isn't a note, each panel says so in one faint line.
 - Hover, a tab coming forward and a panel folding take 120ms; nothing else moves.
 

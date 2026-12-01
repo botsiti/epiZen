@@ -1,3 +1,4 @@
+import { useTaskColor } from '../CategoryColors';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
 import type { CalendarEvent, CalendarInfo } from '../../lib/api';
 import { formatDate } from '../../lib/dates';
@@ -9,6 +10,7 @@ import { FocusMenu, type FocusHow } from './FocusMenu';
 import { TaskPicker } from './TaskPicker';
 import type { DayTaskRef, TaskChoice } from './types';
 import { useEscape } from './useEscape';
+import { eventColor } from '../../lib/calendarSources';
 import { calendarMoment } from '../../lib/calendarZone';
 import type { PlansApi } from './usePlans';
 
@@ -36,6 +38,7 @@ interface Props {
   zone: string;
   now: number;
   focusEnabled?: boolean;
+  onManageCalendars: (trigger: HTMLElement) => void;
   columns: Column[];
   hours: Hours;
   dayHours: Hours;
@@ -49,7 +52,7 @@ interface Props {
   wide?: boolean;
   /** A task line whose blocks stand out, in the day view. */
   highlight?: number;
-  plans: Pick<PlansApi, 'access' | 'calendars' | 'ask'>;
+  plans: Pick<PlansApi, 'calendars'>;
   /** The calendar a plan of that category goes to, unless another is picked. */
   calendarFor: (category?: string) => CalendarInfo | undefined;
   /** Plans a task (new or the day's) from `start` to `end`, in that calendar. */
@@ -88,6 +91,7 @@ const wordsOf = (plan: GridPlan) => plan.task
  * plan is drawn on empty time; events are moved, resized and deleted in place, in Calendar.
  */
 export function TimeGrid(props: Props) {
+  const taskColor = useTaskColor();
   const hoursTrigger = useRef<HTMLButtonElement>(null);
   const { columns, hours, dayHours, early, late, onFold, onDayHours, categories, session, wide, highlight, plans, calendarFor, onPlan, onMovePlan, onDeletePlan, onFocus, onEditPlan, onOpenDay, onHead } = props;
   const body = useRef<HTMLDivElement>(null);
@@ -133,6 +137,7 @@ export function TimeGrid(props: Props) {
   const hourHeight = measuredHeight ? Math.max(MIN_HOUR_HEIGHT, measuredHeight / hourCount) : wide ? 52 : 44;
   const y = (minutes: number) => ((minutes - hours.first) / 60) * hourHeight;
   const height = y(hours.last);
+  const showNow = nowMinute >= hours.first && nowMinute <= hours.last && columns.some((col) => col.key === todayKey);
   const minuteAt = (clientY: number) => {
     const top = body.current?.getBoundingClientRect().top ?? 0;
     return Math.max(hours.first, Math.min(hours.last, hours.first + ((clientY - top) / hourHeight) * 60));
@@ -240,9 +245,9 @@ export function TimeGrid(props: Props) {
     void onPlan(columns[col]?.date ?? new Date(), start, end, choice, calendar).finally(() => setDraft(undefined));
   };
 
-  const colorOf = (id: string) => plans.calendars.find((calendar) => calendar.id === id)?.color;
+
   // Each event in its calendar's colour, as Calendar and Senioro draw it.
-  const toneOf = (event: CalendarEvent) => colorOf(event.calendar) ?? 'var(--accent)';
+  const toneOf = (event: CalendarEvent) => eventColor(event, plans.calendars, taskColor);
   const hourMarks = Array.from({ length: hourCount + 1 }, (_, i) => hours.first + i * 60);
   const foldCounts = (edge: 'early' | 'late') =>
     columns.map((col) => col.plans.filter((plan) => (edge === 'early' ? plan.start < hours.first : plan.end > hours.last)).map((plan) => ({ key: plan.key, tone: toneOf(plan.event) })));
@@ -297,11 +302,12 @@ export function TimeGrid(props: Props) {
 
       <div className="cal-body" ref={body} style={{ minHeight: hourCount * MIN_HOUR_HEIGHT }}>
         <div className="cal-hours" aria-hidden="true">
-          {hourMarks.map((minute) => (
+          {hourMarks.filter((minute) => !showNow || Math.abs(y(minute) - y(nowMinute)) > 15).map((minute) => (
             <span key={minute} className={minute % 180 === 0 ? 'cal-hour is-third' : 'cal-hour'} style={{ top: y(minute) }}>
               {calendarHourLabel(minute)}
             </span>
           ))}
+          {showNow && <span className="cal-hour is-now" style={{ top: y(nowMinute) }}>{clock(Math.floor(nowMinute))}</span>}
         </div>
         <div className="cal-lines" aria-hidden="true">
           {hourMarks.map((minute) => (
@@ -341,6 +347,7 @@ export function TimeGrid(props: Props) {
                   if (drag?.key === plan.key) classes.push('is-dragging');
                   if (held.has(plan.key)) classes.push('is-saving');
                   if (tall < 40) classes.push('is-thin');
+                  if (tall >= 60) classes.push('is-roomy');
                   if (plan.task?.task.done) classes.push('is-complete');
                   if (fixed) classes.push('is-fixed');
                   if (highlight !== undefined && plan.here && plan.task?.task.line === highlight) classes.push('is-lit');
@@ -393,7 +400,7 @@ export function TimeGrid(props: Props) {
                     </span>
                   </div>
                 )}
-                {col.key === todayKey && <NowLine minute={nowMinute} hours={hours} hourHeight={hourHeight} />}
+                {showNow && col.key === todayKey && <div className="cal-now" style={{ top: y(nowMinute) }} aria-hidden="true" data-testid="cal-now" />}
               </div>
             );
           })}
@@ -408,6 +415,7 @@ export function TimeGrid(props: Props) {
             plans={plans}
             calendarFor={calendarFor}
             onCancel={close}
+            onManageCalendars={props.onManageCalendars}
             onSave={save}
           />
         )}
@@ -484,15 +492,8 @@ function Fold({ edge, open, from, to, hidden, onToggle, onConfigure }: { edge: '
   );
 }
 
-/** A glowing line at the time now, on today's column. */
-function NowLine({ hours, hourHeight, minute }: { hours: Hours; hourHeight: number; minute: number }) {
-  if (minute < hours.first || minute > hours.last) return null;
-  return <div className="cal-now" style={{ top: ((minute - hours.first) / 60) * hourHeight }} aria-hidden="true" data-testid="cal-now" />;
-}
-
 /**
- * A plan for the time drawn: one of the day's tasks or a new one, and the Apple Calendar it goes
- * to (the category's, unless another is picked). Without access to Calendar, it says how to give it.
+ * A plan for the time drawn uses an existing or new task and a writable destination.
  */
 function NewPlan({
   at,
@@ -501,6 +502,7 @@ function NewPlan({
   categories,
   plans,
   calendarFor,
+  onManageCalendars,
   onCancel,
   onSave,
 }: {
@@ -508,60 +510,42 @@ function NewPlan({
   date: Date;
   tasks: DayTaskRef[];
   categories: string[];
-  plans: Pick<PlansApi, 'access' | 'calendars' | 'ask'>;
+  plans: Pick<PlansApi, 'calendars'>;
   calendarFor: (category?: string) => CalendarInfo | undefined;
   onCancel: () => void;
+  onManageCalendars: (trigger: HTMLElement) => void;
   onSave: (choice: TaskChoice, calendar: string) => void;
 }) {
   const [choice, setChoice] = useState<TaskChoice>();
   const [picked, setPicked] = useState<string>();
   useEscape(onCancel);
-  const calendar = picked ?? calendarFor(choice?.category)?.id;
+  const writable = plans.calendars.filter((one) => one.writable);
+  const calendar = picked ? writable.find((one) => one.id === picked) : calendarFor(choice?.category);
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
-    if (choice && calendar) onSave(choice, calendar);
+    if (choice && calendar) onSave(choice, calendar.id);
   };
-  const allowed = plans.access === 'allowed';
   return (
     <form className="cal-popover glass" style={{ left: at.x, top: at.y }} onSubmit={submit} aria-label="New plan" data-testid="block-popover">
       <p className="kicker">
         {formatDate(date, 'ddd D MMM')} · {clock(at.start)}–{clock(at.end)} · {formatMinutes(at.end - at.start)}
       </p>
-      {allowed ? (
-        <>
-          <TaskPicker tasks={tasks} categories={categories} value={choice} onChange={setChoice} onSubmit={() => submit()} autoFocus />
-          <label className="plan-calendar">
-            <span>Calendar</span>
-            <select value={calendar ?? ''} onChange={(event) => setPicked(event.target.value)} data-testid="plan-calendar">
-              {plans.calendars
-                .filter((one) => one.writable)
-                .map((one) => (
-                  <option key={one.id} value={one.id}>
-                    {one.title}
-                  </option>
-                ))}
-            </select>
-          </label>
-        </>
-      ) : (
-        <>
-          <p className="popover-words">A plan goes to Apple Calendar: it shows here and in Calendar, and adds no minutes to the task.</p>
-          <p className="popover-note">{plans.access === 'denied' ? 'Epizen isn’t allowed to use your calendars. System Settings can change that.' : 'Epizen asks once to use your calendars.'}</p>
-        </>
-      )}
+      <TaskPicker tasks={tasks} categories={categories} value={choice} onChange={setChoice} onSubmit={() => submit()} autoFocus />
+      <div className="plan-calendar">
+        <label htmlFor="new-plan-calendar">Calendar</label>
+        <i aria-hidden="true" style={{ background: calendar?.color }} />
+        <select id="new-plan-calendar" value={calendar?.id ?? ''} onChange={(event) => setPicked(event.target.value)} data-testid="plan-calendar">
+          {!calendar && <option value="">{picked ? 'Choose another calendar' : 'Choose calendar'}</option>}
+          {writable.map((one) => <option key={one.id} value={one.id}>{one.source ? `${one.source} · ` : ''}{one.title}</option>)}
+        </select>
+        <button className="plan-manage" type="button" aria-label="Manage calendars" title="Manage calendars" aria-haspopup="dialog"
+          onClick={(event) => onManageCalendars(event.currentTarget)}>…</button>
+      </div>
       <div className="popover-actions">
         <button type="button" className="quiet-chip" onClick={onCancel}>
           Cancel
         </button>
-        {allowed ? (
-          <button type="submit" className="primary-button" disabled={!choice || !calendar} data-testid="block-save">
-            Plan
-          </button>
-        ) : (
-          <button type="button" className="primary-button" onClick={plans.ask} data-testid="plan-allow">
-            {plans.access === 'denied' ? 'Open System Settings' : 'Allow Calendar'}
-          </button>
-        )}
+        <button type="submit" className="primary-button" disabled={!choice || !calendar} data-testid="block-save">Plan</button>
       </div>
     </form>
   );

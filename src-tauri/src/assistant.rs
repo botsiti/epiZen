@@ -108,12 +108,12 @@ pub async fn assistant_has_message(window: tauri::WebviewWindow, settings: State
 }
 
 #[tauri::command]
-pub async fn assistant_apply_calendar(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, state: State<'_, std::sync::RwLock<crate::VaultState>>, settings: State<'_, crate::Settings>, calendars: State<'_, Box<dyn crate::Calendars>>, action: crate::assistant_writes::CalendarAction) -> Result<String, String> {
+pub async fn assistant_apply_calendar(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, state: State<'_, std::sync::RwLock<crate::VaultState>>, settings: State<'_, crate::Settings>, calendars: State<'_, crate::CalendarWorkspace>, action: crate::assistant_writes::CalendarAction) -> Result<String, String> {
     workspace_only(&window)?;
     let _write = assistant.writes.lock().unwrap_or_else(|p| p.into_inner());
     let guard = state.read().unwrap_or_else(|p| p.into_inner());
     if guard.vault()?.root() != action.root { return Err("The vault changed. This event was not created.".to_owned()); }
-    crate::assistant_writes::apply_calendar(calendars.as_ref(), &settings, &action)
+    crate::assistant_writes::apply_calendar(calendars.inner(), &settings, &action)
 }
 #[derive(Serialize)]
 pub struct ConnectionStatus { configured: bool }
@@ -339,7 +339,8 @@ mod fixtures {
             }
             if lower.contains("plan two hours") {
                 let calendar = result["value"].as_array().and_then(|items| items.iter().find(|item| item["writable"] == true)).and_then(|item| item["id"].as_str()).ok_or("No fixture calendar.")?;
-                return Ok(call("plan_block", json!({ "calendar": calendar, "date": "2026-12-01", "title": "code", "notes": "Feature X for Mr Suit", "minutes": 120, "start": "", "window": "morning" })));
+                let date = user.split_whitespace().find(|word| word.len() == 10 && word.as_bytes()[4] == b'-' && word.as_bytes()[7] == b'-').ok_or("Missing fixture planning date.")?;
+                return Ok(call("plan_block", json!({ "calendar": calendar, "date": date, "title": "code", "notes": "Feature X for Mr Suit", "minutes": 120, "start": "", "window": "morning" })));
             }
             if lower.contains("schedule") {
                 let calendar = result["value"].as_array().and_then(|items| items.iter().find(|item| item["writable"] == true)).and_then(|item| item["id"].as_str()).ok_or("No fixture calendar.")?;

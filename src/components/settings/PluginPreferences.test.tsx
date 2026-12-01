@@ -1,6 +1,6 @@
 import { act } from '@testing-library/react';
 import { flushAll } from '../../lib/saving';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { SettingsScreen, type SettingsDraft } from './SettingsScreen';
@@ -8,7 +8,7 @@ import { DEFAULT_PERIODIC, DEFAULT_PERIODIC_FEATURES } from '../../lib/periodic'
 import { ALL_PLUGINS, NO_PLUGINS, DEFAULT_HOME_SECTIONS, PLUGINS } from '../../lib/plugins';
 
 it('configures plugins and selected check-ins, keeps failed drafts, and saves per-vault choices together', async () => {
-  const user = userEvent.setup(), save = vi.fn().mockRejectedValueOnce('Settings are busy').mockResolvedValueOnce(undefined);
+  const user = userEvent.setup(), save = vi.fn().mockRejectedValue('Settings are busy');
   render(<SettingsScreen plugins={NO_PLUGINS} homeSections={DEFAULT_HOME_SECTIONS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} onSave={save} />);
   expect(screen.getByRole('heading', { name: 'Plugins' })).toBeVisible();
   await user.click(screen.getByRole('switch', { name: 'Enable Check-ins' }));
@@ -20,9 +20,10 @@ it('configures plugins and selected check-ins, keeps failed drafts, and saves pe
   expect(screen.getByRole('alert')).toHaveTextContent('Settings are busy');
   expect(screen.getByRole('switch', { name: 'Enable epiBase' })).toBeChecked();
   expect(screen.getByRole('checkbox', { name: /^Focus/ })).not.toBeChecked();
+  save.mockResolvedValue(undefined);
   await user.click(screen.getByRole('button', { name: 'Retry' }));
   await act(async () => { await flushAll(); });
-  const saved = save.mock.calls[1]![0] as SettingsDraft;
+  const saved = save.mock.lastCall![0] as SettingsDraft;
   expect(saved.plugins).toEqual({ ...NO_PLUGINS, bases: true, periodic: true, checkins: true });
   expect(saved.features.checkIns).toEqual({ enabled: true, metrics: ['mood', 'sleep'] });
 });
@@ -38,7 +39,7 @@ it('opens configuration for every plugin and preserves appearance drafts when vi
   await user.click(screen.getByRole('button', { name: 'Folders, dates & templates' }));
   expect(screen.getByRole('heading', { name: 'Periodic notes' })).toBeVisible();
   await act(async () => { await flushAll(); });
-  const saved = save.mock.calls[0]![0] as SettingsDraft;
+  const saved = save.mock.lastCall![0] as SettingsDraft;
   expect(saved.pluginDisplay?.habits).toEqual({ density: 'compact', defaultView: 'History', sections: { today: false } });
 });
 it('keeps independent homepage sections and exposes paused dependencies without deleting preferences', async () => {
@@ -74,7 +75,7 @@ it('opens Spike setup from its plugin while retaining other unsaved preferences'
 });
 
 it('edits life spheres and task rules from the quest plugin and keeps the draft across pages and a failed save', async () => {
-  const user = userEvent.setup(), save = vi.fn().mockRejectedValueOnce(new Error('XP settings are busy')).mockResolvedValue(undefined);
+  const user = userEvent.setup(), save = vi.fn().mockRejectedValue(new Error('XP settings are busy'));
   render(<SettingsScreen rewardDocument={{ revision: 0 }} rewardDate="2026-11-18" plugins={NO_PLUGINS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} onSave={save} />);
   await user.click(screen.getByRole('button', { name: 'Configure Quests' }));
   await user.click(screen.getByRole('button', { name: 'Life spheres & XP' }));
@@ -88,6 +89,7 @@ it('edits life spheres and task rules from the quest plugin and keeps the draft 
   expect(screen.getByTestId('settings-period-day')).toHaveAttribute('aria-pressed', 'true');
   await user.click(screen.getByRole('button', { name: 'Add category' }));
   await user.type(screen.getByRole('textbox', { name: 'Category name · new category' }), 'piano');
+  fireEvent.change(screen.getByLabelText('Color for piano'), { target: { value: '#ad6293' } });
   await user.click(screen.getByTestId('settings-nav-quests'));
   await user.click(screen.getByRole('button', { name: 'piano' }));
   await user.clear(screen.getByLabelText('XP per minute'));
@@ -102,12 +104,14 @@ it('edits life spheres and task rules from the quest plugin and keeps the draft 
   await user.click(screen.getByRole('checkbox', { name: 'Recent library' }));
   await act(async () => { await flushAll(); });
   expect(screen.getByRole('alert')).toHaveTextContent('XP settings are busy');
+  save.mockResolvedValue(undefined);
   await user.click(screen.getByRole('button', { name: 'Retry' }));
   await act(async () => { await flushAll(); });
-  const saved = save.mock.calls[1]![0] as SettingsDraft;
+  const saved = save.mock.lastCall![0] as SettingsDraft;
   expect(saved.plugins).toMatchObject({ quests: true, periodic: true, library: true });
   expect(saved.homeSections?.library).toBe(false);
   const prefs = saved.rewards!.value, piano = prefs.categories.find((entry) => entry.tag === 'piano')!, music = prefs.areas.find((entry) => entry.name === 'Music')!;
+  expect(piano.color).toBe('#ad6293');
   expect(prefs.questRewards.presets.rare).toBe(375);
   expect(prefs.policies[0]!.categories[piano.id]).toMatchObject({ rateHundredths: 300, shares: [{ area: music.id, basisPoints: 10000 }] });
 });
@@ -130,7 +134,7 @@ it('manages daily categories with Quests off and returns name errors to the Dail
   const renamed = screen.getAllByRole('textbox', { name: 'Category name · business' }).at(-1)!;
   await user.clear(renamed); await user.type(renamed, 'Lap swim');
   await act(async () => { await flushAll(); });
-  const settings = save.mock.calls[0]![0] as SettingsDraft;
+  const settings = save.mock.lastCall![0] as SettingsDraft;
   expect(settings.plugins?.quests).toBe(false);
   expect(settings.rewards?.value.categories).toContainEqual(expect.objectContaining({ name: 'lap-swim', tag: 'lap-swim', aliases: ['swimming'] }));
 });
@@ -197,5 +201,5 @@ it('opens a catalog module directly from the directory and keeps edits in the sh
   await user.click(screen.getByLabelText('Configure Calendar'));
   expect(screen.getByLabelText('Calendar layout')).toHaveValue('compact');
   await act(async () => { await flushAll(); });
-  expect((save.mock.calls[0]![0] as SettingsDraft).pluginDisplay?.calendar.density).toBe('compact');
+  expect((save.mock.lastCall![0] as SettingsDraft).pluginDisplay?.calendar.density).toBe('compact');
 });

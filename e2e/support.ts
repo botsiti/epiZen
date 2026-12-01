@@ -210,7 +210,8 @@ export async function pointAtNode(selector: string, accept: (path: string) => bo
     const found: { x: number; y: number }[] = [];
     for (let y = box.top + 2; y < box.bottom; y += 4) {
       for (let x = box.left + 2; x < box.right; x += 4) {
-        canvas.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y }));
+        if (document.elementFromPoint(x, y) !== canvas) continue;
+        canvas.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', bubbles: true, clientX: x, clientY: y }));
         if (canvas.style.cursor === 'pointer' && !found.some((p) => Math.hypot(p.x - x, p.y - y) < 16)) found.push({ x, y });
       }
     }
@@ -218,7 +219,7 @@ export async function pointAtNode(selector: string, accept: (path: string) => bo
   }, selector);
   for (const spot of spots) {
     await browser.execute(
-      (css, x, y) => document.querySelector(`${css} canvas`)?.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y })),
+      (css, x, y) => document.querySelector(`${css} canvas`)?.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', bubbles: true, clientX: x, clientY: y })),
       selector,
       spot.x,
       spot.y,
@@ -236,9 +237,9 @@ export async function clickCanvas(selector: string, at: { x: number; y: number }
     (css, x, y, meta) => {
       const canvas = document.querySelector(`${css} canvas`);
       if (!canvas) throw new Error(`no canvas in ${css}`);
-      const event = { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, metaKey: meta };
-      canvas.dispatchEvent(new MouseEvent('mousedown', event));
-      window.dispatchEvent(new MouseEvent('mouseup', event));
+      const event = { pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, metaKey: meta };
+      canvas.dispatchEvent(new PointerEvent('pointerdown', { ...event, buttons: 1 }));
+      canvas.dispatchEvent(new PointerEvent('pointerup', event));
     },
     selector,
     at.x,

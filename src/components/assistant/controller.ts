@@ -10,6 +10,7 @@ import { parseSearch, readDetails, searchRequests, type Service } from '../../li
 import { trackSave } from '../../lib/saving';
 
 export interface AssistantHost {
+  newDayText?: (date: Date) => Promise<string>;
   context: () => AssistantContext;
   onSaved: (path: string, text: string) => void;
   onOpen: (path: string, cbt?: boolean, startCbt?: boolean) => void;
@@ -42,6 +43,7 @@ export class AssistantController {
     this.provider = host.context().settings.provider;
     this.snapshot = { thread: newConversation(root), conversations: [], configured: false, loaded: false, busy: false, switching: false };
     this.executeTool = createToolHandler(root, {
+      newDayText: async (date) => this.host.newDayText?.(date),
       context: () => this.context(), readNote: api.assistantReadNote,
       lookupMedia: async (kind, query) => {
         const source = KINDS.find((spec) => spec.kind === kind)?.source;
@@ -52,11 +54,7 @@ export class AssistantController {
         const found = parseSearch(source, answers).slice(0, 8);
         return Promise.all(found.map((result) => readDetails(result, api.lookupJson).catch(() => result)));
       },
-      listCalendars: async () => {
-        const access = await api.calendarAccess();
-        if (access !== 'allowed' && await api.requestCalendarAccess() !== 'allowed') throw new Error('Calendar access is unavailable. Enable it in macOS settings to schedule with Spike.');
-        return api.listCalendars();
-      },
+      listCalendars: api.listCalendars,
       listEvents: api.calendarEvents,
       searchConversations: (root, query) => api.assistantSearchChats(root, query, this.snapshot.thread.messages.at(-1)?.id),
     });

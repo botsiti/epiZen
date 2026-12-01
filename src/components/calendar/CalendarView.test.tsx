@@ -10,7 +10,8 @@ import { parseDay } from '../../lib/day';
 import { at, taskUrl } from '../../lib/plans';
 import type { DayEntry } from '../../lib/rollup';
 import { DEFAULT_HOURS, type Hours } from '../../lib/schedule';
-import { dayKey, initialTimer } from '../../lib/timer';
+import { dayKey, initialTimer, pause, start } from '../../lib/timer';
+import { TimerCard } from './Timer';
 import { CalendarView } from './CalendarView';
 import { useTaskPlans } from './useTaskPlans';
 import type { NoteChange } from './useNoteWriter';
@@ -18,7 +19,8 @@ import type { TimerApi } from './useTimer';
 
 // Apple Calendar, in memory: two calendars and the events made in the test.
 const calendar = vi.hoisted(() => {
-  const state: { access: CalendarAccess; calendars: CalendarInfo[]; events: CalendarEvent[] } = {
+  const state: { offline: boolean; access: CalendarAccess; calendars: CalendarInfo[]; events: CalendarEvent[] } = {
+    offline: false,
     access: 'allowed',
     calendars: [
       { id: 'home', title: 'Home', color: '#5b8def', writable: true, default: true },
@@ -34,8 +36,11 @@ vi.mock(import('../../lib/api'), async (original) => ({
   ...(await original()),
   calendarAccess: () => Promise.resolve(calendar.access),
   requestCalendarAccess: () => Promise.resolve((calendar.access = 'allowed')),
-  listCalendars: () => Promise.resolve(calendar.calendars),
-  calendarEvents: (from: number, to: number) => Promise.resolve(calendar.events.filter((event) => event.start < to && event.end > from)),
+  listCalendars: (localOnly = false) => Promise.resolve(localOnly ? [{ id: 'epizen:personal', title: 'Personal', source: 'Epizen', color: '#8fbcaa', writable: true, default: false }] : calendar.calendars),
+  calendarCatalog: () => Promise.resolve(calendar.calendars),
+  calendarEvents: (from: number, to: number, localOnly = false) => calendar.offline && !localOnly
+    ? Promise.reject(new Error('Account unavailable'))
+    : Promise.resolve(calendar.events.filter((event) => event.start < to && event.end > from && (!localOnly || event.calendar === 'epizen:personal'))),
   createEvent: (event: NewCalendarEvent) => {
     const made = { ...event, id: `e${calendar.events.length + 1}`, allDay: false, writable: true };
     calendar.events.push(made);
@@ -59,6 +64,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   calendar.access = 'allowed';
+  calendar.offline = false;
   calendar.events = [];
 });
 
@@ -260,15 +266,47 @@ describe('the calendar', () => {
     expect(onWrite).not.toHaveBeenCalled();
   });
 
-  it('asks for Calendar before a plan, when Epizen may not use it yet', async () => {
+  it('plans locally without asking for an account and offers connection separately', async () => {
     calendar.access = 'unknown';
     const { column } = setup();
-    expect(await screen.findByTestId('cal-connect')).toHaveTextContent('Connect Apple Calendar');
     draw(column, 9 * 60, 9 * 60);
     const popover = screen.getByTestId('block-popover');
-    expect(within(popover).queryByTestId('block-save')).not.toBeInTheDocument();
-    await userEvent.click(within(popover).getByTestId('plan-allow'));
-    await waitFor(() => expect(screen.queryByTestId('cal-connect')).not.toBeInTheDocument());
+    await waitFor(() => expect(within(popover).getByTestId('plan-calendar')).toHaveValue('epizen:personal'));
+    await userEvent.click(within(popover).getAllByTestId('pick-task')[0]!);
+    await userEvent.click(within(popover).getByTestId('block-save'));
+    await waitFor(() => expect(calendar.events[0]?.calendar).toBe('epizen:personal'));
+    expect(calendar.access).toBe('unknown');
+    await userEvent.click(screen.getByTestId('cal-sources'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Choose Mac calendars…' }));
+    await waitFor(() => expect(calendar.access).toBe('allowed'));
+  });
+
+  it('keeps the Personal calendar usable when an account fails to read', async () => {
+    calendar.offline = true;
+    const { column } = setup();
+    expect(await screen.findByTestId('cal-warning')).toHaveTextContent('Account unavailable');
+    draw(column, 9 * 60, 10 * 60);
+    expect(screen.getByTestId('plan-calendar')).toHaveValue('epizen:personal');
+    await userEvent.click(screen.getAllByTestId('pick-task')[0]!);
+    await userEvent.click(screen.getByTestId('block-save'));
+    expect(await within(column).findByTestId('cal-plan')).toHaveTextContent('refactor the settings screen');
+    calendar.offline = false;
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByTestId('cal-warning')).not.toBeInTheDocument());
+  });
+
+  it('returns to the unsaved plan after managing calendars', async () => {
+    const { column } = setup();
+    draw(column, 9 * 60, 10 * 60);
+    const popover = screen.getByTestId('block-popover');
+    await userEvent.type(within(popover).getByRole('textbox'), 'Cooking');
+    const manage = within(popover).getByRole('button', { name: 'Manage calendars' });
+    await userEvent.click(manage);
+    const sources = screen.getByRole('dialog', { name: 'Calendars' });
+    expect(await within(sources).findByRole('checkbox', { name: 'Holidays' })).toBeChecked();
+    await userEvent.click(within(sources).getByRole('button', { name: 'Close calendars' }));
+    expect(manage).toHaveFocus();
+    expect(within(popover).getByRole('textbox')).toHaveValue('Cooking');
   });
 
   it('starts the timer on a new task for today', async () => {
@@ -656,4 +694,22 @@ it('sets both day boundaries, preserves a failed draft, and temporarily unfolds 
   expect(screen.queryByTestId('cal-fold-early')).toBeNull();
   expect(screen.queryByTestId('cal-fold-late')).toBeNull();
   expect(screen.getByTestId('cal-day-hours')).toHaveAttribute('aria-label', 'Day hours, 00:00 to 24:00');
+});
+
+it('keeps a paused countdown and an elapsed stopwatch distinct in the timer readout', async () => {
+  const api = timer();
+  const task = { path: 'day.md', day: '2026-12-01', line: 1, label: 'Review the schedule', category: 'code' };
+  const since = Date.now() - 2_123_000;
+  const props = { timer: api, tasks: [], categories: ['code'], onStart: vi.fn() };
+  api.state = pause(start(initialTimer(), since, { id: 'round', task, mode: 'pomodoro', minutes: 42 }), since + 2_123_000);
+  const { rerender } = render(<TimerCard {...props} />);
+  expect(screen.getByRole('timer', { name: 'Time remaining' })).toHaveTextContent('6:37');
+  expect(screen.getByRole('progressbar', { name: 'Round elapsed' })).toHaveAttribute('aria-valuenow', '84');
+  expect(screen.getByText('Paused')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Resume' }));
+  expect(api.resume).toHaveBeenCalledOnce();
+  api.state = pause(start(initialTimer(), since, { id: 'watch', task, mode: 'stopwatch' }), since + 2_123_000);
+  rerender(<TimerCard {...props} />);
+  expect(screen.getByRole('timer', { name: 'Time elapsed' })).toHaveTextContent('35:23');
+  expect(screen.queryByRole('progressbar')).toBeNull();
 });

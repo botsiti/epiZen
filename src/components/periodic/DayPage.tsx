@@ -1,3 +1,4 @@
+import { NoteViewToggle } from '../editor/NoteViewToggle';
 import { useAutosave } from '../useAutosave';
 import { PluginAppearance, usePluginDisplay } from '../workspace/PluginDisplay';
 import { useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent } from 'react';
@@ -6,7 +7,8 @@ import { HabitValueControl } from '../habits/HabitValueControl';
 import { habitTone } from '../../lib/habitStyle';
 import { habitNameKey, withHabits } from '../../lib/habits';
 import { metricColor, metricStatus } from '../../lib/metricStatus';
-import { category, habitColor, METRICS } from '../../lib/categories';
+import { useTaskColor } from '../CategoryColors';
+import { habitColor, METRICS } from '../../lib/categories';
 import { noteTitle } from '../../lib/links';
 import { addDays, formatDate, isoWeek, sameDay, startOfMonth, startOfWeek, today } from '../../lib/dates';
 import { formatMinutes, parseDay, type Day, type DayTask } from '../../lib/day';
@@ -93,9 +95,7 @@ export function DayPage({ spec, path, text, actions }: Props) {
             {thoughtRecords && <button type="button" className="nav-chip" onClick={() => setWizard({})} data-testid="hero-record">
               Thought record
             </button>}
-            <button type="button" className="nav-chip is-action" onClick={actions.onEdit} data-testid="edit-note">
-              Edit note
-            </button>
+            <NoteViewToggle editing={false} onClick={actions.onEdit} />
           </>
         }
       >
@@ -364,6 +364,7 @@ function NumberField({ value, min, max, step, onCommit, label, suffix }: { value
 
 /** Time logged by category: a ring of arcs with the total inside, and the categories beside it. */
 function TimeCard({ day }: { day: Day }) {
+  const taskColor = useTaskColor();
   const total = day.totals.logged;
   return (
     <div className="card glass rise" style={order(5)} data-testid="time-card">
@@ -373,7 +374,7 @@ function TimeCard({ day }: { day: Day }) {
           <Donut
             size={168}
             width={14}
-            parts={day.byCategory.map(([meta, minutes]) => ({ color: meta.color, value: minutes, label: `${meta.name} ${formatMinutes(minutes)}` }))}
+            parts={day.byCategory.map(([meta, minutes]) => ({ color: taskColor(meta.name), value: minutes, label: `${meta.name} ${formatMinutes(minutes)}` }))}
             center={
               <>
                 <span className="ring-number">{formatMinutes(total)}</span>
@@ -384,7 +385,7 @@ function TimeCard({ day }: { day: Day }) {
           <ul className="legend">
             {day.byCategory.map(([meta, minutes]) => (
               <li key={meta.name}>
-                <span className="chip-dot" style={{ background: meta.color }} />
+                <span className="chip-dot" style={{ background: taskColor(meta.name) }} />
                 <span className="legend-name">{meta.name}</span>
                 <span className="legend-value">{formatMinutes(minutes)}</span>
               </li>
@@ -451,7 +452,8 @@ function TaskActions({ open, isToday, categories, actions, onOpen }: { open: Ope
 
 /** A task to tick: the tick writes that one box back to the note. */
 function TaskRow({ task, onToggle, onMenu }: { task: DayTask; onToggle: (task: DayTask) => void; onMenu: (event: MouseEvent) => void }) {
-  const color = task.category?.color ?? 'var(--accent)';
+  const taskColor = useTaskColor();
+  const color = taskColor(task.category?.name);
   return (
     <li className={task.done ? 'task-row is-done' : 'task-row'} style={{ '--tone': color } as CSSProperties} onContextMenu={onMenu}>
       <label>
@@ -505,7 +507,8 @@ function TaskCard({
   onMinutes: (task: DayTask, minutes: number) => void;
   onMenu: (event: MouseEvent) => void;
 }) {
-  const color = task.category?.color ?? 'var(--accent)';
+  const taskColor = useTaskColor();
+  const color = taskColor(task.category?.name);
   const xp = Math.round(task.earnedXp ?? (task.minutes ?? 0) * (task.category?.multiplier ?? 1));
   return (
     <div
@@ -598,6 +601,7 @@ function Minutes({ value, onSet }: { value?: number; onSet: (minutes: number) =>
 
 /** Adds a task under the note's Tasks heading: a category and the words. Its time comes later. */
 function Composer({ categories, onAdd }: { categories: string[]; onAdd: (category: string, words: string) => void }) {
+  const taskColor = useTaskColor();
   const input = useRef<HTMLInputElement>(null);
   const [chosen, setChosen] = useState(categories[0] ?? 'code');
   const [words, setWords] = useState('');
@@ -619,7 +623,7 @@ function Composer({ categories, onAdd }: { categories: string[]; onAdd: (categor
       <span className="composer-label">Category</span>
       <div className="composer-categories composer-category-grid" role="radiogroup" aria-label="Category">
         {categories.map((name, index) => {
-          const meta = category(name);
+          const color = taskColor(name);
           return (
             <button
               key={name}
@@ -628,7 +632,7 @@ function Composer({ categories, onAdd }: { categories: string[]; onAdd: (categor
               aria-checked={name === chosen}
               tabIndex={name === chosen ? 0 : -1}
               className={name === chosen ? 'chip is-chosen' : 'chip'}
-              style={{ '--tone': meta.color } as CSSProperties}
+              style={{ '--tone': color } as CSSProperties}
               onClick={() => {
                 setChosen(name);
                 input.current?.focus({ preventScroll: true });

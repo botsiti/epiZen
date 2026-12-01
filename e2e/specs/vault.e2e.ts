@@ -170,8 +170,9 @@ describe('the demo vault', () => {
     const before = await geometry();
     // Populated and empty days keep the pointer's next target in the same place. The demo's
     // dated notes eventually leave the 52-week window, so fall back to its first day then.
+    await expect($('[aria-label="Daily focus hours"]')).toHaveText(expect.stringContaining('5h+'));
     const populated = '.activity-dot:not([data-level="0"])';
-    const firstDay = (await $(populated).isExisting()) ? populated : '.activity-dot:first-child';
+    const firstDay = (await $(populated).isExisting()) ? populated : '.activity-dot';
     for (const selector of [firstDay, '.activity-dot[data-level="0"]']) {
       await browser.execute((css) => document.querySelector<HTMLElement>(css)?.focus({ preventScroll: true }), selector);
       await expect($(selector)).toHaveAttribute('aria-pressed', 'true');
@@ -787,7 +788,7 @@ describe('the demo vault', () => {
     await $('[data-testid="edit-note"]').click();
     // Waiting on the editor's text would scroll it into view, past the title.
     await $('[data-testid="note-editor"]').waitForDisplayed();
-    await expect($('[aria-label="Editing mode"]')).toHaveValue('live');
+    await expect($('[data-testid="note-editor"]')).toHaveAttribute('data-editing-mode', 'live');
     await expect($('[data-testid="preview"]')).not.toBeExisting();
     // Reading the preview's text scrolls it into view; show the editor as it opens.
     await browser.execute(() => document.querySelector('.main')?.scrollTo(0, 0));
@@ -805,21 +806,28 @@ describe('the demo vault', () => {
     await screenshot('12-new-note');
     await $('[data-testid="new-note-create"]').click();
     await $('[data-testid="editor"] .cm-content').waitForDisplayed();
-    await $('.note-format summary').click();
-    const mint = $('.note-format button[aria-label="Highlight · Mint"]');
+    await $('.format-edge').moveTo();
+    await $('[aria-label="Highlight colors"]').click();
+    const mint = $('.format-palette button[aria-label="Highlight · Mint"]');
     await mint.click();
-    await expect($('[data-testid="editor"] .cm-content')).toHaveText(expect.stringContaining('<span style="background:#affad1"></span>'));
+    const saved = () => readFileSync(join(vaultCopy(), 'Inbox idea.md'), 'utf8');
+    await browser.waitUntil(() => saved() === '<span style="background:#affad1"></span>', {
+      timeout: 5000, timeoutMsg: 'the toolbar did not save the selected highlight color',
+    });
+    await expect($('[data-testid="editor"] .cm-content')).not.toHaveText(expect.stringContaining('<span'));
+    await $('.format-edge').moveTo();
+    await $('[aria-label="Highlight colors"]').click();
     await mint.click();
     // Highlights appear as soon as their closing markup is typed.
     const highlights = '==A quiet thought== and <mark style="background: #FFF3A3A6;">a warm highlight</mark> and <font color="#00b050">green words</font>\n<span style="background:#b1ffff">Знать наизусть</span> — ф<sup></sup>акт, <u>действие</u>\n\n';
-    await selectOption('[aria-label="Editing mode"]', 'split');
     await typeInEditor(highlights + 'Hello from Epizen, see [[Someday maybe]] and [[Glass');
-    const preview = $('[data-testid="preview"]');
+    const preview = $('[data-testid="editor"] .cm-content');
     await expect(preview.$$('mark')[0]).toHaveText('A quiet thought');
     await expect(preview.$$('mark')[1]).toHaveText('a warm highlight');
-    await expect(preview.$('.note-colored-text')).toHaveText('green words');
+    await expect(preview.$('span.cm-note-study')).toHaveText('green words');
     await expect(preview.$$('mark')[2]).toHaveText('Знать наизусть');
     await expect(preview.$('u')).toHaveText('действие');
+    await expect(preview).toHaveText(expect.stringContaining('факт'));
     await screenshot('13a-live-highlights');
     const suggestion = $('.cm-tooltip-autocomplete li');
     await suggestion.waitForDisplayed();
@@ -830,10 +838,9 @@ describe('the demo vault', () => {
       document.querySelector('.cm-tooltip-autocomplete li')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     });
     const typed = highlights + 'Hello from Epizen, see [[Someday maybe]] and [[Glasshouse Weather]]';
-    const saved = () => readFileSync(join(vaultCopy(), 'Inbox idea.md'), 'utf8');
     await browser.waitUntil(() => saved() === typed, { timeout: 5000, timeoutMsg: 'the link was never completed and saved' });
     await expect($('[data-testid="save-state"]')).toHaveText('Saved');
-    await expect($('[data-testid="preview"]')).toHaveText(expect.stringContaining('Hello from Epizen'));
+    await expect(preview).toHaveText(expect.stringContaining('Hello from Epizen'));
     await expect($('[data-testid="tree-note"][data-path="Inbox idea.md"]')).toBeDisplayed();
     await $('[data-testid="edit-done"]').click();
     await expect($('[data-testid="note"] .note-body mark')).toHaveText('A quiet thought');
@@ -1105,6 +1112,18 @@ describe('the demo vault', () => {
       timeout: 20_000,
       timeoutMsg: 'the layout never settled',
     });
+    await $('[aria-label="Graph settings"]').click();
+    const inspector = $('.graph-inspector[role="dialog"]');
+    await inspector.$('[role="tab"]=Groups').click();
+    await inspector.$('button=Add group').click();
+    await inspector.$('[aria-label="Group 1 query"]').setValue('path:Rating');
+    await screenshot('19-graph-groups');
+    await inspector.$('button=Restore defaults').click();
+    await inspector.$('[aria-label="Close graph settings"]').click();
+    await $('[aria-label="Play time-lapse"]').click();
+    await expect($('[aria-label="Time-lapse position"]')).toBeDisplayed();
+    await $('[aria-label="Pause time-lapse"]').click();
+    await $('[aria-label="Close time-lapse"]').click();
     await screenshot('19-graph');
     await $('[data-testid="graph-search"]').setValue('Glasshouse');
     await expect(graph).toHaveAttribute('data-focus', 'Rating/music/Glasshouse Weather.md');
@@ -1496,6 +1515,18 @@ describe('the demo vault', () => {
     // The day's five tasks: the one the day page added, it deleted again.
     expect(await $$('[data-testid="cal-day-task"]').length).toBe(5);
     await browser.execute(() => document.querySelector('.main')?.scrollTo(0, 0));
+    await $('[data-testid="cal-sources"]').click();
+    const sources = $('dialog[open]');
+    await expect(sources).toHaveText(expect.stringContaining('On this Mac'));
+    await expect(sources).toHaveText(expect.stringContaining('Google'));
+    await screenshot('45-calendar-accounts');
+    await sources.$('label*=Holidays').click();
+    await sources.$('button[aria-label="Close calendars"]').click();
+    await expect($('[data-testid="cal-allday"]')).not.toBeExisting();
+    await $('[data-testid="cal-sources"]').click();
+    await sources.$('label*=Holidays').click();
+    await sources.$('button[aria-label="Close calendars"]').click();
+    await expect($('[data-testid="cal-allday"]')).toHaveText(expect.stringContaining('Summer holiday'));
     await screenshot('45-calendar-day');
     await $('[data-testid="cal-mode-week"]').click();
     await expect(calendar).toHaveAttribute('data-mode', 'week');
@@ -1736,20 +1767,20 @@ describe('the demo vault', () => {
       slider.dispatchEvent(new Event('change', { bubbles: true }));
     });
     await expect(volume).toHaveValue('0');
-    await $('button=White noise').click();
-    await expect($('button=White noise')).toHaveAttribute('aria-pressed', 'true');
+    await $('button=Rain').click();
+    await $('[aria-label="Play Rain"]').click();
+    await expect($('[aria-label="Pause Rain"]')).toBeDisplayed();
     await screenshot('tray-focus-sounds');
     await $('[data-testid="tray-open-calendar"]').click();
     await browser.switchToWindow('main');
     await expect($('[data-testid="cal-view"]')).toBeDisplayed();
 
     await openTray();
-    await expect($('button=White noise')).toHaveAttribute('aria-pressed', 'true');
+    await expect($('[aria-label="Pause Rain"]')).toBeDisplayed();
     await $('button=Brown noise').click();
-    await expect($('button=White noise')).toHaveAttribute('aria-pressed', 'false');
-    await expect($('button=Brown noise')).toHaveAttribute('aria-pressed', 'true');
-    await $('button=Brown noise').click();
-    await expect($('button=Brown noise')).toHaveAttribute('aria-pressed', 'false');
+    await expect($('button=Rain')).toHaveAttribute('aria-pressed', 'false');
+    await $('[aria-label="Pause Brown noise"]').click();
+    await expect($('[aria-label="Play Brown noise"]')).toBeDisplayed();
     await $('[data-testid="tray-open-daily"]').click();
     await browser.switchToWindow('main');
     await expect(title()).toHaveText(TODAY);
@@ -1771,9 +1802,15 @@ describe('the demo vault', () => {
     expect(readFileSync(today, 'utf8')).toContain('\n- [ ] #daily/code — e2e focus [minutes::0]\n');
     await browser.execute(() => {
       document.querySelector('.main')?.scrollTo(0, 0);
-      document.querySelector('.sidebar')?.scrollTo(0, 0);
+      document.querySelector('.sidebar-explorer')?.scrollTo(0, 0);
     });
     await screenshot('47-calendar-timer');
+    await $('[data-testid="timer-pause"]').click();
+    await expect($('[data-testid="timer"]')).toHaveAttribute('data-state', 'paused');
+    await expect($('[role="timer"][aria-label="Time elapsed"]')).toBeDisplayed();
+    await screenshot('47-calendar-timer-paused');
+    await $('[data-testid="timer-resume"]').click();
+    await expect($('[data-testid="timer"]')).toHaveAttribute('data-state', 'running');
     // Stopped within a minute: nothing to write.
     await $('[data-testid="timer-stop"]').click();
     await expect($('[data-testid="timer"]')).toHaveAttribute('data-state', 'idle');
@@ -1919,11 +1956,7 @@ describe('the demo vault', () => {
     await browser.waitUntil(() => browser.execute(() =>
       !document.querySelector('[aria-modal="true"]') && !document.querySelector<HTMLElement>('.main')?.inert
       && !!document.querySelector('[data-testid="tree-note"][data-path="Rating/music/Backlink rename check.md"]')
-      && !!document.querySelector('[data-testid="note-editor"] select.note-editor-mode')));
-    await selectOption('[aria-label="Editing mode"]', 'split');
-    // CodeMirror renders only visible lines. The live preview reflects the editor's full draft.
-    await $('[data-testid="preview"] [data-wikilink="Backlink rename check"]').waitForExist();
-    await expect($('[data-testid="preview"] [data-wikilink="Backlink rename check"]')).not.toHaveElementClass('is-missing');
+      && !!document.querySelector('[data-testid="note-editor"] .cm-content')));
     for (const [i, path] of references.entries()) {
       expect(readFileSync(join(vaultCopy(), path), 'utf8')).toBe(originals[i]!.replaceAll('[[Glasshouse Weather', '[[Backlink rename check'));
     }

@@ -58,11 +58,11 @@ export function captureLinkChange(context: AssistantContext, title: string, url:
   const text = `---\nsource: ${JSON.stringify(parsed.href)}\ncaptured: ${formatDate(context.now, 'YYYY-MM-DD')}\n---\n\n# ${title.replace(/[\r\n]/g, ' ')}\n\n${summary.trim()}\n`;
   return noteChange(context, path, null, text, `Save ${title} in ${folder || 'your vault'}`);
 }
-export function thoughtRecordChange(context: AssistantContext, before: string | null, record: RecordInput): NoteChange {
+export function thoughtRecordChange(context: AssistantContext, before: string | null, record: RecordInput, seed?: string): NoteChange {
   if (context.dailyAmbiguous) throw new Error('Several notes match today. Choose the daily note in Periodic notes settings before saving this thought record.');
   if (!record.situation.trim()) throw new Error('Describe the situation before saving a thought record.');
   const path = context.dailyPath ?? periodicPath('day', context.now, context.periodic);
-  const text = before ?? builtInPeriodicText('day', context.now);
+  const text = before ?? seed ?? builtInPeriodicText('day', context.now);
   return noteChange(context, path, before, addRecord(text, record, formatDate(context.now, 'HH:mm')), 'Save this thought record in today’s note');
 }
 export function replaceExcerpt(text: string, before: string, after: string): string {

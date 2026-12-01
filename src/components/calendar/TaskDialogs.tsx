@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import type { CalendarEvent } from '../../lib/api';
-import { category } from '../../lib/categories';
+import { useTaskColor } from '../CategoryColors';
 import { formatMinutes, type DayTask } from '../../lib/day';
 import { focusIdOf, type TaskEdit } from '../../lib/timeblocks';
 import { useEscape } from './useEscape';
@@ -73,6 +73,7 @@ export function EditTask({ task, categories, when, note, showCompletion, onCance
   onCancel: () => void;
   onSave: (edit: TaskEdit, done?: boolean) => void | Promise<void>;
 }) {
+  const toneOf = useTaskColor();
   const [done, setDone] = useState(task.done);
   const [words, setWords] = useState(task.label);
   const [chosen, setChosen] = useState(task.category?.name);
@@ -99,7 +100,7 @@ export function EditTask({ task, categories, when, note, showCompletion, onCance
             role="radio"
             aria-checked={name === chosen}
             className={name === chosen ? 'chip is-chosen' : 'chip'}
-            style={{ '--tone': category(name).color } as CSSProperties}
+            style={{ '--tone': toneOf(name) } as CSSProperties}
             onClick={() => setChosen(name)}
             data-testid="edit-task-category"
             data-category={name}

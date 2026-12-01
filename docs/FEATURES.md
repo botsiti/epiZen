@@ -22,7 +22,7 @@ The core stays available with every optional plugin disabled:
 | Homepage | Profile and XP, memento mori, check-ins, focus, tasks, spheres, quests and recent library | Plugins → Homepage; Homepage settings |
 | epiBase | Obsidian `.base` files and embedded table, card and list views | Plugins → epiBase; each base’s toolbar |
 | Library | Books, albums, films, podcast episodes and videos with covers, ratings, filters and calendar views | Plugins → Library; Homepage settings for lookup sources/artwork |
-| Graph | Interactive note/link graph, search and folder colours | Plugins → Graph |
+| Graph | Draggable nodes, query color groups, global and local views, and creation-time playback | Graph settings |
 | Spike | Conversation sidebar, desktop companion, global quick prompt and dictation | Plugins → Spike → Set up Spike |
 | Periodic notes | Daily, weekly and monthly pages with calendar navigation | Plugins → Periodic notes; Periodic notes settings |
 | Check-ins | Selectable mood, energy, focus, social and sleep fields | Plugins → Check-ins |
@@ -30,7 +30,7 @@ The core stays available with every optional plugin disabled:
 | CBT | Thought-record wizard and saved reflection sessions | Plugins → CBT; daily CBT tab |
 | Quests | Weekly/monthly/custom goals, progress, XP, deadlines and adventure logs | Plugins → Quests; quest details |
 | Statistics | Recorded focus, check-in and habit analysis, plus year summaries | Plugins → Statistics; Statistics and Summaries |
-| Calendar | Day/week planning alongside local Apple calendars | Plugins → Calendar; Calendar screen |
+| Calendar | On-device planning, selected iCloud and Google calendars, and daily-note imports | Plugins → Calendar and the Calendars picker |
 | Focus timer | Focus/rest sessions, daily-note logging and menu-bar controls | Plugins → Focus timer; Calendar and menu bar |
 
 Daily-life and planning plugins that depend on Periodic notes pause when it is disabled, retaining
@@ -93,8 +93,8 @@ TABLE queries are supported through the same bounded interpreter. JavaScript and
 are not executed. Unsupported views retain source, remote covers remain offline, and failed edits
 retain drafts for recovery.
 
-Calendar access uses local EventKit. Events and time plans link to daily tasks without adding plan
-metadata to notes. Focus sessions log time into daily Markdown; failed logs remain recoverable.
+The Personal calendar works offline. EventKit provides the calendars you select from macOS accounts.
+Calendar plugin settings can copy matching occurrences into a new daily note as unchecked tasks. Focus sessions log time into daily Markdown; failed logs remain recoverable.
 Calendar denial, a provider failure or a failed optional screen does not prevent ordinary note editing.
 
 ## Keyboard reference

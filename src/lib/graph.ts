@@ -1,10 +1,17 @@
 import type { SimulationLinkDatum, SimulationNodeDatum } from 'd3-force';
+import type { GraphSearchData } from './graphQueries';
 import { noteTitle } from './links';
 
 export interface GraphNode extends SimulationNodeDatum {
   /** The note's path. */
   id: string;
   title: string;
+  kind?: 'note' | 'attachment' | 'tag' | 'missing';
+  /** Vault path, including the suggested destination for an unresolved link. */
+  path?: string;
+  color?: string;
+  created?: number;
+  search?: GraphSearchData;
   /** Index into `Graph.groups`: the note's top-level folder. */
   group: number;
   /** Links to and from the note. */
@@ -12,7 +19,7 @@ export interface GraphNode extends SimulationNodeDatum {
   radius: number;
 }
 
-export type GraphLink = SimulationLinkDatum<GraphNode> & { source: string | GraphNode; target: string | GraphNode };
+export type GraphLink = SimulationLinkDatum<GraphNode> & { source: string | GraphNode; target: string | GraphNode; reverse?: boolean };
 
 export interface Graph {
   nodes: GraphNode[];
@@ -33,12 +40,19 @@ export function buildGraph(paths: string[], outgoing: ReadonlyMap<string, string
   const known = new Set(paths);
   const neighbours = new Map<string, Set<string>>(paths.map((path) => [path, new Set()]));
   const links: GraphLink[] = [];
+  const directed = new Map<string, Map<string, GraphLink>>();
   for (const [from, targets] of outgoing) {
+    const edges = new Map<string, GraphLink>();
+    directed.set(from, edges);
     for (const to of targets) {
-      if (!known.has(from) || !known.has(to) || from === to || neighbours.get(from)?.has(to)) continue;
+      if (!known.has(from) || !known.has(to) || from === to || edges.has(to)) continue;
+      const opposite = directed.get(to)?.get(from);
+      if (opposite) { opposite.reverse = true; continue; }
       neighbours.get(from)?.add(to);
       neighbours.get(to)?.add(from);
-      links.push({ source: from, target: to });
+      const edge = { source: from, target: to };
+      edges.set(to, edge);
+      links.push(edge);
     }
   }
   const sizes = new Map<string, number>();
@@ -67,13 +81,22 @@ export function nodeAt(nodes: GraphNode[], x: number, y: number, slack: number):
 }
 
 /** The note a search means: a title that starts with it, else one that contains it, the best linked first. */
-export function findNode(nodes: GraphNode[], query: string): GraphNode | undefined {
+export function findNodes(nodes: GraphNode[], query: string, limit = 6): GraphNode[] {
   const wanted = query.trim().toLowerCase();
-  if (!wanted) return undefined;
-  const byDegree = (a: GraphNode, b: GraphNode) => b.degree - a.degree;
-  const starts = nodes.filter((node) => node.title.toLowerCase().startsWith(wanted)).sort(byDegree);
-  return starts[0] ?? nodes.filter((node) => node.title.toLowerCase().includes(wanted)).sort(byDegree)[0];
+  if (!wanted) return [];
+  const rank = (n: GraphNode) => {
+    const title = n.title.toLowerCase();
+    if (title === wanted) return 0;
+    if (title.startsWith(wanted)) return 1;
+    if (title.includes(wanted)) return 2;
+    return n.path?.toLowerCase().includes(wanted) ? 3 : 4;
+  };
+  return nodes.map(node => ({ node, rank: rank(node) })).filter(item => item.rank < 4)
+    .sort((a, b) => a.rank - b.rank || b.node.degree - a.node.degree || a.node.id.localeCompare(b.node.id))
+    .slice(0, limit).map(item => item.node);
 }
+
+export function findNode(nodes: GraphNode[], query: string): GraphNode | undefined { return findNodes(nodes, query, 1)[0]; }
 
 /**
  * A note and the notes within `depth` links of it, with the links among them: the local graph.
@@ -98,18 +121,17 @@ export function localGraph(graph: Graph, center: string, depth = 1): Graph {
   }
   const ids = [...seen];
   const neighbours = new Map(ids.map((id) => [id, new Set([...(graph.neighbours.get(id) ?? [])].filter((other) => seen.has(other)))]));
-  const links: GraphLink[] = [];
-  for (const id of ids) for (const other of neighbours.get(id) ?? []) if (id < other) links.push({ source: id, target: other });
-  const nodes = ids.flatMap((id) => {
-    const node = byId.get(id);
-    return node ? [{ id, title: node.title, group: node.group, degree: node.degree, radius: node.radius }] : [];
+  const links = graph.links.flatMap((link): GraphLink[] => {
+    const source = endOf(link.source), target = endOf(link.target);
+    return seen.has(source) && seen.has(target) ? [{ source, target, reverse: link.reverse }] : [];
   });
+  const nodes = ids.map((id) => ({ ...byId.get(id)! }));
   return { nodes, links, groups: graph.groups, neighbours };
 }
 
-const endOf = (end: string | GraphNode) => (typeof end === 'string' ? end : end.id);
+export const endOf = (end: string | GraphNode) => (typeof end === 'string' ? end : end.id);
 
 /** Changes only when the graph's notes, colours, sizes or links do, so a graph that is the same isn't laid out again. */
 export function graphKey(graph: Graph): string {
-  return JSON.stringify([graph.nodes.map((node) => [node.id, node.group, node.radius]), graph.links.map((link) => [endOf(link.source), endOf(link.target)])]);
+  return JSON.stringify([graph.nodes.map((node) => [node.id, node.group, node.radius, node.degree, node.title, node.color, node.kind, node.path, node.created]), graph.links.map((link) => [endOf(link.source), endOf(link.target), link.reverse])]);
 }

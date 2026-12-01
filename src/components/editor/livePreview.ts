@@ -1,5 +1,6 @@
+import { studyTag, highlightInk } from '../../lib/highlights';
 import { syntaxTree } from '@codemirror/language';
-import type { Range } from '@codemirror/state';
+import type { EditorState, Range } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 
@@ -20,16 +21,66 @@ export const noteMarkdown = markdown({ base: markdownLanguage, extensions: [{
   ],
 }] });
 
+interface Span { from: number; to: number }
+
+/** A matched wrapper decorates the editable source range. Incomplete tags stay visible. */
+function decorateStudyTags(state: EditorState, tags: Span[], marks: Range<Decoration>[]) {
+  const openings: { delimiter: Span; format: NonNullable<ReturnType<typeof studyTag>> }[] = [];
+  for (const delimiter of tags) {
+    const format = studyTag(state.sliceDoc(delimiter.from, delimiter.to));
+    if (format?.open) {
+      openings.push({ delimiter, format });
+      continue;
+    }
+    const opening = openings.at(-1);
+    if (!opening || !format?.close || opening.format.open !== format.close) continue;
+    openings.pop();
+    const from = opening.delimiter.to, to = delimiter.from;
+    const { element, color } = opening.format;
+    if (!element) continue;
+    if (from < to) {
+      const style = color && (element === 'mark' ? `background-color:${color};color:${highlightInk(color)}` : `color:${color}`);
+      marks.push(Decoration.mark({
+        tagName: element,
+        class: element === 'mark' ? 'cm-note-highlight' : 'cm-note-study',
+        ...(style ? { attributes: { style } } : {}),
+      }).range(from, to));
+    }
+
+    for (const tag of [opening.delimiter, delimiter]) {
+      const inside = state.selection.ranges.some(({ head }) => head > tag.from && head < tag.to);
+      if (inside) continue;
+      // View plugins may hide inline text, but line breaks belong to CodeMirror's layout.
+      for (let at = tag.from; at < tag.to;) {
+        const end = Math.min(tag.to, state.doc.lineAt(at).to);
+        if (end > at) marks.push(Decoration.replace({}).range(at, end));
+        at = end + 1;
+      }
+    }
+  }
+}
+
 function preview(view: EditorView) {
   const marks: Range<Decoration>[] = [];
   const { state } = view;
   const tree = syntaxTree(state);
   const edited = (from: number, to: number) => state.selection.ranges.some(range => range.from <= to && range.to >= from);
   const hide = (from: number, to: number) => { if (from < to) marks.push(Decoration.replace({}).range(from, to)); };
+  // Inspect complete phrasing parents so both tags can be paired even at a viewport edge.
+  // Only parsed HTMLTag children participate. Code, escapes and raw HTML blocks stay literal.
+  const visited = new Set<string>();
   for (const bounds of view.visibleRanges) {
     tree.iterate({ ...bounds, enter(node) {
       const { from, to, name } = node;
-      if (name === 'Highlight') marks.push(Decoration.mark({ class: 'cm-note-highlight' }).range(from, to));
+      if (name === 'Paragraph' || name === 'TableCell' || name === 'Emphasis' || name === 'StrongEmphasis' ||
+          name === 'Strikethrough' || name === 'Link' || name.startsWith('ATXHeading') || name.startsWith('SetextHeading') || name === 'Task') {
+        const key = from + '/' + to + '/' + name;
+        if (!visited.has(key)) {
+          visited.add(key);
+          decorateStudyTags(state, node.node.getChildren('HTMLTag'), marks);
+        }
+      }
+      if (name === 'Highlight') marks.push(Decoration.mark({ tagName: 'mark', class: 'cm-note-highlight' }).range(from, to));
       if (name === 'WikiLink') {
         const target = state.sliceDoc(from + 2, to - 2).split('|')[0]!;
         marks.push(Decoration.mark({ class: 'cm-note-link', attributes: { 'data-wikilink': target, title: '⌘-click to open ' + target } }).range(from, to));

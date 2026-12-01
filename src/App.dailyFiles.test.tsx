@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
-import type { NoteEdit, Settings } from './lib/api';
+import type { CalendarEvent, NoteEdit, Settings } from './lib/api';
 import { builtInPeriodicText, DEFAULT_PERIODIC } from './lib/periodic';
 import { newHabit } from './lib/habits';
 
@@ -12,7 +12,7 @@ const previous = '2026-11-25.md';
 const target = 'Calendar/2026/days 2026/26.11.2026.md';
 const command = (key: string, shiftKey = false) => fireEvent.keyDown(window, { key, metaKey: true, shiftKey });
 
-function workspace(extraNotes: [string, string][] = [], focus = false) {
+function workspace(extraNotes: [string, string][] = [], focus = false, calendar?: { events: () => CalendarEvent[] }) {
   const notes = new Map([
     [previous, builtInPeriodicText('day', new Date(2026, 10, 25)) + 'Searchable journal passage.\n'],
     ['Notes/Projects/Idea.md', 'A distinct line from the notebook.'],
@@ -22,7 +22,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false) {
     const habit = newHabit(name!, '2026-01-01', id!);
     notes.set(habit.path, habit.text);
   }
-  const settings: Settings = { leftSidebarOpen: false, vaults: { [root]: { complete: true, periodic: DEFAULT_PERIODIC, recognition: { preferred: { 'day:2026-11-25': previous } }, plugins: { periodic: true, habits: true, cbt: true, timer: focus } } } };
+  const settings: Settings = { leftSidebarOpen: false, vaults: { [root]: { complete: true, periodic: DEFAULT_PERIODIC, recognition: { preferred: { 'day:2026-11-25': previous } }, plugins: { periodic: true, habits: true, cbt: true, timer: focus, calendar: !!calendar } } } };
   if (focus) {
     const now = Date.now();
     settings.timer = { prefs: { mode: 'stopwatch', minutes: 25, rest: 367 }, pending: [], session: {
@@ -37,9 +37,14 @@ function workspace(extraNotes: [string, string][] = [], focus = false) {
       case 'list_files': return [...notes.keys()].map((path) => ({ path, kind: 'note' }));
       case 'read_all_notes': return [...notes].map(([path, text]) => ({ path, text }));
       case 'list_folders': return ['Notes', 'Notes/Projects'];
+      case 'calendar_list': return [{ id: 'sport', source: 'Apple', title: 'Sport', writable: false, color: '#66aa77', default: false }];
+      case 'calendar_import_events': {
+        expect((args as { calendarIds: string[] }).calendarIds).toEqual(['sport']);
+        return calendar!.events();
+      }
       case 'list_wallpapers': return [];
-      case 'get_settings': return settings;
-      case 'update_settings': return Object.assign(settings, patch);
+      case 'get_settings': return structuredClone(settings);
+      case 'update_settings': return structuredClone(Object.assign(settings, patch));
       case 'read_note': return notes.get(path);
       case 'rename_note': {
         const { destination, edits } = args as { destination: string; edits: NoteEdit[] };
@@ -162,4 +167,71 @@ it('moves a focused note from the folder picker and opens manual creation in its
   expect(notes.get('Index.md')).toBe('[today](Notes/Projects/2026-11-25.md)');
   command('n');
   await waitFor(() => expect(screen.getByTestId('new-note-folder')).toHaveValue('Notes/Projects'));
+});
+
+it('saves calendar import choices in plugin settings and retries a failed read into the new note once', async () => {
+  const start = +new Date(2026, 10, 26, 10);
+  const events = vi.fn<() => CalendarEvent[]>().mockImplementationOnce(() => { throw new Error('Calendar offline'); }).mockReturnValue([
+    { id: 'weekly', calendar: 'sport', title: 'sport', notes: 'Morning swim', start, end: start + 3600000, recurring: true, allDay: false, writable: false },
+    { id: 'skip', calendar: 'sport', title: 'routine', start, end: start + 600000, recurring: true, allDay: false, writable: false },
+  ]);
+  const { notes, user, settings } = workspace([], false, { events });
+  const original = new Map(notes);
+  await screen.findByTestId('markdown-home');
+  command(',');
+  await user.click(await screen.findByTestId('settings-nav-calendar'));
+  await user.click(await screen.findByRole('checkbox', { name: 'Import from Apple · Sport' }));
+  await user.click(screen.getByRole('checkbox', { name: 'Repeating events only in Apple · Sport' }));
+  await user.click(screen.getByText('Exclude categories'));
+  await user.click(screen.getByRole('checkbox', { name: 'Exclude routine' }));
+  await waitFor(() => expect(settings.vaults).toMatchObject({ [root]: { dailyCalendarImport: { calendars: [{ id: 'sport', category: 'sport' }], excluded: ['routine'] } } }));
+  command('f', true);
+  await user.type(await screen.findByRole('searchbox', { name: 'Search in all files' }), 'searchable journal passage{Enter}');
+  await waitFor(() => expect(screen.getByTestId('periodic')).toHaveAttribute('data-path', previous));
+  expect(events).not.toHaveBeenCalled();
+  await user.click(screen.getByTestId('nav-next'));
+  await waitFor(() => expect(screen.getByTestId('periodic')).toHaveAttribute('data-path', target));
+  expect(events).toHaveBeenCalledOnce();
+  expect(notes.get(target)).not.toContain('Morning swim');
+  await user.click(screen.getByRole('button', { name: 'Retry import' }));
+  await waitFor(() => expect(notes.get(target)).toContain('- [ ] #daily/sport — Morning swim'));
+  await user.click(screen.getByTestId('nav-prev'));
+  await waitFor(() => expect(screen.getByTestId('periodic')).toHaveAttribute('data-path', previous));
+  await user.click(screen.getByTestId('nav-next'));
+  await waitFor(() => expect(screen.getByTestId('periodic')).toHaveAttribute('data-path', target));
+  expect(events).toHaveBeenCalledTimes(2);
+  expect(notes.get(target)!.split('Morning swim')).toHaveLength(2);
+  expect(notes.get(target)).not.toContain('#daily/routine');
+  expect([...notes].filter(([path]) => path !== target)).toEqual([...original]);
+  const tomorrow = +new Date(2026, 10, 27, 10);
+  events.mockReturnValueOnce([{ id: 'weekly', calendar: 'sport', title: 'sport', notes: 'Morning swim',
+    start: tomorrow, end: tomorrow + 3600000, recurring: true, allDay: false, writable: false }]);
+  await user.click(screen.getByTestId('nav-next'));
+  const nextPath = target.replace('26.11.', '27.11.');
+  await waitFor(() => expect(screen.getByTestId('periodic')).toHaveAttribute('data-path', nextPath));
+  expect(notes.get(nextPath)).toContain('- [ ] #daily/sport — Morning swim');
+  expect(events).toHaveBeenCalledTimes(3);
+
+});
+
+it('opens ordinary notes in the chosen view and uses the saved editor mode behind the pencil/book toggle', async () => {
+  const path = 'Notes/Projects/Idea.md';
+  const { user, settings, notes } = workspace([[path, '<u>A distinct line</u>']]);
+  await screen.findByTestId('markdown-home');
+  command(',');
+  await user.click(await screen.findByTestId('settings-nav-editor'));
+  const mode = screen.getByRole('combobox', { name: 'Default editing mode' });
+  expect(mode).toHaveValue('live');
+  await user.selectOptions(mode, 'source');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Default view for notes' }), 'reading');
+  await waitFor(() => expect(settings.editor).toEqual({ defaultView: 'reading', editingMode: 'source' }));
+  command('f', true);
+  await user.type(await screen.findByRole('searchbox', { name: 'Search in all files' }), 'distinct line{Enter}');
+  await user.click(await screen.findByRole('button', { name: 'Edit note' }));
+  expect(await screen.findByTestId('note-editor')).toHaveAttribute('data-editing-mode', 'source');
+  expect(screen.getByTestId('editor')).toHaveTextContent('<u>A distinct line</u>');
+  expect(screen.queryByRole('combobox', { name: 'Editing mode' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Switch to reading mode' }));
+  expect((await screen.findByTestId('note')).querySelector('u')).toHaveTextContent('A distinct line');
+  expect(notes.get(path)).toBe('<u>A distinct line</u>');
 });

@@ -1,7 +1,10 @@
+import { focusRecording } from '../lib/api';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FocusSound } from './FocusSound';
+
+vi.mock('../lib/api', () => ({ focusRecording: vi.fn() }));
 
 function mockAudio() {
   const contexts: Context[] = [];
@@ -14,11 +17,13 @@ function mockAudio() {
     source = { buffer: undefined, loop: false, connect: vi.fn(), start: vi.fn() };
     createGain = () => this.gain;
     createBufferSource = () => this.source;
+    decodeAudioData = vi.fn().mockResolvedValue({ duration: 82 });
     createBuffer = vi.fn((_channels: number, length: number) => {
       const samples = new Float32Array(length);
       return { getChannelData: () => samples };
     });
     resume = resume;
+    suspend = vi.fn(() => Promise.resolve());
     close = vi.fn(() => Promise.resolve());
 
     constructor() {
@@ -29,7 +34,7 @@ function mockAudio() {
   return { contexts, resume };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.mocked(focusRecording).mockReset(); vi.unstubAllGlobals(); });
 
 describe('focus sounds', () => {
   it('loops a user-selected sound, keeps it playing when collapsed, and stops it on request', async () => {
@@ -40,6 +45,8 @@ describe('focus sounds', () => {
     expect(contexts).toHaveLength(0);
 
     await user.click(white);
+    expect(contexts).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Play White noise' }));
     const active = contexts[0]!;
     expect(white).toHaveAttribute('aria-pressed', 'true');
     expect(active.createBuffer).toHaveBeenCalledWith(1, 8000, 1000);
@@ -53,9 +60,11 @@ describe('focus sounds', () => {
     rerender(<FocusSound expanded />);
     fireEvent.change(screen.getByRole('slider', { name: 'Sound volume' }), { target: { value: '50' } });
     expect(active.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(0.25, 1, 0.03);
-    await user.click(white);
-    expect(white).toHaveAttribute('aria-pressed', 'false');
-    expect(active.close).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('button', { name: 'Pause White noise' }));
+    expect(active.suspend).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('button', { name: 'Play White noise' }));
+    expect(contexts).toHaveLength(1);
+    expect(active.resume).toHaveBeenCalledTimes(2);
   });
 
   it('recovers from a failed start and keeps one sound active when switching', async () => {
@@ -66,10 +75,10 @@ describe('focus sounds', () => {
     const brown = screen.getByRole('button', { name: 'Brown noise' });
     const white = screen.getByRole('button', { name: 'White noise' });
 
-    await user.click(brown);
+    await user.click(screen.getByRole('button', { name: 'Play Brown noise' }));
     expect(screen.getByRole('status')).toHaveTextContent('Sound couldn’t start');
     expect(contexts[0]?.close).toHaveBeenCalledOnce();
-    await user.click(brown);
+    await user.click(screen.getByRole('button', { name: 'Play Brown noise' }));
     expect(brown).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByRole('status')).toBeNull();
     await user.click(white);
@@ -79,4 +88,40 @@ describe('focus sounds', () => {
     unmount();
     expect(contexts[2]?.close).toHaveBeenCalledOnce();
   });
+});
+
+it('decodes a bundled recording once, resumes the same loop, and disposes it on switch', async () => {
+  const user = userEvent.setup(), { contexts } = mockAudio();
+  const bytes = new ArrayBuffer(8);
+  const read = vi.mocked(focusRecording).mockResolvedValue(bytes);
+  const { unmount } = render(<FocusSound expanded />);
+  await user.click(screen.getByRole('button', { name: 'Rain' }));
+  await user.click(screen.getByRole('button', { name: 'Play Rain' }));
+  expect(read.mock.calls[0]?.[0]).toBe('rain');
+  expect(contexts[0]?.decodeAudioData).toHaveBeenCalledWith(bytes);
+  await user.click(await screen.findByRole('button', { name: 'Pause Rain' }));
+  expect(contexts[0]?.suspend).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole('button', { name: 'Play Rain' }));
+  expect(contexts[0]?.source.start).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole('button', { name: 'Forest birds' }));
+  expect(contexts[0]?.close).toHaveBeenCalledOnce();
+  expect(read.mock.calls[1]?.[0]).toBe('forest');
+  expect(contexts[1]?.source.loop).toBe(true);
+  unmount();
+  expect(contexts[1]?.close).toHaveBeenCalledOnce();
+});
+
+it('cancels an in-flight recording without starting it after another sound is selected', async () => {
+  const user = userEvent.setup(), { contexts } = mockAudio();
+  let finish!: () => void;
+  vi.mocked(focusRecording).mockImplementation(() => new Promise(resolve => { finish = () => resolve(new ArrayBuffer(8)); }));
+  render(<FocusSound expanded />);
+  await user.click(screen.getByRole('button', { name: 'Rain' }));
+  await user.click(screen.getByRole('button', { name: 'Play Rain' }));
+  expect(screen.getByRole('button', { name: 'Cancel loading Rain' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Brown noise' }));
+  finish();
+  expect(await screen.findByRole('button', { name: 'Pause Brown noise' })).toBeVisible();
+  expect(contexts[0]?.close).toHaveBeenCalledOnce();
+  expect(contexts[0]?.source.start).not.toHaveBeenCalled();
 });

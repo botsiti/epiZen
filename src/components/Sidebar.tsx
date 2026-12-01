@@ -1,3 +1,6 @@
+import { PluginIcon } from './PluginIcon';
+import { manifests } from '../lib/pluginCatalog';
+import type { View } from '../lib/tabs';
 import { PreferenceIcon } from './settings/icons';
 import './workspace/creation.css';
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
@@ -23,6 +26,8 @@ interface Props {
   vaultName: string;
   tree: TreeNode[];
   selected?: string;
+  currentView?: View['kind'];
+  onManagePlugins?: Open;
   isFolderOpen: (path: string) => boolean;
   onToggleFolder: (path: string) => void;
   onCollapseFolders: () => void;
@@ -78,54 +83,64 @@ export function Sidebar({ ref, ...props }: Props) {
   const closeFolder = () => { setCreating(undefined); newFolder.current?.focus(); };
   const folderDraft = (depth: number) => creating !== undefined && props.onCreateFolder && <InlineFolder key={creating} parent={creating} depth={depth} onCreate={props.onCreateFolder} onClose={closeFolder} />;
 
+  const destinations = [
+    ['calendar', onCalendar], ['library', onLibrary], ['quests', onQuests],
+    ...(onHabits ? [['habits', onHabits] as const] : []), ['statistics', onStatistics], ['graph', onGraph],
+  ] as const;
+  const visibleDestinations = destinations.filter(([id]) => props.plugins?.[id] !== false);
+
   return (
     <nav className="sidebar" aria-label="Notes" onDragEnd={drag.cancel}>
-      <div className="sidebar-head">
-        <button type="button" className="vault-name" {...openClicks(onHome)} data-testid="sidebar-vault">
-          <img className="app-mark" src="/brand/epizen.png" alt="" />
-          {vaultName}
-        </button>
+      <div className="sidebar-explorer">
+        <div className="sidebar-head">
+          <button type="button" className="vault-name" aria-current={props.currentView === 'home' ? 'page' : undefined} {...openClicks(onHome)} data-testid="sidebar-vault">
+            <img className="app-mark" src="/brand/epizen.png" alt="" />
+            {vaultName}
+          </button>
+        </div>
+        {timer}
+        {calendar}
+        <div className="explorer-tools" role="toolbar" aria-label="File actions"><span className={drag.over === '' ? 'tree-drop-root is-drop-target' : 'tree-drop-root'} {...drag.dropTarget('')} data-testid="tree-root-drop">{drag.dragged ? 'Vault root' : 'Files'}</span>
+          <button type="button" className="icon-button" onClick={onCollapseFolders} title="Collapse all folders (⌃3)" aria-label="Collapse all folders" aria-keyshortcuts="Control+3" data-testid="collapse-folders">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m4 6 4-3 4 3M4 10l4 3 4-3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
+          <button type="button" className="icon-button" onClick={onNewNote} title="New note (⌘N)" aria-label="New note" aria-keyshortcuts="Meta+N" data-testid="new-note-button">
+            <PreferenceIcon name="note" />
+          </button>
+          {props.onNewBase && <button type="button" className="icon-button" onClick={props.onNewBase} title="New base or import an Obsidian Base" aria-label="New base" data-testid="new-base-button"><PreferenceIcon name="bases" /></button>}
+          {props.onCreateFolder && <button ref={newFolder} type="button" className="icon-button" onClick={() => {
+            if (creating !== undefined) return;
+            const parent = props.folderParent ?? '';
+            props.onRevealFolder?.(parent);
+            setCreating(parent);
+          }} title="New folder" aria-label="New folder" data-testid="new-folder-button"><PreferenceIcon name="folder" /></button>}
+        </div>
+        <ul className="tree" role="tree" aria-label="Files" tabIndex={-1} ref={fileTree}>
+          {creating !== undefined && (!creating || !parentVisible(visibleTree, creating)) && folderDraft(0)}
+          <TreeItems nodes={visibleTree} depth={0} selected={selected} isOpen={isFolderOpen} toggle={onToggleFolder} onOpenNote={onOpenNote} onNoteMenu={onNoteMenu} drag={drag} canMove={Boolean(props.onMoveNote)} draftParent={creating} folderDraft={folderDraft} />
+        </ul>
       </div>
-      {timer}
-      {calendar}
-      <div className="explorer-tools" role="toolbar" aria-label="File actions"><span className={drag.over === '' ? 'tree-drop-root is-drop-target' : 'tree-drop-root'} {...drag.dropTarget('')} data-testid="tree-root-drop">{drag.dragged ? 'Vault root' : 'Files'}</span>
-        <button type="button" className="icon-button" onClick={onCollapseFolders} title="Collapse all folders (⌃3)" aria-label="Collapse all folders" aria-keyshortcuts="Control+3" data-testid="collapse-folders">
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m4 6 4-3 4 3M4 10l4 3 4-3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
-        </button>
-        <button type="button" className="icon-button" onClick={onNewNote} title="New note (⌘N)" aria-label="New note" aria-keyshortcuts="Meta+N" data-testid="new-note-button">
-          <PreferenceIcon name="note" />
-        </button>
-        {props.onNewBase && <button type="button" className="icon-button" onClick={props.onNewBase} title="New base or import an Obsidian Base" aria-label="New base" data-testid="new-base-button"><PreferenceIcon name="bases" /></button>}
-        {props.onCreateFolder && <button ref={newFolder} type="button" className="icon-button" onClick={() => {
-          if (creating !== undefined) return;
-          const parent = props.folderParent ?? '';
-          props.onRevealFolder?.(parent);
-          setCreating(parent);
-        }} title="New folder" aria-label="New folder" data-testid="new-folder-button"><PreferenceIcon name="folder" /></button>}
-      </div>
-      <ul className="tree" role="tree" aria-label="Files" tabIndex={-1} ref={fileTree}>
-        {creating !== undefined && (!creating || !parentVisible(visibleTree, creating)) && folderDraft(0)}
-        <TreeItems nodes={visibleTree} depth={0} selected={selected} isOpen={isFolderOpen} toggle={onToggleFolder} onOpenNote={onOpenNote} onNoteMenu={onNoteMenu} drag={drag} canMove={Boolean(props.onMoveNote)} draftParent={creating} folderDraft={folderDraft} />
-      </ul>
       <div className="sidebar-foot">
-        {props.plugins?.calendar !== false && <button type="button" className="sidebar-action" {...openClicks(onCalendar)} data-testid="open-calendar">
-          Calendar
-        </button>}
-        {props.plugins?.library !== false && <button type="button" className="sidebar-action" {...openClicks(onLibrary)} data-testid="open-library">
-          Library
-        </button>}
-        {props.plugins?.quests !== false && <button type="button" className="sidebar-action" {...openClicks(onQuests)} data-testid="open-quests">Quests</button>}
-        {onHabits && props.plugins?.habits !== false && <button type="button" className="sidebar-action" {...openClicks(onHabits)} data-testid="open-habits">Habits</button>}
-        {props.plugins?.statistics !== false && <button type="button" className="sidebar-action" {...openClicks(onStatistics)} data-testid="open-statistics">Statistics</button>}
-        {props.plugins?.graph !== false && <button type="button" className="sidebar-action" {...openClicks(onGraph)} data-testid="open-graph">
-          Graph
-        </button>}
-        <button type="button" className="sidebar-action" {...openClicks(onSettings)} data-testid="open-settings">
-          Settings
-        </button>
-        <button type="button" className="sidebar-action" onClick={onOpenFolder} data-testid="open-folder">
-          Open another vault…
-        </button>
+        {visibleDestinations.length > 0 && <section className="sidebar-plugins" aria-label="Plugins">
+          <header>
+            <h2>Plugins</h2>
+            {props.onManagePlugins && <button type="button" className="sidebar-manage" aria-label="Manage plugins" {...openClicks(props.onManagePlugins)}>Manage</button>}
+          </header>
+          <div className="sidebar-launcher">
+            {visibleDestinations.map(([id, open]) => <button type="button" key={id} className="sidebar-plugin"
+              aria-current={props.currentView === id || (id === 'statistics' && props.currentView === 'summaries') ? 'page' : undefined}
+              {...openClicks(open)} data-testid={`open-${id}`}>
+              <PluginIcon name={id} /><span>{manifests[id].name}</span>
+            </button>)}
+          </div>
+        </section>}
+        <div className="sidebar-utilities">
+          <button type="button" className="sidebar-action" aria-current={props.currentView === 'settings' ? 'page' : undefined}
+            {...openClicks(onSettings)} data-testid="open-settings"><PreferenceIcon name="settings" />Settings</button>
+          <button type="button" className="sidebar-action" onClick={onOpenFolder} title="Open another vault…" aria-label="Open another vault…" data-testid="open-folder">
+            <PreferenceIcon name="files" />Open vault…
+          </button>
+        </div>
         {folderError && <p className="sidebar-error">{folderError}</p>}
       </div>
     </nav>

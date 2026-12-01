@@ -9,12 +9,13 @@ interface Props {
   items: Item[];
   onAdd: (id: string) => void;
   onRename: (id: string, name: string) => void;
+  onColor?: (id: string, color: string) => void;
   onArchive: (id: string, archived: boolean) => void;
   onDiscard: (id: string) => void;
 }
 
 /** Names are editable where they appear. The colour stays anchored while the field is focused. */
-export function SettingsNameList({ title, noun, description, items, onAdd, onRename, onArchive, onDiscard }: Props) {
+export function SettingsNameList({ title, noun, description, items, onAdd, onRename, onColor, onArchive, onDiscard }: Props) {
   const heading = useId();
   const [added, setAdded] = useState<string>();
   const archived = items.filter((item) => item.archived);
@@ -23,8 +24,10 @@ export function SettingsNameList({ title, noun, description, items, onAdd, onRen
     const emptyAddition = item.discardable && !item.name.trim();
     const action = emptyAddition ? 'Discard' : item.archived ? 'Restore' : 'Archive';
     return <li key={item.id} className="catalog-row" style={{ '--item-color': item.color } as CSSProperties}>
+      {onColor && <input className="catalog-color" type="color" aria-label={`Color for ${label}`} title={`Color for ${label}`}
+        value={item.color} onChange={(event) => onColor(item.id, event.target.value)} />}
       <label className="catalog-name">
-        <span className="settings-color-dot" aria-hidden="true" />
+        {!onColor && <span className="settings-color-dot" aria-hidden="true" />}
         <input aria-label={`${noun === 'sphere' ? 'Sphere' : 'Category'} name · ${label}`} placeholder={`New ${noun}`} maxLength={80}
           autoFocus={added === item.id} value={item.name} onChange={(event) => onRename(item.id, event.target.value)}
           onKeyDown={(event) => { if (event.key === 'Escape' && emptyAddition) { event.preventDefault(); onDiscard(item.id); }

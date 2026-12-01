@@ -1,5 +1,5 @@
 import { useRef, useState, type CSSProperties, type FormEvent } from 'react';
-import { category } from '../../lib/categories';
+import { useTaskColor } from '../CategoryColors';
 import { formatDate, sameDay } from '../../lib/dates';
 import { useEscape } from './useEscape';
 import { Layer } from '../Layer';
@@ -15,6 +15,7 @@ interface Props {
 
 /** A task for a day, with no time yet: its time comes later, from a block or the timer. */
 export function NewTask({ days, initial, categories, onCancel, onSave }: Props) {
+  const toneOf = useTaskColor();
   const input = useRef<HTMLInputElement>(null);
   const [day, setDay] = useState(initial);
   const [chosen, setChosen] = useState(categories[0] ?? 'code');
@@ -60,7 +61,7 @@ export function NewTask({ days, initial, categories, onCancel, onSave }: Props) 
                 role="radio"
                 aria-checked={name === chosen}
                 className={name === chosen ? 'chip is-chosen' : 'chip'}
-                style={{ '--tone': category(name).color } as CSSProperties}
+                style={{ '--tone': toneOf(name) } as CSSProperties}
                 onClick={() => {
                   setChosen(name);
                   input.current?.focus({ preventScroll: true });

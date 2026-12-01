@@ -20,6 +20,8 @@ import { isMediaNote, type KindSpec } from '../lib/library';
 import { noteFolder, noteTitle } from '../lib/links';
 import { flushBeforeClose, trackSave, whenSaved } from '../lib/saving';
 import { lineEnding } from '../lib/text';
+import type { EditorPreferences } from '../lib/editorPreferences';
+import { NoteViewToggle } from './editor/NoteViewToggle';
 import { Editor } from './Editor';
 import { NoteTitle } from './workspace/NoteTitle';
 import { MediaPage } from './library/MediaPage';
@@ -32,6 +34,7 @@ import type { PeriodicActions, PeriodicSpec } from './periodic/types';
 
 interface NoteProps {
   editingToolbar?: boolean;
+  editingMode?: EditorPreferences['editingMode'];
   onChangeBase?: (before: string, after: string, occurrence: number) => Promise<void>;
   path: string;
   vaultRoot?: string;
@@ -250,7 +253,7 @@ export function NoteView(props: ViewProps) {
   if (note.text === undefined) return null;
   if (editing) {
     return (
-      <NoteEditor editingToolbar={props.editingToolbar}
+      <NoteEditor editingMode={props.editingMode} editingToolbar={props.editingToolbar}
         path={path}
         text={note.text}
         files={files}
@@ -316,9 +319,7 @@ export function NoteView(props: ViewProps) {
   const edit = (<>
     {props.basesEnabled !== false && <button type="button" className="quiet-button" onClick={() => setAddingTable(true)} data-testid="add-table">Add table</button>}
     {periodic?.period === 'month' && <button type="button" className="quiet-button" onClick={() => setReviewPath(path)} data-testid="open-month-review">Monthly review</button>}
-    <button type="button" className="quiet-button" onClick={() => onEditingChange(true)} data-testid="edit-note">
-      Edit
-    </button>
+    <NoteViewToggle editing={false} onClick={() => onEditingChange(true)} />
   </>);
   return <NoteContent onChangeBase={(before, after, occurrence) => new Promise<void>((resolve, reject) => change((text) => replaceBaseBlock(text, before, after, occurrence), undefined, undefined, (problem) => problem ? reject(new Error(problem)) : resolve()))} path={path} text={note.text} files={files} onOpenLink={onOpenLink} actions={edit} onRename={props.onRename} beforeBody={addingTable && <TableBuilder path={path} onCancel={() => setAddingTable(false)} onOpenLink={onOpenLink} onSave={(source) => new Promise<void>((resolve, reject) => change((text) => appendBase(text, source), undefined, () => setAddingTable(false), (problem) => problem ? reject(new Error(problem)) : resolve()))} />} />;
 }
@@ -335,14 +336,13 @@ interface EditorProps extends NoteProps {
 }
 
 /**
- * The note's editable Markdown, with optional source and split views. Edits save after a short pause, one
+ * The note's editable Markdown, in the configured editing mode. Edits save after a short pause, one
  * save at a time, each only over the text the last one left. If the note changed on disk
  * meanwhile, saving stops and says so; nothing is overwritten, and the text that wasn't saved
  * is never dropped without a word: Done stays put, and leaving hands it to `onUnsaved`.
  */
-function NoteEditor({ editingToolbar, path, text, files, onOpenLink, onSaved, onDone, onUnsaved, linkTargets, onRename }: EditorProps) {
+function NoteEditor({ editingMode = 'live', editingToolbar, path, text, onOpenLink, onSaved, onDone, onUnsaved, linkTargets, onRename }: EditorProps) {
   // Decided once: saves keep the note's line ending, so it can't change under the editor.
-  const [mode, setMode] = useState('live');
   const [separator] = useState(() => lineEnding(text));
   const [draft, setDraft] = useState(text);
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
@@ -412,7 +412,7 @@ function NoteEditor({ editingToolbar, path, text, files, onOpenLink, onSaved, on
   const folder = noteFolder(path);
   const label = { idle: '', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];
   return (
-    <article className={mode === 'split' ? 'note is-editing is-split' : 'note is-editing'} data-testid="note-editor" data-path={path} onKeyDownCapture={(event) => {
+    <article className="note is-editing" data-editing-mode={editingMode} data-testid="note-editor" data-path={path} onKeyDownCapture={(event) => {
       if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.nativeEvent.isComposing) return;
       if (event.code === 'KeyS' || event.key.toLowerCase() === 's') {
         event.preventDefault(); event.stopPropagation();
@@ -426,15 +426,10 @@ function NoteEditor({ editingToolbar, path, text, files, onOpenLink, onSaved, on
         {folder && <p className="eyebrow">{folder}</p>}
         <div className="title-row">
           <NoteTitle title={noteTitle(path)} onRename={onRename} />
-          <select className="note-editor-mode" aria-label="Editing mode" value={mode} onChange={(event) => setMode(event.target.value)}>
-            <option value="live">Live preview</option><option value="source">Source</option><option value="split">Split preview</option>
-          </select>
           <span className="save-state" data-testid="save-state">
             {label}
           </span>
-          <button type="button" className="quiet-button" onClick={done} data-testid="edit-done">
-            Done
-          </button>
+          <NoteViewToggle editing onClick={done} />
         </div>
       </header>
       {state.kind === 'failed' && (
@@ -443,12 +438,8 @@ function NoteEditor({ editingToolbar, path, text, files, onOpenLink, onSaved, on
         </p>
       )}
       {separator ? (
-        <div className={mode === 'split' ? 'edit-panes' : undefined}>
-          <Editor formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={mode === 'live'} toolbar={editingToolbar} initial={text} lineSeparator={separator} onChange={change} linkTargets={linkTargets} />
-          {mode === 'split' && <div className="preview" data-testid="preview">
-            <NoteBody path={path} text={draft} files={files} onOpenLink={onOpenLink} />
-          </div>}
-        </div>
+        <Editor formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
+          initial={text} lineSeparator={separator} onChange={change} linkTargets={linkTargets} />
       ) : (
         <p className="note-warning" data-testid="mixed-line-endings">
           This note mixes line endings, so Epizen won't edit it: saving would change lines you didn't touch.

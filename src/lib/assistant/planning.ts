@@ -31,14 +31,14 @@ export function periodDestination(context: AssistantContext, period: Period, dat
   if (!path && (catalog.matches.get(key)?.length ?? 0) > 1) throw new Error('Several notes match this period. Choose its note in Periodic notes settings first.');
   return path ?? periodicPath(period, date, context.periodic);
 }
-export function openPeriod(context: AssistantContext, path: string, period: Period, date: Date, before: string | null, startCbt = false): ToolResult {
+export function openPeriod(context: AssistantContext, path: string, period: Period, date: Date, before: string | null, startCbt = false, seed?: string): ToolResult {
   return {
-    ...(before === null ? { change: noteChange(context, path, null, builtInPeriodicText(period, date), `Create ${formatDate(date, 'YYYY-MM-DD')} ${period} note`) } : { value: { path, opened: true } }),
+    ...(before === null ? { change: noteChange(context, path, null, seed ?? builtInPeriodicText(period, date), `Create ${formatDate(date, 'YYYY-MM-DD')} ${period} note`) } : { value: { path, opened: true } }),
     openPath: path, ...(startCbt ? { openCbt: true, startCbt: true } : {}),
   };
 }
-export function tasksChange(context: AssistantContext, path: string, date: Date, before: string | null, tasks: { category: string; title: string }[]): ToolResult {
-  let after = before ?? builtInPeriodicText('day', date);
+export function tasksChange(context: AssistantContext, path: string, date: Date, before: string | null, tasks: { category: string; title: string }[], seed?: string): ToolResult {
+  let after = before ?? seed ?? builtInPeriodicText('day', date);
   for (const task of tasks) {
     const label = newTaskLabel(task.title);
     // Repeated requests don't duplicate an existing task or change its logged time/completion.
@@ -55,8 +55,8 @@ export function questTier(value: string): NewQuest['tier'] {
   if (!Object.hasOwn(TIERS, value)) throw new Error('Choose common, rare, epic or legendary.');
   return value as NewQuest['tier'];
 }
-export function sectionChange(context: AssistantContext, path: string, period: Period, date: Date, before: string | null, section: string, value: string): ToolResult {
-  const text = before ?? builtInPeriodicText(period, date);
+export function sectionChange(context: AssistantContext, path: string, period: Period, date: Date, before: string | null, section: string, value: string, seed?: string): ToolResult {
+  const text = before ?? seed ?? builtInPeriodicText(period, date);
   let after: string;
   if (period === 'day' && section === 'summary') after = setSummary(text, value);
   else if (period === 'week' && WEEK_HEADINGS.includes(section as WeekHeading)) after = writeSection(text, section as WeekHeading, value);

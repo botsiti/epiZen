@@ -4,11 +4,12 @@ import type { Backlink } from '../../lib/linkIndex';
 import { noteTitle } from '../../lib/links';
 import type { PanelId } from '../../lib/tabs';
 import { Backlinks } from '../Backlinks';
-import { GraphView } from '../GraphView';
+import { GraphView, type GraphActions, type GraphSettingsProps } from '../GraphView';
 import './workspace.css';
 
 interface Props {
   graphEnabled?: boolean;
+  graphControls: GraphSettingsProps & GraphActions;
   /** The note the tab in front shows, if it shows one. */
   note?: string;
   backlinks: Backlink[];
@@ -21,7 +22,7 @@ interface Props {
 }
 
 /** Beside the main pane, for the note in front: what links to it, and its local graph. */
-export function RightSidebar({ note, backlinks, graph, graphEnabled = true, closed, onTogglePanel, onOpen }: Props) {
+export function RightSidebar({ note, backlinks, graph, graphControls, graphEnabled = true, closed, onTogglePanel, onOpen }: Props) {
   const neighbours = graph ? Math.max(0, graph.nodes.length - 1) : 0;
   return (
     <aside className="right-sidebar" aria-label="About the note in front" data-testid="right-sidebar" data-note={note ?? ''}>
@@ -36,8 +37,8 @@ export function RightSidebar({ note, backlinks, graph, graphEnabled = true, clos
       {graphEnabled && <Panel id="graph" title="Local graph" count={note && graph ? neighbours : undefined} open={!closed.includes('graph')} onToggle={onTogglePanel}>
         {note && graph ? (
           <>
-            <GraphView key={note} graph={graph} onOpen={onOpen} local={{ center: note }} />
-            <p className="panel-hint">{neighbours ? 'Its linked notes · ⌘-click opens a new tab' : 'No links to or from this note yet.'}</p>
+            <GraphView key={note} graph={graph} center={note} compact {...graphControls} />
+            <p className="panel-hint">{neighbours ? 'Drag a node to explore · ⌘-click to open a tab' : 'No visible connections.'}</p>
           </>
         ) : (
           <p className="panel-quiet">Open a note to see its neighbours.</p>

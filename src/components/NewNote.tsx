@@ -4,14 +4,15 @@ import { PreferenceIcon } from './settings/icons';
 import './workspace/creation.css';
 
 interface Props {
+  initialName?: string;
   folders: string[];
   folder: string;
   onCreate: (path: string) => Promise<void>;
 }
 
 /** A create-only operation: a taken name leaves the draft visible so it can be corrected. */
-export function NewNote({ folders, folder, onCreate }: Props) {
-  const [name, setName] = useState('');
+export function NewNote({ folders, folder, onCreate, initialName = '' }: Props) {
+  const [name, setName] = useState(initialName);
   const [where, setWhere] = useState(folder);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);

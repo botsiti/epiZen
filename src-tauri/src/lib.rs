@@ -2,12 +2,14 @@
 //! `create_note`, `write_note` and `trash_note` use `vault.rs`; `fetch_image_into_vault`,
 //! which saves a cover through `Vault::create_file`. The lookups (`lookup_json`, `lookup_image`
 //! and assistant requests use the network boundary in `net.rs`. The `calendar_*` commands reach
-//! Apple Calendar, through `calendar.rs`, and never the vault.
+//! the local calendar and selected EventKit calendars.
 
 mod assistant;
 mod export;
 mod assistant_writes;
 mod calendar;
+mod calendar_workspace;
+use calendar_workspace::CalendarWorkspace;
 #[cfg(target_os = "macos")]
 mod eventkit;
 #[cfg(target_os = "macos")]
@@ -110,6 +112,8 @@ enum VaultStatus {
         root: String,
         #[serde(rename = "dailyNaming", skip_serializing_if = "Option::is_none")]
         daily_naming: Option<vault::DailyNaming>,
+        #[serde(rename = "graphExclusions", skip_serializing_if = "Vec::is_empty")]
+        graph_exclusions: Vec<String>,
     },
     Error { message: String },
 }
@@ -118,7 +122,7 @@ impl From<&VaultState> for VaultStatus {
     fn from(state: &VaultState) -> Self {
         match state {
             VaultState::NoVault => Self::None,
-            VaultState::Open(vault) => Self::Open { name: vault.name(), root: vault.root(), daily_naming: vault.daily_naming() },
+            VaultState::Open(vault) => Self::Open { name: vault.name(), root: vault.root(), daily_naming: vault.daily_naming(), graph_exclusions: vault.graph_exclusions() },
             VaultState::Failed(message) => Self::Error {
                 message: message.clone(),
             },
@@ -396,7 +400,7 @@ async fn update_settings(
 }
 
 /// Apple Calendar, or the e2e build's calendars in memory, so a test never reaches the real ones.
-type Calendar<'a> = State<'a, Box<dyn Calendars>>;
+type Calendar<'a> = State<'a, CalendarWorkspace>;
 
 fn calendars() -> Box<dyn Calendars> {
     if cfg!(feature = "e2e") {
@@ -417,17 +421,24 @@ async fn calendar_access(calendar: Calendar<'_>) -> Result<Access, String> {
 /// Shows the system's prompt the first time, and waits for the answer.
 #[tauri::command]
 async fn calendar_request_access(calendar: Calendar<'_>) -> Result<Access, String> {
-    Ok(calendar.request_access())
+    calendar.ask()
 }
 
 #[tauri::command]
-async fn calendar_list(calendar: Calendar<'_>) -> Result<Vec<CalendarInfo>, String> {
+async fn calendar_list(calendar: Calendar<'_>, local_only: Option<bool>) -> Result<Vec<CalendarInfo>, String> {
+    if local_only == Some(true) { return Ok(vec![calendar_workspace::personal()]); }
     calendar.calendars()
 }
 
 #[tauri::command]
-async fn calendar_events(calendar: Calendar<'_>, from: i64, to: i64) -> Result<Vec<Event>, String> {
+async fn calendar_events(calendar: Calendar<'_>, from: i64, to: i64, local_only: Option<bool>) -> Result<Vec<Event>, String> {
+    if local_only == Some(true) { return calendar.local_events(from, to); }
     calendar.events(from, to)
+}
+
+#[tauri::command]
+async fn calendar_import_events(calendar: Calendar<'_>, from: i64, to: i64, calendar_ids: Vec<String>) -> Result<Vec<Event>, String> {
+    calendar.import_events(from, to, calendar_ids)
 }
 
 #[tauri::command]
@@ -445,12 +456,19 @@ async fn calendar_delete(calendar: Calendar<'_>, at: Occurrence) -> Result<(), S
     calendar.delete(&at)
 }
 
+#[tauri::command]
+async fn calendar_catalog(calendar: Calendar<'_>) -> Result<Vec<CalendarInfo>, String> { calendar.catalog() }
+
+#[tauri::command]
+async fn calendar_connect(calendar: Calendar<'_>, id: String, enabled: bool) -> Result<(), String> { calendar.connect(&id, enabled) }
+
 /// Opens System Settings at Privacy & Security, Calendars: the only place a refusal is undone.
 #[tauri::command]
-fn calendar_open_settings() -> Result<(), String> {
+fn calendar_open_settings(accounts: Option<bool>) -> Result<(), String> {
+    if cfg!(feature = "e2e") { return Ok(()); }
     #[cfg(target_os = "macos")]
     std::process::Command::new("open")
-        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")
+        .arg(if accounts == Some(true) { "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension" } else { "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars" })
         .spawn()
         .map_err(|err| err.to_string())?;
     Ok(())
@@ -505,7 +523,7 @@ pub fn run() {
         .manage(assistant::Assistant::default())
         .manage(pet::Pet::default())
         .manage(prompt::Prompt::default())
-        .manage(calendars())
+
         .manage(Net::new().expect("couldn't set up the lookups' HTTP client"))
         .manage(tray::Tray::default())
         .on_window_event(|window, event| match event {
@@ -533,6 +551,7 @@ pub fn run() {
                 Some(dir) => PathBuf::from(dir),
                 None => app.path().app_config_dir()?,
             };
+            app.manage(CalendarWorkspace::new(calendars(), dir.clone()));
             let settings = Settings::new(dir);
             let state = VaultState::from_startup(
                 std::env::args_os(),
@@ -604,13 +623,17 @@ pub fn run() {
             calendar_access,
             calendar_request_access,
             calendar_list,
+            calendar_catalog,
+            calendar_connect,
             calendar_events,
+            calendar_import_events,
             calendar_create,
             calendar_update,
             calendar_delete,
             calendar_open_settings,
             tray::tray_publish,
             tray::tray_state,
+            tray::tray_recording,
             tray::tray_command,
             tray::tray_open_main,
             tray::tray_hide,

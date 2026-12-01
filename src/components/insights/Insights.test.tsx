@@ -46,10 +46,32 @@ describe('statistics', () => {
     expect(first).toHaveAttribute('aria-pressed', 'false');
     expect(second).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('activity-detail')).toHaveTextContent('1 task');
-    await user.tab();
+    await user.keyboard('{ArrowDown}');
     expect(screen.getByRole('button', { name: 'Oct 3, 2026: 0m' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('activity-detail')).toHaveTextContent('No daily note for this day.');
     expect(screen.getByRole('region', { name: 'Selected day details' })).toHaveAttribute('tabindex', '0');
+  });
+
+  it('maps logged minutes to the legend thresholds and navigates within the yearly grid with one tab stop', async () => {
+    const user = userEvent.setup();
+    const minutes = [0, 59, 60, 179, 180, 299, 300];
+    const days = minutes.map((total, i) => ({ date: day(2026, 9, i + 1), day: parseDay(`- [ ] #daily/code — Work [minutes::${total}]`) }));
+    render(<StatisticsPage days={days} dayOf={(date) => days.find((entry) => sameDay(entry.date, date)) ?? { date }} today={today} showHabits={false} />);
+    const grid = screen.getByRole('group', { name: 'Focus activity over the last 52 weeks' });
+    const buttons = within(grid).getAllByRole('button');
+    const first = within(grid).getByRole('button', { name: 'Oct 1, 2026: 0m' });
+    expect(buttons.filter((button) => button.tabIndex === 0)).toHaveLength(1);
+    expect(buttons.slice(buttons.indexOf(first), buttons.indexOf(first) + 7).map((button) => button.dataset.level)).toEqual(['0', '1', '2', '2', '3', '3', '4']);
+    expect(screen.getByRole('group', { name: 'Daily focus hours' })).toHaveTextContent('5h+');
+    await user.click(first);
+    await user.keyboard('{ArrowRight}');
+    expect(within(grid).getByRole('button', { name: 'Oct 8, 2026: 0m' })).toHaveFocus();
+    await user.keyboard('{Home}{ArrowLeft}');
+    expect(buttons[0]).toHaveFocus();
+    await user.keyboard('{End}{ArrowRight}');
+    expect(buttons.at(-1)).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('region', { name: 'Selected day details' })).toHaveFocus();
   });
 
   it('keeps every task in long days available and distinguishes a note without tasks', async () => {

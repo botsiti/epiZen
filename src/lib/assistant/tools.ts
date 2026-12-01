@@ -6,7 +6,7 @@ import { calendarRange, calendarSlot, openPeriod, periodDestination, planningDat
 import { formatDate } from '../dates';
 import { KINDS, type MediaKind } from '../library';
 import type { LookupResult } from '../lookup';
-import { periodicPath } from '../periodic';
+import { periodicPath, type Period } from '../periodic';
 import { addMediaChange, appendText, captureLinkChange, createNoteChange, noteChange, replaceExcerpt, safeNotePath, thoughtRecordChange } from './changes';
 import { searchNotes } from './context';
 import { object, type AssistantContext, type ResponseItem, type ToolCall, type ToolResult } from './types';
@@ -41,12 +41,13 @@ export const assistantTools = (areas: readonly { name: string }[] = SPHERES): Re
   }),
   definition('remember', 'Append a fact or preference to the user’s editable profile only when they asked or agreed to remember it.', { text }),
   definition('open_note', 'Show a note in Epizen, without modifying it.', { path: text }),
-  definition('list_calendars', 'List local Apple calendars and whether each is writable. This may require the user’s local Calendar permission.', {}),
+  definition('list_calendars', 'List the built-in Epizen calendar and connected account calendars, including which allow writes.', {}),
   definition('list_events', 'Read local calendar events within a range of at most 31 days. Times must be ISO dates with a timezone offset.', { from: text, to: text }),
   definition('create_event', 'Create an explicitly requested calendar event. Choose a known writable calendar; include ISO start and end with timezone offsets.', { calendar: text, title: text, start: text, end: text, notes: text }),
 ];
 
 export interface AssistantToolPorts {
+  newDayText?: (date: Date) => Promise<string | undefined>;
   context: () => AssistantContext;
   readNote: (root: string, path: string) => Promise<string>;
   lookupMedia: (kind: MediaKind, query: string) => Promise<LookupResult[]>;
@@ -99,6 +100,11 @@ export function createToolHandler(root: string, ports: AssistantToolPorts) {
     assertToolAvailable(call.name, context);
     const readFresh = async (path: string) => { const value = await ports.readNote(root, safeNotePath(path)); active(); return value; };
     const existing = async (path: string) => context.files.some((file) => file.path === path) ? readFresh(path) : null;
+    const daySeed = async (before: string | null, period: Period, date: Date) => {
+      const seed = before === null && period === 'day' ? await ports.newDayText?.(date) : undefined;
+      active();
+      return seed;
+    };
     switch (call.name) {
       case 'search_notes': return { value: searchNotes(context, string(args, 'query', 1000)) };
       case 'search_conversations': {
@@ -151,18 +157,19 @@ export function createToolHandler(root: string, ports: AssistantToolPorts) {
         const period = call.name === 'start_cbt' || call.name === 'add_tasks' ? 'day' : planningPeriod(string(args, 'period'));
         if (call.name === 'add_quest' && period === 'day') throw new Error('A quest belongs in a week or month.');
         const path = periodDestination(context, period, date), before = await existing(path);
-        if (call.name === 'start_cbt' || call.name === 'open_period') return openPeriod(context, path, period, date, before, call.name === 'start_cbt');
+        const seed = await daySeed(before, period, date);
+        if (call.name === 'start_cbt' || call.name === 'open_period') return openPeriod(context, path, period, date, before, call.name === 'start_cbt', seed);
         if (call.name === 'add_tasks') {
           if (!Array.isArray(args.tasks) || !args.tasks.length || args.tasks.length > 30) throw new Error('Provide between 1 and 30 tasks.');
           const tasks = args.tasks.map((raw) => { const task = object(raw); if (Object.keys(task).some((key) => key !== 'category' && key !== 'title')) throw new Error('A task has a category and title only.'); return { category: string(task, 'category', 80), title: string(task, 'title', 1000) }; });
-          return tasksChange(context, path, date, before, tasks);
+          return tasksChange(context, path, date, before, tasks, seed);
         }
         if (call.name === 'add_quest') {
           const tier = questTier(string(args, 'tier')), title = string(args, 'title', 500).trim();
           if (/[\r\n]|\[[^\]]*::|<!--|#quest\//.test(title)) throw new Error('A quest title must be plain text on one line.');
           return questChange(context, path, date, before, { scope: period === 'week' ? 'weekly' : 'monthly', title, tier, xp: integer(args, 'xp') || (context.questPresets?.[tier] ?? TIERS[tier].xp), target: integer(args, 'target'), spheres: [{ name: string(args, 'sphere', 80), weight: 100 }] });
         }
-        return sectionChange(context, path, period, date, before, string(args, 'section', 100), string(args, 'text'));
+        return sectionChange(context, path, period, date, before, string(args, 'section', 100), string(args, 'text'), seed);
       }
       case 'plan_block': {
         const calendar = string(args, 'calendar');
@@ -178,7 +185,7 @@ export function createToolHandler(root: string, ports: AssistantToolPorts) {
       case 'save_thought_record': {
         const path = context.dailyPath ?? periodicPath('day', context.now, context.periodic);
         const before = await existing(path);
-        return { change: thoughtRecordChange(context, before, { situation: string(args, 'situation'), before: strings(args, 'before'), distortions: strings(args, 'distortions'), balanced: string(args, 'balanced'), after: strings(args, 'after') }), openPath: path, openCbt: true };
+        return { change: thoughtRecordChange(context, before, { situation: string(args, 'situation'), before: strings(args, 'before'), distortions: strings(args, 'distortions'), balanced: string(args, 'balanced'), after: strings(args, 'after') }, await daySeed(before, 'day', context.now)), openPath: path, openCbt: true };
       }
       case 'remember': {
         const path = safeNotePath(context.settings.profilePath), before = await existing(path), memory = string(args, 'text', 2000).trim();

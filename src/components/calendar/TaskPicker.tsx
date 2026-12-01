@@ -1,5 +1,5 @@
 import { useRef, useState, type CSSProperties } from 'react';
-import { category } from '../../lib/categories';
+import { useTaskColor } from '../CategoryColors';
 import { formatMinutes } from '../../lib/day';
 import type { DayTaskRef, TaskChoice } from './types';
 
@@ -18,6 +18,7 @@ interface Props {
  * day page's composer.
  */
 export function TaskPicker({ tasks, categories, value, onChange, onSubmit, autoFocus }: Props) {
+  const toneOf = useTaskColor();
   const input = useRef<HTMLInputElement>(null);
   const [words, setWords] = useState(value?.kind === 'new' ? value.words : '');
   const [chosen, setChosen] = useState(value?.kind === 'new' ? value.category : (categories[0] ?? 'code'));
@@ -39,7 +40,7 @@ export function TaskPicker({ tasks, categories, value, onChange, onSubmit, autoF
                   role="radio"
                   aria-checked={picked}
                   className={picked ? 'pick-row is-picked' : 'pick-row'}
-                  style={{ '--tone': task.category?.color ?? 'var(--accent)' } as CSSProperties}
+                  style={{ '--tone': toneOf(task.category?.name) } as CSSProperties}
                   onClick={() => {
                     setWords('');
                     onChange({ kind: 'task', ref, label: task.label, category: task.category?.name });
@@ -81,7 +82,7 @@ export function TaskPicker({ tasks, categories, value, onChange, onSubmit, autoF
               role="radio"
               aria-checked={name === chosen}
               className={name === chosen ? 'chip is-chosen' : 'chip'}
-              style={{ '--tone': category(name).color } as CSSProperties}
+              style={{ '--tone': toneOf(name) } as CSSProperties}
               onClick={() => {
                 typing(words, name);
                 input.current?.focus({ preventScroll: true });

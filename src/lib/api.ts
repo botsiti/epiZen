@@ -7,7 +7,7 @@ import { listen } from '@tauri-apps/api/event';
 export type VaultStatus =
   | { state: 'none' }
   /** `root` is the vault's canonical folder, which tells two vaults with one name apart. */
-  | { state: 'open'; name: string; root: string; dailyNaming?: { folder: string; format: string } }
+  | { state: 'open'; name: string; root: string; graphExclusions?: string[]; dailyNaming?: { folder: string; format: string } }
   | { state: 'error'; message: string };
 
 /** Mirrors `VaultFile` in src-tauri/src/vault.rs. Paths are vault-relative with `/`. */
@@ -163,6 +163,8 @@ export const onTrayCommand = (handler: (command: unknown) => void) => listen<unk
 /** In the main window: the round or rest it published has run out, though its own timers may be held back. */
 export const onTimerDue = (handler: () => void) => listen('epizen://timer-due', handler);
 /** In the panel: what the main window last published; `null` before it has. */
+export const focusRecording = (sound: 'rain' | 'forest') => invoke<ArrayBuffer>('tray_recording', { sound });
+/** What the panel shows, as last published; `null` before the main window has published. */
 export const trayState = () => invoke<unknown>('tray_state');
 export const onTrayState = (handler: (panel: unknown) => void) => listen<unknown>('epizen://tray-state', (event) => handler(event.payload));
 /** The panel has just been shown: it refreshes, and the main window looks at the date again. */
@@ -176,7 +178,7 @@ export const hideTray = () => invoke<void>('tray_hide');
 export const quitApp = () => invoke<void>('tray_quit');
 
 /** An item of the menu bar the page acts on (src-tauri/src/menu.rs). */
-export type MenuItemId = 'new-folder' | 'reveal-current' | 'show-explorer' | 'recent-files' | 'search-files' | 'new-tab' | 'close-tab' | 'close-other-tabs' | 'left-sidebar' | 'right-sidebar' | 'spike-sidebar' | 'collapse-folders' | 'new-note' | 'settings' | 'home' | 'library' | 'today';
+export type MenuItemId = 'open-graph' | 'open-local-graph' | 'new-folder' | 'reveal-current' | 'show-explorer' | 'recent-files' | 'search-files' | 'new-tab' | 'close-tab' | 'close-other-tabs' | 'left-sidebar' | 'right-sidebar' | 'spike-sidebar' | 'collapse-folders' | 'new-note' | 'settings' | 'home' | 'library' | 'today';
 
 /** Calls `handler` when one of those items is chosen. Returns a function that stops listening. */
 export async function onMenu(handler: (item: MenuItemId) => void): Promise<() => void> {
@@ -192,6 +194,8 @@ export type CalendarAccess = 'unknown' | 'allowed' | 'denied';
 
 /** Mirrors `CalendarInfo`. */
 export interface CalendarInfo {
+  source?: string;
+  sourceId?: string;
   id: string;
   title: string;
   /** `#rrggbb`. */
@@ -209,6 +213,7 @@ export interface CalendarEvent {
   start: number;
   end: number;
   allDay: boolean;
+  recurring?: boolean;
   /** Where Senioro and Epizen put the task's words; the title is its category. */
   notes?: string | null;
   url?: string | null;
@@ -230,14 +235,18 @@ export type Occurrence = Pick<CalendarEvent, 'id' | 'start'>;
 export const calendarAccess = () => invoke<CalendarAccess>('calendar_access');
 /** Shows the system's prompt the first time, and resolves with the answer. */
 export const requestCalendarAccess = () => invoke<CalendarAccess>('calendar_request_access');
-export const listCalendars = () => invoke<CalendarInfo[]>('calendar_list');
-export const calendarEvents = (from: number, to: number) => invoke<CalendarEvent[]>('calendar_events', { from, to });
+export const listCalendars = (localOnly = false) => invoke<CalendarInfo[]>('calendar_list', { localOnly });
+export const calendarCatalog = () => invoke<CalendarInfo[]>('calendar_catalog');
+export const connectCalendar = (id: string, enabled: boolean) => invoke<void>('calendar_connect', { id, enabled });
+export const calendarEvents = (from: number, to: number, localOnly = false) => invoke<CalendarEvent[]>('calendar_events', { from, to, localOnly });
+export const calendarImportEvents = (from: number, to: number, calendarIds: string[]) =>
+  invoke<CalendarEvent[]>('calendar_import_events', { from, to, calendarIds });
 export const createEvent = (event: NewCalendarEvent) => invoke<CalendarEvent>('calendar_create', { event });
 export const updateEvent = (at: Occurrence, change: { start?: number; end?: number; title?: string; notes?: string }) =>
   invoke<CalendarEvent>('calendar_update', { at: { id: at.id, start: at.start }, change });
 export const deleteEvent = (at: Occurrence) => invoke<void>('calendar_delete', { at: { id: at.id, start: at.start } });
 /** System Settings, at Privacy & Security, Calendars. */
-export const openCalendarSettings = () => invoke<void>('calendar_open_settings');
+export const openCalendarSettings = (accounts = false) => invoke<void>('calendar_open_settings', { accounts });
 
 export const onPetWake = (handler: () => void) => listen('epizen://pet-wake', handler);
 
