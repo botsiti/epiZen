@@ -9,7 +9,7 @@ Built with Tauri 2, Rust, React and TypeScript.
 [Download the latest release](https://github.com/botsiti/epiZen/releases/latest) ·
 [All features & shortcuts](docs/FEATURES.md) · [Changelog](CHANGELOG.md) · [Release process](RELEASING.md)
 
-Ordinary notes open in single-pane Live Preview. The optional Editing toolbar formats selected text, and Settings has a searchable directory of built-in modules.
+Ordinary notes open in Live Preview by default. Switch between reading and editing with the book or pencil button. Settings → Editor controls the default view and editing mode.
 
 ## What you can do
 
@@ -48,7 +48,7 @@ Ordinary notes open in single-pane Live Preview. The optional Editing toolbar fo
 - **Plan and focus.** Built-in daily, weekly and monthly pages, an offline Personal calendar and a choice of iCloud and Google calendars through macOS,
   and a focus timer. Calendar can use a different time zone from the Mac. The optional menu-bar
   timer shows the active category beside the time. Its panel opens your daily note or calendar
-  and plays white or brown noise. Logged time stays in your daily notes.
+  and plays offline rain, forest birds, white noise or brown noise. Logged time stays in your daily notes.
 - **Talk to Spike anywhere.** Enable the Spike plugin and click the desktop companion to open
   a compact text or voice prompt. Drag Spike to move him. The prompt follows and fits above him near the bottom edge. Right-click hides Spike; ⇧⌘Space shows or hides him and the prompt. A separate shortcut opens dictation;
   **⌘8** opens and closes the full conversation sidebar. Choose on-device, OpenAI or OpenRouter
