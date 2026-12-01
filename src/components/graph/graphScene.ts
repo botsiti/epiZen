@@ -50,7 +50,7 @@ export class GraphScene {
   private awaitingLayout = false;
   private layoutRevision = 0;
   private dirty = true;
-  private edgeLayer?: CanvasRenderingContext2D;
+  private overview?: CanvasRenderingContext2D;
   private edgesDirty = true;
   private measured = new Map<string, { text: string; width: number }>();
   private colors = { dot: '#949b9c', link: '#686f71', text: '#ecece9', faint: '#a6acac', accent: '#8fbcaa', bg: '#141618', font: 'system-ui' };
@@ -82,6 +82,7 @@ export class GraphScene {
     this.worker?.terminate();
     this.worker = undefined;
     this.simulation.stop();
+    this.overview?.canvas.remove();
     cancelAnimationFrame(this.frame);
   }
 
@@ -179,10 +180,6 @@ export class GraphScene {
     this.invalidate();
   };
 
-  private radius(node: GraphNode) {
-    return node.radius * .57 * (this.options?.nodeSize ?? 1);
-  }
-
   private fitBounds() {
     if (!this.nodes.length || !this.width || !this.height) return;
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
@@ -209,13 +206,15 @@ export class GraphScene {
         if (this.worker !== worker) return;
         this.awaitingLayout = false;
         if (data.revision === this.layoutRevision) {
-          this.nodes.forEach((node, i) => {
-            node.x = node.fx ?? data.positions[i * 2]; node.y = node.fy ?? data.positions[i * 2 + 1];
-          });
           if (data.settled) { this.physics = false; this.events.settle(true); }
-          this.edgesDirty = true;
           const reduced = this.motion.matches || document.documentElement.dataset.motion === 'off';
-          if (!reduced || !this.physics || this.gesture?.dragged) this.dirty = true;
+          if (!reduced || !this.physics || this.gesture?.dragged) {
+            this.nodes.forEach((node, i) => {
+              node.x = node.fx ?? data.positions[i * 2]; node.y = node.fy ?? data.positions[i * 2 + 1];
+            });
+            this.edgesDirty = true;
+            this.dirty = true;
+          }
         }
         this.queue();
       };
@@ -283,55 +282,86 @@ export class GraphScene {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
     ctx.globalAlpha = 1;
-    if (!this.visible) return;
+    if (!this.visible) {
+      if (this.overview) this.overview.canvas.hidden = true;
+      return;
+    }
     const target = this.gesture?.dragged && this.gesture.button === 0 && this.gesture.node ? this.gesture.node : this.byId.get(this.hovered ?? this.focus ?? this.center ?? '');
     const active = target && target.order < this.visible ? target : undefined;
     const adjacent = active ? this.graph?.neighbours.get(active.id) : undefined;
+    // Keep the whole map in a composited layer. Hovering changes its opacity and
+    // draws just the neighbours on the transparent foreground, independent of vault size.
+    const dense = this.edges.length > 1200 || this.nodes.length >= 1000;
+    if (dense && !this.overview && this.canvas.parentElement) {
+      const backdrop = document.createElement('canvas');
+      const context = backdrop.getContext('2d');
+      if (context) {
+        this.overview = context;
+        backdrop.className = 'graph-overview';
+        backdrop.setAttribute('aria-hidden', 'true');
+        this.canvas.before(backdrop);
+        this.edgesDirty = true;
+      }
+    }
+    const layer = dense ? this.overview : undefined;
+    if (this.overview) this.overview.canvas.hidden = !dense;
     const onscreen: ProjectedNode[] = [];
     const dots = new Map<string, ProjectedNode[]>();
     const quiet: ProjectedNode[] = [];
+    const scale = camera.k ** .72 * .57 * options.nodeSize;
+    let refresh = this.edgesDirty;
+    if (layer) {
+      if (layer.canvas.width !== Math.ceil(this.width) || layer.canvas.height !== Math.ceil(this.height)) {
+        layer.canvas.width = Math.ceil(this.width); layer.canvas.height = Math.ceil(this.height);
+        refresh = true;
+      }
+      layer.canvas.style.opacity = active ? '.27' : '1';
+    }
     for (const node of this.priority) {
-      // Offscreen nodes still supply edge endpoints.
-      node.sx = (node.x ?? 0) * camera.k + camera.x;
-      node.sy = (node.y ?? 0) * camera.k + camera.y;
-      node.sr = clamp(this.radius(node) * camera.k ** .72, .8, 13 * options.nodeSize);
+      if (!layer || refresh) {
+        node.sx = (node.x ?? 0) * camera.k + camera.x;
+        node.sy = (node.y ?? 0) * camera.k + camera.y;
+        node.sr = clamp(node.radius * scale, .8, 13 * options.nodeSize);
+      }
       if (node.order >= this.visible || node.sx + node.sr < 0 || node.sy + node.sr < 0 || node.sx - node.sr > this.width || node.sy - node.sr > this.height) continue;
       onscreen.push(node);
-      if (node === active) continue;
-      if (active && !adjacent?.has(node.id)) { quiet.push(node); continue; }
+      if (layer ? !refresh : node === active) continue;
+      if (!layer && active && !adjacent?.has(node.id)) { quiet.push(node); continue; }
       const color = node.color ?? colors.dot;
       const group = dots.get(color);
       if (group) group.push(node); else dots.set(color, [node]);
     }
     const density = Math.min(1, Math.sqrt(600 / Math.max(1, this.edges.length)));
-    // Thousands of intersecting subpixel lines are expensive to rasterize together at 2×.
-    // Keep the quiet overview links in their own CSS-pixel layer. Points, highlighted
-    // directions and labels stay at the display's resolution, including while dragging.
-    if (this.edges.length > 1200) {
-      this.edgeLayer ??= document.createElement('canvas').getContext('2d') ?? undefined;
-    }
-    const layer = this.edges.length > 1200 ? this.edgeLayer : undefined;
     if (layer) {
-      if (layer.canvas.width !== Math.ceil(this.width) || layer.canvas.height !== Math.ceil(this.height)) {
-        layer.canvas.width = Math.ceil(this.width); layer.canvas.height = Math.ceil(this.height);
-        this.edgesDirty = true;
-      }
-      if (this.edgesDirty) {
+      if (refresh) {
         layer.clearRect(0, 0, this.width, this.height);
         this.drawEdges(layer, colors.link, .54 * density, .7, options);
+        for (const [color, nodes] of dots) this.dotBatch(layer, nodes, color, .82);
         this.edgesDirty = false;
       }
-      ctx.globalAlpha = active ? .37 : 1;
-      ctx.drawImage(layer.canvas, 0, 0, this.width, this.height);
-    } else this.drawEdges(ctx, colors.link, (active ? .2 : .54) * density, .7, options);
-    if (active) this.drawEdges(ctx, colors.accent, .76, .9, options, active);
-    if (quiet.length) this.dotBatch(quiet, colors.dot, .27);
-    for (const [color, nodes] of dots) this.dotBatch(nodes, color, active ? .96 : .82);
+      if (active) {
+        this.drawEdges(ctx, colors.accent, .76, .9, options, active);
+        const neighbors = new Map<string, ProjectedNode[]>();
+        for (const id of adjacent ?? []) {
+          const node = this.byId.get(id);
+          if (!node || node.order >= this.visible) continue;
+          const color = node.color ?? colors.dot;
+          const group = neighbors.get(color);
+          if (group) group.push(node); else neighbors.set(color, [node]);
+        }
+        for (const [color, nodes] of neighbors) this.dotBatch(ctx, nodes, color, .96);
+      }
+    } else {
+      this.drawEdges(ctx, colors.link, (active ? .2 : .54) * density, .7, options);
+      if (active) this.drawEdges(ctx, colors.accent, .76, .9, options, active);
+      if (quiet.length) this.dotBatch(ctx, quiet, colors.dot, .27);
+      for (const [color, nodes] of dots) this.dotBatch(ctx, nodes, color, active ? .96 : .82);
+    }
     if (active) {
       // Cut a clear margin around the hub where dozens of highlighted spokes converge.
       ctx.globalAlpha = 1; ctx.fillStyle = colors.bg;
       ctx.beginPath(); ctx.arc(active.sx, active.sy, active.sr + 3, 0, Math.PI * 2); ctx.fill();
-      this.dotBatch([active], colors.accent, 1);
+      this.dotBatch(ctx, [active], colors.accent, 1);
       ctx.strokeStyle = colors.accent; ctx.globalAlpha = .55; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(active.sx, active.sy, active.sr + 3, 0, Math.PI * 2); ctx.stroke();
     }
@@ -379,8 +409,7 @@ export class GraphScene {
     return result;
   }
 
-  private dotBatch(nodes: ProjectedNode[], color: string, alpha: number) {
-    const ctx = this.ctx;
+  private dotBatch(ctx: CanvasRenderingContext2D, nodes: ProjectedNode[], color: string, alpha: number) {
     ctx.fillStyle = color; ctx.globalAlpha = alpha; ctx.beginPath();
     const missing: ProjectedNode[] = [];
     let shapes = 0;

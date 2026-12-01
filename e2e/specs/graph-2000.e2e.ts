@@ -5,6 +5,20 @@ describe('a vault of 2,000 notes', () => {
   before(prepareWindow);
 
   it('draws its graph smoothly while it lays out and the pointer moves', async () => {
+    // Capture the runner's idle refresh rate alongside the loaded measurement. The
+    // graph keeps its absolute performance requirement on every display.
+    const idleFps = await browser.execute(() => new Promise<number>(resolve => {
+      const first = (start: number) => {
+        let frames = 0;
+        const next = (now: number) => {
+          frames++;
+          if (now - start < 500) requestAnimationFrame(next);
+          else resolve(frames * 1000 / (now - start));
+        };
+        requestAnimationFrame(next);
+      };
+      requestAnimationFrame(first);
+    }));
     await $('[data-testid="open-graph"]').click();
     const graph = $('[data-testid="graph"]');
     await expect(graph).toHaveAttribute('data-nodes', '2000');
@@ -32,7 +46,7 @@ describe('a vault of 2,000 notes', () => {
           requestAnimationFrame(frame);
         }),
     );
-    console.info(`2,000-note graph with pointer movement: ${fps.toFixed(1)} FPS`);
+    console.info(`2,000-note graph with pointer movement: ${fps.toFixed(1)} FPS (idle display ${idleFps.toFixed(1)} FPS)`);
     expect(fps).toBeGreaterThan(30);
     await browser.waitUntil(async () => (await graph.getAttribute('data-settled')) === 'true', {
       timeout: 30_000,
