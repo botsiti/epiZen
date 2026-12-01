@@ -823,6 +823,7 @@ describe('the demo vault', () => {
     await expect(preview.$('span.cm-note-study')).toHaveText('green words');
     await expect(preview.$$('mark')[2]).toHaveText('Знать наизусть');
     await expect(preview.$('u')).toHaveText('действие');
+    await expect(preview).toHaveText(expect.stringContaining('факт'));
     await screenshot('13a-live-highlights');
     const suggestion = $('.cm-tooltip-autocomplete li');
     await suggestion.waitForDisplayed();

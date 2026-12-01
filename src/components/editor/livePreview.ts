@@ -37,13 +37,15 @@ function decorateStudyTags(state: EditorState, tags: Span[], marks: Range<Decora
     openings.pop();
     const from = opening.delimiter.to, to = delimiter.from;
     const { element, color } = opening.format;
-    if (!element || from === to) continue;
-    const style = color && (element === 'mark' ? `background-color:${color};color:${highlightInk(color)}` : `color:${color}`);
-    marks.push(Decoration.mark({
-      tagName: element,
-      class: element === 'mark' ? 'cm-note-highlight' : 'cm-note-study',
-      ...(style ? { attributes: { style } } : {}),
-    }).range(from, to));
+    if (!element) continue;
+    if (from < to) {
+      const style = color && (element === 'mark' ? `background-color:${color};color:${highlightInk(color)}` : `color:${color}`);
+      marks.push(Decoration.mark({
+        tagName: element,
+        class: element === 'mark' ? 'cm-note-highlight' : 'cm-note-study',
+        ...(style ? { attributes: { style } } : {}),
+      }).range(from, to));
+    }
 
     for (const tag of [opening.delimiter, delimiter]) {
       const inside = state.selection.ranges.some(({ head }) => head > tag.from && head < tag.to);
