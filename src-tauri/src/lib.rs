@@ -112,6 +112,8 @@ enum VaultStatus {
         root: String,
         #[serde(rename = "dailyNaming", skip_serializing_if = "Option::is_none")]
         daily_naming: Option<vault::DailyNaming>,
+        #[serde(rename = "graphExclusions", skip_serializing_if = "Vec::is_empty")]
+        graph_exclusions: Vec<String>,
     },
     Error { message: String },
 }
@@ -120,7 +122,7 @@ impl From<&VaultState> for VaultStatus {
     fn from(state: &VaultState) -> Self {
         match state {
             VaultState::NoVault => Self::None,
-            VaultState::Open(vault) => Self::Open { name: vault.name(), root: vault.root(), daily_naming: vault.daily_naming() },
+            VaultState::Open(vault) => Self::Open { name: vault.name(), root: vault.root(), daily_naming: vault.daily_naming(), graph_exclusions: vault.graph_exclusions() },
             VaultState::Failed(message) => Self::Error {
                 message: message.clone(),
             },

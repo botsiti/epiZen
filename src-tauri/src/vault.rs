@@ -133,8 +133,22 @@ impl Vault {
     }
 
     pub fn daily_naming(&self) -> Option<DailyNaming> {
+        self.obsidian_config("daily-notes.json", 16 * 1024)
+    }
+
+    pub fn graph_exclusions(&self) -> Vec<String> {
+        #[derive(Deserialize)]
+        struct Exclusions {
+            #[serde(rename = "userIgnoreFilters", default)]
+            filters: Vec<String>,
+        }
+        self.obsidian_config::<Exclusions>("app.json", 128 * 1024)
+            .map(|app| app.filters).unwrap_or_default()
+    }
+
+    fn obsidian_config<T: serde::de::DeserializeOwned>(&self, filename: &str, limit: u64) -> Option<T> {
         use std::io::Read;
-        let path = self.root.join(".obsidian/daily-notes.json");
+        let path = self.root.join(".obsidian").join(filename);
         if path.canonicalize().ok()? != path { return None; }
         let mut options = fs::OpenOptions::new();
         options.read(true);
@@ -144,12 +158,11 @@ impl Vault {
             options.custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK);
         }
         let file = options.open(path).ok()?;
-        const LIMIT: u64 = 16 * 1024;
         let meta = file.metadata().ok()?;
-        if !meta.is_file() || meta.len() > LIMIT { return None; }
+        if !meta.is_file() || meta.len() > limit { return None; }
         let mut bytes = Vec::new();
-        file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
-        if bytes.len() > LIMIT as usize { return None; }
+        file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+        if bytes.len() > limit as usize { return None; }
         serde_json::from_slice(&bytes).ok()
     }
 
@@ -822,6 +835,12 @@ mod tests {
         }
         let vault = Vault::open(dir.path()).unwrap();
         (dir, vault)
+    }
+
+    #[test]
+    fn reads_only_the_graph_exclusion_list_from_obsidian_settings() {
+        let (_dir, vault) = vault_with(&[(".obsidian/app.json", r#"{"userIgnoreFilters":["Private/","/archive/"],"other":"ignored"}"#)]);
+        assert_eq!(vault.graph_exclusions(), vec!["Private/", "/archive/"]);
     }
 
     #[test]

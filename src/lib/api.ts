@@ -7,7 +7,7 @@ import { listen } from '@tauri-apps/api/event';
 export type VaultStatus =
   | { state: 'none' }
   /** `root` is the vault's canonical folder, which tells two vaults with one name apart. */
-  | { state: 'open'; name: string; root: string; dailyNaming?: { folder: string; format: string } }
+  | { state: 'open'; name: string; root: string; graphExclusions?: string[]; dailyNaming?: { folder: string; format: string } }
   | { state: 'error'; message: string };
 
 /** Mirrors `VaultFile` in src-tauri/src/vault.rs. Paths are vault-relative with `/`. */
