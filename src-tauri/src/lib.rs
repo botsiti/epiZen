@@ -633,6 +633,7 @@ pub fn run() {
             calendar_open_settings,
             tray::tray_publish,
             tray::tray_state,
+            tray::tray_recording,
             tray::tray_command,
             tray::tray_open_main,
             tray::tray_hide,

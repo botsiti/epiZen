@@ -1,7 +1,10 @@
+import { focusRecording } from '../lib/api';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FocusSound } from './FocusSound';
+
+vi.mock('../lib/api', () => ({ focusRecording: vi.fn() }));
 
 function mockAudio() {
   const contexts: Context[] = [];
@@ -14,6 +17,7 @@ function mockAudio() {
     source = { buffer: undefined, loop: false, connect: vi.fn(), start: vi.fn() };
     createGain = () => this.gain;
     createBufferSource = () => this.source;
+    decodeAudioData = vi.fn().mockResolvedValue({ duration: 82 });
     createBuffer = vi.fn((_channels: number, length: number) => {
       const samples = new Float32Array(length);
       return { getChannelData: () => samples };
@@ -30,7 +34,7 @@ function mockAudio() {
   return { contexts, resume };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.mocked(focusRecording).mockReset(); vi.unstubAllGlobals(); });
 
 describe('focus sounds', () => {
   it('loops a user-selected sound, keeps it playing when collapsed, and stops it on request', async () => {
@@ -86,28 +90,38 @@ describe('focus sounds', () => {
   });
 });
 
-it('plays a bundled recording, keeps the playhead on pause, and releases it on a track change', async () => {
-  const user = userEvent.setup();
-  const tracks: Media[] = [];
-  class Media {
-    play = vi.fn().mockResolvedValue(undefined);
-    pause = vi.fn(); removeAttribute = vi.fn(); load = vi.fn();
-    volume = 1; loop = false;
-    constructor(readonly url: string) { tracks.push(this); }
-  }
-  vi.stubGlobal('Audio', Media);
+it('decodes a bundled recording once, resumes the same loop, and disposes it on switch', async () => {
+  const user = userEvent.setup(), { contexts } = mockAudio();
+  const bytes = new ArrayBuffer(8);
+  const read = vi.mocked(focusRecording).mockResolvedValue(bytes);
   const { unmount } = render(<FocusSound expanded />);
   await user.click(screen.getByRole('button', { name: 'Rain' }));
   await user.click(screen.getByRole('button', { name: 'Play Rain' }));
-  expect(tracks[0]).toMatchObject({ url: '/sounds/rain.mp3', loop: true });
-  await user.click(screen.getByRole('button', { name: 'Pause Rain' }));
-  expect(tracks[0]?.pause).toHaveBeenCalledOnce();
+  expect(read.mock.calls[0]?.[0]).toBe('rain');
+  expect(contexts[0]?.decodeAudioData).toHaveBeenCalledWith(bytes);
+  await user.click(await screen.findByRole('button', { name: 'Pause Rain' }));
+  expect(contexts[0]?.suspend).toHaveBeenCalledOnce();
   await user.click(screen.getByRole('button', { name: 'Play Rain' }));
-  expect(tracks[0]?.play).toHaveBeenCalledTimes(2);
+  expect(contexts[0]?.source.start).toHaveBeenCalledOnce();
   await user.click(screen.getByRole('button', { name: 'Forest birds' }));
-  expect(tracks[0]?.load).toHaveBeenCalledOnce();
-  expect(tracks[1]?.url).toBe('/sounds/forest.mp3');
-  expect(tracks[1]?.play).toHaveBeenCalledOnce();
+  expect(contexts[0]?.close).toHaveBeenCalledOnce();
+  expect(read.mock.calls[1]?.[0]).toBe('forest');
+  expect(contexts[1]?.source.loop).toBe(true);
   unmount();
-  expect(tracks[1]?.pause).toHaveBeenCalledOnce();
+  expect(contexts[1]?.close).toHaveBeenCalledOnce();
+});
+
+it('cancels an in-flight recording without starting it after another sound is selected', async () => {
+  const user = userEvent.setup(), { contexts } = mockAudio();
+  let finish!: () => void;
+  vi.mocked(focusRecording).mockImplementation(() => new Promise(resolve => { finish = () => resolve(new ArrayBuffer(8)); }));
+  render(<FocusSound expanded />);
+  await user.click(screen.getByRole('button', { name: 'Rain' }));
+  await user.click(screen.getByRole('button', { name: 'Play Rain' }));
+  expect(screen.getByRole('button', { name: 'Cancel loading Rain' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Brown noise' }));
+  finish();
+  expect(await screen.findByRole('button', { name: 'Pause Brown noise' })).toBeVisible();
+  expect(contexts[0]?.close).toHaveBeenCalledOnce();
+  expect(contexts[0]?.source.start).not.toHaveBeenCalled();
 });

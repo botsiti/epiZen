@@ -163,6 +163,8 @@ export const onTrayCommand = (handler: (command: unknown) => void) => listen<unk
 /** In the main window: the round or rest it published has run out, though its own timers may be held back. */
 export const onTimerDue = (handler: () => void) => listen('epizen://timer-due', handler);
 /** In the panel: what the main window last published; `null` before it has. */
+export const focusRecording = (sound: 'rain' | 'forest') => invoke<ArrayBuffer>('tray_recording', { sound });
+/** What the panel shows, as last published; `null` before the main window has published. */
 export const trayState = () => invoke<unknown>('tray_state');
 export const onTrayState = (handler: (panel: unknown) => void) => listen<unknown>('epizen://tray-state', (event) => handler(event.payload));
 /** The panel has just been shown: it refreshes, and the main window looks at the date again. */
