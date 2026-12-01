@@ -1,6 +1,6 @@
 import { act } from '@testing-library/react';
 import { flushAll } from '../../lib/saving';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { SettingsScreen, type SettingsDraft } from './SettingsScreen';
@@ -88,6 +88,7 @@ it('edits life spheres and task rules from the quest plugin and keeps the draft 
   expect(screen.getByTestId('settings-period-day')).toHaveAttribute('aria-pressed', 'true');
   await user.click(screen.getByRole('button', { name: 'Add category' }));
   await user.type(screen.getByRole('textbox', { name: 'Category name · new category' }), 'piano');
+  fireEvent.change(screen.getByLabelText('Color for piano'), { target: { value: '#ad6293' } });
   await user.click(screen.getByTestId('settings-nav-quests'));
   await user.click(screen.getByRole('button', { name: 'piano' }));
   await user.clear(screen.getByLabelText('XP per minute'));
@@ -108,6 +109,7 @@ it('edits life spheres and task rules from the quest plugin and keeps the draft 
   expect(saved.plugins).toMatchObject({ quests: true, periodic: true, library: true });
   expect(saved.homeSections?.library).toBe(false);
   const prefs = saved.rewards!.value, piano = prefs.categories.find((entry) => entry.tag === 'piano')!, music = prefs.areas.find((entry) => entry.name === 'Music')!;
+  expect(piano.color).toBe('#ad6293');
   expect(prefs.questRewards.presets.rare).toBe(375);
   expect(prefs.policies[0]!.categories[piano.id]).toMatchObject({ rateHundredths: 300, shares: [{ area: music.id, basisPoints: 10000 }] });
 });

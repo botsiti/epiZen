@@ -91,3 +91,7 @@
   .catalog-row + .catalog-row { border-top: 1px solid var(--rules-edge); }
 }
 @media (prefers-reduced-motion: reduce) { .catalog-action, .catalog-add, .rules-link { transition: none; } }
+
+.preferences .catalog-row > input.catalog-color { width: 24px; min-width: 24px; height: 24px; padding: 4px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
+.catalog-color::-webkit-color-swatch-wrapper { padding: 0; }
+.catalog-color::-webkit-color-swatch { border: 1px solid var(--border); border-radius: 50%; }

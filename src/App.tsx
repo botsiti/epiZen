@@ -37,7 +37,8 @@ import { pluginSettings, effectivePlugins, pluginPreferencesPatch, savedHomeSect
 import { PluginRoute } from './components/workspace/PluginRoute';
 import { MarkdownHome } from './components/workspace/MarkdownHome';
 import { Home } from './components/home/Home';
-import { rewardArea } from './lib/rewardRules';
+import { CategoryColors } from './components/CategoryColors';
+import { rewardArea, rewardCategory } from './lib/rewardRules';
 import { questActivity, taskTags } from './lib/questActivity';
 import { useQuestRules } from './components/settings/useQuestRules';
 import { QuestPage, StatisticsPage } from './components/insights/Insights';
@@ -93,7 +94,7 @@ import {
   type VaultFile,
   type VaultStatus,
 } from './lib/api';
-import { METRICS } from './lib/categories';
+import { defaultTaskColor, METRICS } from './lib/categories';
 import { addDays, addMonths, formatDate, parseDate, startOfMonth, today } from './lib/dates';
 import { parseDay, type Day } from './lib/day';
 import { addTask } from './lib/edits';
@@ -290,6 +291,7 @@ export function App() {
   const plugins = useMemo(() => effectivePlugins(configuredPlugins), [configuredPlugins]);
   const { document: rewardDocument, error: rewardError, retry: retryRewards, save: saveRewards } = useQuestRules(status?.state === 'open' ? status.root : undefined);
   const rewards = rewardDocument?.value;
+  const taskColor = useCallback((tag?: string) => (tag && rewards ? rewardCategory(rewards, tag)?.color : undefined) ?? defaultTaskColor(tag), [rewards]);
   const questPresets = rewards?.questRewards.presets;
   const questAreas = useMemo(() => rewards?.areas.filter((area) => !area.archived), [rewards]);
   const assistantOpen = plugins.spike && assistantRequested;
@@ -1029,7 +1031,7 @@ export function App() {
   </ErrorBoundary>;
 
   return (
-    <PluginDisplayProvider value={pluginDisplay}><div className={['app', right.open && !assistantOpen && 'has-right', assistantOpen && 'has-assistant', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
+    <PluginDisplayProvider value={pluginDisplay}><CategoryColors.Provider value={taskColor}><div className={['app', right.open && !assistantOpen && 'has-right', assistantOpen && 'has-assistant', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
       onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
       {wallpaper && <LiveWallpaper item={wallpaper} still={appearance.wallpaperStill} />}
@@ -1258,6 +1260,6 @@ export function App() {
         />
       )}
       {plugins.spike && <AssistantWorkspace glass={appearance.surface === 'glass'} key={status.root} context={{ root: status.root, now, calendarTimeZone, questAreas, questPresets, files, texts, currentPath: frontNote, dailyPath: assistantCatalog.index.get(periodKey('day', now)), dailyAmbiguous: !assistantCatalog.index.has(periodKey('day', now)) && (assistantCatalog.matches.get(periodKey('day', now))?.length ?? 0) > 1, periodic, recognition, features: { periodic: plugins.periodic, cbt: plugins.cbt, quests: plugins.quests, library: plugins.library, calendar: plugins.calendar }, settings: assistantSettings }} open={assistantOpen} onOpen={() => setAssistantOpen(true)} onClose={() => setAssistantOpen(false)} onSaved={noteSaved} onRefresh={refresh} onOpenCalendar={(time) => { setAssistantCalendar({ time, token: Date.now() }); go({ kind: 'calendar' }); }} onOpenNote={(path, cbt, start) => { if (cbt) setAssistantCbt({ path, token: Date.now(), start }); openNote(path); }} onSaveSettings={saveAssistantSettings} />}
-    </div></PluginDisplayProvider>
+    </div></CategoryColors.Provider></PluginDisplayProvider>
   );
 }
