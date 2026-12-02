@@ -1,0 +1,81 @@
+.vault-manager {
+  padding: 0;
+  width: min(740px, calc(100vw - 48px));
+  max-height: calc(100vh - 64px);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--palette-bg);
+  color: var(--text);
+  overflow: auto;
+}
+
+.vault-manager::backdrop { background: rgb(0 0 0 / 56%); }
+.vault-manager-header { display: flex; align-items: center; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--border); }
+.vault-manager-header h1 { font-size: 22px; font-weight: 600; margin: 0; flex: 1; }
+.vault-manager-header .icon-button { width: 32px; height: 32px; }
+.vault-manager-columns { display: grid; grid-template-columns: minmax(0, 248px) minmax(0, 1fr); min-height: 360px; }
+.vault-manager-recents { background: var(--palette-sidebar); border-right: 1px solid var(--border); padding: 24px 12px; }
+.vault-manager-recents h2 { margin: 0 12px 12px; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
+.vault-manager-recents p { margin: 0 12px; color: var(--text-muted); font-size: 13px; }
+.vault-manager-recents ul { display: grid; gap: 4px; list-style: none; padding: 0; margin: 0; max-height: min(320px, 45vh); overflow: auto; }
+.vault-manager-row,
+.vault-manager-actions button {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text);
+  background: transparent;
+  padding: 10px 12px;
+  font: inherit;
+  cursor: pointer;
+  transition: background 120ms ease-out, border-color 120ms ease-out;
+}
+.vault-manager-row:hover { background: var(--palette-surface); }
+.vault-manager-row[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 10%, var(--palette-sidebar)); border-color: color-mix(in srgb, var(--accent) 27%, transparent); }
+.vault-manager-row > svg,
+.vault-manager-actions button > svg:first-child { color: var(--accent); }
+.vault-manager-row strong, .vault-manager-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vault-manager-row strong, .vault-manager-actions strong { font-size: 14px; font-weight: 600; }
+.vault-manager-row small, .vault-manager-actions small { display: block; margin-top: 4px; font-size: 12px; color: var(--text-muted); }
+.vault-manager-current { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.vault-manager-content { min-width: 0; padding: 24px; }
+.vault-manager-actions { display: grid; gap: 8px; }
+.vault-manager-actions button { padding: 14px; background: var(--palette-surface); border-color: var(--border); }
+.vault-manager-actions button:hover { border-color: var(--accent); }
+.vault-manager-actions button > svg:last-child { color: var(--text-muted); }
+.vault-manager-selection { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }
+.vault-manager-content h2 { margin: 0 0 6px; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.vault-manager-content p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--text-muted); overflow-wrap: anywhere; }
+.vault-manager-controls { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.vault-manager-primary {
+  background: var(--accent);
+  color: var(--palette-bg);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 7px 12px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.vault-manager-primary:hover { background: color-mix(in srgb, var(--accent) 85%, var(--text)); }
+.vault-manager button:disabled { opacity: .55; cursor: default; }
+.vault-manager button:focus-visible, .vault-manager input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vault-manager-form h2 { font-size: 24px; }
+.vault-manager-form label { display: block; margin: 24px 0 8px; color: var(--text-muted); font-size: 13px; }
+.vault-manager-form input { background: var(--palette-surface); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; width: 100%; color: var(--text); font: inherit; }
+.vault-manager-content .vault-manager-feedback { margin-top: 16px; }
+@media (max-width: 570px) {
+  .vault-manager { width: calc(100vw - 24px); }
+  .vault-manager-columns { grid-template-columns: 1fr; min-height: 0; }
+  .vault-manager-recents { border-right: none; border-bottom: 1px solid var(--border); padding-block: 16px; }
+  .vault-manager-recents ul { max-height: 132px; }
+  .vault-manager-content { padding: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vault-manager-row, .vault-manager-actions button { transition: none; }
+}

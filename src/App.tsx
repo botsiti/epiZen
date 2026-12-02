@@ -51,6 +51,7 @@ import { useLibraryFilters } from './components/library/useLibraryFilters';
 import type { PeriodicSpec } from './components/periodic/types';
 import { MissingNote, NoVault, Problem, Unsaved } from './components/Screens';
 import { VaultSetup } from './components/workspace/VaultSetup';
+import { VaultManager, type VaultOperation } from './components/workspace/VaultManager';
 import { changedPeriodicLocations, calendarLocations, createStarterVault, starterNotes, vaultPreferences, vaultPreferencesPatch } from './lib/vaultSetup';
 import { librarySources } from './lib/librarySources';
 import { attachmentLocation, creationFolder } from './lib/filePreferences';
@@ -89,9 +90,13 @@ import {
   guardClose,
   listFiles,
   pickVault,
+  openRecentVault,
+  createVault,
+  relocateVault,
+  onMenu,
   readAllNotes,
   readNote,
-  writeNote,
+  writeNoteScoped,
   updateSettings,
   vaultStatus,
   type Settings,
@@ -184,7 +189,7 @@ export function App() {
   const [revealedPath, setRevealedPath] = useState<string>();
   const [leftOpen, setLeftOpen] = useState(true);
   const [loads, setLoads] = useState(0);
-  const [folderError, setFolderError] = useState<string>();
+  const [vaultManager, showVaultManager] = useState<{ create: boolean; recent?: string }>();
   const fileOperation = useRef(false);
   const [fileBusy, setFileBusy] = useState(false);
   const [settings, setSettings] = useState<Settings>({});
@@ -241,7 +246,7 @@ export function App() {
       setSettings(stored);
       setAppearance(appearanceSettings(stored.appearance));
       // The tabs and the right sidebar as they were left in this vault, never a note that is gone.
-      if (next.state === 'open') restore(stored.workspace, { vault: next.root, notes: new Set(found.map((file) => file.path)) });
+      if (next.state === 'open') restore((stored.workspaceByVault as Record<string, unknown> | undefined)?.[next.root] ?? stored.workspace, { vault: next.root, notes: new Set(found.map((file) => file.path)) });
       setRight(parseRightSidebar(stored.rightSidebar));
       setLeftOpen(stored.leftSidebarOpen !== false);
       setSetup((previous) => previous === 'create' ? 'create' : undefined);
@@ -267,7 +272,7 @@ export function App() {
     let flushing = false;
     let warned: string | undefined;
     const stop = guardClose(() => {
-      if (flushing) return;
+      if (flushing || fileOperation.current) return;
       flushing = true;
       void flushAll().then((unsaved) => {
         flushing = false;
@@ -474,13 +479,14 @@ export function App() {
     if (!kindOfPath(path)) throw new Error('Only library notes can be deleted here.');
     const unsaved = await flushAll();
     if (unsaved.length) throw new Error('Save or recover the unsaved notes before deleting.');
-    const expected = await readNote(path);
-    const destination = await trashNote(path, expected);
+    if (!vault) throw new Error('No vault is open.');
+    const expected = await readNote(path, vault);
+    const destination = await trashNote(path, expected, vault);
     update((previous) => previous.tabs.filter((tab) => notePath(currentView(tab)) === path).reduce((next, tab) => closeTab(next, tab.id), previous));
     setFiles((previous) => previous.filter((file) => file.path !== path));
     setTexts((previous) => { const next = new Map(previous); next.delete(path); return next; });
     return destination;
-  }, [update]);
+  }, [update, vault]);
   // A library note opens as its media page; finding it a cover reads the vault again, for the note and its new image.
   const mediaPage = useMemo(() => {
     const spec = plugins.library && view.kind === 'note' ? kindOfPath(view.path) : undefined;
@@ -500,17 +506,18 @@ export function App() {
     (path: string, edit: (text: string) => string, failed: string): Promise<string | undefined> => {
       const job = edits.current.then(async () => {
         try {
-          const current = await readNote(path);
+          if (!vault) throw new Error('No vault is open.');
+          const current = await readNote(path, vault);
           const next = edit(current);
           if (next === current) return undefined;
-          await writeNote(path, next, current);
+          await writeNoteScoped(vault, path, next, current);
           noteSaved(path, next);
           setEditError(undefined);
           return undefined;
         } catch (err) {
           const problem = err instanceof Error ? err.message : String(err);
           setEditError(`${failed}: ${problem}`);
-          const fresh = await readNote(path).catch(() => undefined);
+          const fresh = vault ? await readNote(path, vault).catch(() => undefined) : undefined;
           if (fresh !== undefined) noteSaved(path, fresh);
           return problem;
         }
@@ -518,7 +525,7 @@ export function App() {
       edits.current = job.then(() => undefined);
       return job;
     },
-    [noteSaved],
+    [noteSaved, vault],
   );
   const onQuestToggle = useCallback((quest: Quest) => void editNote(quest.path, (text) => toggleQuest(text, quest, new Date()), 'The quest wasn\'t changed'), [editNote]);
   const onQuestProgress = useCallback(
@@ -585,23 +592,57 @@ export function App() {
     setFolders((previous) => [...new Set([...previous, path])]);
   };
 
-  const chooseFolder = useCallback(async (create = false) => {
-    if (fileOperation.current) return;
-    setFolderError(undefined);
-    try {
-      if ((await flushAll()).length) throw new Error('Save or recover your unsaved notes before switching vaults.');
-      if (!(await pickVault())) return;
-      setSetup(create ? 'create' : undefined);
-      setStatus(undefined);
-      reset();
-      resetExplorer();
-      setRevealedPath(undefined); setFinder(undefined);
-      setLoads((n) => n + 1);
-    } catch (err) {
-      // The vault that was open stays open.
-      setFolderError(String(err));
+  const openVaultManager = useCallback((create = false, recent?: string) => {
+    if (fileOperation.current || document.querySelector('[aria-modal="true"]')) return;
+    showVaultManager({ create, recent });
+  }, []);
+  useEffect(() => {
+    const stop = onMenu((item) => {
+      if (item === 'open-vault' || item === 'manage-vaults') openVaultManager();
+      if (item === 'new-vault') openVaultManager(true);
+      if (item.startsWith('recent-vault:')) openVaultManager(false, item.slice('recent-vault:'.length));
+    });
+    return () => { void stop.then((unlisten) => unlisten()).catch(() => undefined); };
+  }, [openVaultManager]);
+
+  const switchVault = useCallback(async (operation: VaultOperation) => {
+    if (fileOperation.current) throw new Error('Wait for the current file action to finish.');
+    const relocating = operation.kind === 'rename' || operation.kind === 'move';
+    if (relocating && timerBusy.current) throw new Error('Finish or recover your focus session before renaming or moving a vault.');
+    if (operation.kind === 'recent' && operation.root === vault) return true;
+    if (ws.tabs.some((tab) => tab.history.some((view) => view.kind === 'unsaved'))) {
+      throw new Error('Copy the text from your recovery tabs and close those tabs before switching vaults.');
     }
-  }, [reset, resetExplorer]);
+
+    fileOperation.current = true;
+    try {
+      const unsaved = await flushAll();
+      if (unsaved.length) throw new Error('Save or recover your unsaved changes before switching vaults.');
+      await edits.current;
+      let changed: boolean;
+      if (relocating) changed = await relocateVault(operation.root, operation.kind === 'rename' ? operation.name : undefined);
+      else if (operation.kind === 'recent') changed = (await openRecentVault(operation.root)).state === 'open';
+      else changed = Boolean(await (operation.kind === 'create' ? createVault(operation.name) : pickVault()));
+      if (!changed) return false;
+      if (relocating && operation.root !== vault) return true;
+      flushSync(() => {
+        setSetup(operation.kind === 'create' ? 'create' : undefined);
+        setStatus(undefined);
+        showVaultManager(undefined);
+        reset();
+        resetExplorer();
+        setRevealedPath(undefined);
+        setFinder(undefined);
+        setAssistantOpen(false);
+        setAssistantCalendar(undefined);
+        setAssistantCbt(undefined);
+        setLoads((count) => count + 1);
+      });
+      return true;
+    } finally {
+      fileOperation.current = false;
+    }
+  }, [vault, ws.tabs, reset, resetExplorer]);
 
   // Add in the library created a note (and maybe its cover): read the vault again, then open it.
   const mediaCreated = useCallback(
@@ -614,12 +655,13 @@ export function App() {
 
   const create = useCallback(
     async (path: string) => {
-      await createNote(path, '');
+      if (!vault) throw new Error('No vault is open.');
+      await createNote(path, '', vault);
       go({ kind: 'note', path, editing: true });
       // The note exists now; reading the vault again only updates the sidebar and links.
       refresh().catch(() => undefined);
     },
-    [go, refresh],
+    [go, refresh, vault],
   );
 
   // A day, week or month's note: the one it has, or one created with built-in starting text.
@@ -731,11 +773,17 @@ export function App() {
   );
   const finishSetup = useCallback(async (next: PeriodicSettings, reading: PeriodicRecognition, create = false) => {
     if (status?.state !== 'open') throw new Error('No vault is open.');
-    if (create) await createStarterVault(starterNotes(now), await readAllNotes(), createNote);
-    const patch = vaultPreferencesPatch(settings, status.root, preferences.complete ? rememberPeriodic(periodic, next) : next, reading);
-    setSettings(await updateSettings({ ...patch, ...pluginPreferencesPatch({ ...settings, ...patch }, status.root, configuredPlugins, homeSections, features.checkIns), ...(!preferences.complete && settings.libraryFilters === undefined ? { libraryFilters: DEFAULT_FILTERS } : {}) }));
-    await refresh();
-    setSetup(undefined);
+    if (fileOperation.current) throw new Error('Wait for the current file action to finish.');
+    fileOperation.current = true;
+    try {
+      if (create) await createStarterVault(starterNotes(now), await readAllNotes(), (path, text) => createNote(path, text, status.root));
+      const patch = vaultPreferencesPatch(settings, status.root, preferences.complete ? rememberPeriodic(periodic, next) : next, reading);
+      setSettings(await updateSettings({ ...patch, ...pluginPreferencesPatch({ ...settings, ...patch }, status.root, configuredPlugins, homeSections, features.checkIns), ...(!preferences.complete && settings.libraryFilters === undefined ? { libraryFilters: DEFAULT_FILTERS } : {}) }));
+      await refresh();
+      setSetup(undefined);
+    } finally {
+      fileOperation.current = false;
+    }
   }, [status, settings, periodic, preferences.complete, now, refresh, configuredPlugins, homeSections, features.checkIns]);
 
   // The calendar's and the timer's writes: one at a time, over the text the app last read.
@@ -845,7 +893,7 @@ export function App() {
       }
       if (action === 'delete') {
         const expected = await readNote(path, vault);
-        await trashNote(path, expected);
+        await trashNote(path, expected, vault);
         update((previous) => previous.tabs.filter((item) => notePath(currentView(item)) === path).reduce((next, item) => closeTab(next, item.id), previous));
         setFiles((previous) => previous.filter((file) => file.path !== path));
         setTexts((previous) => { const next = new Map(previous); next.delete(path); return next; });
@@ -1053,25 +1101,27 @@ export function App() {
   const graphActions = { onVault: () => go({ kind: 'graph' }), onOpen: openNode, onLocal: openLocal, textOf, onRetry: graphPrefs.retry, saveError: graphPrefs.error,
     onContextMenu: (node: GraphNode, x: number, y: number) => setNoteMenu({ path: node.path ?? node.title, x, y, node }) };
   if (!status) return null;
+  const vaultPanel = vaultManager && <VaultManager current={vault} startCreating={vaultManager.create} requestedRoot={vaultManager.recent}
+    onRun={switchVault} onClose={() => showVaultManager(undefined)} />;
   if (status.state !== 'open') {
     return (
-      <NoVault
+      <><NoVault
         message={status.state === 'error' ? status.message : undefined}
-        onOpenFolder={() => void chooseFolder()}
-        onCreateVault={() => void chooseFolder(true)}
-        folderError={folderError}
-      />
+        onOpenFolder={() => openVaultManager()}
+        onCreateVault={() => openVaultManager(true)}
+      />{vaultPanel}</>
     );
   }
 
-  if (setup) return <ErrorBoundary label="Vault setup" key={status.root}>
+  if (setup) return <><ErrorBoundary label="Vault setup" key={status.root}>
     <VaultSetup key={status.root} name={status.name} create={setup === 'create'} periodic={periodic} recognition={recognition} files={files} texts={texts} folders={folders} onSave={finishSetup} onSkip={() => finishSetup(periodic, recognition)} />
-  </ErrorBoundary>;
+  </ErrorBoundary>{vaultPanel}</>;
 
   return (
     <PluginDisplayProvider value={pluginDisplay}><CategoryColors.Provider value={taskColor}><div className={['app', right.open && !assistantOpen && 'has-right', assistantOpen && 'has-assistant', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
       onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
+      {vaultPanel}
       {wallpaper && <LiveWallpaper item={wallpaper} still={appearance.wallpaperStill} />}
       {finder && <FileFinder key={status.root} mode={finder} root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} />}
       {leftOpen && <Sidebar ref={sidebar} revealedFile={revealedFile}
@@ -1092,7 +1142,7 @@ export function App() {
         onRevealFolder={revealExplorerFolder}
         onMoveNote={moveFromExplorer}
         onNewBase={plugins.bases ? () => go({ kind: 'new', item: 'base', folder: creationFolder(preferences.fileDefaults, 'note', view.kind === 'note' ? view.path : undefined) }) : undefined}
-        onOpenFolder={() => void chooseFolder()}
+        onOpenFolder={() => openVaultManager()}
         onSettings={(newTab) => go({ kind: 'settings' }, newTab)}
         onGraph={(newTab) => go({ kind: 'graph' }, newTab)}
         onCalendar={(newTab) => go({ kind: 'calendar' }, newTab)}
@@ -1102,7 +1152,6 @@ export function App() {
         onStatistics={(newTab) => go({ kind: 'statistics' }, newTab)}
         onNoteMenu={(path, x, y) => { if (!/\.base$/i.test(path)) setNoteMenu({ path, x, y }); }}
         timer={plugins.timer && <TimerPill timer={timer} onOpen={() => go(plugins.calendar ? { kind: 'calendar' } : { kind: 'settings', section: 'timer' })} />}
-        folderError={folderError}
         calendar={
           plugins.periodic && <Calendar
             calendarEnabled={plugins.calendar}

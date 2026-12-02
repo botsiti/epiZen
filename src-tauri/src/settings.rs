@@ -3,6 +3,7 @@
 //! Markdown that only Obsidian's own files sit beside.
 
 mod prompt;
+mod vaults;
 
 use std::fs;
 use std::io::{self, Write};
@@ -93,6 +94,17 @@ impl Settings {
             }
             Err(error) => return Err(error),
         };
+        if let Some(root) = patch.get(LAST_VAULT).and_then(Value::as_str) {
+            vaults::remember(&mut settings, root);
+        }
+        if let Some(workspace) = patch.get("workspace")
+            && let Some(root) = workspace["vault"].as_str()
+        {
+            let collection = settings.entry("workspaceByVault").or_insert_with(|| Value::Object(Map::new()));
+            if let Some(collection) = collection.as_object_mut() {
+                collection.insert(root.into(), workspace.clone());
+            }
+        }
         for (key, value) in patch {
             if value.is_null() {
                 settings.remove(&key);
@@ -106,7 +118,7 @@ impl Settings {
 
     /// Keys only the backend sets: the page may not choose the folder the app opens.
     pub fn is_private(key: &str) -> bool {
-        key == LAST_VAULT
+        vaults::private(key)
     }
 
     pub fn last_vault(&self) -> Option<PathBuf> {
@@ -139,7 +151,7 @@ impl Settings {
     }
 
     fn reward_location(&self, root: &str) -> io::Result<(PathBuf, String)> {
-        Ok((self.directory_outside_vault(root)?, format!("xp-rules-{:x}.md", Sha256::digest(root.as_bytes()))))
+        Ok((self.directory_outside_vault(root)?, format!("xp-rules-{:x}.md", Sha256::digest(self.vault_storage(root).as_bytes()))))
     }
 
     fn reward_document(&self, root: &str) -> io::Result<Option<(u64, Value, String)>> {
@@ -222,13 +234,30 @@ impl Settings {
         if root.is_empty() || root.len() > 4096 || id.is_empty() || id.len() > 80 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
             return Err(io::Error::other("Invalid conversation identifier."));
         }
-        let folder = format!("{:x}", Sha256::digest(root.as_bytes()));
+        let folder = format!("{:x}", Sha256::digest(self.vault_storage(root).as_bytes()));
         Ok(self.file.parent().unwrap_or(Path::new(".")).join("assistant-conversations").join(folder).join(format!("{id}.json")))
     }
 
     pub fn assistant_chat(&self, root: &str, id: &str) -> io::Result<Value> {
         let bytes = fs::read(self.chat_path(root, id)?)?;
-        serde_json::from_slice(&bytes).map_err(io::Error::other)
+        let mut value: Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        if let Some(state) = value.get_mut("state").filter(|state| state.is_object())
+            && let Some(previous) = state["root"].as_str().filter(|previous| *previous != root).map(str::to_owned)
+            && self.vault_storage(root) != root
+        {
+            // This document is already isolated by its app-owned storage namespace.
+            state["root"] = root.into();
+            if state["run"]["root"].as_str() == Some(&previous) { state["run"]["root"] = root.into(); }
+            if let Some(actions) = state["actions"].as_array_mut() {
+                for action in actions {
+                    if action["change"]["root"].as_str() == Some(&previous) { action["change"]["root"] = root.into(); }
+                    if action["result"]["change"]["root"].as_str() == Some(&previous) {
+                        action["result"]["change"]["root"] = root.into();
+                    }
+                }
+            }
+        }
+        Ok(value)
     }
 
     pub fn assistant_chats(&self, root: &str) -> io::Result<Vec<Value>> {

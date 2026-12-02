@@ -54,7 +54,11 @@ function copyDemoVault() {
   // Vault::open canonicalizes paths (on macOS, /var resolves to /private/var).
   // Settings must use the same roots or the test vaults appear to need first-run setup.
   const canonicalParent = realpathSync(dirname(copy));
-  writeFileSync(join(config, 'settings.json'), JSON.stringify({ periodic: PERIODIC, legacyPeriodicVault: join(canonicalParent, 'demo-vault'), vaults: { [join(canonicalParent, 'preferences-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'bases-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'base-files-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'assistant-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'filters-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'big-vault')]: { complete: true, periodic: DEFAULT_PERIODIC } } }));
+  const fieldNotes = join(canonicalParent, 'Field Notes');
+  const readingRoom = join(canonicalParent, 'Reading Room');
+  mkdirSync(fieldNotes);
+  mkdirSync(readingRoom);
+  writeFileSync(join(config, 'settings.json'), JSON.stringify({ recentVaults: [fieldNotes, readingRoom], periodic: PERIODIC, legacyPeriodicVault: join(canonicalParent, 'demo-vault'), vaults: { [join(canonicalParent, 'preferences-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'bases-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'base-files-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'assistant-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'filters-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'big-vault')]: { complete: true, periodic: DEFAULT_PERIODIC } } }));
   // A generated vault for the graph's 2,000-note check, beside the copy so it goes with it.
   makeBigVault(join(dirname(copy), 'big-vault'));
   mkdirSync(join(dirname(copy), 'starter-vault'));
@@ -88,6 +92,7 @@ export const config: WebdriverIO.Config = {
     launch(4454, './specs/assistant.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'assistant-vault')]),
     launch(4455, './specs/library-filters.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'filters-vault')]),
     launch(4449, './specs/setup.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'starter-vault')]),
+    launch(4456, './specs/vault-manager.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'Field Notes')]),
   ],
   services: [['@wdio/tauri-service', { driverProvider: 'embedded' }]],
   framework: 'mocha',

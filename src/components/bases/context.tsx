@@ -10,7 +10,7 @@ export function BasesProvider({ files, texts, root, enabled = true, onRefresh, o
   const rows = useMemo(() => enabled ? baseRows(files, texts) : [], [files, texts, enabled]);
   const queue = useRef(Promise.resolve());
   const editProperty = useCallback((path: string, key: string, before: unknown, after: unknown) => {
-    const job = queue.current.catch(() => undefined).then(async () => { if (!root || !enabled) throw new Error('Enable epiBase in this vault first.'); const current = await readNote(path); const next = setBaseProperty(current, key, before, after); if (next !== current) { await writeNoteScoped(root, path, next, current); onNoteSaved?.(path, next); } });
+    const job = queue.current.catch(() => undefined).then(async () => { if (!root || !enabled) throw new Error('Enable epiBase in this vault first.'); const current = await readNote(path, root); const next = setBaseProperty(current, key, before, after); if (next !== current) { await writeNoteScoped(root, path, next, current); onNoteSaved?.(path, next); } });
     queue.current = job; void trackSave(job.then(() => undefined, () => path)); return job;
   }, [root, enabled, onNoteSaved]);
   const value = useMemo(() => ({ rows, files, texts, root, enabled, onRefresh, onRecover, onNewNote, onOpenSettings, onEditProperty: root && enabled ? editProperty : undefined }), [rows, files, texts, root, enabled, onRefresh, editProperty, onRecover, onNewNote, onOpenSettings]);

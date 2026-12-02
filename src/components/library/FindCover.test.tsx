@@ -72,7 +72,7 @@ describe('Find covers, in the library', () => {
     await user.click(within(row('Ikiru')).getByTestId('covers-tick'));
     await user.click(screen.getByTestId('covers-save'));
     await waitFor(() => expect(screen.getByTestId('covers-hint')).toHaveTextContent('Saved 1 cover.'));
-    expect(api.fetchImageIntoVault).toHaveBeenCalledWith('https://coverartarchive.org/release-group/bc7740e1-02c9-3ab7-9869-0e0c79acf941/front-500', 'Rating/music/_attachments/antics.jpg');
+    expect(api.fetchImageIntoVault).toHaveBeenCalledWith('https://coverartarchive.org/release-group/bc7740e1-02c9-3ab7-9869-0e0c79acf941/front-500', 'Rating/music/_attachments/antics.jpg', '/demo');
     expect(api.writeNote).toHaveBeenCalledTimes(1);
     expect(disk.get('Rating/music/Antics.md')).toBe(
       '---\nArtist: Interpol\nYear: 2004\nlistened: 2026-10-07\ngenre:\n  - indie rock\n  - alternative rock\n  - indie\nrating: 77\nfavorite tracks:\n---\n[[00. Music 2026 MOC|music 2026]]\n\n![[antics.png|240]]\n',
@@ -104,6 +104,7 @@ describe('Find covers, in the library', () => {
 function renderPage(text: string, onCoverSaved = vi.fn(() => Promise.resolve())) {
   render(
     <MediaPage
+        vaultRoot="/demo"
       spec={kindSpec('film')}
       path="Rating/kino/Ikiru (Жить).md"
       text={text}
@@ -134,7 +135,7 @@ describe('Find cover, on a media page', () => {
     expect(screen.getByTestId('cover-where')).toHaveTextContent('Saves the cover in Rating/kino/_attachments and fills Director.');
     await user.click(screen.getByTestId('cover-save'));
     await waitFor(() => expect(onCoverSaved).toHaveBeenCalled());
-    expect(api.fetchImageIntoVault).toHaveBeenCalledWith('https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3a/Ikiru_poster.jpg/500px-Ikiru_poster.jpg', 'Rating/kino/_attachments/ikiru-жить.jpg');
+    expect(api.fetchImageIntoVault).toHaveBeenCalledWith('https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3a/Ikiru_poster.jpg/500px-Ikiru_poster.jpg', 'Rating/kino/_attachments/ikiru-жить.jpg', '/demo');
     expect(disk.get('Rating/kino/Ikiru (Жить).md')).toBe(
       '---\nrating: 90\nDirector: Akira Kurosawa\nYear: 1952\ngenre:\n  - drama\nWatched: 2026-01-31\n---\n[[00. Kino 2026]]\n\n![[ikiru-жить.png|200]]\n\nA clerk learns he is ill.\n',
     );

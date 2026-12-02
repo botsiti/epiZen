@@ -50,14 +50,12 @@ interface Props {
   onNoteMenu: (path: string, x: number, y: number) => void;
   /** The focus timer while it runs, at the top. */
   timer?: ReactNode;
-  /** Why the last folder the user picked couldn't be opened. */
-  folderError?: string;
   /** Shown above the notes. */
   calendar?: ReactNode;
 }
 
 export function Sidebar({ ref, ...props }: Props) {
-  const { vaultName, tree, selected, isFolderOpen, onToggleFolder, onCollapseFolders, onOpenNote, onHome, onNewNote, onOpenFolder, onSettings, onGraph, onCalendar, onLibrary, onQuests, onStatistics, onHabits, onNoteMenu, timer, folderError, calendar } = props;
+  const { vaultName, tree, selected, isFolderOpen, onToggleFolder, onCollapseFolders, onOpenNote, onHome, onNewNote, onOpenFolder, onSettings, onGraph, onCalendar, onLibrary, onQuests, onStatistics, onHabits, onNoteMenu, timer, calendar } = props;
   const [creating, setCreating] = useState<string>();
   const newFolder = useRef<HTMLButtonElement>(null);
   const fileTree = useRef<HTMLUListElement>(null);
@@ -137,11 +135,10 @@ export function Sidebar({ ref, ...props }: Props) {
         <div className="sidebar-utilities">
           <button type="button" className="sidebar-action" aria-current={props.currentView === 'settings' ? 'page' : undefined}
             {...openClicks(onSettings)} data-testid="open-settings"><PreferenceIcon name="settings" />Settings</button>
-          <button type="button" className="sidebar-action" onClick={onOpenFolder} title="Open another vault…" aria-label="Open another vault…" data-testid="open-folder">
+          <button type="button" className="sidebar-action" onClick={onOpenFolder} title="Open or manage vaults" aria-label="Open vaults" data-testid="open-folder">
             <PreferenceIcon name="files" />Open vault…
           </button>
         </div>
-        {folderError && <p className="sidebar-error">{folderError}</p>}
       </div>
     </nav>
   );
