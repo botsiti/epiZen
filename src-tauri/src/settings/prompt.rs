@@ -3,7 +3,7 @@ use super::*;
 impl Settings {
     fn prompt_path(&self, root: &str) -> io::Result<PathBuf> {
         if root.is_empty() || root.len() > 4096 { return Err(io::Error::other("Invalid vault identifier.")); }
-        Ok(self.file.with_file_name("assistant-prompts").join(format!("{:x}.json", Sha256::digest(root.as_bytes()))))
+        Ok(self.file.with_file_name("assistant-prompts").join(format!("{:x}.json", Sha256::digest(self.vault_storage(root).as_bytes()))))
     }
     pub fn prompt_document(&self, root: &str) -> io::Result<Value> {
         let path = self.prompt_path(root)?;

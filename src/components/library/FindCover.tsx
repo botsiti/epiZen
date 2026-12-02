@@ -15,6 +15,7 @@ import { coverAsk, hasRemoteImage } from './remoteImage';
 interface Props {
   spec: KindSpec & { source: Source };
   path: string;
+  vaultRoot?: string;
   /** The note as the page shows it: the cover is written only while the note still holds this. */
   text: string;
   files: VaultFile[];
@@ -39,7 +40,7 @@ const reason = (err: unknown) => (err instanceof Error ? err.message : String(er
  * _attachments and embeds it, filling the maker, year and genres the note leaves empty; changing
  * a cover only points its embed at the new image, and the old one stays.
  */
-export function FindCover({ spec, path, text, files, change, onClose, onSaved }: Props) {
+export function FindCover({ spec, path, vaultRoot, text, files, change, onClose, onSaved }: Props) {
   const entry = useMemo(() => readEntry(path, text, linkResolver(files)), [path, text, files]);
   const wanted = useMemo(() => (entry ? wantedOf(entry) : undefined), [entry]);
   const first = entry ? [searchTitle(entry.title), entry.maker].filter(Boolean).join(' ') : '';
@@ -125,7 +126,11 @@ export function FindCover({ spec, path, text, files, change, onClose, onSaved }:
     setSaving(true);
     setError(undefined);
     try {
-      await saveFound({ path, expected: text, candidate: chosen, files, change }, { readNote, fetchImageIntoVault, writeNote });
+      await saveFound({ path, expected: text, candidate: chosen, files, change }, {
+        readNote: (path) => readNote(path, vaultRoot),
+        fetchImageIntoVault: (url, path) => fetchImageIntoVault(url, path, vaultRoot),
+        writeNote: (path, text, expected) => writeNote(path, text, expected, vaultRoot),
+      });
       await onSaved();
       onClose();
     } catch (err) {

@@ -22,6 +22,12 @@ const SETTINGS: &str = "settings";
 const HOME: &str = "home";
 const LIBRARY: &str = "library";
 const TODAY: &str = "today";
+const FILE: &str = "file-menu";
+const RECENTS: &str = "recent-vaults-menu";
+const OPEN_VAULT: &str = "open-vault";
+const MANAGE_VAULTS: &str = "manage-vaults";
+const NEW_VAULT: &str = "new-vault";
+const RECENT_PREFIX: &str = "recent-vault:";
 const CLOSE_WINDOW: &str = "close-window";
 
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
@@ -58,11 +64,18 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                     &PredefinedMenuItem::quit(app, None)?,
                 ],
             )?,
-            &Submenu::with_items(
+            &Submenu::with_id_and_items(
                 app,
+                FILE,
                 "File",
                 true,
                 &[
+                    &MenuItem::with_id(app, OPEN_VAULT, "Open Vault…", true, None::<&str>)?,
+                    &Submenu::with_id_and_items(app, RECENTS, "Open Recent Vault", true, &[
+                        &MenuItem::with_id(app, MANAGE_VAULTS, "Show All Vaults…", true, None::<&str>)?,
+                    ])?,
+                    &MenuItem::with_id(app, NEW_VAULT, "New Vault…", true, None::<&str>)?,
+                    &separator()?,
                     &MenuItem::with_id(app, NEW_NOTE, "New Note", true, Some("CmdOrCtrl+N"))?,
                     &MenuItem::with_id(app, "new-folder", "New Folder…", true, None::<&str>)?,
                     &MenuItem::with_id(app, "reveal-current", "Reveal Current File in Navigation", true, None::<&str>)?,
@@ -156,6 +169,25 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     )
 }
 
+pub fn update_recent<R: Runtime>(app: &AppHandle<R>, entries: Vec<crate::vault_management::RecentVault>) -> tauri::Result<()> {
+    let Some(file) = app.menu().and_then(|menu| menu.get(FILE)) else { return Ok(()) };
+    let Some(recent) = file.as_submenu().and_then(|file| file.get(RECENTS)) else { return Ok(()) };
+    let Some(recent) = recent.as_submenu() else { return Ok(()) };
+    while recent.items()?.len() > 1 { recent.remove_at(0)?; }
+    let count = entries.len();
+    for (index, entry) in entries.iter().enumerate() {
+        let label = if entries.iter().filter(|other| other.name == entry.name).count() > 1 {
+            format!("{}  •  {}", entry.name, std::path::Path::new(&entry.root).parent().unwrap_or(std::path::Path::new("/")).display())
+        } else {
+            entry.name.clone()
+        };
+        let item = MenuItem::with_id(app, format!("{RECENT_PREFIX}{}", entry.root), label, true, None::<&str>)?;
+        recent.insert(&item, index)?;
+    }
+    if count > 0 { recent.insert(&PredefinedMenuItem::separator(app)?, count)?; }
+    Ok(())
+}
+
 /// What a click on one of the items above (or its shortcut) does.
 pub fn handle<R: Runtime>(app: &AppHandle<R>, id: &str) {
     // With the menu bar's panel in front, ⌘W closes the panel, not a tab behind it.
@@ -165,6 +197,15 @@ pub fn handle<R: Runtime>(app: &AppHandle<R>, id: &str) {
             .is_some_and(|panel| panel.is_focused().unwrap_or(false))
     {
         crate::tray::hide(app);
+        return;
+    }
+    if matches!(id, OPEN_VAULT | MANAGE_VAULTS | NEW_VAULT) || id.starts_with(RECENT_PREFIX) {
+        if let Some(window) = app.get_webview_window("main") {
+            if !window.is_visible().unwrap_or(false) { let _ = window.show(); }
+            if window.is_minimized().unwrap_or(false) { let _ = window.unminimize(); }
+            let _ = window.set_focus();
+            let _ = window.emit(MENU_EVENT, id);
+        }
         return;
     }
     match id {

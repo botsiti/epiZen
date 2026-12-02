@@ -45,11 +45,9 @@ interface NoVaultProps {
   message?: string;
   onOpenFolder: () => void;
   onCreateVault?: () => void;
-  /** Why the last folder the user picked couldn't be opened. */
-  folderError?: string;
 }
 
-export function NoVault({ message, onOpenFolder, onCreateVault, folderError }: NoVaultProps) {
+export function NoVault({ message, onOpenFolder, onCreateVault }: NoVaultProps) {
   return (
     <main className="screen screen-full" data-testid={message ? 'vault-error' : 'no-vault'}>
       <h1>{message ? "Couldn't open the vault" : 'No vault open'}</h1>
@@ -58,7 +56,6 @@ export function NoVault({ message, onOpenFolder, onCreateVault, folderError }: N
         Open a folder of notes…
       </button>
       {onCreateVault && <button type="button" className="quiet-button" onClick={onCreateVault} data-testid="create-vault">Start a new vault…</button>}
-      {folderError && <p className="muted">{folderError}</p>}
     </main>
   );
 }
