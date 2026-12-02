@@ -11,6 +11,7 @@
 
 .vault-manager::backdrop { background: rgb(0 0 0 / 56%); }
 .vault-manager-header { display: flex; align-items: center; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--border); }
+.vault-manager-header img { border-radius: 6px; }
 .vault-manager-header h1 { font-size: 22px; font-weight: 600; margin: 0; flex: 1; }
 .vault-manager-header .icon-button { width: 32px; height: 32px; }
 .vault-manager-columns { display: grid; grid-template-columns: minmax(0, 248px) minmax(0, 1fr); min-height: 360px; }
@@ -52,6 +53,7 @@
 .vault-manager-content h2 { margin: 0 0 6px; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
 .vault-manager-content p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--text-muted); overflow-wrap: anywhere; }
 .vault-manager-controls { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.vault-manager-controls .quiet-button { margin: 0; }
 .vault-manager-primary {
   background: var(--accent);
   color: var(--palette-bg);

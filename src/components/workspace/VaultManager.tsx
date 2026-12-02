@@ -40,6 +40,7 @@ export function VaultManager({ current, startCreating, requestedRoot, onClose, o
     const previous = document.activeElement;
     if (node?.showModal) node.showModal();
     else node?.setAttribute('open', '');
+    node?.querySelector('h1')?.focus({ preventScroll: true });
     return () => {
       node?.close?.();
       if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
@@ -101,7 +102,7 @@ export function VaultManager({ current, startCreating, requestedRoot, onClose, o
     <div className="vault-manager-frame">
       <header className="vault-manager-header">
         <img src="/brand/epizen.png" width="32" height="32" alt="" />
-        <h1 id={heading}>Vaults</h1>
+        <h1 id={heading} tabIndex={-1}>Vaults</h1>
         <button type="button" className="icon-button" aria-label="Close vaults" disabled={busy} onClick={onClose}><PreferenceIcon name="remove" /></button>
       </header>
       <div className="vault-manager-columns">
