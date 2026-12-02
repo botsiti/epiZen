@@ -294,7 +294,7 @@ export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onL
       {finding &&
         createPortal(
           <ErrorBoundary label="Finding covers" frame={(message) => <div className="add-backdrop" onMouseDown={() => setFinding(undefined)}>{message}</div>}>
-            <FindCovers entries={finding} files={files} scope={spec ? spec.tab : 'Library'} onClose={() => setFinding(undefined)} onSaved={onChanged} />
+            <FindCovers vaultRoot={vaultRoot} entries={finding} files={files} scope={spec ? spec.tab : 'Library'} onClose={() => setFinding(undefined)} onSaved={onChanged} />
           </ErrorBoundary>,
           document.body,
         )}

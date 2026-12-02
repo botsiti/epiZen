@@ -12,6 +12,7 @@ export function useWorkspace() {
   // The vault the tabs belong to; nothing is stored until the tabs of the open vault are restored.
   const vault = useRef<string | undefined>(undefined);
   const latest = useRef(ws);
+  const pending = useRef<Promise<void>>(Promise.resolve());
   const stored = useRef<string | undefined>(undefined);
   useEffect(() => {
     latest.current = ws;
@@ -21,11 +22,14 @@ export function useWorkspace() {
     if (!vault.current) return;
     const value = toStored(latest.current, vault.current);
     const json = JSON.stringify(value);
-    if (json === stored.current) return;
+    if (json === stored.current) return pending.current;
     stored.current = json;
-    await updateSettings({ workspace: value }).catch(() => {
-      stored.current = undefined;
+    pending.current = pending.current.then(async () => {
+      await updateSettings({ workspace: value }).catch(() => {
+        if (stored.current === json) stored.current = undefined;
+      });
     });
+    return pending.current;
   }, []);
   useEffect(() => {
     const timer = setTimeout(() => void persist(), 300);

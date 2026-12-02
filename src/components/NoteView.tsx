@@ -113,10 +113,10 @@ export function NoteView(props: ViewProps) {
       changes.current = changes.current.then(async () => {
         if (latest.current === undefined) { didFail = true; return settled?.('The note is still loading.'); }
         try {
-          const current = await readNote(path);
+          const current = await readNote(path, vaultRoot);
           const next = edit(current);
           if (next === undefined || next === current) return settled?.();
-          await writeNote(path, next, current);
+          await writeNote(path, next, current, vaultRoot);
           latest.current = next;
           setNote({ path, text: next });
           onSaved(path, next);
@@ -128,7 +128,7 @@ export function NoteView(props: ViewProps) {
           const problem = err instanceof Error ? err.message : String(err);
           settled?.(problem);
           if (failed !== undefined) setChangeError(`${failed}: ${problem}. The note is shown as it is now.`);
-          const fresh = await readNote(path).catch(() => undefined);
+          const fresh = await readNote(path, vaultRoot).catch(() => undefined);
           if (fresh !== undefined) {
             latest.current = fresh;
             setNote({ path, text: fresh });
@@ -137,7 +137,7 @@ export function NoteView(props: ViewProps) {
       });
       void trackSave(changes.current.then(() => didFail ? path : undefined, () => path));
     },
-    [path, onSaved],
+    [path, onSaved, vaultRoot],
   );
   // A line of the note as the page last showed it, to find that task again when writing.
   const seenLine = useCallback((line: number) => (latest.current ?? '').split('\n')[line]?.replace(/\r$/, '') ?? '', []);
@@ -232,13 +232,13 @@ export function NoteView(props: ViewProps) {
   useEffect(() => {
     let cancelled = false;
     whenSaved()
-      .then(() => readNote(path))
+      .then(() => readNote(path, vaultRoot))
       .then((text) => !cancelled && setNote({ path, text }))
       .catch((err: unknown) => !cancelled && setNote({ path, error: String(err) }));
     return () => {
       cancelled = true;
     };
-  }, [path]);
+  }, [path, vaultRoot]);
 
   if (note.path !== path) return null;
   if (note.error !== undefined) {
@@ -253,7 +253,7 @@ export function NoteView(props: ViewProps) {
   if (note.text === undefined) return null;
   if (editing) {
     return (
-      <NoteEditor editingMode={props.editingMode} editingToolbar={props.editingToolbar}
+      <NoteEditor vaultRoot={vaultRoot} editingMode={props.editingMode} editingToolbar={props.editingToolbar}
         path={path}
         text={note.text}
         files={files}
@@ -272,6 +272,7 @@ export function NoteView(props: ViewProps) {
   if (media && isMediaNote(path, parseNote(note.text).properties)) {
     return (
       <MediaPage
+        vaultRoot={vaultRoot}
         spec={media.spec}
         genreSuggestions={props.genreSuggestions}
         path={path}
@@ -341,7 +342,7 @@ interface EditorProps extends NoteProps {
  * meanwhile, saving stops and says so; nothing is overwritten, and the text that wasn't saved
  * is never dropped without a word: Done stays put, and leaving hands it to `onUnsaved`.
  */
-function NoteEditor({ editingMode = 'live', editingToolbar, path, text, onOpenLink, onSaved, onDone, onUnsaved, linkTargets, onRename }: EditorProps) {
+function NoteEditor({ editingMode = 'live', editingToolbar, path, vaultRoot, text, onOpenLink, onSaved, onDone, onUnsaved, linkTargets, onRename }: EditorProps) {
   // Decided once: saves keep the note's line ending, so it can't change under the editor.
   const [separator] = useState(() => lineEnding(text));
   const [draft, setDraft] = useState(text);
@@ -371,7 +372,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, path, text, onOpenLi
         const next = latest.current;
         if (mounted.current) setState({ kind: 'saving' });
         try {
-          await writeNote(path, next, saved.current);
+          await writeNote(path, next, saved.current, vaultRoot);
           saved.current = next;
           report.current.onSaved(next);
           if (mounted.current && latest.current === next) setState({ kind: 'saved' });
@@ -385,7 +386,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, path, text, onOpenLi
       }
     });
     return queue.current;
-  }, [path]);
+  }, [path, vaultRoot]);
   const unsaved = useCallback(() => (failure.current === undefined ? undefined : path), [path]);
 
   useEffect(() => {

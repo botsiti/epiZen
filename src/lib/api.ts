@@ -26,6 +26,11 @@ export type Settings = Record<string, unknown>;
 export const vaultStatus = () => invoke<VaultStatus>('vault_status');
 /** Shows the system's folder picker and opens the folder picked. `null` when the user cancels. */
 export const pickVault = () => invoke<VaultStatus | null>('pick_vault');
+export interface RecentVault { root: string; name: string }
+export const recentVaults = () => invoke<RecentVault[]>('recent_vaults');
+export const openRecentVault = (root: string) => invoke<VaultStatus>('open_recent_vault', { root });
+export const createVault = (name: string) => invoke<VaultStatus | null>('create_vault', { name });
+export const relocateVault = (root: string, name?: string) => invoke<boolean>('relocate_vault', { root, name });
 export const listFiles = () => invoke<VaultFile[]>('list_files');
 export const listFolders = () => invoke<string[]>('list_folders');
 export const createFolder = (path: string, root: string) => invoke<void>('create_folder', { path, root });
@@ -55,11 +60,11 @@ export interface NoteEdit { path: string; expected: string; text: string }
 /** Renames the file and conditionally updates its incoming links, rolling back on a conflict. */
 export const renameNote = (path: string, destination: string, expected: string, edits: NoteEdit[], root: string) => invoke<void>('rename_note', { path, destination, expected, edits, root });
 export const revealNote = (path: string) => invoke<void>('reveal_note', { path });
-export const trashNote = (path: string, expected: string) => invoke<string>('trash_note', { path, expected });
+export const trashNote = (path: string, expected: string, root?: string) => invoke<string>('trash_note', { path, expected, root });
 export const trashNoteWithEdits = (root: string, path: string, expected: string, edits: NoteEdit[]) =>
   invoke<string>('trash_note_with_edits', { root, path, expected, edits });
-export const writeNote = (path: string, text: string, expected: string) =>
-  invoke<void>('write_note', { path, text, expected });
+export const writeNote = (path: string, text: string, expected: string, root?: string) =>
+  invoke<void>('write_note', { path, text, expected, root });
 
 // The library's lookups (src-tauri/src/net.rs): https only, to MusicBrainz, the Cover Art Archive,
 // iTunes and Open Library. Anything else is refused there. Nothing goes out unless the user searches.
@@ -178,7 +183,7 @@ export const hideTray = () => invoke<void>('tray_hide');
 export const quitApp = () => invoke<void>('tray_quit');
 
 /** An item of the menu bar the page acts on (src-tauri/src/menu.rs). */
-export type MenuItemId = 'open-graph' | 'open-local-graph' | 'new-folder' | 'reveal-current' | 'show-explorer' | 'recent-files' | 'search-files' | 'new-tab' | 'close-tab' | 'close-other-tabs' | 'left-sidebar' | 'right-sidebar' | 'spike-sidebar' | 'collapse-folders' | 'new-note' | 'settings' | 'home' | 'library' | 'today';
+export type MenuItemId = 'open-vault' | 'manage-vaults' | 'new-vault' | `recent-vault:${string}` | 'open-graph' | 'open-local-graph' | 'new-folder' | 'reveal-current' | 'show-explorer' | 'recent-files' | 'search-files' | 'new-tab' | 'close-tab' | 'close-other-tabs' | 'left-sidebar' | 'right-sidebar' | 'spike-sidebar' | 'collapse-folders' | 'new-note' | 'settings' | 'home' | 'library' | 'today';
 
 /** Calls `handler` when one of those items is chosen. Returns a function that stops listening. */
 export async function onMenu(handler: (item: MenuItemId) => void): Promise<() => void> {

@@ -133,6 +133,10 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 - **Forms**: a label above each field in the label style. Fields are surface fills with a hairline
   that turns accent on focus.
 - **Settings**: a quiet, readable preferences page with built-in periodic features, future note locations and naming, homepage, library and quest preferences. Naming patterns apply only to new files. Existing notes are recognized from their dates and known older names; ambiguous numeric dates have an explicit day/month order, and unusual names can be linked to a date without changing Markdown. Duplicate dates require choosing the calendar note. These choices belong to the individual vault. Habits and thought records can be hidden without changing notes.
+- **Vaults**: File → Open Vault opens a dialog with recent folders in a narrow rail and actions
+  on the right. The selected row and active-vault dot use the workspace accent. Paths distinguish
+  folders with the same name. New Vault and Rename share a short name form. Open and Move use
+  the macOS folder picker.
 - **Vault setup**: a short, skippable questionnaire asks whether daily notes already exist and lets the user choose their folders. A new vault previews its calendar (year, days, weeks, months) and five library shelves before creating ordinary Markdown notes. Attachments are created lazily in `_attachments` beside library notes. No imported note is converted or renamed.
 - **Category and reward settings**: under Periodic notes → Daily, task categories form an editable list. The category name supplies its Markdown tag. New and renamed categories reach task and timer pickers through the same catalogue. Quests shows editable life spheres in their Home colours. Selecting a task category reveals its XP rate, a proportional colour bar and one aligned row per sphere and percentage. Home lists active spheres and keeps earned XP for archived spheres behind a disclosure.
 - **Podcast settings**: one artwork preference for newly added episodes, defaulting to the show's

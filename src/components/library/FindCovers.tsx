@@ -13,6 +13,7 @@ interface Props {
   /** The notes in view without a cover, in the order they are shown. */
   entries: MediaEntry[];
   files: VaultFile[];
+  vaultRoot?: string;
   /** What is in view: "Albums", or "the library". */
   scope: string;
   onClose: () => void;
@@ -46,8 +47,13 @@ const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
  * unticked, saying why. Untick, skip, stop, then save the ticked ones. The search goes on while
  * the sheet is open, and stops when it closes.
  */
-export function FindCovers({ entries, files, scope, onClose, onSaved }: Props) {
-  const [run] = useState(() => new CoverRun(entries, files, { ask: coverAsk(), hasImage: hasRemoteImage, readNote, fetchImageIntoVault, writeNote }));
+export function FindCovers({ entries, files, vaultRoot, scope, onClose, onSaved }: Props) {
+  const [run] = useState(() => new CoverRun(entries, files, {
+    ask: coverAsk(), hasImage: hasRemoteImage,
+    readNote: (path) => readNote(path, vaultRoot),
+    fetchImageIntoVault: (url, path) => fetchImageIntoVault(url, path, vaultRoot),
+    writeNote: (path, text, expected) => writeNote(path, text, expected, vaultRoot),
+  }));
   // The files as they are now, for naming each new cover: saving reads the vault again.
   useEffect(() => run.setFiles(files), [run, files]);
   useEffect(() => {

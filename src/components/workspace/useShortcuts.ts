@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { onMenu } from '../../lib/api';
+import { onMenu, type MenuItemId } from '../../lib/api';
 import { DEFAULT_FILE_KEYS, FILE_COMMANDS, fileChord, keyOf, type FileKeys, type FileCommand } from './fileShortcuts';
 import { SHORTCUTS, type ShortcutAction } from './shortcuts';
 
@@ -75,7 +75,7 @@ export function useShortcuts(actions: ShortcutActions, enabled = true, fileKeys:
     onMenu((item) => {
       const { actions: act, enabled } = latest.current;
       if (gone || !enabled || dialogOpen()) return;
-      const action = {
+      const commands: Partial<Record<MenuItemId, () => void>> = {
         'new-folder': act.newFolder,
         'reveal-current': act.revealCurrent,
         'show-explorer': act.showExplorer,
@@ -94,8 +94,8 @@ export function useShortcuts(actions: ShortcutActions, enabled = true, fileKeys:
         home: act.home,
         library: act.library,
         today: act.today,
-      }[item];
-      action?.();
+      };
+      commands[item]?.();
     })
       .then((stop) => (gone ? stop() : (stopMenu = stop)))
       .catch(() => undefined);

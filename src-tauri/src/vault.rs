@@ -108,6 +108,16 @@ impl From<io::Error> for VaultError {
     }
 }
 
+pub(crate) fn vault_folder_name(name: &str) -> io::Result<&str> {
+    let name = name.trim();
+    if name.is_empty() || name.starts_with('.') || name.len() > 255
+        || name.chars().any(|character| character.is_control() || matches!(character, '/' | ':' | '\\'))
+    {
+        return Err(io::Error::other("Enter one folder name without a leading dot, slash, colon or control character."));
+    }
+    Ok(name)
+}
+
 impl Vault {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, VaultError> {
         let path = path.as_ref();
@@ -117,6 +127,43 @@ impl Vault {
             return Err(not_a_folder());
         }
         Ok(Self { root })
+    }
+
+    pub(crate) fn create_in(parent: &Path, name: &str) -> Result<Self, VaultError> {
+        let target = parent.canonicalize()?.join(vault_folder_name(name)?);
+        fs::create_dir(&target)?;
+        Self::open(target)
+    }
+
+    pub(crate) fn relocation_target(&self, parent: &Path, name: Option<&str>) -> io::Result<PathBuf> {
+        let parent = parent.canonicalize()?;
+        if parent.starts_with(&self.root) {
+            return Err(io::Error::other("Choose a location outside this vault."));
+        }
+        let name = match name {
+            Some(name) => std::ffi::OsStr::new(vault_folder_name(name)?),
+            None => self.root.file_name().ok_or_else(|| io::Error::other("This vault cannot be moved."))?,
+        };
+        Ok(parent.join(name))
+    }
+
+    pub(crate) fn move_directory(&self, target: &Path) -> io::Result<()> {
+        if !fs::symlink_metadata(&self.root)?.is_dir() || self.root.canonicalize()? != self.root {
+            return Err(io::Error::other("The original folder changed. Open it again before moving it."));
+        }
+        let parent = target.parent().ok_or_else(|| io::Error::other("The destination has no parent."))?;
+        if parent.canonicalize()? != parent {
+            return Err(io::Error::other("The destination folder changed. Choose it again."));
+        }
+        rename_exclusive(&self.root, target).map_err(|error| match error.kind() {
+            io::ErrorKind::AlreadyExists => io::Error::other("A folder or file already exists at that destination."),
+            io::ErrorKind::CrossesDevices => io::Error::other("Choose a destination on the same volume as this vault."),
+            _ => error,
+        })
+    }
+
+    pub(crate) fn restore_directory(target: &Path, original: &Path) -> io::Result<()> {
+        rename_exclusive(target, original)
     }
 
     /// The folder name, which is what Obsidian calls the vault too.

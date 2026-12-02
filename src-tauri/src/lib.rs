@@ -25,6 +25,7 @@ mod rewards;
 mod settings;
 mod tray;
 mod vault;
+mod vault_management;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -152,47 +153,6 @@ fn vault_status(state: Shared<'_>) -> VaultStatus {
     )
 }
 
-/// Shows the system's folder picker and opens the folder the user picks, remembering it for
-/// next time. The picker runs here, not in the page, so the page can never name a folder for
-/// the app to read and write. `None` when the user cancels; a folder that can't be opened
-/// leaves the current vault open.
-#[tauri::command]
-async fn pick_vault(
-    app: tauri::AppHandle,
-    state: Shared<'_>,
-    settings: State<'_, Settings>,
-) -> Result<Option<VaultStatus>, String> {
-    use tauri_plugin_dialog::DialogExt;
-    let Some(picked) = app
-        .dialog()
-        .file()
-        .set_title("Open a vault")
-        .blocking_pick_folder()
-    else {
-        return Ok(None);
-    };
-    let path = picked.into_path().map_err(|err| err.to_string())?;
-    open_vault(&state, &settings, path).map(Some)
-}
-
-fn open_vault(
-    state: &RwLock<VaultState>,
-    settings: &Settings,
-    path: PathBuf,
-) -> Result<VaultStatus, String> {
-    let vault = Vault::open(&path).map_err(|err| format!("Couldn't open the vault: {err}"))?;
-    let next = VaultState::Open(vault);
-    let status = VaultStatus::from(&next);
-    // Remembered first: if that fails, the vault that was open stays open, as the error says.
-    settings
-        .set_last_vault(&path)
-        .map_err(|err| format!("Couldn't remember the vault: {err}"))?;
-    *state
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
-    Ok(status)
-}
-
 #[tauri::command]
 async fn list_files(state: Shared<'_>) -> Result<Vec<VaultFile>, String> {
     with_vault(state, Vault::list_files)
@@ -283,8 +243,9 @@ async fn list_folders(state: Shared<'_>) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-async fn trash_note(state: Shared<'_>, path: String, expected: String) -> Result<String, String> {
-    with_vault(state, |vault| vault.trash_note(&path, &expected))
+async fn trash_note(state: Shared<'_>, path: String, expected: String, root: Option<String>) -> Result<String, String> {
+    let guard = state.read().unwrap_or_else(|error| error.into_inner());
+    guard.vault_for_note(root.as_deref())?.trash_note(&path, &expected).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -338,8 +299,10 @@ async fn write_note(
     path: String,
     text: String,
     expected: String,
+    root: Option<String>,
 ) -> Result<(), String> {
-    with_vault(state, |vault| vault.write_note(&path, &text, &expected))
+    let guard = state.read().unwrap_or_else(|error| error.into_inner());
+    guard.vault_for_note(root.as_deref())?.write_note(&path, &text, &expected).map_err(|error| error.to_string())
 }
 
 /// A search or a details page from one of the lookup services, as JSON.
@@ -389,7 +352,7 @@ async fn update_settings(
     patch: Map<String, Value>,
 ) -> Result<Map<String, Value>, String> {
     if patch.keys().any(|key| Settings::is_private(key)) {
-        return Err("only opening a vault sets which vault opens next time".to_owned());
+        return Err("Manage vault locations through the Vaults panel.".to_owned());
     }
     let appearance_changed = patch.contains_key("appearance");
     let saved = settings.update(patch).map_err(|err| err.to_string())?;
@@ -558,6 +521,7 @@ pub fn run() {
                 std::env::var_os("EPIZEN_VAULT"),
                 settings.last_vault(),
             );
+            vault_management::refresh_menu(app.handle(), &settings, &state);
             app.manage(RwLock::new(state));
             app.manage(settings);
             prompt::install(app.handle())?;
@@ -588,7 +552,11 @@ pub fn run() {
             assistant::voice::voice_connection, assistant::voice::voice_set_key,
             assistant::assistant_speak,
             vault_status,
-            pick_vault,
+            vault_management::pick_vault,
+            vault_management::recent_vaults,
+            vault_management::open_recent_vault,
+            vault_management::create_vault,
+            vault_management::relocate_vault,
             list_files,
             read_note,
             read_base,

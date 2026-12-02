@@ -24,6 +24,7 @@ interface Props {
   spec: KindSpec;
   genreSuggestions?: string[];
   path: string;
+  vaultRoot?: string;
   text: string;
   files: VaultFile[];
   onOpenLink: (target: string, fromPath: string, newTab?: boolean) => void;
@@ -115,7 +116,7 @@ export function MediaPage(props: Props) {
           onCoverSaved &&
           createPortal(
             <ErrorBoundary label="Finding a cover" frame={(message) => <div className="add-backdrop" onMouseDown={() => setFinding(false)}>{message}</div>}>
-              <FindCover spec={{ ...spec, source: spec.source }} path={path} text={text} files={files} change={Boolean(cover)} onClose={() => setFinding(false)} onSaved={onCoverSaved} />
+              <FindCover vaultRoot={props.vaultRoot} spec={{ ...spec, source: spec.source }} path={path} text={text} files={files} change={Boolean(cover)} onClose={() => setFinding(false)} onSaved={onCoverSaved} />
             </ErrorBoundary>,
             document.body,
           )}

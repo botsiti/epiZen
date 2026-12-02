@@ -3,6 +3,12 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.24.2 — 2026-12-02
+
+Open, create, rename and move vault folders from the File menu. The Vaults panel lists recent
+folders, and switching waits for pending saves and remembers each vault’s tabs.
+[Full release notes](releases/0.24.2.md).
+
 ## 0.24.1 — 2026-12-01
 
 The menu-bar clock, date and day-progress bar now follow the time zone selected in Calendar.
