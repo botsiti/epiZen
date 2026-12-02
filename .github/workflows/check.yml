@@ -1,9 +1,11 @@
 name: check
 
-# Every pull request: the fast checks, everything but the e2e run (`npm run check:fast`).
+# Pull requests and versioned delivery branches run the fast gate (`npm run check:fast`).
 # The full run, e2e included, is `full-check.yml`, started by hand.
 on:
   pull_request:
+  push:
+    branches: ['release/**']
   workflow_dispatch:
 
 permissions:
