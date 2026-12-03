@@ -1,3 +1,4 @@
+import { calendarMoment, calendarZonePreference, systemCalendarZone } from './calendarZone';
 import { formatDate } from './dates';
 import { LAST_MINUTE } from './timeblocks';
 
@@ -22,6 +23,8 @@ export const HEARTBEAT_SECONDS = 30;
 
 /** The task a session logs time on, as it read when the session started. */
 export interface TimerTask {
+  /** Zone in which this session records wall-clock times. Older sessions follow the Mac. */
+  timeZone?: string;
   /** The daily note's vault path. */
   path: string;
   /** The note's day, `YYYY-MM-DD`. */
@@ -124,14 +127,15 @@ export function formatSeconds(total: number): string {
  * Past midnight it stops at 23:59 of that day, and it never holds more minutes than really
  * passed. `undefined` when that is under a minute (SenioroCore's FocusBlockMath.block).
  */
-export function blockBetween(start: number, end: number): { day: string; start: number; end: number } | undefined {
-  const from = new Date(start);
-  const to = new Date(end);
-  const first = from.getHours() * 60 + from.getMinutes();
-  const sameDay = dayKey(from) === dayKey(to);
-  const last = sameDay ? to.getHours() * 60 + to.getMinutes() : end > start ? LAST_MINUTE : first;
+export function blockBetween(start: number, end: number, zone = systemCalendarZone()): { day: string; start: number; end: number } | undefined {
+  const from = calendarMoment(start, zone);
+  const to = calendarMoment(end, zone);
+  const first = from.hour * 60 + from.minute;
+  const day = from.toPlainDate().toString();
+  const sameDay = day === to.toPlainDate().toString();
+  const last = sameDay ? to.hour * 60 + to.minute : end > start ? LAST_MINUTE : first;
   const cut = Math.min(last, first + Math.max(0, Math.floor((end - start) / 60_000)));
-  return cut - first >= 1 ? { day: dayKey(from), start: first, end: cut } : undefined;
+  return cut - first >= 1 ? { day, start: first, end: cut } : undefined;
 }
 
 /**
@@ -146,7 +150,7 @@ function cappedEnd(session: Session, end: number): number {
 
 /** The open stretch, from its start to `end`, as a pending block, unless it is under a minute. */
 function seal(state: TimerState, session: Session, end: number): TimerState {
-  const block = blockBetween(session.stretchStartedAt, cappedEnd(session, end));
+  const block = blockBetween(session.stretchStartedAt, cappedEnd(session, end), session.task.timeZone);
   if (!block) return state;
   const id = `${session.id}@${block.day}T${block.start}-${block.end}`;
   if (state.pending.some((pending) => pending.id === id)) return state;
@@ -307,7 +311,7 @@ function readTask(value: unknown): TimerTask | undefined {
   const line = num(value.line);
   const label = str(value.label);
   if (!path || !day || !DAY.test(day) || line === undefined || label === undefined) return undefined;
-  return { path, day, line, label, category: str(value.category), focusId: str(value.focusId), vault: str(value.vault) };
+  return { path, day, line, label, timeZone: calendarZonePreference(value.timeZone), category: str(value.category), focusId: str(value.focusId), vault: str(value.vault) };
 }
 
 function readSession(value: unknown): Session | undefined {

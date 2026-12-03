@@ -130,6 +130,22 @@ describe('the main window’s side of the menu bar', () => {
     expect(publishTray).toHaveBeenCalledTimes(3);
   });
 
+  it('accepts today’s calendar-zone task and rejects the same menu after midnight', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.parse('2026-09-01T20:59:00Z'));
+      const api = timer(), handlers = actions();
+      renderHook(() => useTrayBridge(api, panelView({
+        today: DAY, timer: api.state, unwritten: 0, calendarTimeZone: 'Europe/Moscow',
+      }), handlers));
+      bus.command?.(START);
+      vi.setSystemTime(Date.parse('2026-09-01T21:00:00Z'));
+      bus.command?.(START);
+      expect(handlers.onStart).toHaveBeenCalledOnce();
+      expect(handlers.onStale).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('applies the panel’s commands once checked, and ticks when the item says time is up', () => {
     const api = timer();
     const onStart = vi.fn();

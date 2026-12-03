@@ -26,6 +26,16 @@ describe('useToday', () => {
     expect(result.current).toEqual(day(2026, 9, 27));
   });
 
+  it('rolls over at midnight in the chosen zone and updates when the zone changes', () => {
+    vi.setSystemTime(Date.parse('2026-12-02T20:59:00Z'));
+    const { result, rerender } = renderHook(({ zone }) => useToday(zone), { initialProps: { zone: 'Europe/Moscow' } });
+    expect(result.current).toEqual(day(2026, 11, 2));
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(result.current).toEqual(day(2026, 11, 3));
+    rerender({ zone: 'America/Los_Angeles' });
+    expect(result.current).toEqual(day(2026, 11, 2));
+  });
+
   it('looks again when the window gets focus, for a Mac that slept through midnight', () => {
     vi.setSystemTime(new Date(2026, 9, 25, 22, 0));
     const { result } = renderHook(() => useToday());

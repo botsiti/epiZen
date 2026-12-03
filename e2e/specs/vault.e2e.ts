@@ -1790,9 +1790,12 @@ describe('the demo vault', () => {
   it('shows the same time zone in Calendar and the menu bar', async () => {
     const expectTrayClock = async (timeZone?: string) => {
       await openTray();
-      await browser.waitUntil(() => browser.execute((zone) => {
+      await browser.waitUntil(() => browser.execute(async (zone) => {
+        const tauri = (window as unknown as { __TAURI__: { core: { invoke: (command: string) => Promise<{ day: string }> } } }).__TAURI__;
+        const panel = await tauri.core.invoke('tray_state');
+        const date = new Intl.DateTimeFormat('sv-SE', { timeZone: zone ?? undefined }).format(Date.now());
         const clock = new Intl.DateTimeFormat('en-GB', { timeZone: zone ?? undefined, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-        return document.querySelector('.tray-clock')?.textContent === clock.format(Date.now());
+        return panel.day === date && document.querySelector('.tray-clock')?.textContent === clock.format(Date.now());
       }, timeZone ?? null), { timeoutMsg: 'the tray clock did not follow the Calendar time zone' });
       await $('[data-testid="tray-open-calendar"]').click();
       await browser.switchToWindow('main');
@@ -1800,7 +1803,8 @@ describe('the demo vault', () => {
     await $('[data-testid="open-calendar"]').click();
     const zone = await browser.execute(() => {
       const now = new Date();
-      return now.getHours() === now.getUTCHours() && now.getMinutes() === now.getUTCMinutes() ? 'Pacific/Kiritimati' : 'UTC';
+      const day = (timeZone?: string) => new Intl.DateTimeFormat('sv-SE', { timeZone }).format(now);
+      return day() === day('Pacific/Kiritimati') ? 'Pacific/Niue' : 'Pacific/Kiritimati';
     });
     const picker = $('[data-testid="cal-time-zone"]');
     await picker.click();

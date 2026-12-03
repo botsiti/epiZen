@@ -50,7 +50,7 @@ interface Props {
   categories: string[];
   timer: TimerApi;
   /** Starts the timer on a task: as the timer card is set, or as a right-click asked. */
-  onStartTimer: (choice: TaskChoice, how?: FocusHow) => void;
+  onStartTimer: (date: Date, choice: TaskChoice, how?: FocusHow) => void;
   /** Opens a day's page. */
   onOpenDay: (date: Date) => void;
   onOpenLinkedNote?: (path: string) => void;
@@ -105,9 +105,9 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
   const display = usePluginDisplay('calendar');
   const [mode, setMode] = useState<Mode>(display.defaultView === 'Week' ? 'week' : display.defaultView === 'Day' ? 'day' : remembered.mode);
   const clock = useNow(true, 30_000);
-  const { local, zone, now, localToday } = useMemo(() => {
+  const { local, zone, now } = useMemo(() => {
     const local = systemCalendarZone(), zone = timeZone ?? local;
-    return { local, zone, now: calendarDay(clock, zone), localToday: calendarDay(clock, local) };
+    return { local, zone, now: calendarDay(clock, zone) };
   }, [clock, timeZone]);
   const [selectedDate, setDate] = useState(remembered.date);
   const date = (selectedDate && parseDate(selectedDate, 'YYYY-MM-DD')) || now;
@@ -165,11 +165,11 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
     const follow = (link: TaskLink) => resolveTaskPath && link.vault === vault ? { ...link, note: resolveTaskPath(link.note, link.id) } : link;
     return entries.map((entry) => column(entry, textOf, planEvents, taskOf, zone, follow));
   }, [entries, textOf, planEvents, taskOf, zone, resolveTaskPath, vault]);
-  const localDayKey = localToday.getTime();
+  const todayKey = now.getTime();
   const todayTasks = useMemo(() => {
-    const entry = dayOf(new Date(localDayKey));
+    const entry = dayOf(new Date(todayKey));
     return taskRefs(entry, entry.path === undefined ? undefined : textOf(entry.path));
-  }, [dayOf, textOf, localDayKey]);
+  }, [dayOf, textOf, todayKey]);
   const summary = useMemo(() => rollup(entries), [entries]);
   const total = summary.totals.logged;
   // Each event once, though one that spans days is on each of them.
@@ -210,8 +210,8 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
     const saved = await plans.create({ calendar, ...text, ...times, timeZone, url: taskUrl({ vault, note: path, id: made.focusId }) });
     if (saved && choice.category) onChooseCalendar(choice.category.toLowerCase(), calendar);
   };
-  const focus = (ref: DayTaskRef['ref'], task: DayTaskRef['task'], how: FocusHow) =>
-    onStartTimer({ kind: 'task', ref, label: task.label, category: task.category?.name }, how);
+  const focus = (date: Date, ref: DayTaskRef['ref'], task: DayTaskRef['task'], how: FocusHow) =>
+    onStartTimer(date, { kind: 'task', ref, label: task.label, category: task.category?.name }, how);
   // A new task on a day, with no time yet: time comes from blocks or the timer.
   const addTo = (day: Date, category: string, words: string) =>
     onWrite(day, (text) => syncPlanDone(addTask(text, category, words)), 'The task wasn’t added');
@@ -305,7 +305,7 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
             </button>
           </nav>
         </header>
-        {timerEnabled && <TimerCard timeZone={zone} timer={timer} tasks={todayTasks} categories={categories} onStart={onStartTimer} />}
+        {timerEnabled && <TimerCard timeZone={zone} timer={timer} tasks={todayTasks} categories={categories} key={todayKey} onStart={(choice) => onStartTimer(now, choice)} />}
       </div>
 
       {sources && <CalendarSources trigger={sources} onClose={() => setSources(undefined)} onChange={plans.refresh} onManageCategories={sources.closest('form') ? undefined : onManageCategories} />}
@@ -355,7 +355,7 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
               });
             }
           }}
-          onFocus={(_, item, how) => focus(item.ref, item.task, how)}
+          onFocus={(day, item, how) => focus(day, item.ref, item.task, how)}
           onEditPlan={(plan) => setDialog({ kind: 'plan', plan })}
           onOpenDay={onOpenDay}
           onOpenLinkedNote={onOpenLinkedNote}
@@ -391,7 +391,7 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
                       {task.label || <span className="faint">untitled</span>}
                     </span>
                     <span className="cal-side-minutes">{task.minutes ? formatMinutes(task.minutes) : '—'}</span>
-                    {sameDay(single.date, localToday) && !timer.state.session && (
+                    {timerEnabled && sameDay(single.date, now) && !timer.state.session && (
                       <button
                         type="button"
                         className="cal-side-start"
@@ -399,7 +399,7 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
                         aria-label={`Focus on ${task.label}`}
                         onClick={() => {
                           primeChime();
-                          onStartTimer({ kind: 'task', ref, label: task.label, category: task.category?.name });
+                          onStartTimer(single.date, { kind: 'task', ref, label: task.label, category: task.category?.name });
                         }}
                       />
                     )}
@@ -417,9 +417,9 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
           focusEnabled={timerEnabled}
           at={menu}
           label={menu.item.task.label}
-          noFocus={sameDay(menu.date, localToday) ? undefined : 'Focus runs on today’s tasks: the timer logs into today’s note.'}
+          noFocus={sameDay(menu.date, now) ? undefined : 'Focus runs on today’s tasks: the timer logs into today’s note.'}
           running={Boolean(timer.state.session)}
-          onFocus={(how) => focus(menu.item.ref, menu.item.task, how)}
+          onFocus={(how) => focus(menu.date, menu.item.ref, menu.item.task, how)}
           onOpenDay={() => onOpenDay(menu.date)}
           onEdit={() => setDialog({ kind: 'edit', date: menu.date, item: menu.item })}
           onDeleteTask={() => setDialog({ kind: 'delete', task: menu.item.task, request: { path: menu.path, date: menu.date, ref: menu.item.ref } })}

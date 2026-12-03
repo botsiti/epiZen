@@ -46,7 +46,7 @@ Ordinary notes open in Live Preview by default. Switch between reading and editi
   metadata, advanced filters, paginated covers and a calendar view. Mixed shelves identify each kind with a small cover badge.
   Add notes, find covers, suggest existing genres, and keep favorite album tracks and thoughts.
 - **Plan and focus.** Built-in daily, weekly and monthly pages, an offline Personal calendar and a choice of iCloud and Google calendars through macOS,
-  and a focus timer. Calendar can use a different time zone from the Mac. The optional menu-bar
+  and a focus timer. Focus uses the calendar’s time zone to choose today’s tasks and log their times. The optional menu-bar
   timer shows the active category beside the time. Its panel opens your daily note or calendar
   and plays offline rain, forest birds, white noise or brown noise. Logged time stays in your daily notes.
 - **Talk to Spike anywhere.** Enable the Spike plugin and click the desktop companion to open
