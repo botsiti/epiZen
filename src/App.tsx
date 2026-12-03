@@ -668,8 +668,8 @@ export function App() {
   // The calendar and the timer use this too, without opening the note.
   const changeNote = useNoteWriter(vault, texts, noteSaved);
   const calendarTimeZone = useMemo(() => calendarZonePreference(settings.calendarTimeZone), [settings.calendarTimeZone]);
-  const importRules = useMemo(() => savedCalendarImport(settings, vault ?? ''), [settings, vault]);
   const focusToday = useToday(calendarTimeZone);
+  const importRules = useMemo(() => savedCalendarImport(settings, vault ?? ''), [settings, vault]);
   const { create: createPeriodFile, newDayText, pending: missedImport, retry: retryImport, dismiss: dismissImport, retrying: retryingImport } =
     useDailyCalendarImport(vault, plugins.calendar, importRules, categories, calendarTimeZone, changeNote, periodic, recognition);
   const ensurePeriodic = useCallback(
@@ -1023,8 +1023,8 @@ export function App() {
       if (!vault || !plugins.timer) return;
       const timeZone = calendarTimeZone ?? systemCalendarZone();
       try {
-        const want =
         if (date.getTime() !== calendarDay(Date.now(), timeZone).getTime()) throw new Error("the calendar day changed. Choose a task from today’s note");
+        const want =
           choice.kind === 'task'
             ? { label: choice.label, category: choice.category, line: choice.ref.line, focusId: focusIdOf(choice.ref.text) }
             : { label: newTaskLabel(choice.words), category: choice.category };
