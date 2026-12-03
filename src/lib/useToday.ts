@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { addDays, sameDay, today } from './dates';
+import { addDays, sameDay } from './dates';
+import { calendarDay, calendarDayStart, systemCalendarZone } from './calendarZone';
 
 const CHECK = 'epizen:check-today';
 
@@ -11,25 +12,19 @@ export function checkToday() {
   window.dispatchEvent(new Event(CHECK));
 }
 
-/** Milliseconds to just past the coming midnight. */
-const untilTomorrow = () => Math.max(1000, addDays(today(), 1).getTime() - Date.now() + 1000);
-
-/**
- * Today, as a local midnight that moves on at midnight. Anything that means "today" (the home
- * screen, its Today, Week and Month buttons) reads this rather than the clock, so an app left
- * open overnight doesn't keep offering yesterday. It also looks again when the window gets
- * focus, or `checkToday` asks, since a Mac asleep over midnight holds its timers back.
- */
-export function useToday(): Date {
-  const [date, setDate] = useState(today);
+/** The civil date in the selected zone, refreshed at its midnight and after the Mac wakes. */
+export function useToday(timeZone?: string): Date {
+  const [date, setDate] = useState(() => calendarDay(Date.now(), timeZone ?? systemCalendarZone()));
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     const check = () => {
-      setDate((shown) => (sameDay(shown, today()) ? shown : today()));
+      const zone = timeZone ?? systemCalendarZone();
+      const current = calendarDay(Date.now(), zone);
+      setDate((shown) => sameDay(shown, current) ? shown : current);
       clearTimeout(timer);
-      timer = setTimeout(check, untilTomorrow());
+      timer = setTimeout(check, Math.max(1, calendarDayStart(addDays(current, 1), zone) - Date.now()));
     };
-    timer = setTimeout(check, untilTomorrow());
+    check();
     window.addEventListener('focus', check);
     window.addEventListener(CHECK, check);
     return () => {
@@ -37,6 +32,6 @@ export function useToday(): Date {
       window.removeEventListener('focus', check);
       window.removeEventListener(CHECK, check);
     };
-  }, []);
+  }, [timeZone]);
   return date;
 }

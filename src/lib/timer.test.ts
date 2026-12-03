@@ -157,6 +157,15 @@ describe('the timer', () => {
     expect(readTimer('nonsense')).toEqual(initialTimer());
   });
 
+  it('records a restored focus session on its Moscow day and wall-clock time', () => {
+    const when = Date.parse('2026-12-02T21:15:00Z');
+    const task = { ...TASK, day: '2026-12-03', timeZone: 'Europe/Moscow' };
+    const running = start(initialTimer(), when, { id: 'moscow', task, mode: 'stopwatch' });
+    const saved = readTimer(JSON.parse(JSON.stringify(running)));
+    const [block] = stop(saved, when + 25 * 60_000).pending;
+    expect(block).toMatchObject({ task, day: task.day, start: 15, end: 40 });
+  });
+
   it('cuts a stretch past midnight at 23:59 of the day it began', () => {
     const late = start(initialTimer(), at(23, 30), { id: 's3', task: TASK, mode: 'stopwatch' });
     expect(blocks(stop(late, at(0, 20, 0, 28)))).toEqual([['2026-10-27', min(23, 30), min(23, 59)]]);

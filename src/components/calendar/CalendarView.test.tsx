@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CalendarAccess, CalendarEvent, CalendarInfo, NewCalendarEvent, Occurrence } from '../../lib/api';
 import { addDays, sameDay, startOfWeek, today } from '../../lib/dates';
-import { calendarDay } from '../../lib/calendarZone';
+import { calendarDay, calendarInstant } from '../../lib/calendarZone';
 import { parseDay } from '../../lib/day';
 import { at, taskUrl } from '../../lib/plans';
 import type { DayEntry } from '../../lib/rollup';
@@ -316,7 +316,7 @@ describe('the calendar', () => {
     await userEvent.type(within(setup_).getByTestId('pick-new'), 'deep work');
     await userEvent.click(within(setup_).getByRole('radio', { name: 'book' }));
     await userEvent.click(within(setup_).getByTestId('timer-go'));
-    expect(onStartTimer).toHaveBeenCalledWith({ kind: 'new', category: 'book', words: 'deep work' });
+    expect(onStartTimer).toHaveBeenCalledWith(today(), { kind: 'new', category: 'book', words: 'deep work' });
   });
 
   it('shows a day with its tasks beside it', async () => {
@@ -585,7 +585,7 @@ it('changes the calendar zone, places an event in its new day, and saves a newly
   expect(save).toHaveBeenLastCalledWith(undefined);
 });
 
-it('highlights today in the display zone while focus stays attached to the Mac day’s note', async () => {
+it('offers focus on the highlighted calendar day when the Mac is on another date', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   try {
     const instant = Date.parse('2026-11-17T21:00:00Z');
@@ -593,19 +593,27 @@ it('highlights today in the display zone while focus stays attached to the Mac d
     const local = today();
     const zone = sameDay(local, calendarDay(instant, 'Asia/Tokyo')) ? 'America/Los_Angeles' : 'Asia/Tokyo';
     const viewed = calendarDay(instant, zone);
+    const onStart = vi.fn();
+    calendar.events = [{
+      id: 'plan', calendar: 'home', title: 'code', start: calendarInstant(viewed, 600, zone), end: calendarInstant(viewed, 630, zone),
+      allDay: false, writable: true, url: taskUrl({ vault: 'copy', note: dayKey(viewed), id: 'work' }),
+    }];
     const note = (date: Date) => `### Tasks
-- [ ] #daily/code — ${dayKey(date)} task
+- [ ] #daily/code — ${dayKey(date)} task <!-- focus-id: work -->
 `;
     const data = (date: Date) => ({ date, path: dayKey(date), day: parseDay(note(date)) });
     const text = (path: string) => path === dayKey(local) ? note(local) : note(viewed);
     render(<CalendarView timeZone={zone} focusDate={{ time: instant, token: 1 }} dayOf={data} textOf={text} categories={['code']}
-      timer={timer()} onStartTimer={vi.fn()} onOpenDay={vi.fn()} onWrite={vi.fn()} onWriteTask={vi.fn()} onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} vault="copy" planCalendars={{}} onChooseCalendar={vi.fn()} />);
+      timer={timer()} onStartTimer={onStart} onOpenDay={vi.fn()} onWrite={vi.fn()} onWriteTask={vi.fn()} onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} vault="copy" planCalendars={{}} onChooseCalendar={vi.fn()} />);
     expect(screen.getByTestId('cal-view')).toHaveAttribute('data-start', dayKey(viewed));
     expect(screen.getByTestId('cal-day-head')).toHaveClass('is-today');
     expect(screen.getByTestId('cal-day-task')).toHaveTextContent(dayKey(viewed));
-    expect(screen.queryByRole('button', { name: /^Focus on/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Focus on/ })).toBeEnabled();
+    fireEvent.contextMenu(await screen.findByTestId('cal-plan'));
+    fireEvent.click(screen.getByTestId('focus-start'));
+    expect(onStart).toHaveBeenCalledWith(viewed, expect.objectContaining({ label: dayKey(viewed) + ' task' }), { mode: 'stopwatch' });
     fireEvent.click(screen.getByText('Start focus…'));
-    expect(await screen.findByTestId('pick-task')).toHaveTextContent(dayKey(local));
+    expect(await screen.findByTestId('pick-task')).toHaveTextContent(dayKey(viewed));
   } finally { vi.useRealTimers(); }
 });
 

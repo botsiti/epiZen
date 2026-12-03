@@ -48,6 +48,7 @@ export interface PanelTask {
 
 /** The round under way: its time, and the task it is on as it started. */
 export interface PanelSession extends SessionTime {
+  timeZone?: string;
   label: string;
   category?: string;
 }
@@ -72,7 +73,7 @@ export interface PanelView {
   navigation?: TrayNavigation;
   /** The open vault's name. Without one there is nothing to start. */
   vault?: string;
-  /** The daily note's date in the Mac's time zone, `YYYY-MM-DD`. */
+  /** The daily note's date in the calendar time zone, `YYYY-MM-DD`. */
   day: string;
   /** The timeline's display zone. An absent preference follows the Mac. */
   calendarTimeZone?: string;
@@ -151,6 +152,7 @@ export function panelView({ planColors, taskColor, scope, options, navigation, v
       session: {
         label: session.task.label,
         ...(session.task.category ? { category: session.task.category } : {}),
+        timeZone: session.task.timeZone,
         mode: session.mode,
         ...(session.planned ? { planned: session.planned } : {}),
         accumulated: session.accumulated,
@@ -194,7 +196,7 @@ export function panelNow(view: PanelView, now: number): PanelNow {
   const share = (minutes * 60 + at.second) / 86_400;
   const { session, rest } = view;
   // The stretch under way isn't in the note until it ends; it counts today if it began today.
-  const open = session && dayKey(new Date(session.stretchStartedAt)) === view.day ? Math.max(0, Math.floor(((session.pausedAt ?? now) - session.stretchStartedAt) / 60_000)) : 0;
+  const open = session && calendarMoment(session.stretchStartedAt, session.timeZone ?? systemCalendarZone()).toPlainDate().toString() === view.day ? Math.max(0, Math.floor(((session.pausedAt ?? now) - session.stretchStartedAt) / 60_000)) : 0;
   const round = session && {
     time: formatSeconds(shownSeconds(session, now)),
     state: session.pausedAt !== undefined ? ('paused' as const) : session.planned ? ('left' as const) : ('focused' as const),

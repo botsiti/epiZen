@@ -13,7 +13,7 @@ import { HabitsPage } from './components/habits/HabitsPage';
 import { useHabitActions } from './components/habits/useHabitActions';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar } from './components/Calendar';
-import { calendarZonePreference } from './lib/calendarZone';
+import { calendarDay, calendarZonePreference, systemCalendarZone } from './lib/calendarZone';
 import { calendarHours, type Hours } from './lib/schedule';
 import { CalendarView } from './components/calendar/CalendarView';
 import { chime } from './components/calendar/chime';
@@ -669,6 +669,7 @@ export function App() {
   const changeNote = useNoteWriter(vault, texts, noteSaved);
   const calendarTimeZone = useMemo(() => calendarZonePreference(settings.calendarTimeZone), [settings.calendarTimeZone]);
   const importRules = useMemo(() => savedCalendarImport(settings, vault ?? ''), [settings, vault]);
+  const focusToday = useToday(calendarTimeZone);
   const { create: createPeriodFile, newDayText, pending: missedImport, retry: retryImport, dismiss: dismissImport, retrying: retryingImport } =
     useDailyCalendarImport(vault, plugins.calendar, importRules, categories, calendarTimeZone, changeNote, periodic, recognition);
   const ensurePeriodic = useCallback(
@@ -1018,17 +1019,18 @@ export function App() {
   // The timer starts on one of today's tasks, or on a new one added to today's note first:
   // as the timer card is set, or as a right-click asked (a stopwatch, or a pomodoro round).
   const startTimer = useCallback(
-    async (choice: TaskChoice, how?: FocusHow) => {
+    async (date: Date, choice: TaskChoice, how?: FocusHow, shownPath?: string) => {
       if (!vault || !plugins.timer) return;
-      const date = today();
+      const timeZone = calendarTimeZone ?? systemCalendarZone();
       try {
         const want =
+        if (date.getTime() !== calendarDay(Date.now(), timeZone).getTime()) throw new Error("the calendar day changed. Choose a task from today’s note");
           choice.kind === 'task'
             ? { label: choice.label, category: choice.category, line: choice.ref.line, focusId: focusIdOf(choice.ref.text) }
             : { label: newTaskLabel(choice.words), category: choice.category };
-        const { path, text } = await changeDay(date, (t) => (choice.kind === 'new' && !hasTask(t, want) ? addTask(t, choice.category, choice.words, 0) : undefined));
+        const { path, text } = await changeDay(date, (t) => (choice.kind === 'new' && !hasTask(t, want) ? addTask(t, choice.category, choice.words, 0) : undefined), shownPath);
         const found = findTask(text, want);
-        const task = { path, day: dayKey(date), line: found.line, label: want.label, category: want.category, focusId: focusIdOf(found.text), vault };
+        const task = { path, timeZone, day: dayKey(date), line: found.line, label: want.label, category: want.category, focusId: focusIdOf(found.text), vault };
         timer.start(task, how?.mode ?? timer.state.prefs.mode, how?.minutes ?? timer.state.prefs.minutes);
         setCalendarWarning(undefined);
         setStartProblem(undefined);
@@ -1037,7 +1039,7 @@ export function App() {
         setStartProblem(`The timer didn’t start: ${reason(err)}.`);
       }
     },
-    [changeDay, timer, vault, plugins.timer],
+    [calendarTimeZone, changeDay, timer, vault, plugins.timer],
   );
   const habitDailyPaths = useMemo(() => new Set(recordedDays.map(({ path }) => path)), [recordedDays]);
   const habitDeleted = useCallback((path: string, changed: NoteEdit[]) => {
@@ -1055,11 +1057,11 @@ export function App() {
   const habitActions = useHabitActions({ root: plugins.habits ? vault : undefined, habits: habitCatalog.habits, dailyPaths: habitDailyPaths, onDeleted: habitDeleted, onSaved: noteSaved, refresh, changeDay });
   // The menu bar item and its panel: the timer and today's tasks, published as they change; the
   // panel's buttons start, pause and stop this same timer.
-  const todayEntry = useMemo(() => dayOf(now), [dayOf, now]);
-  const hasLoggedToday = todayEntry.day?.tasks.some((task) => task.minutes || task.blocks.length);
+  const todayEntry = useMemo(() => dayOf(focusToday), [dayOf, focusToday]);
+  const hasLoggedToday = useMemo(() => dayOf(now).day?.tasks.some((task) => task.minutes || task.blocks.length), [dayOf, now]);
   const rewardDate = formatDate(hasLoggedToday ? addDays(now, 1) : now, 'YYYY-MM-DD');
   const unwritten = timer.state.pending.filter((block) => timer.failures.has(block.id)).length;
-  const trayColors = useTrayTaskColors(plugins.menubar && plugins.calendar ? vault : undefined, vaultName, todayEntry.path, now, resolveTaskPath, taskColor);
+  const trayColors = useTrayTaskColors(plugins.menubar && plugins.calendar ? vault : undefined, vaultName, todayEntry.path, focusToday, resolveTaskPath, taskColor, calendarTimeZone);
   const trayView = useMemo(
     () =>
       panelView({
@@ -1067,7 +1069,7 @@ export function App() {
         scope: vault,
         options: { timer: plugins.timer, tasks: plugins.periodic, sound: pluginDisplay.menubar.sections.sound !== false, density: pluginDisplay.menubar.density },
         navigation: { dailyNote: Boolean(vaultName && !setup && plugins.periodic), calendar: Boolean(vaultName && !setup && plugins.calendar) },
-        today: now,
+        today: focusToday,
         calendarTimeZone,
         planColors: trayColors, taskColor,
         path: todayEntry.path,
@@ -1077,13 +1079,13 @@ export function App() {
         unwritten,
         problem: startProblem ?? (timer.saveError && `The timer couldn’t save itself: ${timer.saveError}`),
       }),
-    [taskColor, trayColors, vault, vaultName, setup, pluginDisplay.menubar, plugins.timer, plugins.periodic, plugins.calendar, now, calendarTimeZone, todayEntry, texts, timer.state, timer.saveError, unwritten, startProblem],
+    [taskColor, trayColors, vault, vaultName, setup, pluginDisplay.menubar, plugins.timer, plugins.periodic, plugins.calendar, focusToday, calendarTimeZone, todayEntry, texts, timer.state, timer.saveError, unwritten, startProblem],
   );
-  const startFromTray = useCallback((choice: TaskChoice, how: FocusHow) => void startTimer(choice, how), [startTimer]);
+  const startFromTray = useCallback((choice: TaskChoice, how: FocusHow) => void startTimer(focusToday, choice, how), [startTimer, focusToday]);
   // Opening the panel had it show today's list again; the start was on the day before's.
   const staleFromTray = useCallback(() => setStartProblem('The timer didn’t start: that list was another day’s. Today’s tasks are shown now.'), []);
   const openFromTray = (destination: TrayDestination) => {
-    if (destination === 'daily-note' && trayView.navigation?.dailyNote) openPeriodicOrSay('day', today());
+    if (destination === 'daily-note' && trayView.navigation?.dailyNote) openPeriodicOrSay('day', focusToday);
     if (destination === 'calendar' && trayView.navigation?.calendar) go({ kind: 'calendar' });
   };
   const menuBar = useTrayBridge(timer, trayView, { onStart: startFromTray, onStale: staleFromTray, onOpen: openFromTray }, !!vault && plugins.menubar);
@@ -1255,7 +1257,7 @@ export function App() {
                 onSaved={noteSaved}
                 onUnsaved={(path, text, message) => showUnsaved(tab.id, path, text, message)}
                 linkTargets={linkTargets}
-                periodic={periodicPage ? { ...periodicPage, focusThoughtRecord: assistantCbt?.path === view.path ? assistantCbt.token : undefined, startThoughtRecord: assistantCbt?.path === view.path && assistantCbt.start ? assistantCbt.token : undefined } : undefined}
+                periodic={periodicPage ? { ...periodicPage, focusToday, focusThoughtRecord: assistantCbt?.path === view.path ? assistantCbt.token : undefined, startThoughtRecord: assistantCbt?.path === view.path && assistantCbt.start ? assistantCbt.token : undefined } : undefined}
                 media={mediaPage}
                 genreSuggestions={mediaPage ? genreCounts(library.get(mediaPage.spec.kind) ?? []).map(([name]) => name) : []}
                 onManageHabits={() => go({ kind: 'habits' })}
@@ -1270,7 +1272,7 @@ export function App() {
                 onQuestChange={onQuestChange}
                 onOpenNote={openNote}
                 onOpenPeriod={openPeriodicOrSay}
-                onStartTimer={(choice, how) => void startTimer(choice, how)}
+                onStartTimer={(choice, how) => periodicPage && void startTimer(periodicPage.date, choice, how, view.path)}
                 onTaskChanged={(change) => void taskChanged(change)}
                 onDeleteDailyTask={deleteDailyTask}
                 known={texts.get(view.path)}
@@ -1285,7 +1287,7 @@ export function App() {
                 resolveTaskPath={resolveTaskPath}
                 categories={categories}
                 timer={timer}
-                onStartTimer={(choice, how) => void startTimer(choice, how)}
+                onStartTimer={(date, choice, how) => void startTimer(date, choice, how)}
                 onOpenDay={(date) => openPeriodicOrSay('day', date)}
                 onWrite={writeDay}
                 onWriteTask={changeNote}
@@ -1334,8 +1336,8 @@ export function App() {
               }}
               menuBarNotice={menuBar.problem && <p className="preferences-error" role="alert">{menuBar.problem} <button type="button" className="quiet-button" onClick={menuBar.retry}>Retry menu bar</button></p>}
               habitSettings={<HabitPreferences habits={habitCatalog.habits} problems={habitCatalog.problems} days={recordedDays} today={todayNote.date} areas={rewards?.areas} onOpenNote={openNote} {...habitActions} />}
-              timerSettings={() => <div className="settings-focus-timer"><TimerCard timer={timer} tasks={taskRefs(todayEntry, todayEntry.path ? texts.get(todayEntry.path) : undefined)} categories={categories}
-                timeZone={calendarTimeZone} onStart={(choice) => void startTimer(choice)} />{startProblem && <p role="alert">{startProblem}</p>}</div>}
+              timerSettings={() => <div className="settings-focus-timer"><TimerCard key={focusToday.getTime()} timer={timer} tasks={taskRefs(todayEntry, todayEntry.path ? texts.get(todayEntry.path) : undefined)} categories={categories}
+                timeZone={calendarTimeZone} onStart={(choice) => void startTimer(focusToday, choice)} />{startProblem && <p role="alert">{startProblem}</p>}</div>}
               wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} spikeSettings={(onBack) => <AssistantConfiguration value={assistantSettings} pluginEnabled={plugins.spike} profileExists={files.some((file) => file.path === assistantSettings.profilePath)} onSave={saveAssistantSettings} onOpenProfile={() => openNote(assistantSettings.profilePath)} onBack={onBack} />} pluginDisplay={pluginDisplay} initialSection={view.section} plugins={configuredPlugins} homeSections={homeSections} sources={sources} fileDefaults={preferences.fileDefaults} periodic={periodic} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
             {view.kind === 'problem' && <Problem title={view.title} message={view.message} onBack={back} />}
             </PluginRoute>

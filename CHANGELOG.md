@@ -3,6 +3,11 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.24.3 — 2026-12-02
+
+Focus follows the calendar’s time zone when choosing today’s tasks and logging sessions.
+[Full release notes](releases/0.24.3.md).
+
 ## 0.24.2 — 2026-12-02
 
 Open, create, rename and move vault folders from the File menu. The Vaults panel lists recent

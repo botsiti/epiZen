@@ -5,7 +5,7 @@ import { formatDate } from '../../lib/dates';
 import { clock, formatMinutes } from '../../lib/day';
 import { calendarHourLabel, clip, dragged, drawn, lanes, snapDown, type DragEdge, type Hours } from '../../lib/schedule';
 import { planText, type PlanBlock } from '../../lib/plans';
-import { dayKey, type Session } from '../../lib/timer';
+import type { Session } from '../../lib/timer';
 import { FocusMenu, type FocusHow } from './FocusMenu';
 import { TaskPicker } from './TaskPicker';
 import type { DayTaskRef, TaskChoice } from './types';
@@ -130,7 +130,6 @@ export function TimeGrid(props: Props) {
   const [popover, setPopover] = useState<Popover>();
   const now = calendarMoment(props.now, props.zone);
   const todayKey = now.toPlainDate().toString();
-  const timerDayKey = dayKey(new Date(props.now));
   const nowMinute = now.hour * 60 + now.minute + now.second / 60;
 
   const hourCount = (hours.last - hours.first) / 60;
@@ -424,7 +423,7 @@ export function TimeGrid(props: Props) {
             focusEnabled={props.focusEnabled}
             at={popover}
             plan={popover.plan}
-            today={columns[popover.col]?.key === timerDayKey}
+            today={columns[popover.col]?.key === todayKey}
             running={Boolean(session)}
             onFocus={(item, how) => onFocus(columns[popover.col]?.date ?? new Date(), item, how)}
             onOpenDay={popover.plan.here || (popover.plan.task && props.onOpenLinkedNote) ? () => openLinkedDay(popover.col, popover.plan) : undefined}

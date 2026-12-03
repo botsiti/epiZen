@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onTimerDue, onTrayCommand, onTrayShown, publishTray } from '../../lib/api';
+import { calendarDay, systemCalendarZone } from '../../lib/calendarZone';
 import { today } from '../../lib/dates';
 import { dayKey } from '../../lib/timer';
 import { readCommand, trayClock, trayTooltip, type PanelView, type TrayCommand, type TrayDestination } from '../../lib/tray';
@@ -74,8 +75,8 @@ export function useTrayBridge(timer: TimerApi, view: PanelView, actions: Omit<Tr
     });
   }, [clock, tooltip, view, enabled, attempt]);
 
-  const handlers = useRef({ timer, ...actions, enabled, timerEnabled, scope: view.scope });
-  useLayoutEffect(() => { handlers.current = { timer, ...actions, enabled, timerEnabled, scope: view.scope }; }, [timer, actions, enabled, timerEnabled, view.scope]);
+  const handlers = useRef({ timer, ...actions, enabled, timerEnabled, scope: view.scope, zone: view.calendarTimeZone });
+  useLayoutEffect(() => { handlers.current = { timer, ...actions, enabled, timerEnabled, scope: view.scope, zone: view.calendarTimeZone }; }, [timer, actions, enabled, timerEnabled, view.scope, view.calendarTimeZone]);
   useEffect(() => {
     if (!timerEnabled) return;
     let live = true;
@@ -90,7 +91,7 @@ export function useTrayBridge(timer: TimerApi, view: PanelView, actions: Omit<Tr
       const current = handlers.current;
       if (current.scope && (!value || typeof value !== 'object' || !('scope' in value) || value.scope !== current.scope)) return;
       const command = readCommand(value);
-      if (live && current.enabled && command && (command.kind === 'open' || current.timerEnabled)) runCommand(command, current);
+      if (live && current.enabled && command && (command.kind === 'open' || current.timerEnabled)) runCommand(command, current, calendarDay(Date.now(), current.zone ?? systemCalendarZone()));
     });
     const shown = onTrayShown(() => { if (live) checkToday(); });
     void Promise.all([commands, shown]).catch(() => { if (live) setProblem('The menu bar could not connect to workspace shortcuts.'); });

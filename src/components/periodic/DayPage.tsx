@@ -71,6 +71,7 @@ export function DayPage({ spec, path, text, actions }: Props) {
   const monday = startOfWeek(date);
   const month = startOfMonth(date);
   const isToday = sameDay(date, today());
+  const canFocus = spec.focusToday ? sameDay(date, spec.focusToday) : isToday;
 
   return (
     <article className="periodic" data-testid="periodic" data-period="day" data-path={path}>
@@ -111,8 +112,8 @@ export function DayPage({ spec, path, text, actions }: Props) {
 
       <Tabs tabs={tabs} active={activeTab} onChange={choose} />
       <div className="tab-panel" key={activeTab}>
-        {activeTab === 'Overview' && <Overview day={day} spec={spec} actions={actions} isToday={isToday} />}
-        {activeTab === 'Tasks' && <TasksTab day={day} spec={spec} actions={actions} isToday={isToday} />}
+        {activeTab === 'Overview' && <Overview day={day} spec={spec} actions={actions} isToday={canFocus} />}
+        {activeTab === 'Tasks' && <TasksTab day={day} spec={spec} actions={actions} isToday={canFocus} />}
         {activeTab === 'Habits' && <HabitsTab day={day} spec={spec} actions={actions} />}
         {activeTab === 'Quests' && (
           <QuestBoard quests={questsIn(spec.quests, date, addDays(date, 1))} art={spec.art} today={today()} onToggle={actions.onQuestToggle} onProgress={actions.onQuestProgress} onChange={actions.onQuestChange} />

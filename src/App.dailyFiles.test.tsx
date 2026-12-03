@@ -12,7 +12,7 @@ const previous = '2026-11-25.md';
 const target = 'Calendar/2026/days 2026/26.11.2026.md';
 const command = (key: string, shiftKey = false) => fireEvent.keyDown(window, { key, metaKey: true, shiftKey });
 
-function workspace(extraNotes: [string, string][] = [], focus = false, calendar?: { events: () => CalendarEvent[] }) {
+function workspace(extraNotes: [string, string][] = [], focus = false, calendar?: { events: () => CalendarEvent[] }, calendarTimeZone?: string) {
   const notes = new Map([
     [previous, builtInPeriodicText('day', new Date(2026, 10, 25)) + 'Searchable journal passage.\n'],
     ['Notes/Projects/Idea.md', 'A distinct line from the notebook.'],
@@ -22,7 +22,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
     const habit = newHabit(name!, '2026-01-01', id!);
     notes.set(habit.path, habit.text);
   }
-  const settings: Settings = { leftSidebarOpen: false, vaults: { [root]: { complete: true, periodic: DEFAULT_PERIODIC, recognition: { preferred: { 'day:2026-11-25': previous } }, plugins: { periodic: true, habits: true, cbt: true, timer: focus, calendar: !!calendar } } } };
+  const settings: Settings = { calendarTimeZone, leftSidebarOpen: false, vaults: { [root]: { complete: true, periodic: DEFAULT_PERIODIC, recognition: { preferred: { 'day:2026-11-25': previous } }, plugins: { periodic: true, habits: true, cbt: true, timer: focus || !!calendarTimeZone, calendar: !!calendar } } } };
   if (focus) {
     const now = Date.now();
     settings.timer = { prefs: { mode: 'stopwatch', minutes: 25, rest: 367 }, pending: [], session: {
@@ -73,6 +73,31 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
 afterEach(async () => {
   await act(async () => { cleanup(); await Promise.resolve(); });
   clearMocks();
+});
+
+it('starts and logs focus against the calendar day when its date differs from the Mac', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const start = Date.parse('2026-11-25T21:15:00Z');
+    vi.setSystemTime(start);
+    const daily = (day: number) => builtInPeriodicText('day', new Date(2026, 10, day))
+      .replace('### Tasks', '### Tasks\n- [ ] #daily/code — Plan [minutes::0]');
+    const { notes, settings, user } = workspace([[previous, daily(25)], [target, daily(26)]], false, undefined, 'Europe/Moscow');
+    const before = new Map(notes);
+    await screen.findByTestId('markdown-home');
+    command(',');
+    await user.click(await screen.findByTestId('settings-nav-timer'));
+    await user.click(await screen.findByTestId('timer-start'));
+    await user.click(await screen.findByTestId('pick-task'));
+    await user.click(screen.getByTestId('timer-mode-stopwatch'));
+    await user.click(screen.getByTestId('timer-go'));
+    await waitFor(() => expect(settings.timer).toMatchObject({ session: { task: { path: target, day: '2026-11-26' } } }));
+    vi.setSystemTime(start + 5 * 60_000);
+    await user.click(screen.getByTestId('timer-stop'));
+    await waitFor(() => expect(notes.get(target)).toContain('Plan [minutes::5]\n    - 00:15–00:20'));
+    before.set(target, notes.get(target)!);
+    expect(notes).toEqual(before);
+  } finally { vi.useRealTimers(); }
 });
 
 it('opens an old ISO note by content, creates its next day in Calendar, and keeps CBT intact after a habit click', async () => {
