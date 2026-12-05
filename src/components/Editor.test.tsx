@@ -1,5 +1,6 @@
 import { Menu } from '@tauri-apps/api/menu';
 import { undo } from '@codemirror/commands';
+import { forceParsing } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -90,6 +91,8 @@ it('renders editable Obsidian color and underline wrappers while preserving the 
   const page = render(<Editor initial={initial} lineSeparator={'\n'} onChange={onChange} live />);
   const view = EditorView.findFromDOM(screen.getByTestId('editor').querySelector<HTMLElement>('.cm-editor')!)!;
   const dom = view.contentDOM;
+  // CodeMirror may yield partway through the initial Markdown parse on a busy runner.
+  act(() => { expect(forceParsing(view, view.state.doc.length)).toBe(true); });
   expect(dom.querySelector('mark')).toHaveStyle({ backgroundColor: '#d3f8b6', color: '#171a1d' });
   expect(dom.querySelector('u')).toHaveTextContent('green');
   expect(dom.querySelector('span[style*="color:"] u, u span[style*="color:"]')).toBeTruthy();
