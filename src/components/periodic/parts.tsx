@@ -47,10 +47,20 @@ export function Tabs<T extends string>({ tabs, active, onChange }: { tabs: reado
   const strip = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    const button = strip.current?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (!button || !line.current) return;
-    line.current.style.transform = `translateX(${button.offsetLeft}px)`;
-    line.current.style.width = `${button.offsetWidth}px`;
+    const container = strip.current;
+    const indicator = line.current;
+    if (!container || !indicator) return;
+    const sync = () => {
+      const button = container.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!button) return;
+      indicator.style.transform = `translateX(${button.offsetLeft}px)`;
+      indicator.style.width = `${button.offsetWidth}px`;
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(container);
+    return () => observer.disconnect();
   }, [active, tabs]);
   return (
     <div className="tabs" role="tablist" ref={strip}>
@@ -76,12 +86,13 @@ export function Tile({ label, children, meta, i = 0, className, testId, tone }: 
 }
 
 /** A section of a page: a label, an optional faint note, and its content. */
-export function Section({ title, note, children, i = 0, testId }: { title: string; note?: ReactNode; children: ReactNode; i?: number; testId?: string }) {
+export function Section({ title, note, action, children, i = 0, testId }: { title: string; note?: ReactNode; action?: ReactNode; children: ReactNode; i?: number; testId?: string }) {
   return (
     <section className="section rise" style={order(i)} data-testid={testId}>
       <div className="section-head">
         <h2 className="section-title">{title}</h2>
         {note && <span className="section-note">{note}</span>}
+        {action && <div className="section-action">{action}</div>}
       </div>
       {children}
     </section>

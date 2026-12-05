@@ -52,18 +52,17 @@
   z-index: 70;
   width: 292px;
   padding: 14px 14px 12px;
-  border-color: var(--glass-line-strong);
-  border-radius: 18px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xl);
   background:
-    radial-gradient(120% 70% at 50% -10%, rgb(var(--accent-rgb) / 9%), transparent 60%),
-    var(--glass-face),
-    #121517;
-  box-shadow:
-    var(--glass-top),
-    0 24px 60px -18px rgb(0 0 0 / 80%),
-    0 2px 8px -2px rgb(0 0 0 / 40%);
+    radial-gradient(120% 70% at 50% -10%, rgb(var(--accent-rgb) / 10%), transparent 60%),
+    var(--glass-sheen),
+    var(--surface-floating);
+  -webkit-backdrop-filter: var(--glass-blur-float);
+  backdrop-filter: var(--glass-blur-float);
+  box-shadow: var(--rim-specular), var(--shadow-dialog);
   font-family: var(--font-ui);
-  animation: date-picker-in 220ms var(--settle) both;
+  animation: date-picker-in var(--dur-enter) var(--ease-popover) both;
   user-select: none;
 }
 
@@ -98,14 +97,14 @@
   color: var(--text-faint);
   font-size: 10.5px;
   font-weight: 600;
-  letter-spacing: 0.14em;
+  letter-spacing: var(--track-kicker);
   text-transform: uppercase;
 }
 
 .date-picker-month {
   margin: 0;
   color: var(--text);
-  font: 500 21px/1.1 var(--display);
+  font: 500 21px/1.1 var(--font-display);
   letter-spacing: -0.01em;
 }
 
@@ -119,27 +118,28 @@
   place-items: center;
   width: 30px;
   height: 30px;
-  border: 1px solid var(--glass-line);
-  border-radius: 999px;
-  background: rgb(255 255 255 / 3%);
+  border: 1px solid var(--hairline-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-interactive);
+  box-shadow: var(--rim-specular-soft);
   color: var(--text-muted);
   font-size: 17px;
   line-height: 1;
   transition:
-    color 160ms ease-out,
-    border-color 160ms ease-out,
-    background 160ms ease-out,
-    transform 380ms var(--snap);
+    color var(--dur-fast) var(--ease-press),
+    border-color var(--dur-fast) var(--ease-press),
+    background-color var(--dur-fast) var(--ease-press),
+    transform var(--dur-instant) var(--ease-press);
 }
 
 .date-picker-step:hover {
-  border-color: var(--glass-line-strong);
-  background: rgb(255 255 255 / 6%);
+  border-color: var(--hairline-strong);
+  background: var(--surface-interactive-hover);
   color: var(--text);
 }
 
 .date-picker-step:active {
-  transform: scale(0.92);
+  transform: scale(0.95);
 }
 
 .date-picker-weekdays,
@@ -155,8 +155,8 @@
 
 .date-picker-weekdays span {
   color: var(--text-faint);
-  font: 600 10.5px/24px var(--numbers);
-  letter-spacing: 0.08em;
+  font: 600 10.5px/24px var(--font-numbers);
+  letter-spacing: var(--track-ui);
   text-align: center;
 }
 
@@ -169,62 +169,61 @@
   display: grid;
   place-items: center;
   height: 36px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--text);
-  font: 500 13.5px var(--numbers);
+  font: 500 13.5px var(--font-numbers);
   font-variant-numeric: tabular-nums;
   transition:
-    background 140ms ease-out,
-    color 140ms ease-out,
-    transform 380ms var(--snap);
+    background-color var(--dur-fast) var(--ease-press),
+    color var(--dur-fast) var(--ease-press),
+    transform var(--dur-instant) var(--ease-press);
 }
 
 .date-picker-day:hover {
-  background: rgb(255 255 255 / 6%);
+  background: var(--surface-interactive-hover);
 }
 
 .date-picker-day:active {
-  transform: scale(0.9);
+  transform: scale(0.94);
 }
 
 .date-picker-day.is-outside {
   color: var(--text-faint);
-  opacity: 0.55;
+  opacity: 0.65;
 }
 
-/* Today: a thin sage ring. */
+/* Today: a thin accent ring. */
 .date-picker-day.is-today {
   color: var(--accent);
   box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 55%);
 }
 
-/* The chosen day: a lit sage disc. */
+/* The chosen day: a lit accent disc. */
 .date-picker-day.is-chosen {
-  background: linear-gradient(180deg, #a4cbbb, var(--accent));
-  color: #0e1012;
-  font-weight: 650;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 82%, rgb(var(--scheme-tint))), var(--accent));
+  color: var(--on-accent);
+  font-weight: 600;
   opacity: 1;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 30%),
-    0 0 18px rgb(var(--accent-rgb) / 45%);
-  animation: date-picker-chosen 420ms var(--snap) both;
+  box-shadow: var(--rim-accent), 0 0 18px rgb(var(--accent-rgb) / 40%);
+  animation: date-picker-chosen var(--dur-enter) var(--ease-popover) both;
 }
 
 @keyframes date-picker-chosen {
   from {
-    transform: scale(0.8);
+    transform: scale(0.88);
   }
 }
 
-/* The keyboard's day: a soft white ring and a faint fill, unlike today's sage ring. */
 .date-picker-day:focus-visible {
-  outline: 1.5px solid rgb(255 255 255 / 55%);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
-  background: rgb(255 255 255 / 8%);
+  background: var(--surface-interactive-hover);
 }
 
 .date-picker-day.is-chosen:focus-visible {
-  background: linear-gradient(180deg, #a4cbbb, var(--accent));
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 82%, rgb(var(--scheme-tint))), var(--accent));
 }
 
 .date-picker-foot {
@@ -233,31 +232,37 @@
   align-items: center;
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid var(--glass-line);
+  border-top: 1px solid var(--hairline-subtle);
 }
 
 .date-picker-quick {
   padding: 4px 11px;
-  border: 1px solid var(--glass-line);
-  border-radius: 999px;
+  border: 1px solid var(--hairline-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-interactive);
   color: var(--text-muted);
   font-size: 12px;
   transition:
-    background 160ms ease-out,
-    border-color 160ms ease-out,
-    color 160ms ease-out;
+    background-color var(--dur-fast) var(--ease-press),
+    border-color var(--dur-fast) var(--ease-press),
+    color var(--dur-fast) var(--ease-press),
+    transform var(--dur-instant) var(--ease-press);
 }
 
 .date-picker-quick:hover {
-  border-color: rgb(var(--accent-rgb) / 40%);
-  background: rgb(var(--accent-rgb) / 8%);
+  border-color: var(--hairline-accent);
+  background: var(--accent-soft);
   color: var(--accent);
+}
+
+.date-picker-quick:active {
+  transform: scale(0.97);
 }
 
 .date-picker-chosen {
   margin-left: auto;
   color: var(--text-faint);
-  font: italic 13px var(--display);
+  font: italic 13px var(--font-display);
   white-space: nowrap;
 }
 
@@ -272,4 +277,5 @@
 :root[data-motion='off'] .date-picker,
 :root[data-motion='off'] .date-picker * {
   animation: none !important;
+  transition: none !important;
 }

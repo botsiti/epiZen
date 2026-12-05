@@ -5,13 +5,13 @@ import { checkWallpaper } from './components/settings/checkWallpaper';
 import { LiveWallpaper } from './components/settings/WallpaperMedia';
 import { useWallpapers } from './components/settings/useWallpapers';
 import { appearanceSettings, type Appearance } from './lib/appearance';
-import { applyColorTheme } from './components/settings/windowTheme';
+import { applyAppearanceTokens } from './components/settings/windowTheme';
 import { selectedTheme, themeRgb } from './lib/colorThemes';
 import { applyAppearance } from './lib/api';
 import { collectHabits, withHabits, habitActive, habitHistory, habitStats, discoveredHabits, habitNameKey, scoreHabitHistory } from './lib/habits';
 import { HabitsPage } from './components/habits/HabitsPage';
 import { useHabitActions } from './components/habits/useHabitActions';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 'react';
 import { Calendar } from './components/Calendar';
 import { calendarDay, calendarZonePreference, systemCalendarZone } from './lib/calendarZone';
 import { calendarHours, type Hours } from './lib/schedule';
@@ -201,11 +201,8 @@ export function App() {
   const [appearanceError, setAppearanceError] = useState<string>();
   useEffect(() => {
     let gone = false;
-    const root = document.documentElement;
-    root.dataset.appearance = appearance.surface; root.dataset.ambient = String(appearance.motion);
-    root.style.setProperty('--glass-opacity', String(appearance.opacity));
+    applyAppearanceTokens(appearance);
     const theme = selectedTheme(appearance.theme, appearance.customThemes);
-    applyColorTheme(theme);
     void applyAppearance(themeRgb(theme.background)).then(() => { if (!gone) setAppearanceError(undefined); }).catch((error: unknown) => { if (!gone) { setAppearanceError(String(error)); } });
     return () => { gone = true; };
   }, [appearance]);
@@ -264,6 +261,20 @@ export function App() {
   // tab comes back to where it was scrolled.
   const place = view.kind === 'note' ? view.path : view.kind;
   const onScroll = useScrollMemory(main, tab.id, place);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const syncScrolled = useCallback((top: number) => {
+    const node = workspaceRef.current;
+    if (!node) return;
+    if (top > 4) node.dataset.scrolled = 'true';
+    else delete node.dataset.scrolled;
+  }, []);
+  const onMainScroll = useCallback((event: UIEvent<HTMLElement>) => {
+    onScroll(event);
+    syncScrolled(event.currentTarget.scrollTop);
+  }, [onScroll, syncScrolled]);
+  useEffect(() => {
+    syncScrolled(main.current?.scrollTop ?? 0);
+  }, [tab.id, place, syncScrolled]);
 
   // A close or quit first saves what the editor holds. If a note can't be saved, the window stays
   // open with the editor's warning and its text. Closing again closes only when it is still those
@@ -1166,7 +1177,7 @@ export function App() {
           />
         }
       />}
-      <div className="workspace">
+      <div className="workspace" ref={workspaceRef}>
         <TabBar
           ws={ws}
           onActivate={(id) => update((prev) => activate(prev, id))}
@@ -1184,7 +1195,7 @@ export function App() {
           assistantOpen={assistantOpen}
         />
         <AutosaveRecovery value={(path, draft, why) => showUnsaved(tab.id, path, draft, why)}>
-        <main className={view.kind === 'graph' ? 'main is-graph' : view.kind === 'settings' ? 'main is-preferences' : view.kind === 'calendar' ? 'main is-calendar' : 'main'} ref={main} onScroll={onScroll} inert={fileBusy}>
+        <main className={view.kind === 'graph' ? 'main is-graph' : view.kind === 'settings' ? 'main is-preferences' : view.kind === 'calendar' ? 'main is-calendar' : 'main'} ref={main} onScroll={onMainScroll} inert={fileBusy}>
           {/* Only the tab in front is drawn, afresh for each tab: an editor leaving saves as it goes. */}
           <Fragment key={tab.id}>
             {plugins.quests && ['home', 'quests', 'statistics', 'summaries', 'note'].includes(view.kind) && (rewardError || scoringIssue) && <p className="note-warning" role="status">{rewardError ? 'Custom XP settings are unavailable. Check Settings → Quests.' : `XP excluded for ${scoringIssue?.[0]} · ${scoringIssue?.[1].rewardProblem}`}</p>}

@@ -248,7 +248,7 @@ function Overview({ day, spec, actions, isToday }: { day: Day; spec: PeriodicSpe
           )}
         </Section>
       )}
-      {open && <TaskActions open={open} isToday={isToday} categories={spec.categories} actions={actions} onOpen={setOpen} />}
+      {open && <TaskActions open={open} tasks={day.tasks} isToday={isToday} categories={spec.categories} actions={actions} onOpen={setOpen} />}
     </>
   );
 }
@@ -412,19 +412,20 @@ const menuOn = (task: DayTask, open: (open: Open) => void) => (event: MouseEvent
  * A task's right-click menu and its dialogs: focus on it (today's tasks only: the timer logs into
  * today's note), edit its words, category and minutes, or delete it.
  */
-function TaskActions({ open, isToday, categories, actions, onOpen }: { open: Open; isToday: boolean; categories: string[]; actions: PeriodicActions; onOpen: (open?: Open) => void }) {
-  const { task } = open;
+function TaskActions({ open, tasks, isToday, categories, actions, onOpen }: { open: Open; tasks: DayTask[]; isToday: boolean; categories: string[]; actions: PeriodicActions; onOpen: (open?: Open) => void }) {
+  const task = tasks.find((item) => item.line === open.task.line) ?? open.task;
   const close = () => onOpen(undefined);
   if (open.kind === 'edit') {
     return (
       <EditTask
+        key={`day-edit-${open.task.line}`}
         task={task}
         categories={categories}
         onCancel={close}
         onSave={(edit) => {
-          close();
           actions.onEditTask(task, edit);
         }}
+        onDeleteTask={() => actions.onDeleteTask(task)}
       />
     );
   }
@@ -490,7 +491,7 @@ function TasksTab({ day, spec, actions, isToday }: { day: Day; spec: PeriodicSpe
       ) : (
         <p className="empty-line">No tasks yet. Add one above; it goes under the note's Tasks heading.</p>
       )}
-      {open && <TaskActions open={open} isToday={isToday} categories={spec.categories} actions={actions} onOpen={setOpen} />}
+      {open && <TaskActions open={open} tasks={day.tasks} isToday={isToday} categories={spec.categories} actions={actions} onOpen={setOpen} />}
     </>
   );
 }

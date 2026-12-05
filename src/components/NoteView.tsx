@@ -175,13 +175,19 @@ export function NoteView(props: ViewProps) {
         change((text) => setMinutes(text, { line: task.line, text: seen }, minutes), "The minutes weren't saved");
       },
       onEditTask: (task, edit) => {
-        const seen = seenLine(task.line);
-        const before = { label: task.label, category: task.category?.name };
         const after = { label: newTaskLabel(edit.words), category: edit.category?.toLowerCase() };
+        let focusId: string | undefined;
+        let before = { label: task.label, category: task.category?.name };
         change(
-          (text) => editTask(text, { line: task.line, text: seen }, edit),
+          (text) => {
+            const seen = seenLine(task.line);
+            const live = parseDay(latest.current ?? '').tasks.find((item) => item.line === task.line);
+            focusId = focusIdOf(seen);
+            if (live) before = { label: live.label, category: live.category?.name };
+            return editTask(text, { line: task.line, text: seen }, edit);
+          },
           "The task wasn't changed",
-          () => periodic && onTaskChanged({ path, date: periodic.date, focusId: focusIdOf(seen), before, after }),
+          () => periodic && onTaskChanged({ path, date: periodic.date, focusId, before, after }),
         );
       },
       onDeleteTask: async (task) => {

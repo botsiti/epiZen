@@ -6,6 +6,7 @@ import { parseDay } from '../../lib/day';
 import type { MediaEntry } from '../../lib/library';
 import type { DayEntry } from '../../lib/rollup';
 import { editQuestPreferences, newQuestArea, saveQuestPreferences } from '../../lib/questPreferences';
+import { DEFAULT_HOME_SECTIONS } from '../../lib/plugins';
 import { Home, type HomeProps } from './Home';
 
 vi.mock('../../lib/api', () => ({ readImage: vi.fn(() => Promise.resolve(new ArrayBuffer(0))) }));
@@ -180,6 +181,32 @@ describe('the homepage', () => {
     expect(onSeeLibrary).toHaveBeenCalled();
     await user.click(within(recent).getAllByTestId('cover-card')[0] as HTMLElement);
     expect(onOpenNote).toHaveBeenCalled();
+  });
+
+  it('places Summaries and Statistics shortcuts inside the hero footer and in the fallback header', async () => {
+    const user = userEvent.setup();
+    const onSeeSummaries = vi.fn();
+    const onSeeStatistics = vi.fn();
+    const { rerender } = render(<Home {...props({ onSeeSummaries, onSeeStatistics })} />);
+    const hero = screen.getByTestId('home-hero');
+    await user.click(within(hero).getByTestId('open-summaries'));
+    await user.click(within(hero).getByRole('button', { name: 'Statistics →' }));
+    expect(onSeeSummaries).toHaveBeenCalledOnce();
+    expect(onSeeStatistics).toHaveBeenCalledOnce();
+
+    rerender(<Home {...props({ sections: { ...DEFAULT_HOME_SECTIONS, profile: false }, onSeeSummaries, onSeeStatistics })} />);
+    expect(screen.queryByTestId('home-hero')).toBeNull();
+    expect(screen.getByTestId('open-summaries')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Statistics →' })).toBeVisible();
+  });
+
+  it('aligns See all quests inside the quests section header', async () => {
+    const user = userEvent.setup();
+    const onSeeQuests = vi.fn();
+    render(<Home {...props({ onSeeQuests })} />);
+    const head = screen.getByTestId('home-quests').querySelector('.section-head') as HTMLElement;
+    await user.click(within(head).getByRole('button', { name: 'See all quests →' }));
+    expect(onSeeQuests).toHaveBeenCalledOnce();
   });
 });
 

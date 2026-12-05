@@ -1,7 +1,7 @@
 import { CalendarGlyph } from './CalendarGlyph';
 import { useTaskColor } from '../CategoryColors';
 import { usePluginDisplay } from '../workspace/PluginDisplay';
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { addDays, formatDate, isoWeek, parseDate, sameDay, startOfWeek } from '../../lib/dates';
 import { formatMinutes, parseDay } from '../../lib/day';
 import type { CalendarEvent } from '../../lib/api';
@@ -126,16 +126,20 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
   const [highlight, setHighlight] = useState<number>();
   const [menu, setMenu] = useState<{ x: number; y: number; date: Date; path: string; item: DayTaskRef }>();
   const [adding, setAdding] = useState(false);
+  const [scrollNowToken, setScrollNowToken] = useState(0);
+  const activeTaskRef = useRef<DayTaskRef | undefined>(undefined);
   const [dialog, setDialog] = useState<
-    | { kind: 'edit'; date: Date; item: DayTaskRef }
+    | { kind: 'edit'; date: Date; path?: string; item: DayTaskRef }
     | { kind: 'delete'; task: DayTaskRef['task']; request: TaskDeletion }
     | { kind: 'plan'; plan: GridPlan }
   >();
+  const closeDialog = () => { activeTaskRef.current = undefined; setDialog(undefined); };
   const show = (nextMode: Mode, nextDate: Date) => {
     setMode(nextMode);
     setDate(sameDay(nextDate, now) ? undefined : dayKey(nextDate));
     setHighlight(undefined);
   };
+  const jumpToday = () => { show(mode, now); setScrollNowToken((token) => token + 1); };
 
   const monday = startOfWeek(date);
   const time = date.getTime();
@@ -216,14 +220,34 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
   const addTo = (day: Date, category: string, words: string) =>
     onWrite(day, (text) => syncPlanDone(addTask(text, category, words)), 'The task wasn’t added');
   // An edited task takes the timer and its plans with it.
-  const editOn = async (day: Date, { task, ref }: DayTaskRef, edit: TaskEdit, done?: boolean, link?: TaskLink) => {
+  const editOn = async (day: Date, initial: DayTaskRef, edit: TaskEdit, done?: boolean, link?: TaskLink) => {
+    const { task, ref } = activeTaskRef.current ?? initial;
     const renamed = edit.words !== task.label || edit.category !== task.category?.name;
     const fieldsChanged = renamed || edit.minutes !== (task.minutes ?? 0);
-    const apply = (text: string) => editTask(text, ref, fieldsChanged ? edit : undefined, done);
+    let writtenText: string | undefined;
+    let targetLine = ref.line;
+    const apply = (text: string) => {
+      const oldLines = text.split('\n').map((line) => line.replace(/\r$/, ''));
+      if (oldLines[ref.line] !== ref.text) {
+        const moved = oldLines.findIndex((line) => line === ref.text);
+        if (moved >= 0) targetLine = moved;
+      }
+      const next = editTask(text, ref, fieldsChanged ? edit : undefined, done);
+      writtenText = next;
+      return next;
+    };
     let path = link?.note;
     if (path) await onWriteTask(path, apply);
     else path = await onWrite(day, apply, 'The task wasn’t changed');
     if (!path) throw new Error('The task couldn’t be saved. Close this editor to see the note’s error.');
+    if (writtenText !== undefined) {
+      const lines = writtenText.split('\n').map((line) => line.replace(/\r$/, ''));
+      const id = focusIdOf(ref.text);
+      const parsed = parseDay(writtenText).tasks;
+      const updated = (id ? parsed.find((item) => focusIdOf(lines[item.line] ?? '') === id) : undefined)
+        ?? parsed.find((item) => item.line === targetLine);
+      if (updated) activeTaskRef.current = { task: updated, ref: { line: updated.line, text: lines[updated.line] ?? '' } };
+    }
     if (!renamed) return;
     const after = { label: newTaskLabel(edit.words), category: edit.category?.toLowerCase() };
     try {
@@ -232,7 +256,15 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
       plans.refresh();
     }
   };
+  const deleteTaskNow = async (request: TaskDeletion) => {
+    try { await onDeleteDailyTask(request); } finally { plans.refresh(); }
+  };
+  const removeEventNow = async (event: CalendarEvent) => {
+    const ok = await plans.remove(event);
+    if (!ok) throw new Error('The plan wasn’t deleted from Calendar.');
+  };
   const single = mode === 'day' ? columns[0] : undefined;
+  const editPath = dialog?.kind === 'edit' ? dialog.path : undefined;
   const editingPlan = dialog?.kind === 'plan' ? dialog.plan : undefined;
   const linkedTask = editingPlan?.task;
   const taskLink = editingPlan?.link;
@@ -248,23 +280,48 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
       )}
       <div className="cal-top">
         <header className="cal-hero" data-testid="hero">
-          <div className="cal-heading">
-            <div className="cal-heading-row">
-              <h1 className="cal-title" data-testid="cal-title">{title}</h1>
-              <div className="cal-date-nav" role="group" aria-label="Date navigation">
-                <button type="button" className="nav-chip cal-step" aria-label={`Previous ${mode}`} onClick={() => step(-1)} title={mode === 'week' ? 'The week before' : 'The day before'} data-testid="cal-prev">
-                  <CalendarGlyph name="previous" />
-                </button>
-                <button type="button" className="nav-chip cal-step" aria-label={`Next ${mode}`} onClick={() => step(1)} title={mode === 'week' ? 'The week after' : 'The day after'} data-testid="cal-next">
-                  <CalendarGlyph name="next" />
-                </button>
-                {!shown && (
-                  <button type="button" className="nav-chip" onClick={() => show(mode, now)} data-testid="cal-today">
-                    Today
-                  </button>
-                )}
-              </div>
+          <div className="cal-heading-row">
+            <div className="cal-date-nav" role="group" aria-label="Date navigation">
+              <button type="button" className="cal-nav-btn cal-step" aria-label={`Previous ${mode}`} onClick={() => step(-1)} title={mode === 'week' ? 'The week before' : 'The day before'} data-testid="cal-prev">
+                <CalendarGlyph name="previous" />
+              </button>
+              <button type="button" className="cal-nav-btn cal-today-btn" aria-current={shown ? 'date' : undefined} data-current={shown ? 'true' : undefined} onClick={jumpToday} title={shown ? 'Center on now' : 'Jump to today'} data-testid="cal-today">
+                Today
+              </button>
+              <button type="button" className="cal-nav-btn cal-step" aria-label={`Next ${mode}`} onClick={() => step(1)} title={mode === 'week' ? 'The week after' : 'The day after'} data-testid="cal-next">
+                <CalendarGlyph name="next" />
+              </button>
             </div>
+            <h1 className="cal-title" data-testid="cal-title">{title}</h1>
+          </div>
+          <div className="cal-controls-row">
+            <nav className="cal-toolbar" aria-label="Calendar controls">
+              <button type="button" className="nav-chip cal-sources-trigger" aria-haspopup="dialog" data-testid="cal-sources"
+                onClick={(event) => setSources(event.currentTarget)}><CalendarGlyph name="calendars" />Calendars</button>
+              <div className="switch" role="radiogroup" aria-label="Show">
+                {(['week', 'day'] as const).map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    role="radio"
+                    aria-checked={mode === option}
+                    className={mode === option ? 'switch-option is-chosen' : 'switch-option'}
+                    onClick={() => show(option, option === 'day' && mode === 'week' ? (shown ? now : monday) : date)}
+                    data-testid={`cal-mode-${option}`}
+                  >
+                    {option === 'week' ? 'Week' : 'Day'}
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="nav-chip cal-add-task" onClick={() => setAdding(true)} data-testid="cal-new-task">
+                <CalendarGlyph name="plus" /> New task
+              </button>
+              {single && (
+                <button type="button" className="nav-chip is-action" onClick={() => onOpenDay(single.date)} data-testid="cal-open-day">
+                  Open daily note
+                </button>
+              )}
+            </nav>
             <div className="cal-heading-meta">
               <button type="button" className="cal-activity-trigger" aria-haspopup="dialog" aria-label={`Show ${mode === 'week' ? 'weekly' : 'daily'} activity`}
                 onClick={(event) => setDetails({ panel: 'activity', trigger: event.currentTarget })} data-testid="cal-activity">
@@ -277,33 +334,6 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
               }} />}
             </div>
           </div>
-          <nav className="cal-toolbar" aria-label="Calendar controls">
-            {single && (
-              <button type="button" className="nav-chip is-action" onClick={() => onOpenDay(single.date)} data-testid="cal-open-day">
-                Open daily note
-              </button>
-            )}
-            <button type="button" className="nav-chip cal-sources-trigger" aria-haspopup="dialog" data-testid="cal-sources"
-              onClick={(event) => setSources(event.currentTarget)}><CalendarGlyph name="calendars" />Calendars</button>
-            <div className="switch" role="radiogroup" aria-label="Show">
-              {(['week', 'day'] as const).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  role="radio"
-                  aria-checked={mode === option}
-                  className={mode === option ? 'switch-option is-chosen' : 'switch-option'}
-                  onClick={() => show(option, option === 'day' && mode === 'week' ? (shown ? now : monday) : date)}
-                  data-testid={`cal-mode-${option}`}
-                >
-                  {option === 'week' ? 'Week' : 'Day'}
-                </button>
-              ))}
-            </div>
-            <button type="button" className="nav-chip cal-add-task" onClick={() => setAdding(true)} data-testid="cal-new-task">
-              <CalendarGlyph name="plus" /> New task
-            </button>
-          </nav>
         </header>
         {timerEnabled && <TimerCard timeZone={zone} timer={timer} tasks={todayTasks} categories={categories} key={todayKey} onStart={(choice) => onStartTimer(now, choice)} />}
       </div>
@@ -320,7 +350,8 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
       <div className={single ? 'cal-main is-day' : 'cal-main'}>
         <TimeGrid
           focusEnabled={timerEnabled}
-          key={`${mode}-${columns[0]?.key}-${zone}`}
+          rangeKey={`${mode}-${columns[0]?.key ?? ''}-${zone}`}
+          scrollNowToken={scrollNowToken}
           zone={zone}
           now={clock}
           columns={columns}
@@ -356,7 +387,7 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
             }
           }}
           onFocus={(day, item, how) => focus(day, item.ref, item.task, how)}
-          onEditPlan={(plan) => setDialog({ kind: 'plan', plan })}
+          onEditPlan={(plan) => { activeTaskRef.current = plan.task; setDialog({ kind: 'plan', plan }); }}
           onOpenDay={onOpenDay}
           onOpenLinkedNote={onOpenLinkedNote}
           onHead={(day) => (single ? onOpenDay(day) : show('day', day))}
@@ -382,7 +413,11 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
                     onPointerEnter={() => setHighlight(task.line)}
                     onPointerLeave={() => setHighlight(undefined)}
                     onDoubleClick={(event) => {
-                      if (!(event.target as Element).closest('button')) setDialog({ kind: 'edit', date: single.date, item: { task, ref } });
+                      if (!(event.target as Element).closest('button')) {
+                        const item = { task, ref };
+                        activeTaskRef.current = item;
+                        setDialog({ kind: 'edit', date: single.date, path: single.path, item });
+                      }
                     }}
                     data-testid="cal-day-task"
                   >
@@ -421,44 +456,50 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
           running={Boolean(timer.state.session)}
           onFocus={(how) => focus(menu.date, menu.item.ref, menu.item.task, how)}
           onOpenDay={() => onOpenDay(menu.date)}
-          onEdit={() => setDialog({ kind: 'edit', date: menu.date, item: menu.item })}
+          onEdit={() => { activeTaskRef.current = menu.item; setDialog({ kind: 'edit', date: menu.date, path: menu.path, item: menu.item }); }}
           onDeleteTask={() => setDialog({ kind: 'delete', task: menu.item.task, request: { path: menu.path, date: menu.date, ref: menu.item.ref } })}
           onClose={() => setMenu(undefined)}
         />
       )}
       {dialog?.kind === 'edit' && (
         <EditTask
+          key={`edit-${editPath ?? dayKey(dialog.date)}-${dialog.item.ref.line}`}
           showCompletion
           task={dialog.item.task}
           categories={categories}
-          onCancel={() => setDialog(undefined)}
+          onCancel={closeDialog}
           onSave={(edit, done) => editOn(dialog.date, dialog.item, edit, done)}
+          onDeleteTask={editPath ? () => deleteTaskNow({ path: editPath, date: dialog.date, ref: (activeTaskRef.current ?? dialog.item).ref }) : undefined}
         />
       )}
       {editingPlan && planRange && (linkedTask && taskLink ? (
         <EditTask
+          key={`plan-${editingPlan.key}`}
           showCompletion
           task={linkedTask.task}
           categories={categories}
           when={planRange}
           note={taskLink.note}
-          onCancel={() => setDialog(undefined)}
+          onCancel={closeDialog}
           onSave={(edit, done) => editOn(calendarDay(editingPlan.event.start, zone), linkedTask, edit, done, taskLink)}
+          onRemoveFromCalendar={editingPlan.event.writable ? () => removeEventNow(editingPlan.event) : undefined}
+          onDeleteTask={editingPlan.event.writable ? () => deleteTaskNow({ path: taskLink.note, date: calendarDay(editingPlan.event.start, zone), ref: (activeTaskRef.current ?? linkedTask).ref, event: editingPlan.event }) : undefined}
         />
       ) : (
-        <EditEvent event={editingPlan.event} when={planRange} onCancel={() => setDialog(undefined)} onSave={(fields) => plans.edit(editingPlan.event, fields)} />
+        <EditEvent
+          key={`event-${editingPlan.key}`}
+          event={editingPlan.event}
+          when={planRange}
+          onCancel={closeDialog}
+          onSave={(fields) => plans.edit(editingPlan.event, fields)}
+          onDelete={editingPlan.event.writable ? () => removeEventNow(editingPlan.event) : undefined}
+        />
       ))}
       {dialog?.kind === 'delete' && (
         <DeleteTask
           task={dialog.task}
-          onCancel={() => setDialog(undefined)}
-          onConfirm={async () => {
-            try {
-              await onDeleteDailyTask(dialog.request);
-            } finally {
-              plans.refresh();
-            }
-          }}
+          onCancel={closeDialog}
+          onConfirm={() => deleteTaskNow(dialog.request)}
         />
       )}
       {adding && (

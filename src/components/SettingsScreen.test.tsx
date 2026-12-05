@@ -165,3 +165,43 @@ it('keeps an unsaved Spike form while browsing settings and clears it on an expl
   await user.click(screen.getByRole('button', { name: 'Back to Plugins' }));
   expect(screen.queryByLabelText('Spike draft')).toBeNull();
 });
+
+it('keeps controls enabled during in-flight autosave, shows status in the heading, and preserves mid-flight edits', async () => {
+  const user = userEvent.setup();
+  let finishFirst!: () => void;
+  let finishSecond!: () => void;
+  const firstSave = new Promise<void>((resolve) => { finishFirst = resolve; });
+  const secondSave = new Promise<void>((resolve) => { finishSecond = resolve; });
+  const onSave = vi.fn().mockReturnValueOnce(firstSave).mockReturnValueOnce(secondSave);
+  render(<SettingsScreen periodic={DEFAULT_PERIODIC} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} features={DEFAULT_PERIODIC_FEATURES} onSave={onSave} />);
+  await user.click(screen.getByTestId('settings-nav-editor'));
+  const viewSelect = screen.getByLabelText('Default view for notes');
+  const modeSelect = screen.getByLabelText('Default editing mode');
+  await user.selectOptions(viewSelect, 'reading');
+  const flushing = flushAll();
+  const status = await screen.findByTestId('settings-save-status');
+  expect(status.closest('.preferences-heading')).not.toBeNull();
+  expect(status).toHaveTextContent('Saving…');
+  expect(modeSelect).toBeEnabled();
+  await user.selectOptions(modeSelect, 'source');
+  finishFirst();
+  await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(2));
+  expect(modeSelect).toHaveValue('source');
+  expect(status).toHaveTextContent('Saving…');
+  await act(async () => { finishSecond(); await flushing; });
+  expect(status).toHaveTextContent('Saved');
+  expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ editor: { defaultView: 'reading', editingMode: 'source' } }));
+});
+
+it('defers autosave error when adding a blank task category until the user names or discards it', async () => {
+  const user = userEvent.setup();
+  const onSave = vi.fn().mockResolvedValue(undefined);
+  render(<SettingsScreen rewardDocument={{ revision: 0 }} rewardDate="2026-11-18" periodic={DEFAULT_PERIODIC} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} features={DEFAULT_PERIODIC_FEATURES} onSave={onSave} />);
+  await user.click(screen.getByRole('button', { name: 'Add category' }));
+  await act(async () => { await flushAll(); });
+  expect(onSave).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  await user.keyboard('{Escape}');
+  await act(async () => { await flushAll(); });
+  expect(onSave).not.toHaveBeenCalled();
+});

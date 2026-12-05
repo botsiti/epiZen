@@ -1,5 +1,5 @@
 import { focusRecording } from '../lib/api';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 
 const SOUNDS = { white: 'White noise', brown: 'Brown noise', rain: 'Rain', forest: 'Forest birds' } as const;
 type Sound = keyof typeof SOUNDS;
@@ -69,15 +69,35 @@ function playerFor(sound: Sound, failed: () => void): Player {
   } catch (error) { close(); throw error; }
 }
 
+const PLAY_PATH = 'M5.1 3.7a.85.85 0 0 1 1.29-.73l6.15 4.31a.85.85 0 0 1 0 1.44l-6.15 4.31a.85.85 0 0 1-1.29-.73z';
+const PAUSE_PATH = 'M4.25 3.85a.85.85 0 0 1 .85-.85h.9a.85.85 0 0 1 .85.85v8.3a.85.85 0 0 1-.85.85h-.9a.85.85 0 0 1-.85-.85z M9.15 3.85a.85.85 0 0 1 .85-.85h.9a.85.85 0 0 1 .85.85v8.3a.85.85 0 0 1-.85.85h-.9a.85.85 0 0 1-.85-.85z';
+
 /** Hiding the sound controls leaves the player alive. Changing vault or disabling sound disposes it. */
-export function FocusSound({ expanded }: { expanded: boolean }) {
+export function FocusSound({ expanded, onPlaybackChange }: { expanded: boolean; onPlaybackChange?: (playing: boolean) => void }) {
   const player = useRef<Player>(undefined);
   const generation = useRef(0);
+  const notifyPlayback = useRef(onPlaybackChange);
+  const wasPlaying = useRef(false);
   const [selected, setSelected] = useState<Sound>('brown');
   const [playback, setPlayback] = useState<'idle' | 'loading' | 'playing'>('idle');
   const [problem, setProblem] = useState<string>();
   const [volume, setVolume] = useState(35);
-  useEffect(() => () => { generation.current++; player.current?.close(); player.current = undefined; }, []);
+  const playing = playback === 'playing';
+  useEffect(() => { notifyPlayback.current = onPlaybackChange; }, [onPlaybackChange]);
+  useEffect(() => {
+    if (wasPlaying.current === playing) return;
+    wasPlaying.current = playing;
+    notifyPlayback.current?.(playing);
+  }, [playing]);
+  useEffect(() => () => {
+    generation.current++;
+    player.current?.close();
+    player.current = undefined;
+    if (wasPlaying.current) {
+      wasPlaying.current = false;
+      notifyPlayback.current?.(false);
+    }
+  }, []);
 
   function start(sound: Sound) {
     const request = ++generation.current;
@@ -119,22 +139,44 @@ export function FocusSound({ expanded }: { expanded: boolean }) {
   }
 
   return (
-    <section className="tray-sounds" id="tray-sounds" hidden={!expanded} aria-label="Focus sounds">
+    <section className="tray-sounds" id="tray-sounds" hidden={!expanded} data-playback={playback} aria-label="Focus sounds">
       <div className="tray-sound-player">
         <button className="tray-transport" type="button" aria-label={`${playback === 'playing' ? 'Pause' : playback === 'loading' ? 'Cancel loading' : 'Play'} ${SOUNDS[selected]}`} onClick={transport}>
-          <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="currentColor">
-            <path d={playback !== 'idle' ? 'M5 3h4v14H5z M12 3h4v14h-4z' : 'M5 3l12 7-12 7z'} />
+          <svg aria-hidden="true" viewBox="0 0 16 16" width="15" height="15" fill="currentColor">
+            <path d={playback !== 'idle' ? PAUSE_PATH : PLAY_PATH} />
           </svg>
         </button>
-        <div><small>Focus sound</small><strong>{SOUNDS[selected]}</strong></div>
-        <label className="tray-volume-label">Volume
-          <input className="tray-volume" type="range" aria-label="Sound volume" min={0} max={100} value={volume}
-            onChange={(event) => { const level = Number(event.target.value); setVolume(level); player.current?.volume((level / 100) ** 2); }} />
-        </label>
+        <div className="tray-sound-title">
+          <small>Focus sound</small>
+          <strong>{SOUNDS[selected]}</strong>
+        </div>
+        <div className="tray-volume-wrap">
+          <div className="tray-volume-head" aria-hidden="true">
+            <span>Volume</span>
+            <span>{volume}%</span>
+          </div>
+          <input
+            className="tray-volume"
+            type="range"
+            aria-label="Sound volume"
+            min={0}
+            max={100}
+            value={volume}
+            style={{ '--volume': `${volume}%` } as CSSProperties}
+            onChange={(event) => {
+              const level = Number(event.target.value);
+              setVolume(level);
+              player.current?.volume((level / 100) ** 2);
+            }}
+          />
+        </div>
       </div>
       <div className="tray-sound-controls" role="group" aria-label="Choose sound">
-        {(Object.keys(SOUNDS) as Sound[]).map((sound) => <button key={sound} type="button" className="tray-button"
-          aria-pressed={selected === sound} onClick={() => select(sound)}>{SOUNDS[sound]}</button>)}
+        {(Object.keys(SOUNDS) as Sound[]).map((sound) => (
+          <button key={sound} type="button" className="tray-button tray-sound-chip" aria-pressed={selected === sound} onClick={() => select(sound)}>
+            {SOUNDS[sound]}
+          </button>
+        ))}
       </div>
       {problem && <p className="tray-sound-error" role="status">{problem}</p>}
     </section>

@@ -38,20 +38,23 @@ export function TabBar({ ws, onActivate, onClose, onCloseOthers, onPin, onNewTab
 
   return (
     <div className="tabbar" data-testid="tabbar">
-      <button type="button" className={`tabbar-button tabbar-sidebar${leftOpen ? ' is-on' : ''}`} onClick={onToggleLeft} aria-pressed={leftOpen} aria-label="Left sidebar" aria-keyshortcuts="Meta+7" title={`${leftOpen ? 'Hide' : 'Show'} the left sidebar (⌘7)`} data-testid="left-sidebar-toggle">
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-          <rect x="2" y="2.5" width="12" height="11" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
-          <path d="M6 2.5v11" stroke="currentColor" strokeWidth="1.3" />
-          {leftOpen && <rect x="2.7" y="3.2" width="2.7" height="9.6" rx="1" fill="currentColor" opacity="0.45" />}
-        </svg>
-      </button>
-      <div className="tabbar-nav">
-        <button type="button" className="tabbar-button" onClick={onBack} disabled={!front || !canGoBack(front)} aria-label="Back" title="Back (⌘[)" data-testid="tab-back">
-          <Chevron direction="left" />
+      <div className="tabbar-cluster">
+        <button type="button" className={`tabbar-button tabbar-sidebar${leftOpen ? ' is-on' : ''}`} onClick={onToggleLeft} aria-pressed={leftOpen} aria-label="Left sidebar" aria-keyshortcuts="Meta+7" title={`${leftOpen ? 'Hide' : 'Show'} the left sidebar (⌘7)`} data-testid="left-sidebar-toggle">
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+            <rect x="2" y="2.5" width="12" height="11" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
+            <path d="M6 2.5v11" stroke="currentColor" strokeWidth="1.3" />
+            {leftOpen && <rect x="2.7" y="3.2" width="2.7" height="9.6" rx="1" fill="currentColor" opacity="0.45" />}
+          </svg>
         </button>
-        <button type="button" className="tabbar-button" onClick={onForward} disabled={!front || !canGoForward(front)} aria-label="Forward" title="Forward (⌘])" data-testid="tab-forward">
-          <Chevron direction="right" />
-        </button>
+        <span className="tabbar-sep" aria-hidden="true" />
+        <div className="tabbar-nav">
+          <button type="button" className="tabbar-button" onClick={onBack} disabled={!front || !canGoBack(front)} aria-label="Back" title="Back (⌘[)" data-testid="tab-back">
+            <Chevron direction="left" />
+          </button>
+          <button type="button" className="tabbar-button" onClick={onForward} disabled={!front || !canGoForward(front)} aria-label="Forward" title="Forward (⌘])" data-testid="tab-forward">
+            <Chevron direction="right" />
+          </button>
+        </div>
       </div>
       <div className="tabbar-tabs" role="tablist" aria-label="Open tabs" ref={strip}>
         {ws.tabs.map((tab) => (
@@ -74,23 +77,25 @@ export function TabBar({ ws, onActivate, onClose, onCloseOthers, onPin, onNewTab
           </svg>
         </button>
       </div>
-      {onAssistant && <button type="button" className="tabbar-button assistant-tab-button" aria-label="Talk to Spike" aria-pressed={assistantOpen} title="Toggle Spike sidebar (⌘8)" onClick={onAssistant} data-testid="open-assistant"><Spike size={28} motion={false} /></button>}
-      <button
-        type="button"
-        className={rightOpen ? 'tabbar-button tabbar-right is-on' : 'tabbar-button tabbar-right'}
-        onClick={onToggleRight}
-        aria-pressed={rightOpen}
-        aria-label="Right sidebar"
-        aria-keyshortcuts="Meta+9 Alt+Meta+B"
-        title={`${rightOpen ? 'Hide' : 'Show'} the right sidebar: backlinks and the local graph (⌘9)`}
-        data-testid="right-sidebar-toggle"
-      >
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-          <rect x="2" y="2.5" width="12" height="11" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
-          <path d="M10 2.5v11" stroke="currentColor" strokeWidth="1.3" />
-          {rightOpen && <rect x="10.6" y="3.2" width="2.7" height="9.6" rx="1" fill="currentColor" opacity="0.45" />}
-        </svg>
-      </button>
+      <div className="tabbar-cluster tabbar-end">
+        {onAssistant && <button type="button" className="tabbar-button assistant-tab-button" aria-label="Talk to Spike" aria-pressed={assistantOpen} title="Toggle Spike sidebar (⌘8)" onClick={onAssistant} data-testid="open-assistant"><Spike size={22} motion={false} /></button>}
+        <button
+          type="button"
+          className={rightOpen ? 'tabbar-button tabbar-right is-on' : 'tabbar-button tabbar-right'}
+          onClick={onToggleRight}
+          aria-pressed={rightOpen}
+          aria-label="Right sidebar"
+          aria-keyshortcuts="Meta+9 Alt+Meta+B"
+          title={`${rightOpen ? 'Hide' : 'Show'} the right sidebar: backlinks and the local graph (⌘9)`}
+          data-testid="right-sidebar-toggle"
+        >
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+            <rect x="2" y="2.5" width="12" height="11" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
+            <path d="M10 2.5v11" stroke="currentColor" strokeWidth="1.3" />
+            {rightOpen && <rect x="10.6" y="3.2" width="2.7" height="9.6" rx="1" fill="currentColor" opacity="0.45" />}
+          </svg>
+        </button>
+      </div>
       {menu && menuTab && (
         <TabMenu
           at={menu}
@@ -134,7 +139,10 @@ function TabItem({ tab, active, onActivate, onClose, onUnpin, onMenu }: ItemProp
       }}
       onContextMenu={onMenu}
       onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') onActivate();
+        if (event.key === 'Enter' || event.key === ' ') {
+          if (event.key === ' ') event.preventDefault();
+          onActivate();
+        }
       }}
       data-testid="workspace-tab"
       data-tab-id={tab.id}

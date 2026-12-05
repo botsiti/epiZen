@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { PreferenceIcon } from './icons';
 import { SECTIONS, type Section } from './settingsSections';
 
@@ -7,12 +7,10 @@ interface Props {
   query: string;
   onQuery: (query: string) => void;
   onNavigate: (section: Section) => void;
-  action: ReactNode;
-  status: string;
   error?: string;
 }
 
-export function SettingsToolbar({ section, query, onQuery, onNavigate, action, status, error }: Props) {
+export function SettingsToolbar({ section, query, onQuery, onNavigate, error }: Props) {
   const id = useId();
   const nav = useRef<HTMLElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -38,7 +36,7 @@ export function SettingsToolbar({ section, query, onQuery, onNavigate, action, s
   const groups = term ? ['Search results'] : ['Application', 'Built-in plugins'];
   return <aside className="settings-toolbar">
     <div className="settings-toolbar-line">
-      <div className="settings-wordmark"><PreferenceIcon name="settings" /><h1>Settings</h1>{status && <span role="status" className="save-state">{status}</span>}{action}</div>
+      <div className="settings-wordmark"><PreferenceIcon name="settings" /><h1>Settings</h1></div>
       <button type="button" className="settings-browse" aria-label="Browse settings sections" aria-controls={id} aria-expanded={browsing}
         onClick={() => { if (browsing) onQuery(''); setExpanded(!browsing); }}><PreferenceIcon name="sections" />Sections</button>
       <label className="settings-finder"><PreferenceIcon name="search" />

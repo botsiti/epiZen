@@ -1267,7 +1267,8 @@ describe('the demo vault', () => {
       document.execCommand('insertText', false, value);
     }, 'evening run by the river');
     await screenshot('54-edit-task');
-    await $('[data-testid="edit-task-save"]').click();
+    await $('[data-testid="edit-task-close"]').click();
+    await expect($('[data-testid="edit-task"]')).not.toBeExisting();
     const edited = added.replace('evening run [minutes::30]', 'evening run by the river [minutes::30]');
     await browser.waitUntil(() => read() === edited, { timeout: 5000, timeoutMsg: 'the edit never reached the note' });
 
@@ -1581,14 +1582,16 @@ describe('the demo vault', () => {
     await expect($('[data-testid="edit-task"]')).toHaveText(expect.stringContaining('12 Aug'));
     await screenshot('56-calendar-edit-task');
     await $('[data-testid="edit-task-category"][data-category="routine"]').click();
-    await $('[data-testid="edit-task-save"]').click();
+    await $('[data-testid="edit-task-close"]').click();
+    await expect($('[data-testid="edit-task"]')).not.toBeExisting();
     await expect(plan).toHaveText(expect.stringContaining('routine'));
     expect(readFileSync(file, 'utf8')).toBe(added.replace('#daily/sport — evening run', '#daily/routine — evening run'));
     await plan.$('.cal-block-title').doubleClick();
     await expect($('[data-testid="edit-task-category"][data-category="routine"]')).toHaveAttribute('aria-checked', 'true');
     await $('[data-testid="edit-task-category"][data-category="sport"]').click();
     await $('[data-testid="edit-task-text"]').setValue('evening intervals');
-    await $('[data-testid="edit-task-save"]').click();
+    await $('[data-testid="edit-task-close"]').click();
+    await expect($('[data-testid="edit-task"]')).not.toBeExisting();
     await expect(plan).toHaveText(expect.stringContaining('evening intervals'));
     await expect(plan).toHaveAttribute('data-start', String(19 * 60));
     expect(readFileSync(file, 'utf8')).toBe(added.replace('evening run', 'evening intervals'));
@@ -1598,14 +1601,16 @@ describe('the demo vault', () => {
     const completed = $('[data-testid="edit-task"] input[type="checkbox"]');
     await expect(completed).not.toBeSelected();
     await completed.click();
-    await $('[data-testid="edit-task-save"]').click();
+    await $('[data-testid="edit-task-close"]').click();
+    await expect($('[data-testid="edit-task"]')).not.toBeExisting();
     await expect(plan.$('[aria-label="Completed"]')).toExist();
     expect(readFileSync(file, 'utf8')).toContain('- [x] #daily/sport — evening intervals');
     await plan.$('.cal-block-title').doubleClick();
     await expect(completed).toBeSelected();
     await screenshot('56-calendar-completed-task');
     await completed.click();
-    await $('[data-testid="edit-task-save"]').click();
+    await $('[data-testid="edit-task-close"]').click();
+    await expect($('[data-testid="edit-task"]')).not.toBeExisting();
     await expect(plan.$('[aria-label="Completed"]')).not.toExist();
     expect(readFileSync(file, 'utf8')).toBe(renamed);
     expect(diffSnapshots(beforeEdit, snapshotVault(vaultCopy()))).toEqual([`changed: ${DAYS}/12.08.2026.md`]);

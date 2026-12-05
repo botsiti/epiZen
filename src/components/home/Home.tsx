@@ -72,11 +72,26 @@ export function Home(props: HomeProps) {
   const month = startOfMonth(today);
   const thisMonth = useMemo(() => questsIn(props.quests, month, addMonths(month, 1)), [props.quests, month]);
   const todayEntry = dayOf(today);
+  const shortcuts = props.statisticsEnabled !== false && (
+    <nav className="home-shortcuts" aria-label="Insights">
+      <button type="button" className="shelf-all" onClick={props.onSeeSummaries} data-testid="open-summaries">Summaries →</button>
+      <button type="button" className="shelf-all" onClick={props.onSeeStatistics}>Statistics →</button>
+    </nav>
+  );
   return (
     <div className="periodic-frame home-frame" data-testid="home">
-      {sections.profile ? <Hero {...props} xp={xp} streak={run} todayEntry={todayEntry} /> : <header className="insights-header"><p className="kicker">{props.vaultName}</p><h1>Home</h1></header>}
+      {sections.profile ? (
+        <Hero {...props} xp={xp} streak={run} todayEntry={todayEntry} shortcuts={shortcuts} />
+      ) : (
+        <header className="insights-header home-fallback-head">
+          <div>
+            <p className="kicker">{props.vaultName}</p>
+            <h1>Home</h1>
+          </div>
+          {shortcuts}
+        </header>
+      )}
       {sections.memento && <Memento today={today} birth={props.birthDate} years={props.lifetimeYears} i={1} />}
-      {props.statisticsEnabled !== false && <div className="home-shortcuts"><button className="shelf-all" onClick={props.onSeeSummaries} data-testid="open-summaries">Summaries →</button><button className="shelf-all" onClick={props.onSeeStatistics}>Statistics →</button></div>}
       <div className="home-row">
         {sections.averages && <Averages dayOf={dayOf} today={today} scales={props.scales} i={2} />}
         {sections.focus && <Focus dayOf={dayOf} today={today} onOpenNote={props.onOpenNote} i={3} />}
@@ -86,8 +101,13 @@ export function Home(props: HomeProps) {
         <Spheres spheres={spheres} i={5} onEdit={props.onEditSpheres} />
         <LeadSphere spheres={spheres} dayOf={dayOf} today={today} i={6} />
       </div>}
-      {sections.quests && <Section title={`Quests · ${formatDate(month, 'MMMM')}`} note={`${thisMonth.filter(({ quest }) => quest.done).length}/${thisMonth.length} done`} i={7} testId="home-quests">
-        <button className="shelf-all home-see-all" onClick={props.onSeeQuests}>See all quests →</button>
+      {sections.quests && <Section
+        title={`Quests · ${formatDate(month, 'MMMM')}`}
+        note={`${thisMonth.filter(({ quest }) => quest.done).length}/${thisMonth.length} done`}
+        action={<button type="button" className="shelf-all" onClick={props.onSeeQuests}>See all quests →</button>}
+        i={7}
+        testId="home-quests"
+      >
         <QuestBoard pageSize={8} quests={thisMonth} art={props.art} today={today} onToggle={props.onQuestToggle} onProgress={props.onQuestProgress} onChange={props.onQuestChange} />
       </Section>}
       {sections.library && <RecentLibrary items={props.library} onOpen={props.onOpenNote} onSeeAll={props.onSeeLibrary} />}
@@ -95,7 +115,7 @@ export function Home(props: HomeProps) {
   );
 }
 
-function Hero({ vaultName, stats, xp, streak: run, todayEntry }: HomeProps & { xp: number; streak: { current: number; best: number }; todayEntry: DayEntry }) {
+function Hero({ vaultName, stats, xp, streak: run, todayEntry, shortcuts }: HomeProps & { xp: number; streak: { current: number; best: number }; todayEntry: DayEntry; shortcuts?: ReactNode }) {
   const level = progress(xp);
   const totals = todayEntry.day?.totals;
   return (
@@ -129,12 +149,16 @@ function Hero({ vaultName, stats, xp, streak: run, todayEntry }: HomeProps & { x
           )}
         </Stat>
       </dl>
-      <p className="hero-nav home-vault">
-        <span data-testid="vault-name">{vaultName}</span>
-        <span>
-          {stats.notes} notes · {stats.folders} folders · {stats.images} images
+      <div className="hero-nav home-vault">
+        <span className="home-vault-meta">
+          <span data-testid="vault-name">{vaultName}</span>
+          <span>
+            {stats.notes} notes · {stats.folders} folders · {stats.images} images
+          </span>
         </span>
-      </p>
+        <span className="nav-space" />
+        {shortcuts}
+      </div>
     </header>
   );
 }

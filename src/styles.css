@@ -2,26 +2,68 @@
 :root {
   color-scheme: dark;
 
+  /* Palette primitives (updated by applyColorTheme in windowTheme.ts). */
   --palette-bg: #121416;
-  --bg: var(--palette-bg);
   --palette-sidebar: #0e1012;
-  --bg-sidebar: var(--palette-sidebar);
   --palette-surface: #171a1d;
-  --surface: var(--palette-surface);
   --palette-border: #23272b;
-  --border: var(--palette-border);
-  --text: var(--palette-text, #e7e5e0);
-  --text-muted: #9a9f9c;
-  --text-faint: #5f6568;
-  --accent: var(--palette-accent, #8fbcaa);
+  --palette-text: #e7e5e0;
+  --palette-accent: #8fbcaa;
   --accent-rgb: 143 188 170;
-  --accent-soft: rgb(var(--accent-rgb) / 12%);
+  --on-accent: #0c0f11;
+  --scheme-tint: 255 255 255;
+  --scheme-shade: 0 0 0;
+
+  /* Ink (WCAG AA >= 4.5:1 across bg, surface and card on default Epizen). */
+  --text: var(--palette-text);
+  --text-muted: #a6aca9;
+  --text-faint: #868d90;
+  --accent: var(--palette-accent);
+  --accent-soft: rgb(var(--accent-rgb) / 13%);
+  --accent-soft-strong: rgb(var(--accent-rgb) / 22%);
   /* The timer's rest, so a break never reads as focus. */
   --rest: #86d8ac;
   --metric-red: #df7c83;
   --metric-yellow: #d8b85c;
   --metric-green: #80bd97;
   --metric-empty: var(--text-faint);
+
+  /* Semantic surfaces — Solid defaults. */
+  --surface-canvas: var(--palette-bg);
+  --surface-rail: var(--palette-sidebar);
+  --surface-card: color-mix(in srgb, var(--palette-surface) 94%, var(--text) 6%);
+  --surface-elevated: color-mix(in srgb, var(--palette-surface) 88%, var(--text) 12%);
+  --surface-recessed: color-mix(in srgb, var(--palette-sidebar) 72%, var(--palette-bg));
+  --surface-floating: color-mix(in srgb, var(--palette-surface) 92%, var(--text) 8%);
+  --surface-interactive: rgb(var(--scheme-tint) / 4.5%);
+  --surface-interactive-hover: rgb(var(--scheme-tint) / 8%);
+  --surface-interactive-active: rgb(var(--scheme-tint) / 12%);
+
+  /* Luminance-aware hairlines, specular top rims & optical glass sheen. */
+  --hairline-subtle: rgb(var(--scheme-tint) / 6%);
+  --hairline: color-mix(in srgb, var(--palette-border) 82%, rgb(var(--scheme-tint) / 10%));
+  --hairline-strong: rgb(var(--scheme-tint) / 16%);
+  --hairline-accent: color-mix(in srgb, var(--accent) 44%, var(--hairline));
+  --rim-specular-soft: inset 0 1px 0 rgb(var(--scheme-tint) / 7%);
+  --rim-specular: inset 0 1px 0 rgb(var(--scheme-tint) / 14%), inset 0 0 0 0.5px rgb(var(--scheme-tint) / 5%);
+  --rim-accent: inset 0 1px 0 rgb(var(--scheme-tint) / 28%);
+  --rim-inset: inset 0 1px 2px rgb(var(--scheme-shade) / 28%);
+  --glass-sheen: linear-gradient(180deg, rgb(var(--scheme-tint) / 5.5%) 0%, rgb(var(--scheme-tint) / 1.4%) 42%, transparent 100%);
+  --glass-sheen-capsule: linear-gradient(145deg, rgb(var(--scheme-tint) / 11%) 0%, rgb(var(--scheme-tint) / 2%) 55%, transparent 100%);
+
+  /* Elevation & form focus glow. */
+  --shadow-control: 0 2px 6px -2px rgb(var(--scheme-shade) / 48%), 0 0.5px 1px rgb(var(--scheme-shade) / 30%);
+  --shadow-card: 0 12px 32px -20px rgb(var(--scheme-shade) / 72%), 0 2px 6px -2px rgb(var(--scheme-shade) / 32%);
+  --shadow-float: 0 20px 44px -14px rgb(var(--scheme-shade) / 78%), 0 4px 12px -4px rgb(var(--scheme-shade) / 42%);
+  --shadow-dialog: 0 28px 64px -18px rgb(var(--scheme-shade) / 85%), 0 6px 18px -6px rgb(var(--scheme-shade) / 48%);
+  --focus-field: 0 0 0 3px rgb(var(--accent-rgb) / 22%);
+
+  /* Optical blur — ONLY for bounded elements allowlisted in test/css-guards.test.ts. */
+  --glass-blur-chip: blur(12px) saturate(1.45);
+  --glass-blur-float: blur(20px) saturate(1.65);
+
+  /* Menubar tray tint over macOS native Effect::HudWindow (zero CSS blur). */
+  --tray-alpha: 82%;
 
   /* The graph's folder colours: the accent's lightness and softness at other hues. */
   --graph-1: #8fbcab;
@@ -35,6 +77,10 @@
 
   --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  --font-display: 'New York', ui-serif, 'Iowan Old Style', Georgia, serif;
+  --font-numbers: -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
+  --track-ui: 0.06em;
+  --track-kicker: 0.11em;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -46,15 +92,61 @@
   --space-8: 64px;
   --space-9: 96px;
 
-  --radius: 6px;
+  /* Concentric radii (--radius-lg matches tray.rs Effect::HudWindow radius 14.0). */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-hero: 24px;
+  --radius-pill: 9999px;
+  --radius: var(--radius-sm);
+
   --reading-width: 680px;
   --sidebar-width: 272px;
-  --ease: 120ms ease-out;
-  --motion-fast: 140ms;
-  --motion-state: 200ms;
-  --motion-enter: 280ms;
-  --motion-data: 420ms;
-  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Zero-overshoot optical motion curves & durations. */
+  --ease-press: cubic-bezier(0.2, 0, 0, 1);
+  --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-popover: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-instant: 90ms;
+  --dur-fast: 140ms;
+  --dur-state: 200ms;
+  --dur-enter: 240ms;
+  --dur-data: 420ms;
+  --ease: 120ms var(--ease-press);
+  --motion-fast: var(--dur-fast);
+  --motion-state: var(--dur-state);
+  --motion-enter: var(--dur-enter);
+  --motion-data: var(--dur-data);
+  --motion-ease: var(--ease-settle);
+
+  /* Compatibility aliases. */
+  --bg: var(--surface-canvas);
+  --bg-sidebar: var(--surface-rail);
+  --surface: var(--palette-surface);
+  --border: var(--hairline);
+  --glass-face: var(--glass-sheen);
+  --glass-line: var(--hairline-subtle);
+  --glass-line-strong: var(--hairline-strong);
+  --glass-top: var(--rim-specular-soft);
+  --glass-shadow: var(--shadow-card);
+  --glass-hover: var(--surface-interactive-hover);
+  --glass-well: var(--surface-recessed);
+  --glass-rim: var(--rim-specular);
+  --display: var(--font-display);
+  --numbers: var(--font-numbers);
+}
+
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 *,
@@ -71,7 +163,7 @@ body,
 }
 
 body {
-  background: var(--bg);
+  background: var(--palette-bg);
   color: var(--text);
   font: 15px/1.5 var(--font-ui);
   -webkit-font-smoothing: antialiased;
@@ -123,26 +215,36 @@ code {
 
 .sidebar {
   overflow-y: auto;
-  background: var(--bg-sidebar);
+  background: var(--glass-sheen), var(--bg-sidebar);
   border-right: 1px solid var(--border);
-  padding: var(--space-5) var(--space-3) var(--space-3);
+  padding: var(--space-4) var(--space-3) var(--space-3);
   container: sidebar / inline-size;
 }
 
 .vault-name {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 9px;
   width: 100%;
+  min-height: 36px;
   text-align: left;
-  padding: 0 var(--space-3) var(--space-5);
-  color: var(--text-muted);
-  font-size: 12px;
+  padding: 5px var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font-size: 13.5px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: -0.012em;
+  transition: background-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press), box-shadow var(--dur-fast) var(--ease-press);
 }
 
 .vault-name:hover {
+  background: var(--surface-interactive-hover);
   color: var(--text);
+}
+
+.vault-name[aria-current="page"] {
+  background: var(--surface-interactive);
+  box-shadow: var(--rim-specular-soft);
 }
 
 .tree,
@@ -175,13 +277,15 @@ code {
 }
 
 .tree-row:hover {
-  background: rgb(255 255 255 / 3%);
+  background: var(--surface-interactive-hover);
   color: var(--text);
 }
 
 .tree-row.is-selected {
   background: var(--accent-soft);
   color: var(--text);
+  font-weight: 500;
+  box-shadow: var(--rim-specular-soft);
 }
 
 .tree-row.is-selected::before {
@@ -246,7 +350,7 @@ code {
   color: var(--text-faint);
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: var(--track-ui);
   text-transform: uppercase;
 }
 
@@ -263,15 +367,22 @@ code {
 .quiet-button {
   margin-top: var(--space-6);
   padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--border);
+  background: var(--surface-interactive);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius);
+  box-shadow: var(--rim-specular-soft);
   color: var(--text-muted);
-  transition: border-color var(--ease), color var(--ease);
+  transition: background-color var(--dur-fast) var(--ease-press), border-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press), transform var(--dur-instant) var(--ease-press);
 }
 
 .quiet-button:hover {
-  border-color: var(--accent);
+  background: var(--surface-interactive-hover);
+  border-color: var(--hairline-accent);
   color: var(--text);
+}
+
+.quiet-button:active {
+  transform: scale(0.97);
 }
 
 /* Note */
@@ -480,7 +591,7 @@ code {
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: var(--track-ui);
   text-transform: uppercase;
 }
 
@@ -546,13 +657,12 @@ code {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding-bottom: var(--space-5);
+  padding-bottom: var(--space-4);
 }
 
 .sidebar-head .vault-name {
   flex: 1;
   min-width: 0;
-  padding-bottom: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -568,12 +678,16 @@ code {
   color: var(--text-faint);
   font-size: 18px;
   line-height: 1;
-  transition: background-color var(--ease), color var(--ease);
+  transition: background-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press), transform var(--dur-instant) var(--ease-press);
 }
 
 .icon-button:hover {
-  background: rgb(255 255 255 / 3%);
+  background: var(--surface-interactive-hover);
   color: var(--text);
+}
+
+.icon-button:active {
+  transform: scale(0.95);
 }
 
 /* The way from the sidebar's month to the big calendar. */
@@ -589,8 +703,8 @@ code {
   flex: none;
   min-width: 0;
   margin-top: var(--space-3);
-  padding: 0 2px;
-  border-top: 1px solid var(--border);
+  padding: 2px 0 0;
+  border-top: 1px solid var(--hairline-subtle);
 }
 
 .sidebar-plugins header, .sidebar-utilities {
@@ -600,13 +714,13 @@ code {
   flex-wrap: wrap;
 }
 
-.sidebar-plugins header { padding: 8px 4px 6px; }
+.sidebar-plugins header { padding: 8px 6px 5px; }
 .sidebar-plugins h2 {
   margin: 0;
-  color: var(--text-muted);
+  color: var(--text-faint);
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: .08em;
+  letter-spacing: var(--track-ui);
   text-transform: uppercase;
 }
 
@@ -615,17 +729,18 @@ code {
   align-items: center;
   gap: 6px;
   min-height: 28px;
-  padding: 3px 5px;
-  border-radius: var(--radius);
+  padding: 4px 8px;
+  border-radius: 8px;
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.3;
+  transition: background-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press), box-shadow var(--dur-fast) var(--ease-press), transform var(--dur-instant) var(--ease-press);
 }
 
 .sidebar-launcher {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 66px), 1fr));
-  gap: 4px;
+  gap: 2px;
 }
 
 .sidebar-plugin {
@@ -634,35 +749,38 @@ code {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 56px;
+  min-height: 48px;
   min-width: 0;
   padding: 6px 2px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--surface) 68%, transparent);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.25;
   font-weight: 500;
-  transition: background-color var(--ease), color var(--ease), border-color var(--ease);
+  transition: background-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press), border-color var(--dur-fast) var(--ease-press), box-shadow var(--dur-fast) var(--ease-press), transform var(--dur-instant) var(--ease-press);
 }
-.sidebar-plugin svg { flex: none; color: color-mix(in srgb, var(--accent) 36%, var(--text-muted)); }
+.sidebar-plugin svg { flex: none; color: color-mix(in srgb, var(--accent) 36%, var(--text-muted)); transition: color var(--dur-fast) var(--ease-press); }
 .sidebar-plugin:hover, .sidebar-foot .sidebar-manage:hover, .sidebar-foot .sidebar-action:hover {
   color: var(--text);
-  background: color-mix(in srgb, var(--text) 7%, var(--bg-sidebar));
+  background: var(--surface-interactive-hover);
+  box-shadow: var(--rim-specular-soft);
 }
+.sidebar-plugin:active, .sidebar-foot .sidebar-action:active { transform: scale(0.97); }
 .sidebar-plugin:hover svg { color: var(--text); }
 .sidebar-plugin[aria-current="page"], .sidebar-action[aria-current="page"] {
   color: var(--text);
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
-  font-weight: 650;
+  background: var(--glass-sheen-capsule), var(--accent-soft);
+  border-color: var(--hairline-accent);
+  box-shadow: var(--rim-specular-soft), var(--shadow-control);
+  font-weight: 600;
 }
 .sidebar-plugin[aria-current="page"] svg, .sidebar-action[aria-current="page"] svg { color: var(--accent); }
 .sidebar-foot button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .sidebar-utilities { gap: 4px; padding: 8px 0 0; }
 .sidebar-action svg { width: 15px; height: 15px; }
-.sidebar-plugins + .sidebar-utilities { margin-top: 8px; border-top: 1px solid var(--border); }
+.sidebar-plugins + .sidebar-utilities { margin-top: 8px; border-top: 1px solid var(--hairline-subtle); }
 
 .sidebar-error {
   margin: var(--space-2) 0 0;
@@ -727,7 +845,7 @@ code {
   color: var(--text-faint);
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: var(--track-ui);
   text-transform: uppercase;
 }
 
@@ -735,26 +853,31 @@ code {
 .field select {
   width: 100%;
   padding: var(--space-2) var(--space-3);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--surface-recessed);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius);
   color: var(--text);
   font: inherit;
-  transition: border-color var(--ease);
+  box-shadow: var(--rim-inset);
+  transition: border-color var(--dur-fast) var(--ease-press), box-shadow var(--dur-fast) var(--ease-press);
 }
 
 .field select {
   appearance: none;
   padding-right: var(--space-7);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235f6568' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-image:
+    linear-gradient(45deg, transparent 40%, var(--text-muted) 43% 57%, transparent 60%),
+    linear-gradient(135deg, transparent 40%, var(--text-muted) 43% 57%, transparent 60%);
   background-repeat: no-repeat;
-  background-position: right var(--space-3) center;
+  background-position: right 16px center, right 11px center;
+  background-size: 5px 5px, 5px 5px;
 }
 
 .field input:focus,
 .field select:focus {
   outline: none;
   border-color: var(--accent);
+  box-shadow: var(--rim-inset), var(--focus-field);
 }
 
 .field input::placeholder {
@@ -793,18 +916,26 @@ code {
 .calendar-head {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 0 0 var(--space-2) var(--space-1);
+  gap: 1px;
+  padding: 0 0 var(--space-2) 0;
+}
+
+.calendar-head .icon-button {
+  width: 23px;
+  height: 24px;
 }
 
 .calendar-month {
   flex: 1;
   min-width: 0;
-  padding: var(--space-1) var(--space-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: var(--space-1) 4px;
   border-radius: var(--radius);
   text-align: left;
   color: var(--text-muted);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   transition: color var(--ease);
 }
@@ -851,7 +982,7 @@ code {
 }
 
 .calendar-cell:hover {
-  background: rgb(255 255 255 / 3%);
+  background: var(--surface-interactive-hover);
   color: var(--text);
 }
 
@@ -949,7 +1080,7 @@ code {
 }
 
 .backlink:hover {
-  background: rgb(255 255 255 / 3%);
+  background: var(--surface-interactive-hover);
 }
 
 .backlink-title {
@@ -989,6 +1120,10 @@ code {
   overflow: hidden;
 }
 
+.main.is-calendar {
+  overflow: hidden;
+}
+
 .graph {
   position: absolute;
   inset: 0;
@@ -1019,7 +1154,7 @@ code {
   color: var(--text-faint);
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: var(--track-ui);
   text-transform: uppercase;
 }
 
@@ -1119,7 +1254,7 @@ code {
 }
 
 button.dash-row:hover {
-  background: rgb(255 255 255 / 3%);
+  background: var(--surface-interactive-hover);
 }
 
 .dash-row.is-missing .dash-row-label {
@@ -1171,26 +1306,54 @@ button.dash-row:hover {
 .note-action-label { display: grid; gap: 8px; color: var(--text-muted); font-size: 13px; }
 .note-action-label input { width: 100%; padding: 10px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 
-.vault-name { display: flex; align-items: center; gap: 8px; }
-.app-mark { width: 24px; height: 24px; border-radius: 6px; flex: none; }
-
+.app-mark { width: 22px; height: 22px; border-radius: 6px; flex: none; box-shadow: var(--shadow-control); }
 .main.is-preferences { padding: 0; container-type: inline-size; }
 
 /* Named palettes apply to native window siblings and glass/solid workspace surfaces. */
 :root[data-color-theme]:not([data-color-theme="Epizen"]) {
-  --palette-sidebar: color-mix(in srgb,var(--palette-bg) 80%,black);
-  --palette-border: color-mix(in srgb,var(--palette-surface) 85%,var(--text));
-  --text-muted: color-mix(in srgb,var(--text) 75%,var(--palette-surface));
-  --text-faint: color-mix(in srgb,var(--text) 58%,var(--palette-surface));
+  --palette-sidebar: color-mix(in srgb, var(--palette-bg) 80%, rgb(var(--scheme-shade)));
+  --palette-border: color-mix(in srgb, var(--palette-surface) 85%, var(--text));
+  --text-muted: color-mix(in srgb, var(--text) 78%, var(--palette-surface));
+  --text-faint: color-mix(in srgb, var(--text) 58%, var(--palette-surface));
 }
-:root[data-appearance="glass"] { --bg: color-mix(in srgb,var(--palette-bg) calc(var(--glass-opacity, .72) * 100%),transparent); --bg-sidebar: color-mix(in srgb,var(--palette-sidebar) 78%,transparent); --surface: color-mix(in srgb,var(--palette-surface) 78%,transparent); --border: color-mix(in srgb,var(--text) 13%,transparent); }
-:root[data-appearance="glass"] body { background: var(--palette-bg); }
-:root[data-appearance="glass"] .app { background: var(--bg); position: relative; isolation: isolate; }
-:root[data-appearance="glass"] .workspace, :root[data-appearance="glass"] .main, :root[data-appearance="glass"] .preferences { background: transparent; }
-:root[data-ambient="true"] .app::before { content: ''; position: absolute; z-index: -1; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 10% 20%, rgb(var(--accent-rgb) / 13%), transparent 50%), radial-gradient(ellipse at 85% 75%, #708bba22, transparent 55%); background-size: 140% 140%; animation: epizen-ambient 24s ease-in-out infinite alternate; }
+:root[data-appearance="glass"] {
+  --g: var(--glass-opacity, 0.72);
+  --surface-canvas: color-mix(in srgb, var(--palette-bg) calc((0.46 + var(--g) * 0.44) * 100%), transparent);
+  --surface-rail: color-mix(in srgb, var(--palette-sidebar) calc((0.28 + var(--g) * 0.44) * 100%), transparent);
+  --surface-card: color-mix(in srgb, var(--palette-surface) calc((0.36 + var(--g) * 0.44) * 100%), transparent);
+  --surface-elevated: color-mix(in srgb, var(--palette-surface) calc((0.46 + var(--g) * 0.40) * 100%), transparent);
+  --surface-recessed: color-mix(in srgb, var(--palette-sidebar) calc((0.42 + var(--g) * 0.36) * 100%), transparent);
+  --surface-floating: color-mix(in srgb, var(--palette-surface) calc((0.56 + var(--g) * 0.32) * 100%), transparent);
+  --surface: var(--surface-card);
+  --hairline-subtle: rgb(var(--scheme-tint) / 8%);
+  --hairline: rgb(var(--scheme-tint) / 13%);
+  --hairline-strong: rgb(var(--scheme-tint) / 22%);
+  --rim-specular-soft: inset 0 1px 0 rgb(var(--scheme-tint) / 11%);
+  --rim-specular: inset 0 1px 0 rgb(var(--scheme-tint) / 20%), inset 0 0 0 0.5px rgb(var(--scheme-tint) / 7%);
+  --glass-sheen: linear-gradient(180deg, rgb(var(--scheme-tint) / 8.5%) 0%, rgb(var(--scheme-tint) / 2%) 42%, transparent 100%);
+  --tray-alpha: clamp(58%, calc(var(--g) * 100%), 82%);
+}
+:root[data-appearance="glass"] .app { background: transparent; position: relative; isolation: isolate; }
+:root[data-appearance="glass"] .workspace, :root[data-appearance="glass"] .preferences { background: transparent; }
+:root[data-appearance="glass"] .main { background: var(--surface-canvas); }
+:root[data-appearance="glass"] .main.is-calendar { background: transparent; }
+:root[data-appearance="glass"] .app:not(:has(.workspace-wallpaper))::before { content: ''; position: absolute; z-index: -1; inset: 0; pointer-events: none; background: radial-gradient(90% 60% at 18% -8%, rgb(var(--accent-rgb) / 14%), transparent 62%), radial-gradient(70% 55% at 88% 12%, rgb(var(--scheme-tint) / 5%), transparent 58%), radial-gradient(80% 65% at 72% 108%, rgb(var(--accent-rgb) / 8%), transparent 64%); }
+:root[data-ambient="true"] .app { position: relative; isolation: isolate; }
+:root[data-ambient="true"] .app::before { content: ''; position: absolute; z-index: -1; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 12% 18%, rgb(var(--accent-rgb) / 14%), transparent 52%), radial-gradient(ellipse at 86% 78%, color-mix(in srgb, rgb(var(--accent-rgb) / 11%) 55%, rgb(var(--scheme-tint) / 9%)), transparent 56%); background-size: 140% 140%; animation: epizen-ambient 24s ease-in-out infinite alternate; }
 @keyframes epizen-ambient { from { background-position: 0 0; } to { background-position: 100% 100%; } }
 @media (prefers-reduced-motion: reduce) { :root[data-ambient="true"] .app::before { animation: none; } }
-@media (prefers-reduced-transparency: reduce) { :root[data-appearance="glass"] { --bg: var(--palette-bg); --bg-sidebar: var(--palette-sidebar); --surface: var(--palette-surface); } :root[data-appearance="glass"] body { background: var(--bg); } }
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-appearance="glass"] {
+    --surface-canvas: var(--palette-bg); --surface-rail: var(--palette-sidebar);
+    --surface-card: var(--palette-surface); --surface-elevated: color-mix(in srgb, var(--palette-surface) 90%, var(--text) 10%);
+    --surface-recessed: var(--palette-sidebar); --surface-floating: color-mix(in srgb, var(--palette-surface) 94%, var(--text) 6%);
+    --surface: var(--palette-surface);
+    --hairline-subtle: color-mix(in srgb, var(--palette-border) 70%, transparent);
+    --hairline: var(--palette-border); --hairline-strong: color-mix(in srgb, var(--palette-border) 65%, var(--text));
+    --glass-blur-chip: none; --glass-blur-float: none; --tray-alpha: 100%;
+  }
+  :root[data-appearance="glass"] .app:not(:has(.workspace-wallpaper))::before { display: none; }
+}
 
 .note-writing-surface { min-width: 0; }
 .cm-note-highlight { background: var(--accent-soft); color: var(--text); border-radius: 3px; }

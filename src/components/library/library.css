@@ -64,14 +64,19 @@
   color: var(--text-muted);
   font-size: 13px;
   transition:
-    background 120ms ease-out,
-    color 120ms ease-out;
+    background-color var(--dur-fast) var(--ease-press),
+    color var(--dur-fast) var(--ease-press),
+    transform var(--dur-instant) var(--ease-press);
 }
 
 .tool-button:hover,
 .tool-button[aria-expanded='true'] {
-  background: rgb(255 255 255 / 5%);
+  background: var(--surface-interactive-hover);
   color: var(--text);
+}
+
+.tool-button:active {
+  transform: scale(0.97);
 }
 
 .tool-button .kind-mark {
@@ -128,16 +133,19 @@
   max-height: min(440px, 70vh);
   overflow-y: auto;
   padding: 6px;
-  border: 1px solid var(--glass-line-strong);
-  border-radius: 14px;
-  background: var(--glass-face), var(--bg);
-  box-shadow: var(--glass-top), 0 24px 48px -16px rgb(0 0 0 / 85%), 0 2px 8px -2px rgb(0 0 0 / 50%);
-  animation: panel var(--motion-enter) var(--settle) both;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-lg);
+  background: var(--glass-sheen), var(--surface-floating);
+  backdrop-filter: var(--glass-blur-float);
+  box-shadow: var(--rim-specular), var(--shadow-float);
+  transform-origin: top left;
+  animation: popover-in var(--dur-state) var(--ease-popover) both;
 }
 
 .toolbar-end .tool-menu {
   right: 0;
   left: auto;
+  transform-origin: top right;
 }
 
 .tool-group + .tool-group {
@@ -151,7 +159,7 @@
   color: var(--text-faint);
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: var(--track-ui);
   text-transform: uppercase;
 }
 
@@ -171,8 +179,12 @@
 .tool-item:hover,
 .tool-item:focus-visible {
   outline: none;
-  background: rgb(255 255 255 / 6%);
+  background: var(--surface-interactive-hover);
   color: var(--text);
+}
+
+.tool-item:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--hairline-accent);
 }
 
 .tool-item[aria-checked='true'] {
@@ -232,13 +244,14 @@
   padding: 0 6px 0 10px;
   border: 1px solid var(--glass-line-strong);
   border-radius: 8px;
-  background: var(--surface);
+  background: var(--surface-recessed);
   color: var(--text-muted);
-  transition: border-color 160ms ease-out;
+  transition: border-color var(--dur-fast) var(--ease-press), box-shadow var(--dur-fast) var(--ease-press);
 }
 
 .tool-search:focus-within {
-  border-color: rgb(var(--accent-rgb) / 55%);
+  border-color: var(--hairline-accent);
+  box-shadow: var(--focus-field);
 }
 
 .tool-search .kind-mark {
@@ -311,8 +324,13 @@
   align-items: center;
   border: 1px solid var(--glass-line-strong);
   border-radius: 999px;
-  background: rgb(255 255 255 / 3%);
-  transition: border-color 160ms ease-out;
+  background: var(--surface-interactive);
+  transition: border-color var(--dur-fast) var(--ease-press);
+}
+
+.library-frame .filter-pill-button:active,
+.library-frame .filter-add:active {
+  transform: scale(0.97);
 }
 
 .library-frame .filter-pill:hover,
@@ -421,12 +439,13 @@
   height: 32px;
   border: 1px solid var(--glass-line-strong);
   border-radius: 8px;
-  background: var(--surface);
+  background: var(--surface-recessed);
   color: var(--text-faint);
 }
 
 .library-frame .filter-find:focus-within {
-  border-color: rgb(var(--accent-rgb) / 55%);
+  border-color: var(--hairline-accent);
+  box-shadow: var(--focus-field);
 }
 
 .library-frame .filter-find .kind-mark {
@@ -586,16 +605,16 @@
   gap: 1px;
   margin: 0;
   overflow: hidden;
-  border: 1px solid var(--glass-line);
-  border-radius: 14px;
-  background: var(--glass-line);
+  border: 1px solid var(--hairline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--hairline-subtle);
 }
 
 .library-numbers > div {
   display: grid;
   gap: 4px;
   padding: 12px 14px;
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  background: var(--surface-recessed);
 }
 
 .library-numbers .tile-label {
@@ -700,11 +719,24 @@
     box-shadow 380ms var(--settle);
 }
 
-.library-card:hover .library-cover {
-  transform: translateY(-4px) scale(1.02);
+@media (hover: hover) {
+  .library-card:hover .library-cover {
+    transform: translateY(-4px) scale(1.018);
+    box-shadow:
+      0 0 0 1px rgb(var(--accent-rgb) / 35%),
+      0 24px 40px -20px rgb(var(--scheme-shade) / 95%);
+  }
+}
+
+.library-card:focus-visible .library-cover {
+  transform: translateY(-4px) scale(1.018);
   box-shadow:
     0 0 0 1px rgb(var(--accent-rgb) / 35%),
-    0 24px 40px -20px rgb(0 0 0 / 95%);
+    0 24px 40px -20px rgb(var(--scheme-shade) / 95%);
+}
+
+.library-card:active .library-cover {
+  transform: scale(0.985);
 }
 
 .library-cover-image,
@@ -736,15 +768,15 @@
   right: 8px;
   min-width: 34px;
   padding: 3px 8px;
-  border: 1px solid rgb(255 255 255 / 14%);
-  border-radius: 999px;
-  background: rgb(12 14 15 / 62%);
-  backdrop-filter: blur(10px) saturate(1.4);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--palette-bg) 68%, transparent);
+  backdrop-filter: var(--glass-blur-chip);
   color: var(--accent);
   font: 600 12.5px/1.2 var(--numbers);
   font-variant-numeric: tabular-nums;
   text-align: center;
-  box-shadow: 0 4px 12px -4px rgb(0 0 0 / 60%);
+  box-shadow: var(--rim-specular-soft), var(--shadow-control);
 }
 
 .library-badge.is-unrated {
@@ -1419,12 +1451,8 @@
 
 /* Drawn over the whole window, outside the page (a portal), so it brings the page's tokens with it. */
 .add-backdrop {
-  --glass-line: rgb(255 255 255 / 7.5%);
-  --glass-line-strong: rgb(255 255 255 / 14%);
-  --display: 'New York', ui-serif, 'Iowan Old Style', Georgia, serif;
-  --numbers: -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
-  --settle: var(--motion-ease);
-  --snap: var(--motion-ease);
+  --settle: var(--ease-settle);
+  --snap: var(--ease-press);
 
   position: fixed;
   inset: 0;
@@ -1433,8 +1461,8 @@
   place-items: center;
   padding: var(--space-6);
   /* A tint, not a blur: WebKit draws a backdrop blur as big as the window black (DESIGN.md). */
-  background: rgb(6 8 9 / 82%);
-  animation: panel var(--motion-enter) var(--settle) both;
+  background: rgb(var(--scheme-shade) / 76%);
+  animation: soft-in var(--dur-fast) var(--ease-settle) both;
 }
 
 .add-sheet {
@@ -1443,13 +1471,16 @@
   width: min(780px, 100%);
   max-height: calc(100vh - 64px);
   overflow: hidden;
-  border: 1px solid rgb(255 255 255 / 10%);
-  border-radius: 24px;
-  background: radial-gradient(130% 90% at 50% -8%, #18211d, #111416 52%, #0e1012);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 6%),
-    0 40px 110px rgb(0 0 0 / 68%);
-  animation: rise var(--motion-enter) var(--settle) both;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-hero);
+  background: radial-gradient(
+    130% 90% at 50% -8%,
+    color-mix(in srgb, var(--accent) 9%, var(--palette-surface)),
+    var(--palette-bg) 52%,
+    var(--palette-sidebar)
+  );
+  box-shadow: var(--rim-specular), var(--shadow-dialog);
+  animation: popover-in var(--dur-enter) var(--ease-popover) both;
 }
 
 .add-top {
@@ -1476,16 +1507,16 @@
   padding: 14px 18px;
   border: 1px solid var(--glass-line-strong);
   border-radius: 14px;
-  background: rgb(255 255 255 / 4%);
+  background: var(--surface-recessed);
   color: var(--text);
   font: 18px var(--font-ui);
-  transition: border-color 160ms ease-out;
+  transition: border-color var(--dur-fast) var(--ease-press), box-shadow var(--dur-fast) var(--ease-press);
 }
 
 .add-search:focus {
   border-color: var(--accent);
   outline: none;
-  box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / 12%);
+  box-shadow: var(--focus-field);
 }
 
 .add-search::placeholder {
