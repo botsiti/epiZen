@@ -37,6 +37,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": {
+      "../.agents/skills/english/": ".agents/skills/english/",
+      "../scripts/install-english-skill.py": "scripts/install-english-skill.py"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

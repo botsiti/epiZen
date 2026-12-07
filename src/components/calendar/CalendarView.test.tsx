@@ -18,6 +18,7 @@ import type { NoteChange } from './useNoteWriter';
 import type { TimerApi } from './useTimer';
 
 // Apple Calendar, in memory: two calendars and the events made in the test.
+const disconnected = new Set<string>();
 const calendar = vi.hoisted(() => {
   const state: { offline: boolean; access: CalendarAccess; calendars: CalendarInfo[]; events: CalendarEvent[] } = {
     offline: false,
@@ -35,12 +36,21 @@ const calendar = vi.hoisted(() => {
 vi.mock(import('../../lib/api'), async (original) => ({
   ...(await original()),
   calendarAccess: () => Promise.resolve(calendar.access),
+  onCalendarChanged: (listen: () => void) => {
+    window.addEventListener('test:calendar-sync', listen);
+    return Promise.resolve(() => window.removeEventListener('test:calendar-sync', listen));
+  },
+  connectCalendar: (id, enabled) => {
+    if (enabled) disconnected.delete(id);
+    else disconnected.add(id);
+    return Promise.resolve();
+  },
   requestCalendarAccess: () => Promise.resolve((calendar.access = 'allowed')),
-  listCalendars: (localOnly = false) => Promise.resolve(localOnly ? [{ id: 'epizen:personal', title: 'Personal', source: 'Epizen', color: '#8fbcaa', writable: true, default: false }] : calendar.calendars),
+  listCalendars: (localOnly = false) => Promise.resolve(localOnly ? [{ id: 'epizen:personal', title: 'Personal', source: 'Epizen', color: '#8fbcaa', writable: true, default: false }] : calendar.calendars.filter((c) => !disconnected.has(c.id))),
   calendarCatalog: () => Promise.resolve(calendar.calendars),
   calendarEvents: (from: number, to: number, localOnly = false) => calendar.offline && !localOnly
     ? Promise.reject(new Error('Account unavailable'))
-    : Promise.resolve(calendar.events.filter((event) => event.start < to && event.end > from && (!localOnly || event.calendar === 'epizen:personal'))),
+    : Promise.resolve(calendar.events.filter((event) => event.start < to && event.end > from && !disconnected.has(event.calendar) && (!localOnly || event.calendar === 'epizen:personal'))),
   createEvent: (event: NewCalendarEvent) => {
     const made = { ...event, id: `e${calendar.events.length + 1}`, allDay: false, writable: true };
     calendar.events.push(made);
@@ -63,6 +73,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  disconnected.clear();
   calendar.access = 'allowed';
   calendar.offline = false;
   calendar.events = [];
@@ -285,6 +296,23 @@ describe('the calendar', () => {
     await userEvent.click(screen.getByTestId('cal-sources'));
     await userEvent.click(await screen.findByRole('button', { name: 'Choose Mac calendars…' }));
     await waitFor(() => expect(calendar.access).toBe('allowed'));
+  });
+
+  it('shows events that finish syncing after connecting, and removes them on disconnect', async () => {
+    disconnected.add('home');
+    const { column } = setup();
+    await userEvent.click(screen.getByTestId('cal-sources'));
+    const source = await screen.findByRole('checkbox', { name: 'Home' });
+    await userEvent.click(source);
+    await waitFor(() => expect(source).toBeChecked());
+    expect(within(column).queryByTestId('cal-plan')).toBeNull();
+
+    calendar.events.push({ id: 'synced', calendar: 'home', title: 'Language class', start: at(DAY, 600),
+      end: at(DAY, 660), allDay: false, recurring: false, writable: false });
+    fireEvent(window, new Event('test:calendar-sync'));
+    expect(await within(column).findByTestId('cal-plan')).toHaveTextContent('Language class');
+    await userEvent.click(source);
+    await waitFor(() => expect(within(column).queryByTestId('cal-plan')).toBeNull());
   });
 
   it('keeps the Personal calendar usable when an account fails to read', async () => {

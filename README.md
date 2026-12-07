@@ -61,6 +61,18 @@ Ordinary notes open in Live Preview by default. Switch between reading and editi
 
 ![Spike’s compact quick prompt, shown with demo content](docs/images/spike-quick-prompt.png)
 
+## English practice from a terminal
+
+Install the English skill once in each vault where you want to practice. From the vault root, run:
+
+```sh
+python3 /Applications/Epizen.app/Contents/Resources/scripts/install-english-skill.py .
+```
+
+From a source checkout, run `python3 scripts/install-english-skill.py "/path/to/vault"`. The installer copies the skill and its reference material into the vault and registers the Claude Code command. It preserves existing files and reports naming conflicts.
+
+Start a terminal agent in the vault. In Codex, try `$english grammar past perfect`. In Claude Code or Spike, try `/english grammar past perfect`. For another agent, ask it to read `.agents/skills/english/SKILL.md` and create an exercise. The agent can use the same profile and Markdown lessons as Epizen.
+
 ## Your vault stays yours
 
 Notes remain plain Obsidian-compatible Markdown. There is no app-managed account, database,

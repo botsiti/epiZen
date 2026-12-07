@@ -1,6 +1,6 @@
 ---
-name: language-learning
-description: Assist learners inside an Epizen or Obsidian vault's <Language>/ folder (default English/) with Day-1 CEFR A1-C2 placement diagnostics, evidence-based daily curricula, custom Writing, Grammar, Vocabulary, and Speaking exercises, Focused Corrective Feedback on untouched learner prose, and conscious Study Note creation. Activate on /language, /english, or any request to assess, practice, check, or study a target language in the vault.
+name: english
+description: Plan English practice from a vault’s learner profile, create CEFR-calibrated writing, grammar, vocabulary and speaking exercises, and review learner submissions. Use for English placement, daily practice, feedback and study notes.
 metadata:
   version: 1.0.0
 ---
@@ -25,7 +25,7 @@ All progress, diagnostics, exercises, feedback, and study notes live as **100% s
 
 ## Command & Intent Routing (`/language` & `/english`)
 
-Resolve `<Language>/` from the vault's configured language folder (default `English/` with `language: en`, `language_name: English`; extensible to other folders such as `Spanish/` with `language: es` when requested).
+Work from the learner’s vault root. If the agent cannot read Epizen settings, look for a Profile.md with `type: language-profile` and `language: en`. If several match, ask which profile to use. Resolve `<Language>/` from that profile’s parent or the vault's configured language folder (default `English/` with `language: en`, `language_name: English`; extensible to other folders such as `Spanish/` with `language: es` when requested).
 
 | Trigger / Slash Command | Resolved Intent | Agent Action |
 | --- | --- | --- |
@@ -104,7 +104,7 @@ When evaluating a Writing essay, Speaking transcript, or completed Grammar/Vocab
    - Update `lessons_completed`, `last_practice`, Four Strands session counts, smooth sub-skill mastery indices, and `Error & Concept Ledger` rows:
      - **Clean, accurate deployment** of a targeted/due concept → advance `Stage` by `+1` along `1 → 2 → 3 → 4 → 5` (`+1d → +3d → +7d → +14d → +30d`).
      - **Recurrence or new systemic error** → set/reset `Stage` to `1` (`Next Due = date + 1d`), increment `Count`, update `Last Seen`.
-   - If the lesson's Daily Note exists on disk, upsert `**Language:** [[English/Lessons/YYYY-MM-DD <Mode> - <Topic>|English · <Mode>: <Topic>]]` without altering any other line.
+   - Use the journal’s naming convention or explicit periodic metadata to identify the daily note. A dated language assessment or lesson is a separate record. If the lesson's Daily Note exists unambiguously on disk, upsert `**Language:** [[English/Lessons/YYYY-MM-DD <Mode> - <Topic>|English · <Mode>: <Topic>]]` without altering any other line.
 
 ### 5. Conscious Study Note Creation Flow
 

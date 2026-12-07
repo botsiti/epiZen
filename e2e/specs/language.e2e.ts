@@ -165,6 +165,15 @@ describe('Language built-in plugin: CEFR placement, writing review, conscious st
     );
   });
 
+  it('reopens the same daily note from Settings after a completed lesson', async () => {
+    const before = snapshotVault(root);
+    await $('[data-testid="open-settings"]').click();
+    await $('[data-testid="settings"]').waitForDisplayed();
+    await $('[data-testid="calendar-day"].is-today').click();
+    await expect($('[data-testid="periodic"][data-period="day"]')).toHaveAttribute('data-path', dailyPath);
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
+  });
+
   it('runs /english in Spike with slash suggestions and deep-links to the Daily Note Language tab', async () => {
     await $('[data-testid="open-assistant"]').click();
     await $('[aria-label="Message Spike"]').waitForEnabled();

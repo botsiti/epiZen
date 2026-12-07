@@ -9,7 +9,7 @@ import { failureScreenshotName } from './failure-screenshot';
 import { APP, COPY_PREFIX, DEMO_VAULT, EVIDENCE, PERIODIC, vaultCopy } from './paths';
 import { builtInPeriodicText } from '../src/lib/periodic';
 import { setProperty } from '../src/lib/edits';
-import { DEFAULT_PERIODIC } from '../src/lib/periodic';
+import { DEFAULT_PERIODIC, rememberPeriodic } from '../src/lib/periodic';
 import { addBaseFixtures } from './bases-fixture';
 import { assertTestDesktop } from './desktop';
 
@@ -59,7 +59,7 @@ function copyDemoVault() {
   const readingRoom = join(canonicalParent, 'Reading Room');
   mkdirSync(fieldNotes);
   mkdirSync(readingRoom);
-  writeFileSync(join(config, 'settings.json'), JSON.stringify({ recentVaults: [fieldNotes, readingRoom], periodic: PERIODIC, legacyPeriodicVault: join(canonicalParent, 'demo-vault'), vaults: { [join(canonicalParent, 'preferences-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'bases-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'base-files-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'assistant-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'language-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'filters-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'big-vault')]: { complete: true, periodic: DEFAULT_PERIODIC } } }));
+  writeFileSync(join(config, 'settings.json'), JSON.stringify({ recentVaults: [fieldNotes, readingRoom], periodic: PERIODIC, legacyPeriodicVault: join(canonicalParent, 'demo-vault'), vaults: { [join(canonicalParent, 'preferences-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'bases-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'base-files-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'assistant-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'language-vault')]: { complete: true, periodic: rememberPeriodic(DEFAULT_PERIODIC, PERIODIC) }, [join(canonicalParent, 'filters-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'big-vault')]: { complete: true, periodic: DEFAULT_PERIODIC } } }));
   // A generated vault for the graph's 2,000-note check, beside the copy so it goes with it.
   makeBigVault(join(dirname(copy), 'big-vault'));
   mkdirSync(join(dirname(copy), 'starter-vault'));

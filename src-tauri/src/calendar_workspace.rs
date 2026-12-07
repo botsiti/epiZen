@@ -105,6 +105,7 @@ impl CalendarWorkspace {
         if id == LOCAL || !catalog.iter().any(|item| item.id == id) {
             return Err("Choose an available account calendar.".into());
         }
+        if enabled { self.system.refresh_sources()?; }
         self.change(|doc| {
             let connected = doc.connected.get_or_insert_with(|| {
                 catalog
