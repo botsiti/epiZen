@@ -86,6 +86,8 @@ export function periodOf(path: string, settings: PeriodicSettings, text = '', re
   const dateProperty = typeof properties.date === 'string' ? properties.date.replace(/T.*$/, '') : '';
   const metadata = parseDate(dateProperty, 'YYYY-MM-DD') ?? dateInName(dateProperty, recognition.dateOrder)?.date;
   if (declared && metadata) return { period: declared, date: startOfPeriod(declared, metadata) };
+  // Language records use dated filenames even when the vault root is a historical journal folder.
+  if (typeof properties.type === 'string' && properties.type.startsWith('language-')) return undefined;
   const locations = PERIODS.flatMap((period) => [...(settings[period].history ?? []), settings[period]].map((location) => ({ period, ...location })))
     .filter(({ folder }) => !cleanFolder(folder) || path.startsWith(`${cleanFolder(folder)}/`))
     .sort((a, b) => b.folder.length - a.folder.length);

@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { calendarAccess, calendarCatalog, connectCalendar, listCalendars, openCalendarSettings, requestCalendarAccess, type CalendarAccess, type CalendarInfo } from '../../lib/api';
 import { LOCAL_CALENDAR } from '../../lib/calendarSources';
 import { CalendarDialog } from './CalendarDetails';
+import { useCalendarChanges } from './useCalendarChanges';
 import { reason } from './useNoteWriter';
 
 interface Sources {
@@ -17,14 +18,14 @@ export function CalendarSources({ trigger, onClose, onChange, onManageCategories
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
+  const reload = useCallback(() => setRevision((n) => n + 1), []);
+  useCalendarChanges(reload);
   useEffect(() => {
     let active = true;
-    const reload = () => setRevision((n) => n + 1);
     Promise.all([calendarAccess(), calendarCatalog(), listCalendars()]).then(([access, catalog, selected]) => {
       if (active) { setSources({ access, catalog, enabled: new Set(selected.map((one) => one.id)) }); setError(undefined); }
     }, (err: unknown) => { if (active) setError(reason(err)); });
-    window.addEventListener('focus', reload);
-    return () => { active = false; window.removeEventListener('focus', reload); };
+    return () => { active = false; };
   }, [revision]);
 
   const apply = async (action: () => Promise<unknown>) => {

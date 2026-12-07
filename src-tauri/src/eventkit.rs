@@ -154,25 +154,29 @@ impl Calendars for EventKit {
         let answered = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
             let _ = tx.send(granted.as_bool());
         });
-        {
-            let mut slot = self.store.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            let store = made(&mut slot);
-            // SAFETY: EventKit copies the block and keeps it until it answers; macOS 14 renamed the call.
-            if EKEventStore::class().responds_to(sel!(requestFullAccessToEventsWithCompletion:)) {
-                unsafe { store.requestFullAccessToEventsWithCompletion(RcBlock::as_ptr(&answered)) };
-            } else {
-                ask_before_macos_14(store, &answered);
-            }
+        // A denied or timed-out prompt may be followed by a grant in System Settings.
+        // Keep the pre-authorization store out of the slot used for actual reads.
+        // SAFETY: new returns an owned store that stays alive until the prompt completes.
+        let store = unsafe { EKEventStore::new() };
+        // SAFETY: EventKit copies the block. macOS 14 renamed the permission request.
+        if EKEventStore::class().responds_to(sel!(requestFullAccessToEventsWithCompletion:)) {
+            unsafe { store.requestFullAccessToEventsWithCompletion(RcBlock::as_ptr(&answered)) };
+        } else {
+            ask_before_macos_14(&store, &answered);
         }
-        if rx.recv_timeout(PROMPT_WAIT).unwrap_or(false) {
-            // A store made before access was given holds no calendars until it is reset.
-            let guard = self.store.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some(store) = guard.as_ref() {
-                // SAFETY: drops the store's cached state.
-                unsafe { store.0.reset() };
-            }
-        }
+        let _ = rx.recv_timeout(PROMPT_WAIT);
         self.access()
+    }
+
+    fn refresh_sources(&self) -> Result<(), String> {
+        self.with(|store| {
+            // All changes are committed before releasing the lock. All callers receive owned data.
+            unsafe {
+                store.reset();
+                store.refreshSourcesIfNecessary();
+            }
+            Ok(())
+        })
     }
 
     fn calendars(&self) -> Result<Vec<CalendarInfo>, String> {
@@ -286,6 +290,31 @@ impl Calendars for EventKit {
     }
 }
 
+/// Keep listening while the native event loop runs, including while an account performs its first sync.
+#[cfg(not(feature = "e2e"))]
+pub fn observe_changes(notify: impl Fn() + Send + Sync + 'static) -> impl Drop {
+    use objc2::runtime::AnyObject;
+    use objc2_event_kit::EKEventStoreChangedNotification;
+    use objc2_foundation::NSNotificationCenter;
+
+    struct Observer(Retained<AnyObject>);
+    impl Drop for Observer {
+        fn drop(&mut self) {
+            // SAFETY: this is the opaque token registered with this center below.
+            unsafe { NSNotificationCenter::defaultCenter().removeObserver(&self.0) }
+        }
+    }
+
+    let block = RcBlock::new(move |_| notify());
+    // SAFETY: the block is safe on any notification thread. The token is only passed back to the center.
+    unsafe {
+        let token = NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(EKEventStoreChangedNotification), None, None, &block,
+        );
+        Observer(Retained::cast_unchecked(token))
+    }
+}
+
 #[cfg(test)]
 mod zone_tests {
     use super::*;
@@ -295,5 +324,25 @@ mod zone_tests {
         assert!(event_zone(None).unwrap().is_none());
         assert_eq!(event_zone(Some("Asia/Tokyo")).unwrap().unwrap().name().to_string(), "Asia/Tokyo");
         assert!(event_zone(Some("Invalid/Zone")).is_err());
+    }
+    #[cfg(not(feature = "e2e"))]
+    #[test]
+    fn delivers_calendar_changes_only_while_observing() {
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        use objc2_event_kit::EKEventStoreChangedNotification;
+        use objc2_foundation::NSNotificationCenter;
+
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&count);
+        let observer = observe_changes(move || { seen.fetch_add(1, Ordering::SeqCst); });
+        // A process-local notification exercises the production native listener without opening a store.
+        let notify = || unsafe {
+            NSNotificationCenter::defaultCenter().postNotificationName_object(EKEventStoreChangedNotification, None);
+        };
+        notify();
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        drop(observer);
+        notify();
+        assert_eq!(count.load(Ordering::SeqCst), 1);
     }
 }

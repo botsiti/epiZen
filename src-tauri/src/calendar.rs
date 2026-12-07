@@ -85,6 +85,8 @@ pub trait Calendars: Send + Sync {
     fn access(&self) -> Access;
     /// Asks the user the first time, and waits for the answer.
     fn request_access(&self) -> Access;
+    /// Refresh account data when the user connects a source.
+    fn refresh_sources(&self) -> Result<(), String> { Ok(()) }
     fn calendars(&self) -> Result<Vec<CalendarInfo>, String>;
     /// Every event that overlaps `from`..`to`, all-day ones too, in every calendar.
     fn events(&self, from: i64, to: i64) -> Result<Vec<Event>, String>;

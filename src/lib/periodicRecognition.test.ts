@@ -50,6 +50,23 @@ describe('mixed historical periodic names', () => {
     expect(periodOf('2026-10-30.md', DEFAULT_PERIODIC, '', { ...recognition, dates: { '2026-10-30.md': null } })).toBeUndefined();
     expect(recognitionSettings({ dates: { bad: { period: 'year', date: 'yesterday' } }, preferred: { nope: 3 } })).toEqual(DEFAULT_RECOGNITION);
   });
+  it('keeps dated language work separate from the daily note in the calendar and task index', () => {
+    const date = day(2026, 11, 7);
+    const daily = 'Calendar/2026/days 2026/07.12.2026.md';
+    const assessment = 'English/Assessments/2026-12-07 Placement.md';
+    const lesson = 'English/Lessons/2026-12-07 Grammar - Aspect.md';
+    const texts = new Map([
+      [daily, builtInPeriodicText('day', date) + '\n**Language:** [[English/Assessments/2026-12-07 Placement]]'],
+      [assessment, '---\ntype: language-assessment\ndate: 2026-12-07\n---\n'],
+      [lesson, '---\ntype: language-lesson\ndate: 2026-12-07\n---\n'],
+    ]);
+    const files = [...texts.keys()].map((path) => ({ path, kind: 'note' as const }));
+    const catalog = periodicCatalog(files, rememberPeriodic(DEFAULT_PERIODIC, STARTER_PERIODIC), texts);
+    expect(catalog.matches.get(periodKey('day', date))).toEqual([daily]);
+    expect(catalog.index.get(periodKey('day', date))).toBe(daily);
+    expect(catalog.byPath.has(lesson)).toBe(false);
+  });
+
   it('keeps duplicate dates unresolved, then indexes only the chosen note', () => {
     const files = ['2026-10-30.md', '30.10.2026.md', '2026-10-31.md'].map((path) => ({ path, kind: 'note' as const }));
     const key = periodKey('day', day(2026, 9, 30));

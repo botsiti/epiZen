@@ -239,6 +239,7 @@ export type Occurrence = Pick<CalendarEvent, 'id' | 'start'>;
 
 export const calendarAccess = () => invoke<CalendarAccess>('calendar_access');
 /** Shows the system's prompt the first time, and resolves with the answer. */
+export const onCalendarChanged = (handler: () => void) => listen('epizen://calendar-changed', handler);
 export const requestCalendarAccess = () => invoke<CalendarAccess>('calendar_request_access');
 export const listCalendars = (localOnly = false) => invoke<CalendarInfo[]>('calendar_list', { localOnly });
 export const calendarCatalog = () => invoke<CalendarInfo[]>('calendar_catalog');

@@ -632,23 +632,26 @@ pub fn run() {
         .plugin(tauri_plugin_wdio::init())
         .plugin(tauri_plugin_wdio_webdriver::init());
 
-    builder
-        .build(tauri::generate_context!())
-        .expect("error while building Epizen")
-        .run(|app, event| {
-            // Cmd+Q and the app menu's Quit come here, not through the window.
-            if let RunEvent::ExitRequested { ref api, .. } = event
-                && app.state::<Closing>().hold()
-            {
-                app.state::<Closing>().quit_requested.store(true, Ordering::SeqCst);
-                api.prevent_exit();
-                let _ = app.emit(CLOSE_REQUESTED, ());
-            }
-            #[cfg(target_os = "macos")]
-            if let RunEvent::Reopen { .. } = event
-                && let Some(main) = app.get_webview_window(tray::MAIN)
-            { let _ = main.unminimize(); let _ = main.show(); let _ = main.set_focus(); }
-        });
+    let app = builder.build(tauri::generate_context!()).expect("error while building Epizen");
+    #[cfg(all(target_os = "macos", not(feature = "e2e")))]
+    let _calendar_observer = {
+        let handle = app.handle().clone();
+        eventkit::observe_changes(move || { let _ = handle.emit("epizen://calendar-changed", ()); })
+    };
+    app.run(|app, event| {
+        // Cmd+Q and the app menu's Quit come here, not through the window.
+        if let RunEvent::ExitRequested { ref api, .. } = event
+            && app.state::<Closing>().hold()
+        {
+            app.state::<Closing>().quit_requested.store(true, Ordering::SeqCst);
+            api.prevent_exit();
+            let _ = app.emit(CLOSE_REQUESTED, ());
+        }
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = event
+            && let Some(main) = app.get_webview_window(tray::MAIN)
+        { let _ = main.unminimize(); let _ = main.show(); let _ = main.set_focus(); }
+    });
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ import {
   type NewCalendarEvent,
   type Occurrence,
 } from '../../lib/api';
+import { useCalendarChanges } from './useCalendarChanges';
 import { reason } from './useNoteWriter';
 
 export interface PlansApi {
@@ -82,11 +83,10 @@ export function usePlans(from: number, to: number): PlansApi {
     };
   }, [from, to, reads]);
 
+  useCalendarChanges(reload);
   useEffect(() => {
-    window.addEventListener('focus', reload);
     const timer = setInterval(reload, REFRESH_MS);
     return () => {
-      window.removeEventListener('focus', reload);
       clearInterval(timer);
     };
   }, [reload]);
