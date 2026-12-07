@@ -3,6 +3,12 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.25.1 — 2026-12-07
+
+The sidebar opens the correct daily note after English practice, and Calendar refreshes as
+connected accounts finish syncing. The English skill now comes with a vault installer for terminal
+agents. [Full release notes](releases/0.25.1.md).
+
 ## 0.25.0 — 2026-12-07
 
 A built-in Language plugin adds a daily-note tab for CEFR placement, writing, grammar, vocabulary
