@@ -1,8 +1,15 @@
 import { voiceSettings, type VoiceSettings } from './voice';
 import type { Settings, VaultFile } from '../api';
+import type { PracticeMode } from '../language/types';
 import type { PeriodicRecognition, PeriodicSettings } from '../periodic';
 
 export type AssistantProvider = 'codex' | 'openai';
+export interface OpenLanguageRequest {
+  date?: string;
+  intent?: 'curriculum' | 'placement' | 'check' | 'exercise';
+  mode?: PracticeMode;
+  topic?: string;
+}
 export interface AssistantSettings {
   provider: AssistantProvider;
   voice: VoiceSettings;
@@ -33,7 +40,8 @@ export interface AssistantContext {
   calendarTimeZone?: string;
   questPresets?: Record<import('../quests').Tier, number>;
   questAreas?: readonly { name: string }[];
-  features?: { periodic: boolean; cbt: boolean; quests: boolean; library: boolean; calendar: boolean };
+  languageFolder?: string;
+  features?: { periodic: boolean; cbt: boolean; quests: boolean; library: boolean; calendar: boolean; language?: boolean };
   periodic: PeriodicSettings;
   recognition?: PeriodicRecognition;
   settings: AssistantSettings;
@@ -90,7 +98,7 @@ export interface ActionReceipt {
   state: 'prepared' | 'done';
   result?: string;
 }
-export interface ToolResult { openCalendar?: number; value?: unknown; change?: AssistantChange; openPath?: string; openCbt?: boolean; startCbt?: boolean }
+export interface ToolResult { openCalendar?: number; value?: unknown; change?: AssistantChange; openPath?: string; openCbt?: boolean; startCbt?: boolean; openLanguage?: OpenLanguageRequest }
 
 export function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected an object.');

@@ -48,6 +48,19 @@ function luminance(color: string) {
   return r! * .2126 + g! * .7152 + b! * .0722;
 }
 
+const DARK_INK = '#0c0f11';
+const LIGHT_INK = '#ffffff';
+const DARK_INK_LUMINANCE = luminance(DARK_INK);
+const LIGHT_INK_LUMINANCE = luminance(LIGHT_INK);
+
+/** Opaque foreground ink with higher WCAG 2.1 contrast against an opaque sRGB hex fill. */
+export function contrastInk(hex: string): '#0c0f11' | '#ffffff' {
+  const fill = luminance(hex);
+  const darkContrast = (fill + 0.05) / (DARK_INK_LUMINANCE + 0.05);
+  const lightContrast = (LIGHT_INK_LUMINANCE + 0.05) / (fill + 0.05);
+  return darkContrast >= lightContrast ? DARK_INK : LIGHT_INK;
+}
+
 function customTheme(value: unknown): ColorTheme {
   if (!value || typeof value !== 'object') throw new Error('Paste a theme JSON object.');
   const { name, background, surface, text, accent } = value as Record<string, unknown>;

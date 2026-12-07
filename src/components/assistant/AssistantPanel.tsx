@@ -2,7 +2,7 @@ import { AssistantIcon } from './AssistantIcon';
 import { Fragment, memo, useCallback, useEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { ChatMessage, AssistantSettings as Preferences } from '../../lib/assistant/types';
+import type { AssistantContext, ChatMessage, AssistantSettings as Preferences } from '../../lib/assistant/types';
 import { noteTitle } from '../../lib/links';
 import { AssistantSettings } from './AssistantSettings';
 import { Spike } from './Spike';
@@ -10,12 +10,20 @@ import type { AssistantController, AssistantSnapshot } from './controller';
 import type { VoiceControls } from './useVoice';
 import { assistantOpenUrl } from '../../lib/api';
 
+const LANGUAGE_SLASH_SUGGESTIONS = [
+  { label: '/language', draft: '/language' },
+  { label: '/english', draft: '/english' },
+  { label: '/english check', draft: '/english check' },
+  { label: '/english test', draft: '/english test' },
+  { label: '/english write an essay about...', draft: '/english write an essay about ' },
+] as const;
+
 interface Props {
-  controller: AssistantController; snapshot: AssistantSnapshot; settings: Preferences; currentPath?: string; profileExists: boolean;
+  controller: AssistantController; snapshot: AssistantSnapshot; settings: Preferences; features?: AssistantContext['features']; currentPath?: string; profileExists: boolean;
   calendarTimeZone?: string; voice: VoiceControls; companionError?: string;
   onSaveSettings: (value: Preferences) => Promise<void>; onOpenNote: (path: string) => void; onClose: () => void;
 }
-export function AssistantPanel({ calendarTimeZone, controller, snapshot, voice, companionError, settings, currentPath, profileExists, onSaveSettings, onOpenNote, onClose }: Props) {
+export function AssistantPanel({ calendarTimeZone, controller, snapshot, voice, companionError, settings, features, currentPath, profileExists, onSaveSettings, onOpenNote, onClose }: Props) {
   const [preferences, setPreferences] = useState(false), [history, setHistory] = useState(false);
   const bottom = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null);
   const { pauseRecording } = voice;
@@ -29,6 +37,7 @@ export function AssistantPanel({ calendarTimeZone, controller, snapshot, voice, 
   useEffect(() => { bottom.current?.scrollIntoView?.({ block: 'nearest' }); }, [thread.messages.length, waiting.length, busy, preferences]);
   useEffect(() => { if (!preferences && snapshot.configured) input.current?.focus(); }, [preferences, snapshot.configured]);
   const connected = snapshot.configured && settings.enabled;
+  const showLanguageCommands = Boolean(features?.language) && /^\/[le]/i.test(thread.draft.trimStart());
   const send = () => void controller.send();
   return <aside className="assistant-sidebar" aria-label="Spike assistant" data-testid="assistant-sidebar">
     <header className="assistant-header"><Spike size={44} state={voice.phase === 'recording' ? 'listening' : busy || voice.phase === 'transcribing' ? 'thinking' : waiting.length ? 'listening' : 'idle'} /><div><strong>Spike</strong><span>{busy ? snapshot.progress ?? 'Thinking' : 'Your personal assistant'}</span></div><button type="button" title="Conversation history" aria-label="Conversation history" disabled={voiceBusy} onClick={() => { setHistory(!history); setPreferences(false); }}><AssistantIcon name="history" /></button><button type="button" title="Assistant settings" aria-label="Assistant settings" disabled={voiceBusy} onClick={() => { setPreferences(!preferences); setHistory(false); }}><AssistantIcon name="settings" /></button>{preferences && busy && <button type="button" aria-label="Stop assistant" onClick={controller.stop}>■</button>}<button type="button" aria-label="Close assistant" onClick={onClose}><AssistantIcon name="close" /></button></header>
@@ -47,7 +56,7 @@ export function AssistantPanel({ calendarTimeZone, controller, snapshot, voice, 
         {!busy && interrupted && !waiting.length && <div className="assistant-recovery"><p>This turn was interrupted. Your conversation and completed actions are saved.</p><button type="button" onClick={() => void controller.resume()}>Resume</button><button type="button" onClick={() => void controller.finishInterrupted()}>End this turn</button></div>}
         <div ref={bottom} />
       </div>
-      <form className="assistant-composer" onSubmit={(event) => { event.preventDefault(); send(); }}>{voice.phase !== 'idle' && <div className="assistant-voice-status" role="status"><span>{voice.phase === 'recording' ? `Listening · ${voice.seconds}s` : voice.phase === 'transcribing' ? 'Transcribing…' : voice.phase === 'speaking' ? 'Speaking…' : 'Opening microphone…'}</span><button type="button" onClick={voice.cancel}>Cancel</button></div>}{voice.error && <div className="assistant-error" role="alert">{voice.error} <button type="button" onClick={() => { voice.cancel(); input.current?.focus(); }}>{voice.canRetry ? 'Discard recording' : 'Dismiss'}</button></div>}{voice.canRetry && <button type="button" className="assistant-text-button" onClick={voice.retry}>Retry saved recording</button>}<textarea ref={input} aria-label="Message Spike" placeholder={connected ? 'Ask Spike anything…' : 'Connect Spike to start a conversation'} value={thread.draft} disabled={!connected || !snapshot.loaded || voiceBusy || snapshot.switching} rows={3} onChange={(event) => controller.setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!busy && !interrupted) send(); } }} /><div><button type="button" aria-label={voice.phase === 'recording' ? 'Send voice message' : 'Speak to Spike'} disabled={!connected || !snapshot.loaded || snapshot.switching || busy || interrupted || voice.phase === 'requesting' || voice.phase === 'transcribing'} aria-pressed={voice.phase === 'recording'} onClick={() => voice.phase === 'recording' ? voice.stop() : void voice.start()}>{voice.phase === 'recording' ? 'Send voice' : 'Mic'}</button><span>{settings.allowChanges ? 'Can apply requested changes' : 'Reviews changes with you'}</span>{busy ? <button type="button" aria-label="Stop assistant" onClick={controller.stop}>Stop</button> : <button type="submit" className="assistant-primary" disabled={!connected || !thread.draft.trim() || interrupted || voiceBusy}>Send ↑</button>}</div></form>
+      <form className="assistant-composer" onSubmit={(event) => { event.preventDefault(); send(); }}>{voice.phase !== 'idle' && <div className="assistant-voice-status" role="status"><span>{voice.phase === 'recording' ? `Listening · ${voice.seconds}s` : voice.phase === 'transcribing' ? 'Transcribing…' : voice.phase === 'speaking' ? 'Speaking…' : 'Opening microphone…'}</span><button type="button" onClick={voice.cancel}>Cancel</button></div>}{voice.error && <div className="assistant-error" role="alert">{voice.error} <button type="button" onClick={() => { voice.cancel(); input.current?.focus(); }}>{voice.canRetry ? 'Discard recording' : 'Dismiss'}</button></div>}{voice.canRetry && <button type="button" className="assistant-text-button" onClick={voice.retry}>Retry saved recording</button>}{showLanguageCommands && <div className="assistant-slash-suggestions" role="group" aria-label="Language commands">{LANGUAGE_SLASH_SUGGESTIONS.map((item) => <button type="button" key={item.label} disabled={!connected || !snapshot.loaded || voiceBusy || snapshot.switching} onClick={() => { controller.setDraft(item.draft); input.current?.focus(); }}>{item.label}</button>)}</div>}<textarea ref={input} aria-label="Message Spike" placeholder={connected ? 'Ask Spike anything…' : 'Connect Spike to start a conversation'} value={thread.draft} disabled={!connected || !snapshot.loaded || voiceBusy || snapshot.switching} rows={3} onChange={(event) => controller.setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!busy && !interrupted) send(); } }} /><div><button type="button" aria-label={voice.phase === 'recording' ? 'Send voice message' : 'Speak to Spike'} disabled={!connected || !snapshot.loaded || snapshot.switching || busy || interrupted || voice.phase === 'requesting' || voice.phase === 'transcribing'} aria-pressed={voice.phase === 'recording'} onClick={() => voice.phase === 'recording' ? voice.stop() : void voice.start()}>{voice.phase === 'recording' ? 'Send voice' : 'Mic'}</button><span>{settings.allowChanges ? 'Can apply requested changes' : 'Reviews changes with you'}</span>{busy ? <button type="button" aria-label="Stop assistant" onClick={controller.stop}>Stop</button> : <button type="submit" className="assistant-primary" disabled={!connected || !thread.draft.trim() || interrupted || voiceBusy}>Send ↑</button>}</div></form>
     </>}
   </aside>;
 }

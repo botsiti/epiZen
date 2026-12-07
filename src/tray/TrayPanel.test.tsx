@@ -152,6 +152,52 @@ describe('the menu bar’s panel', () => {
     expect(screen.getByRole('button', { name: 'Daily note' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Calendar' })).toBeDisabled();
   });
+
+  it('places Rest inside the idle focus capsule and keeps shortcut buttons steady when running', () => {
+    const props = { now: AT, send: vi.fn(), onOpen: vi.fn(), onQuit: vi.fn() };
+    const { rerender } = render(<TrayPanel {...props} view={dayView()} />);
+    const nav = screen.getByRole('navigation', { name: 'Menu bar shortcuts' });
+    expect(screen.queryByTestId('tray-time')).toBeNull();
+    expect(within(screen.getByTestId('tray-now')).getByTestId('tray-rest')).toBeVisible();
+    expect(within(nav).queryByTestId('tray-rest')).toBeNull();
+    expect(within(nav).getAllByRole('button').map((button) => button.textContent?.trim())).toEqual(['Daily note', 'Calendar', 'Sound']);
+    const running = start(initialTimer(), AT, { id: 's', task: REVIEW, mode: 'pomodoro', minutes: 25 });
+    rerender(<TrayPanel {...props} view={dayView(TEXT, running)} />);
+    expect(screen.queryByTestId('tray-rest')).toBeNull();
+    expect(within(nav).getAllByRole('button').map((button) => button.textContent?.trim())).toEqual(['Daily note', 'Calendar', 'Sound']);
+  });
+
+  it('shows an aria-hidden playing dot on Sound when collapsed during playback', async () => {
+    const gain = { gain: { value: 0, setTargetAtTime: vi.fn() }, connect: vi.fn() };
+    const source = { buffer: undefined as unknown, loop: false, connect: vi.fn(), start: vi.fn() };
+    class FakeAudioContext {
+      sampleRate = 1000;
+      currentTime = 0;
+      destination = {};
+      createGain = () => gain;
+      createBufferSource = () => source;
+      createBuffer = (channels: number, length: number) => ({ getChannelData: () => new Float32Array(channels * length) });
+      resume = vi.fn(() => Promise.resolve());
+      suspend = vi.fn(() => Promise.resolve());
+      close = vi.fn(() => Promise.resolve());
+    }
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    try {
+      const { user } = setup();
+      const toggle = screen.getByRole('button', { name: 'Sound' });
+      expect(toggle).not.toHaveAttribute('data-playing');
+      await user.click(toggle);
+      await user.click(screen.getByRole('button', { name: 'Play Brown noise' }));
+      expect(await screen.findByRole('button', { name: 'Pause Brown noise' })).toBeVisible();
+      expect(toggle).toHaveAttribute('data-playing', 'true');
+      await user.click(toggle);
+      expect(screen.getByRole('button', { name: 'Sound' })).toHaveAttribute('data-playing', 'true');
+      expect(toggle.querySelector('.tray-sound-dot')).not.toBeNull();
+      expect(toggle.textContent?.trim()).toBe('Sound');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 it('shows only the available shortcuts and activities with an independent menu bar', () => {

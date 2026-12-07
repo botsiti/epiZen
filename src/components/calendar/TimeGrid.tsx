@@ -35,6 +35,10 @@ export interface Column {
 }
 
 interface Props {
+  /** Identifies the displayed range/mode/zone so transient gestures clear without remounting. */
+  rangeKey: string;
+  /** Incremented by explicit "Today" navigation to recenter the current time when off-screen. */
+  scrollNowToken?: number;
   zone: string;
   now: number;
   focusEnabled?: boolean;
@@ -52,7 +56,7 @@ interface Props {
   wide?: boolean;
   /** A task line whose blocks stand out, in the day view. */
   highlight?: number;
-  plans: Pick<PlansApi, 'calendars'>;
+  plans: Pick<PlansApi, 'calendars'> & { loading?: boolean };
   /** The calendar a plan of that category goes to, unless another is picked. */
   calendarFor: (category?: string) => CalendarInfo | undefined;
   /** Plans a task (new or the day's) from `start` to `end`, in that calendar. */
@@ -93,7 +97,10 @@ const wordsOf = (plan: GridPlan) => plan.task
 export function TimeGrid(props: Props) {
   const taskColor = useTaskColor();
   const hoursTrigger = useRef<HTMLButtonElement>(null);
-  const { columns, hours, dayHours, early, late, onFold, onDayHours, categories, session, wide, highlight, plans, calendarFor, onPlan, onMovePlan, onDeletePlan, onFocus, onEditPlan, onOpenDay, onHead } = props;
+  const { rangeKey, scrollNowToken = 0, columns, hours, dayHours, early, late, onFold, onDayHours, categories, session, wide, highlight, plans, calendarFor, onPlan, onMovePlan, onDeletePlan, onFocus, onEditPlan, onOpenDay, onHead } = props;
+  const grid = useRef<HTMLDivElement>(null);
+  const days = useRef<HTMLDivElement>(null);
+  const allDay = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const [measuredHeight, setMeasuredHeight] = useState(0);
   useLayoutEffect(() => {
@@ -128,6 +135,43 @@ export function TimeGrid(props: Props) {
   const [drag, setDrag] = useState<{ key: string; start: number; end: number }>();
   const [held, setHeld] = useState<ReadonlyMap<string, { start: number; end: number }>>(new Map());
   const [popover, setPopover] = useState<Popover>();
+  const [prevRangeKey, setPrevRangeKey] = useState(rangeKey);
+  const [settleTick, setSettleTick] = useState(0);
+  if (rangeKey !== prevRangeKey) {
+    setPrevRangeKey(rangeKey);
+    setSettleTick((tick) => tick + 1);
+    setPopover(undefined);
+    setDrag(undefined);
+    setDraft((current) => (current?.saving ? current : undefined));
+  }
+  useEffect(() => { endGesture.current?.(); }, [rangeKey]);
+
+  const hasAllDay = columns.some((col) => col.allDay.length > 0);
+  const [allDayReserve, setAllDayReserve] = useState(0);
+  if (!hasAllDay && !plans.loading && allDayReserve !== 0) setAllDayReserve(0);
+  const showAllDayPlaceholder = !hasAllDay && Boolean(plans.loading) && allDayReserve > 0;
+  useLayoutEffect(() => {
+    const element = allDay.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const next = Math.ceil(element.offsetHeight);
+      if (next > 0) setAllDayReserve((current) => (current === next ? current : next));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasAllDay]);
+
+  const prevDaysHeight = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const daysEl = days.current;
+    const gridEl = grid.current;
+    if (!daysEl) return;
+    const nextH = daysEl.offsetHeight;
+    if (prevDaysHeight.current !== undefined && gridEl && gridEl.scrollTop > 0 && nextH !== prevDaysHeight.current) {
+      gridEl.scrollTop = Math.max(0, gridEl.scrollTop + (nextH - prevDaysHeight.current));
+    }
+    prevDaysHeight.current = nextH;
+  }, [hasAllDay, showAllDayPlaceholder, rangeKey, wide]);
   const now = calendarMoment(props.now, props.zone);
   const todayKey = now.toPlainDate().toString();
   const nowMinute = now.hour * 60 + now.minute + now.second / 60;
@@ -137,6 +181,42 @@ export function TimeGrid(props: Props) {
   const y = (minutes: number) => ((minutes - hours.first) / 60) * hourHeight;
   const height = y(hours.last);
   const showNow = nowMinute >= hours.first && nowMinute <= hours.last && columns.some((col) => col.key === todayKey);
+  const nowOffsetY = ((nowMinute - hours.first) / 60) * hourHeight;
+  const didInitialScroll = useRef(false);
+  useLayoutEffect(() => {
+    if (didInitialScroll.current || !measuredHeight) return;
+    didInitialScroll.current = true;
+    const gridEl = grid.current;
+    if (!gridEl || !showNow) return;
+    const maxScroll = gridEl.scrollHeight - gridEl.clientHeight;
+    if (maxScroll <= 0) return;
+    const headerH = days.current?.offsetHeight ?? 0;
+    const bodyTop = body.current ? body.current.offsetTop : headerH;
+    const visibleBody = Math.max(120, gridEl.clientHeight - headerH);
+    gridEl.scrollTop = Math.max(0, Math.min(maxScroll, bodyTop + nowOffsetY - headerH - visibleBody / 3));
+  }, [measuredHeight, showNow, nowOffsetY]);
+
+  const lastScrollNowToken = useRef(scrollNowToken);
+  useEffect(() => {
+    if (scrollNowToken === lastScrollNowToken.current) return;
+    lastScrollNowToken.current = scrollNowToken;
+    const gridEl = grid.current;
+    if (!gridEl || !showNow) return;
+    const maxScroll = gridEl.scrollHeight - gridEl.clientHeight;
+    if (maxScroll <= 0) return;
+    const headerH = days.current?.offsetHeight ?? 0;
+    const bodyTop = body.current ? body.current.offsetTop : headerH;
+    const visibleBody = Math.max(120, gridEl.clientHeight - headerH);
+    const nowY = bodyTop + nowOffsetY;
+    const minComfort = gridEl.scrollTop + headerH + visibleBody * 0.15;
+    const maxComfort = gridEl.scrollTop + headerH + visibleBody * 0.85;
+    if (nowY >= minComfort && nowY <= maxComfort) return;
+    const desired = Math.max(0, Math.min(maxScroll, nowY - headerH - visibleBody / 3));
+    const reduced = document.documentElement.dataset.motion === 'off'
+      || (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if (typeof gridEl.scrollTo === 'function') gridEl.scrollTo({ top: desired, behavior: reduced ? 'auto' : 'smooth' });
+    else gridEl.scrollTop = desired;
+  }, [scrollNowToken, showNow, nowOffsetY]);
   const minuteAt = (clientY: number) => {
     const top = body.current?.getBoundingClientRect().top ?? 0;
     return Math.max(hours.first, Math.min(hours.last, hours.first + ((clientY - top) / hourHeight) * 60));
@@ -252,8 +332,8 @@ export function TimeGrid(props: Props) {
     columns.map((col) => col.plans.filter((plan) => (edge === 'early' ? plan.start < hours.first : plan.end > hours.last)).map((plan) => ({ key: plan.key, tone: toneOf(plan.event) })));
 
   return (
-    <div className={wide ? 'cal-grid is-day' : 'cal-grid'} style={{ '--cols': columns.length, '--gutter': `${GUTTER}px` } as CSSProperties} data-testid="cal-grid">
-      <div className="cal-days">
+    <div ref={grid} className={wide ? 'cal-grid is-day' : 'cal-grid'} style={{ '--cols': columns.length, '--gutter': `${GUTTER}px` } as CSSProperties} data-testid="cal-grid">
+      <div ref={days} className="cal-days">
         <div className="cal-head">
           {onDayHours ? <button ref={hoursTrigger} type="button" className="cal-hours-trigger" onClick={(event) => onDayHours('start', event.currentTarget)}
             aria-label={`Day hours, ${calendarHourLabel(dayHours.first)} to ${calendarHourLabel(dayHours.last)}`} aria-haspopup="dialog" title="Change day hours" data-testid="cal-day-hours">
@@ -280,8 +360,8 @@ export function TimeGrid(props: Props) {
           })}
         </div>
 
-        {columns.some((col) => col.allDay.length > 0) && (
-          <div className="cal-allday" data-testid="cal-allday">
+        {hasAllDay ? (
+          <div ref={allDay} className="cal-allday" data-testid="cal-allday">
             <span className="cal-allday-label">all-day</span>
             {columns.map((col) => (
               <div key={col.key} className="cal-allday-day">
@@ -293,7 +373,9 @@ export function TimeGrid(props: Props) {
               </div>
             ))}
           </div>
-        )}
+        ) : showAllDayPlaceholder ? (
+          <div className="cal-allday-placeholder" style={{ height: allDayReserve }} aria-hidden="true" />
+        ) : null}
       </div>
 
       {dayHours.first > 0 && <Fold edge="early" open={early} from={0} to={dayHours.first} hidden={early ? [] : foldCounts('early')}
@@ -313,7 +395,7 @@ export function TimeGrid(props: Props) {
             <span key={minute} className={minute % 180 === 0 ? 'cal-line is-third' : 'cal-line'} style={{ top: y(minute) }} />
           ))}
         </div>
-        <div className="cal-cols">
+        <div className={`cal-cols${settleTick ? (settleTick % 2 === 0 ? ' is-settling-a' : ' is-settling-b') : ''}`}>
           {columns.map((col, c) => {
             // Place by the visible footprint so two short, adjacent labels both stay reachable.
             const placed = lanes(col.plans.flatMap((plan) => {
@@ -509,7 +591,7 @@ function NewPlan({
   date: Date;
   tasks: DayTaskRef[];
   categories: string[];
-  plans: Pick<PlansApi, 'calendars'>;
+  plans: Pick<PlansApi, 'calendars'> & { loading?: boolean };
   calendarFor: (category?: string) => CalendarInfo | undefined;
   onCancel: () => void;
   onManageCalendars: (trigger: HTMLElement) => void;

@@ -99,6 +99,12 @@ const timer = (): TimerApi => ({
 // jsdom lays nothing out: the grid's top is at 0, so a time's place is its minutes past 07:00.
 const HOUR = 44;
 const y = (h: number, m = 0) => ((h * 60 + m - 7 * 60) / 60) * HOUR;
+/** The day column's header button, found by its date rather than its text, which other buttons can share. */
+const dayHead = (date: Date) => {
+  const head = screen.getAllByRole('button').find((button) => button.dataset.testid === 'cal-day-head' && button.dataset.date === dayKey(date));
+  if (!head) throw new Error(`no header button for ${dayKey(date)}`);
+  return head;
+};
 
 function setup(source = TEXT) {
   // Runs the edit on the day's text, as the app's writer does, and answers with the note's path.
@@ -321,7 +327,7 @@ describe('the calendar', () => {
 
   it('shows a day with its tasks beside it', async () => {
     setup();
-    await userEvent.click(screen.getByRole('button', { name: new RegExp(`^\\w+${DAY.getDate()}`) }));
+    await userEvent.click(dayHead(DAY));
     expect(screen.getByTestId('cal-view')).toHaveAttribute('data-mode', 'day');
     const side = screen.getByTestId('cal-day-tasks');
     expect(within(side).getAllByTestId('cal-day-task').map((row) => row.textContent)).toEqual([expect.stringContaining('58m'), expect.stringContaining('30m')]);
@@ -397,7 +403,7 @@ describe('the calendar', () => {
     }];
     const user = userEvent.setup();
     setup(TEXT.replace('[minutes::58]', '[minutes::58] <!-- focus-id: work -->'));
-    await user.click(screen.getByRole('button', { name: new RegExp(`^\\w+${DAY.getDate()}`) }));
+    await user.click(dayHead(DAY));
     await screen.findByTestId('cal-plan');
     const side = within(screen.getByTestId('cal-day-tasks'));
     fireEvent.contextMenu(side.getByText('refactor the settings screen'));
@@ -410,7 +416,7 @@ describe('the calendar', () => {
     await user.click(screen.getByTestId('cal-mode-week'));
   });
 
-  it('opens the current task from a moved plan and updates the grid after saving its original note', async () => {
+  it('opens the current task from a moved plan, autosaves edits on close/retry without a Save button, and updates the grid', async () => {
     const moved = addDays(DAY, 1);
     const event = {
       id: 'code', calendar: 'home', title: 'business', notes: 'An old task name',
@@ -428,18 +434,25 @@ describe('the calendar', () => {
     await user.dblClick(within(block).getByRole('button', { name: 'code' }));
     expect(onOpenDay).not.toHaveBeenCalled();
     const editor = screen.getByRole('dialog', { name: 'Edit task' });
+    expect(within(editor).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(within(editor).queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    expect(within(editor).getByTestId('edit-task-delete')).toBeInTheDocument();
+    expect(within(editor).getByTestId('edit-task-close')).toBeInTheDocument();
     expect(editor).toHaveTextContent(/13:00\s*[–-]\s*14:00/);
     expect(editor).toHaveTextContent('day.md');
     expect(within(editor).getByLabelText('Minutes spent')).toHaveValue('58');
     const description = within(editor).getByLabelText('Description');
+    onWriteTask.mockRejectedValueOnce(new Error('The note changed on disk'));
     await user.clear(description);
     await user.type(description, 'review the calendar');
-    onWriteTask.mockRejectedValueOnce(new Error('The note changed on disk'));
-    await user.click(within(editor).getByRole('button', { name: 'Save' }));
+    await user.click(within(editor).getByTestId('edit-task-close'));
     expect(await within(editor).findByRole('alert')).toHaveTextContent('The note changed on disk');
+    expect(editor).toBeInTheDocument();
     expect(description).toHaveValue('review the calendar');
     expect(onTaskChanged).not.toHaveBeenCalled();
-    await user.click(within(editor).getByRole('button', { name: 'Save' }));
+    await user.click(within(editor).getByTestId('edit-task-retry'));
+    await waitFor(() => expect(within(editor).getByTestId('edit-task-status')).toHaveTextContent('Saved'));
+    await user.click(within(editor).getByTestId('edit-task-close'));
     await waitFor(() => expect(editor).not.toBeInTheDocument());
     expect(onWriteTask).toHaveBeenLastCalledWith('day.md', expect.any(Function));
     expect(onWrite).not.toHaveBeenCalled();
@@ -449,7 +462,7 @@ describe('the calendar', () => {
     expect(screen.getByTestId('cal-plan').closest('[data-date]')).toHaveAttribute('data-date', dayKey(moved));
   });
 
-  it('finishes and reopens a moved task from the calendar without rewriting its scheduled event', async () => {
+  it('finishes and reopens a moved read-only task in real time without rewriting formatting or its scheduled event', async () => {
     const moved = addDays(DAY, 1);
     const event = { id: 'plan', calendar: 'home', title: 'code', notes: 'planned',
       start: at(moved, 13 * 60), end: at(moved, 14 * 60), allDay: false, writable: false,
@@ -458,56 +471,56 @@ describe('the calendar', () => {
     const original = '---\ndone: 50\n---\n' + TEXT.replace('[minutes::58]', '[due::today]  [minutes::58] <!-- focus-id: work -->');
     const { source, onWrite, onWriteTask, onTaskChanged } = setup(original);
     const user = userEvent.setup();
-    const open = async () => {
-      await user.dblClick(await screen.findByTestId('cal-plan'));
-      return screen.getByRole('checkbox', { name: 'Completed' });
-    };
-    const check = await open();
+    await user.dblClick(await screen.findByTestId('cal-plan'));
+    const editor = screen.getByRole('dialog', { name: 'Edit task' });
+    expect(within(editor).queryByTestId('edit-task-delete')).not.toBeInTheDocument();
+    const check = within(editor).getByRole('checkbox', { name: 'Completed' });
     expect(check).not.toBeChecked();
-    await user.click(check);
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(onWriteTask).not.toHaveBeenCalled();
 
-    await user.click(await open());
     onWriteTask.mockRejectedValueOnce(new Error('The note changed on disk'));
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('The note changed on disk');
+    await user.click(check);
+    expect(await within(editor).findByRole('alert')).toHaveTextContent('The note changed on disk');
     expect(source()).toBe(original);
-    expect(screen.getByRole('checkbox', { name: 'Completed' })).toBeChecked();
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(check).toBeChecked();
+
+    await user.click(within(editor).getByTestId('edit-task-retry'));
     expect(await screen.findByRole('img', { name: 'Completed' })).toBeInTheDocument();
     expect(source()).toBe(original.replace('done: 50', 'done: 100').replace('- [ ]', '- [x]'));
-    const completed = await open();
-    expect(completed).toBeChecked();
-    await user.click(completed);
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(source()).toBe(original);
+
+    await user.click(check);
+    await waitFor(() => expect(source()).toBe(original));
     expect(screen.queryByRole('img', { name: 'Completed' })).not.toBeInTheDocument();
+    await user.click(within(editor).getByTestId('edit-task-close'));
+    await waitFor(() => expect(editor).not.toBeInTheDocument());
     expect(onWrite).not.toHaveBeenCalled();
     expect(onTaskChanged).not.toHaveBeenCalled();
     expect(calendar.events).toEqual([event]);
   });
 
-  it('edits an unlinked event in Calendar, preserving its date and untouched multiline description', async () => {
+  it('edits an unlinked event in real time, supports inline delete confirmation, and preserves untouched multiline notes', async () => {
     const event = { id: 'legacy', calendar: 'home', title: 'code', notes: 'plan\nExtra details', start: at(DAY, 13 * 60), end: at(DAY, 15 * 60), allDay: false, writable: true };
     calendar.events = [{ ...event }];
     const { onWrite, onWriteTask } = setup();
     const user = userEvent.setup();
     await user.dblClick(await screen.findByTestId('cal-plan'));
     const editor = screen.getByRole('dialog', { name: 'Edit event' });
+    expect(within(editor).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
     expect(within(editor).queryByRole('checkbox', { name: 'Completed' })).not.toBeInTheDocument();
     expect(within(editor).getByLabelText('Description')).toHaveValue(event.notes);
     const title = within(editor).getByLabelText('Title');
     await user.clear(title);
+    expect(title).toHaveAttribute('aria-invalid', 'true');
+    await user.click(within(editor).getByTestId('edit-event-close'));
+    expect(within(editor).getByTestId('edit-event-close-confirm')).toBeInTheDocument();
+    await user.click(within(editor).getByRole('button', { name: 'Keep editing' }));
     await user.type(title, 'planning');
-    await user.click(within(editor).getByRole('button', { name: 'Save' }));
+    await user.click(within(editor).getByTestId('edit-event-close'));
     await waitFor(() => expect(editor).not.toBeInTheDocument());
     expect(screen.getByTestId('cal-plan')).toHaveTextContent('planning');
     expect(calendar.events).toEqual([{ ...event, title: 'planning' }]);
     expect(onWrite).not.toHaveBeenCalled();
     expect(onWriteTask).not.toHaveBeenCalled();
 
-    // A reschedule in Apple Calendar replaces the occurrence in Epizen when it returns to focus.
     const next = addDays(DAY, 1);
     calendar.events = [{ ...event, title: 'planning', start: at(next, 11 * 60), end: at(next, 13 * 60) }];
     fireEvent(window, new Event('focus'));
@@ -516,6 +529,83 @@ describe('the calendar', () => {
       expect(moved.closest('[data-date]')).toHaveAttribute('data-date', dayKey(next));
       expect(moved).toHaveTextContent('11:00–13:00');
     });
+
+    await user.dblClick(screen.getByTestId('cal-plan'));
+    const reopen = screen.getByRole('dialog', { name: 'Edit event' });
+    await user.click(within(reopen).getByTestId('edit-event-delete'));
+    await user.click(within(reopen).getByRole('button', { name: 'Keep' }));
+    expect(calendar.events).toHaveLength(1);
+    await user.click(within(reopen).getByTestId('edit-event-delete'));
+    await user.click(within(reopen).getByTestId('edit-event-delete-confirm'));
+    await waitFor(() => expect(reopen).not.toBeInTheDocument());
+    expect(calendar.events).toEqual([]);
+  });
+
+  it('saves consecutive edits inside an open task dialog and guards closing on invalid minutes', async () => {
+    calendar.events = [{
+      id: 'linked', calendar: 'home', title: 'code', start: at(DAY, 13 * 60), end: at(DAY, 14 * 60),
+      allDay: false, writable: true, url: taskUrl({ vault: 'demo-vault', note: 'day.md', id: 'work' }),
+    }];
+    const text = TEXT.replace('[minutes::58]', '[minutes::58] <!-- focus-id: work -->');
+    const { source } = setup(text);
+    const user = userEvent.setup();
+    await user.dblClick(await screen.findByTestId('cal-plan'));
+    const editor = screen.getByRole('dialog', { name: 'Edit task' });
+    await user.click(within(editor).getByRole('radio', { name: 'sport' }));
+    await waitFor(() => expect(source()).toContain('#daily/sport — refactor the settings screen [minutes::58]'));
+    await user.click(within(editor).getByRole('button', { name: '+15' }));
+    await waitFor(() => expect(source()).toContain('#daily/sport — refactor the settings screen [minutes::73]'));
+
+    const minutes = within(editor).getByTestId('edit-task-minutes');
+    await user.clear(minutes);
+    await user.type(minutes, '1.5');
+    expect(minutes).toHaveAttribute('aria-invalid', 'true');
+    await user.click(within(editor).getByTestId('edit-task-close'));
+    expect(within(editor).getByTestId('edit-task-close-confirm')).toBeInTheDocument();
+    await user.click(within(editor).getByTestId('edit-task-discard'));
+    await waitFor(() => expect(editor).not.toBeInTheDocument());
+    expect(source()).toContain('[minutes::73]');
+  });
+
+  it('offers unlink vs delete inside a linked task editor without losing the note on Remove from Calendar', async () => {
+    calendar.events = [{
+      id: 'linked', calendar: 'home', title: 'code', start: at(DAY, 13 * 60), end: at(DAY, 14 * 60),
+      allDay: false, writable: true, url: taskUrl({ vault: 'demo-vault', note: 'day.md', id: 'work' }),
+    }];
+    const text = TEXT.replace('[minutes::58]', '[minutes::58] <!-- focus-id: work -->');
+    const { source } = setup(text);
+    const user = userEvent.setup();
+    await user.dblClick(await screen.findByTestId('cal-plan'));
+    const editor = screen.getByRole('dialog', { name: 'Edit task' });
+    await user.click(within(editor).getByTestId('edit-task-delete'));
+    await user.click(within(editor).getByTestId('edit-task-remove-plan'));
+    await waitFor(() => expect(editor).not.toBeInTheDocument());
+    expect(calendar.events).toEqual([]);
+    expect(source()).toBe(text);
+  });
+
+  it('keeps < Today > mounted in constant order before the title and preserves grid node and scrollTop across weeks', () => {
+    const { column } = setup();
+    const prev = screen.getByTestId('cal-prev');
+    const todayBtn = screen.getByTestId('cal-today');
+    const next = screen.getByTestId('cal-next');
+    const heading = screen.getByTestId('cal-title');
+    expect(Boolean(prev.compareDocumentPosition(todayBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(todayBtn.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(next.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(todayBtn).toBeEnabled();
+    expect(todayBtn).not.toHaveAttribute('aria-current');
+
+    draw(column, 10 * 60, 11 * 60);
+    expect(screen.getByTestId('block-popover')).toBeInTheDocument();
+    const grid = screen.getByTestId('cal-grid');
+    grid.scrollTop = 240;
+    fireEvent.click(next);
+    expect(screen.getByTestId('cal-grid')).toBe(grid);
+    expect(grid.scrollTop).toBe(240);
+    expect(screen.queryByTestId('block-popover')).not.toBeInTheDocument();
+    expect(screen.getByTestId('cal-today')).toHaveAttribute('aria-current', 'date');
+    expect(screen.getByTestId('cal-today')).toBeEnabled();
   });
 
   it('adds a task to a day of the week, with no time yet', async () => {

@@ -12,6 +12,7 @@ const keywords: Partial<Record<PluginId, string>> = {
   spike: 'assistant voice connection api companion desktop microphone',
   calendar: 'time zone timezone daily note import recurring events tasks categories',
   checkins: 'mood energy focus social sleep',
+  language: 'english cefr placement grammar vocabulary speaking writing essay study notes folder daily practice goal feedback',
 };
 
 export const SECTIONS: { id: Section; title: string; group: string; words: string }[] = [

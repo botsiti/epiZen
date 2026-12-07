@@ -236,3 +236,78 @@ it('opens the saved calendar block on its own date', async () => {
   expect(host.onOpenCalendar).toHaveBeenCalledWith(new Date(2026, 11, 1, 9, 30).getTime());
   expect(api.assistantApplyCalendar).toHaveBeenCalledWith(expect.objectContaining({ avoidConflicts: true }));
 });
+
+it('always requires conscious user review for propose_study_note even when allowChanges is enabled', async () => {
+  const { controller, host } = await setup(true);
+  const studyCall = {
+    type: 'function_call',
+    call_id: 'study-1',
+    name: 'propose_study_note',
+    arguments: JSON.stringify({
+      title: 'Make vs Do Collocations',
+      category: 'Collocation',
+      cefr: 'B2',
+      corePrinciple: 'Use make for outcomes and do for activities.',
+      learnerOriginal: 'We did a mistake.',
+      learnerRevised: 'We made a mistake.',
+      contrastPairs: [{ incorrect: 'do a mistake', correct: 'make a mistake', note: 'fixed collocation' }],
+      practiceCues: ['Check do/make before abstract nouns.'],
+    }),
+  };
+  vi.mocked(api.assistantApplyNote).mockResolvedValue('English/Study Notes/Make vs Do Collocations.md');
+  vi.mocked(api.assistantRespond).mockResolvedValueOnce({ output: [studyCall] }).mockResolvedValue(reply('Saved your Study Note.'));
+
+  await controller.send('Propose a study note for Make vs Do Collocations.');
+  expect(api.assistantApplyNote).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().thread.actions[0]?.status).toBe('review');
+
+  const pending = controller.getSnapshot().thread.actions[0]!;
+  await controller.review(pending.id, true);
+  expect(api.assistantApplyNote).toHaveBeenCalledWith(
+    expect.objectContaining({
+      path: 'English/Study Notes/Make vs Do Collocations.md',
+      before: null,
+    }),
+  );
+  expect(host.onSaved).toHaveBeenCalledWith(
+    'English/Study Notes/Make vs Do Collocations.md',
+    expect.stringContaining('# Make vs Do Collocations'),
+  );
+  expect(controller.getSnapshot().thread.actions[0]?.status).toBe('saved');
+});
+
+it('routes /english slash commands with turn context and fires onOpenLanguage', async () => {
+  const { controller, host, context } = await setup(true);
+  host.onOpenLanguage = vi.fn();
+  context.dailyPath = 'Today.md';
+  context.features = { periodic: true, cbt: true, quests: true, library: true, calendar: true, language: true };
+  context.files = [{ path: 'Today.md', kind: 'note' }];
+  context.texts = new Map([['Today.md', '### Tasks\n']]);
+  vi.mocked(api.assistantReadNote).mockResolvedValue('### Tasks\n');
+  vi.mocked(api.assistantApplyNote).mockResolvedValue('English/Lessons/2026-11-08 Writing - The Future of AI.md');
+
+  const exerciseCall = {
+    type: 'function_call',
+    call_id: 'lang-ex-1',
+    name: 'create_language_exercise',
+    arguments: JSON.stringify({
+      mode: 'writing',
+      topic: 'the future of AI',
+      title: '',
+      cefrLevel: '',
+      prompt: '',
+      pushedTargets: [],
+    }),
+  };
+  vi.mocked(api.assistantRespond).mockResolvedValueOnce({ output: [exerciseCall] }).mockResolvedValue(reply('Created your essay prompt.'));
+
+  await controller.send('/english write an essay about the future of AI');
+  expect(vi.mocked(api.assistantRespond).mock.calls[0]![0].instructions).toContain('Slash command routing for this turn');
+  expect(vi.mocked(api.assistantRespond).mock.calls[0]![0].instructions).toContain('the future of AI');
+  expect(host.onOpenLanguage).toHaveBeenCalledWith({
+    date: '2026-11-08',
+    intent: 'exercise',
+    mode: 'writing',
+    topic: 'The Future of AI',
+  });
+});

@@ -7,7 +7,7 @@ export function CaptureIcon({ name }: { name: 'write' | 'voice' | 'send' | 'plus
     plus: 'M12 5v14M5 12h14', close: 'm6 6 12 12M18 6 6 18', pause: 'M9 6v12m6-12v12',
     play: 'm8 5 11 7-11 7z', conversation: 'M4 4h16v12H9l-5 4z',
   };
-  return <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>;
+  return <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>;
 }
 
 export function CompanionDock({ onWrite, onVoice, disabled, voiceDisabled }: { onWrite: () => void; onVoice: () => void; disabled?: boolean; voiceDisabled?: boolean }) {

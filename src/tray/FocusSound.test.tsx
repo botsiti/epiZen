@@ -88,6 +88,23 @@ describe('focus sounds', () => {
     unmount();
     expect(contexts[2]?.close).toHaveBeenCalledOnce();
   });
+
+  it('notifies optional onPlaybackChange across play, collapse, pause and unmount', async () => {
+    mockAudio();
+    const user = userEvent.setup();
+    const onPlaybackChange = vi.fn();
+    const { rerender, unmount } = render(<FocusSound expanded onPlaybackChange={onPlaybackChange} />);
+    expect(onPlaybackChange).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Play Brown noise' }));
+    await screen.findByRole('button', { name: 'Pause Brown noise' });
+    rerender(<FocusSound expanded={false} onPlaybackChange={onPlaybackChange} />);
+    rerender(<FocusSound expanded onPlaybackChange={onPlaybackChange} />);
+    await user.click(screen.getByRole('button', { name: 'Pause Brown noise' }));
+    await user.click(screen.getByRole('button', { name: 'Play Brown noise' }));
+    await screen.findByRole('button', { name: 'Pause Brown noise' });
+    unmount();
+    expect(onPlaybackChange.mock.calls).toEqual([[true], [false], [true], [false]]);
+  });
 });
 
 it('decodes a bundled recording once, resumes the same loop, and disposes it on switch', async () => {

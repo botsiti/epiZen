@@ -32,7 +32,8 @@ import { DEFAULT_SOURCES, type LibrarySources } from '../../lib/librarySources';
 import { DEFAULT_FILE_PREFERENCES, folderProblem, type FilePreferences } from '../../lib/filePreferences';
 import { SettingRow } from './SettingRow';
 import { DailyImport } from './DailyImport';
-import { ALL_PLUGINS, DEFAULT_HOME_SECTIONS, checkInSettings, effectivePlugins, setPlugin, type PluginConfiguration, type PluginSettings, type HomeSections } from '../../lib/plugins';
+import { ALL_PLUGINS, DEFAULT_HOME_SECTIONS, DEFAULT_LANGUAGE_SETTINGS, checkInSettings, effectivePlugins, normalizeLanguageSettings, setPlugin, type PluginConfiguration, type PluginSettings, type HomeSections, type LanguageSettings } from '../../lib/plugins';
+import { languageFolderProblem } from '../../lib/language/types';
 import { PluginOptions, PluginPreferences } from './PluginPreferences';
 import { pluginDisplays, type PluginDisplays } from '../../lib/pluginDisplay';
 import './settings.css';
@@ -46,6 +47,7 @@ export interface SettingsDraft {
   pluginDisplay?: PluginDisplays;
   plugins?: PluginSettings;
   homeSections?: HomeSections;
+  language?: LanguageSettings;
   recognition?: PeriodicRecognition;
   periodic: PeriodicSettings;
   birthDate: string;
@@ -77,6 +79,7 @@ interface Props {
   initialSection?: Section;
   plugins?: PluginSettings;
   homeSections?: HomeSections;
+  language?: LanguageSettings;
   periodic: PeriodicSettings;
   birthDate: string;
   lifetimeYears?: number;
@@ -91,13 +94,13 @@ interface Props {
   onSave: (settings: SettingsDraft) => Promise<void>;
 }
 
-export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, spikeSettings, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, sources = DEFAULT_SOURCES, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
+export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, spikeSettings, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, sources = DEFAULT_SOURCES, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
   const id = useId();
   const heading = useRef<HTMLElement>(null);
   const [section, setSection] = useState<Section>(initialSection ?? (plugins ? 'plugins' : 'periodic'));
   const [seenSection, setSeenSection] = useState(initialSection);
   if (initialSection !== seenSection) { setSeenSection(initialSection); if (initialSection) setSection(initialSection); }
-  const [pluginDraft, setPluginDraft] = useState<PluginConfiguration>(() => ({ enabled: plugins ?? ALL_PLUGINS, home: homeSections, checks: checkInSettings(features.checkIns), display: pluginDisplay ?? pluginDisplays() }));
+  const [pluginDraft, setPluginDraft] = useState<PluginConfiguration>(() => ({ enabled: plugins ?? ALL_PLUGINS, home: homeSections, checks: checkInSettings(features.checkIns), display: pluginDisplay ?? pluginDisplays(), language: language ?? DEFAULT_LANGUAGE_SETTINGS }));
   const [selectedPeriod, setSelectedPeriod] = useState<Period>('day');
   const [query, setQuery] = useState('');
   // Keep unsubmitted connection fields in this Settings tab while browsing its sections.
@@ -121,10 +124,19 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
   const initialRules = useMemo(() => rewardDocument && rewardDate ? editQuestPreferences(rewardDocument.value, rewardDocument.revision, rewardDate, observedTags) : undefined, [rewardDocument, rewardDate, observedTags]);
   const [rulesDraft, setRulesDraft] = useState<QuestPreferences>();
   const rules = rulesDraft ?? initialRules;
+  const isBlankNewCategory = (item: QuestPreferences['categories'][number], base: QuestPreferences['base']) =>
+    !item.tag.trim() && !item.aliases.length && !base.categories.some((category) => category.id === item.id);
   const schedule = useAutosave('preferences');
   const [revision, setRevision] = useState(0);
-  const changed = () => { setState({}); setRevision((value) => value + 1); };
+  const revisionRef = useRef(0);
+  const deferredRewardsRef = useRef(false);
+  const changed = () => {
+    revisionRef.current += 1;
+    setState({});
+    setRevision(revisionRef.current);
+  };
   const save = async (): Promise<string | undefined> => {
+    const startedRevision = revisionRef.current;
     const broken = periodicNamingError(draft);
     if (broken) { setSection('periodic'); setState({ error: broken }); return 'Settings'; }
     const born = parseBirthDate(birth);
@@ -132,8 +144,11 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
     if (!validLifetimeYears(Number(years))) { setSection('home'); setState({ error: 'Enter a positive whole number of years within the calendar range.' }); return 'Settings'; }
     const invalidFolder = folderProblem(fileDraft.noteFolder) ?? folderProblem(fileDraft.folderParent) ?? folderProblem(fileDraft.attachmentFolder);
     if (invalidFolder) { setSection('files'); setState({ error: invalidFolder }); return 'Settings'; }
+    const invalidLanguageFolder = languageFolderProblem(pluginDraft.language.folders.english);
+    if (invalidLanguageFolder) { if (section !== 'plugins' && section !== 'language') setSection('language'); setState({ error: invalidLanguageFolder }); return 'Settings'; }
+    const keepBlankCategory = Boolean(rulesDraft?.categories.some((item) => isBlankNewCategory(item, rulesDraft.base)));
     let rewards: SettingsDraft['rewards'];
-    if (rulesDraft) {
+    if (rulesDraft && !keepBlankCategory) {
       try {
         if (rewardDate && rulesDraft.effectiveFrom < rewardDate) throw new Error(`The next available date for XP changes is ${rewardDate}. Retry to apply the rules from that day.`);
         rewards = { revision: rulesDraft.revision, value: saveQuestPreferences(rulesDraft, observedTags) };
@@ -143,12 +158,19 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
         else setSection('quests');
         setState({ error: error instanceof Error ? error.message : String(error) }); return 'Settings';
       }
+    } else if (keepBlankCategory) {
+      deferredRewardsRef.current = true;
     }
     setSaving(true); setState({});
     try {
       const nextFeatures = plugins ? { ...featureDraft, habits: pluginDraft.enabled.habits, thoughtRecords: pluginDraft.enabled.cbt, checkIns: { ...pluginDraft.checks, enabled: pluginDraft.enabled.checkins } } : featureDraft;
-      await onSave({ ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display } : {}), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
-      setRulesDraft(undefined); setEditorDraft(undefined); setZoneDraft(undefined); setImportsDraft(undefined); setState({ saved: true });
+      const nextLanguage = normalizeLanguageSettings(pluginDraft.language);
+      await onSave({ ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage } : language ? { language: nextLanguage } : {}), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
+      if (rewards) deferredRewardsRef.current = false;
+      if (revisionRef.current === startedRevision) {
+        if (!keepBlankCategory) setRulesDraft(undefined);
+        setEditorDraft(undefined); setZoneDraft(undefined); setImportsDraft(undefined); setState({ saved: true });
+      }
     } catch (error) { setState({ error: String(error) }); return 'Settings'; }
     finally { setSaving(false); }
     return undefined;
@@ -167,7 +189,11 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
   const running = effectivePlugins(pluginDraft.enabled);
   const liveSettings = section === 'habits' || section === 'timer';
   const period = section === 'periodic' ? selectedPeriod : undefined;
-  const changeRules = (next: QuestPreferences) => { setRulesDraft(next); changed(); };
+  const changeRules = (next: QuestPreferences, options?: { deferSave?: boolean }) => {
+    setRulesDraft(next);
+    const hasBlank = next.categories.some((item) => isBlankNewCategory(item, next.base));
+    if (!options?.deferSave || (!hasBlank && deferredRewardsRef.current)) changed();
+  };
   const manageCategories = () => { navigate('periodic'); setSelectedPeriod('day'); };
   const rulesStatus = rewardError
     ? <p role="alert">{rewardError} <button type="button" className="quiet-button" onClick={retryRewards}>Retry settings</button></p>
@@ -175,6 +201,7 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
   const setReading = (next: PeriodicRecognition) => { setRecognitionDraft(next); changed(); };
   const inlinePlugin = PLUGINS.find((plugin) => plugin.id === section && !plugin.setup);
   const pluginControls = {
+    folders,
     value: pluginDraft,
     onChange: (next: PluginConfiguration) => { setPluginDraft(next); changed(); },
     onSetup: navigate,
@@ -185,19 +212,23 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
   };
   return <section className="preferences" data-testid="settings" data-section={section} data-save-state={saving ? 'saving' : state.error ? 'failed' : state.saved ? 'saved' : 'idle'}>
     <div className="settings-layout">
-    <SettingsToolbar section={section} query={query} onQuery={setQuery} onNavigate={navigate}
-      action={state.error && <button type="button" className="preferences-commit" disabled={saving} onClick={changed}>Retry</button>}
-      status={saving ? 'Saving…' : state.saved ? 'Saved' : ''} error={state.error} />
+    <SettingsToolbar section={section} query={query} onQuery={setQuery} onNavigate={navigate} error={state.error} />
     <div className="preferences-main">
       <header className="preferences-heading" ref={heading}>
         <div className="preferences-heading-copy"><h2>{active.title}</h2></div>
-        {section === 'plugins' && <div className="preferences-plugin-count"><strong>{Object.values(pluginDraft.enabled).filter(Boolean).length}</strong>
-          <span>of {Object.keys(pluginDraft.enabled).length} enabled</span></div>}
-        {owner && plugins && <label className="preferences-plugin-toggle">
-          <span>{!pluginDraft.enabled[owner] ? 'Disabled' : running[owner] ? 'Enabled' : 'Paused'}</span>
-          <input type="checkbox" role="switch" className="preference-switch" aria-label={`Enable ${active.title}`} disabled={saving}
-            checked={pluginDraft.enabled[owner]} onChange={(event) => { setPluginDraft({ ...pluginDraft, enabled: setPlugin(pluginDraft.enabled, owner, event.target.checked) }); changed(); }} />
-        </label>}
+        <div className="preferences-heading-end">
+          <span role="status" aria-live="polite" className={`save-state${state.saved && !saving && !state.error ? ' is-saved' : ''}`} data-testid="settings-save-status">
+            {saving ? 'Saving…' : state.saved ? 'Saved' : ''}
+          </span>
+          {state.error && <button type="button" className="preferences-commit" disabled={saving} onClick={changed}>Retry</button>}
+          {section === 'plugins' && <div className="preferences-plugin-count"><strong>{Object.values(pluginDraft.enabled).filter(Boolean).length}</strong>
+            <span>of {Object.keys(pluginDraft.enabled).length} enabled</span></div>}
+          {owner && plugins && <label className="preferences-plugin-toggle">
+            <span>{!pluginDraft.enabled[owner] ? 'Disabled' : running[owner] ? 'Enabled' : 'Paused'}</span>
+            <input type="checkbox" role="switch" className="preference-switch" aria-label={`Enable ${active.title}`}
+              checked={pluginDraft.enabled[owner]} onChange={(event) => { setPluginDraft({ ...pluginDraft, enabled: setPlugin(pluginDraft.enabled, owner, event.target.checked) }); changed(); }} />
+          </label>}
+        </div>
       </header>
       {visitedSpike && <div hidden={section !== 'spike'}><ErrorBoundary label="Spike settings">{spikeSettings?.(() => { setVisitedSpike(false); navigate('plugins'); }) ?? <p>Open a vault to configure Spike.</p>}</ErrorBoundary></div>}
       <ErrorBoundary key={section} label={active.title + ' settings'}>
@@ -205,7 +236,7 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
         ? section === 'habits' ? habitSettings : timerSettings?.()
         : <p className="preferences-footnote">Enable {active.title} to use these controls.</p>}</PluginSurface>
         : section === 'appearance' && appearance && onSaveAppearance ? <AppearancePreferences library={wallpaperLibrary} value={appearanceDraft ?? appearance} onChange={setAppearanceDraft} onSave={onSaveAppearance} nativeError={appearanceError} /> : section === 'spike' ? null : section === 'hotkeys' ? <ShortcutReference fileKeys={fileKeys} onSave={onSaveFileKeys} /> : <form id={id} className="preferences-form" onSubmit={(event) => event.preventDefault()}>
-        <fieldset className="preferences-fields" disabled={saving}>
+        <fieldset className="preferences-fields">
           {(section === 'plugins' || section === 'menubar') && menuBarNotice}
           {section === 'editor' && <div className="preferences-card">
             <SettingRow title="Default view for notes" description="How existing Markdown notes open.">

@@ -20,6 +20,8 @@ export interface PlansApi {
   calendars: CalendarInfo[];
   /** The events of the days on show. */
   events: CalendarEvent[];
+  /** True while the current range has not settled its initial read yet. */
+  loading: boolean;
   /** Why the last read or change of Calendar didn't happen, if it didn't. */
   error?: string;
   refresh: () => void;
@@ -41,6 +43,7 @@ export function usePlans(from: number, to: number): PlansApi {
   const [access, setAccess] = useState<CalendarAccess>();
   const [calendars, setCalendars] = useState<CalendarInfo[]>([]);
   const [snapshot, setSnapshot] = useState<{ from: number; to: number; events: CalendarEvent[] }>();
+  const [settled, setSettled] = useState<{ from: number; to: number }>();
   const [writeError, setWriteError] = useState<string>();
   const [error, setError] = useState<string>();
   const [reads, setReads] = useState(0);
@@ -68,10 +71,11 @@ export function usePlans(from: number, to: number): PlansApi {
       if (!readable()) return;
       setCalendars(all);
       setSnapshot({ from, to, events: found });
+      setSettled({ from, to });
       setError(warning);
     };
     void load().catch((err: unknown) => {
-      if (readable()) { setSnapshot(undefined); setCalendars([]); setError(`Calendar couldn’t be read: ${reason(err)}`); }
+      if (readable()) { setSnapshot(undefined); setSettled({ from, to }); setCalendars([]); setError(`Calendar couldn’t be read: ${reason(err)}`); }
     });
     return () => {
       current = false;
@@ -114,6 +118,7 @@ export function usePlans(from: number, to: number): PlansApi {
     access,
     calendars,
     events: snapshot?.from === from && snapshot.to === to ? snapshot.events : EMPTY_EVENTS,
+    loading: settled?.from !== from || settled.to !== to,
     error: [writeError, error].filter(Boolean).join(' ') || undefined,
     refresh: reload,
     create: (event) =>

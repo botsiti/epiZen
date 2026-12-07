@@ -3,15 +3,15 @@
 /* The pages' tokens, and the same for a dialog drawn over the window (`.periodic-layer`). */
 .periodic-frame,
 .periodic-layer {
-  --glass-face: linear-gradient(180deg, rgb(255 255 255 / 5%) 0%, rgb(255 255 255 / 1.6%) 100%);
-  --glass-line: rgb(255 255 255 / 7.5%);
-  --glass-line-strong: rgb(255 255 255 / 14%);
-  --glass-top: inset 0 1px 0 rgb(255 255 255 / 6%);
-  --glass-shadow: 0 18px 40px -22px rgb(0 0 0 / 80%), 0 2px 6px -2px rgb(0 0 0 / 35%);
-  --display: 'New York', ui-serif, 'Iowan Old Style', Georgia, serif;
-  --numbers: -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
-  --settle: var(--motion-ease);
-  --snap: var(--motion-ease);
+  --glass-face: var(--glass-sheen);
+  --glass-line: var(--hairline-subtle);
+  --glass-line-strong: var(--hairline-strong);
+  --glass-top: var(--rim-specular-soft);
+  --glass-shadow: var(--shadow-card);
+  --display: var(--font-display);
+  --numbers: var(--font-numbers);
+  --settle: var(--ease-settle);
+  --snap: var(--ease-press);
   --plus: #63bd92;
   --minus: #e0707f;
   --next: #6fa5e6;
@@ -21,6 +21,11 @@
   container-type: inline-size;
   max-width: 1000px;
   margin: calc(var(--space-7) * -1) auto 0;
+}
+
+.note-warning ~ .periodic-frame,
+.note-warning ~ * .periodic-frame {
+  margin-top: var(--space-4);
 }
 
 .periodic-frame .faint,
@@ -33,7 +38,7 @@
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.14em;
+  letter-spacing: var(--track-kicker);
   text-transform: uppercase;
 }
 
@@ -46,10 +51,10 @@
 .glass {
   position: relative;
   isolation: isolate;
-  background: var(--glass-face), var(--bg);
-  border: 1px solid var(--glass-line);
-  border-radius: 18px;
-  box-shadow: var(--glass-top), var(--glass-shadow);
+  background: var(--glass-sheen), var(--surface-card);
+  border: 1px solid var(--hairline-subtle);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--rim-specular-soft), var(--shadow-card);
 }
 
 .card {
@@ -79,7 +84,9 @@
   gap: var(--space-5) var(--space-6);
   overflow: hidden;
   padding: 40px 40px 24px;
-  border-radius: 24px;
+  border-radius: var(--radius-hero);
+  border-color: var(--hairline);
+  box-shadow: var(--rim-specular), var(--shadow-card);
 }
 
 .hero-main {
@@ -99,9 +106,14 @@
 .hero-title {
   margin: var(--space-2) 0 var(--space-3);
   font: 500 58px/1.05 var(--display);
-  letter-spacing: -0.02em;
-  background: linear-gradient(100deg, #f3efe7 0%, #f3efe7 42%, #ffffff 50%, #f3efe7 58%, #b8c9c0 100%);
-  background-size: 260% 100%;
+  letter-spacing: -0.025em;
+  font-variant-numeric: lining-nums tabular-nums;
+  background: linear-gradient(
+    110deg,
+    var(--text) 0%,
+    color-mix(in srgb, var(--text) 92%, rgb(var(--scheme-tint))) 46%,
+    color-mix(in srgb, var(--text) 74%, var(--accent)) 100%
+  );
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -129,7 +141,7 @@
 }
 
 .summary-button:hover {
-  background: rgb(255 255 255 / 4%);
+  background: var(--surface-interactive);
 }
 
 .summary-field {
@@ -137,10 +149,11 @@
   max-width: 600px;
   margin: 0 -10px;
   padding: 6px 10px;
-  border: 1px solid rgb(var(--accent-rgb) / 35%);
+  border: 1px solid var(--hairline-accent);
   border-radius: 12px;
   outline: none;
-  background: rgb(0 0 0 / 18%);
+  background: var(--surface-recessed);
+  box-shadow: var(--focus-field);
   color: var(--text);
   resize: none;
 }
@@ -153,7 +166,7 @@
   padding: 6px 14px;
   border: 1px solid var(--glass-line);
   border-radius: 999px;
-  background: rgb(255 255 255 / 3%);
+  background: var(--surface-interactive);
 }
 
 .hero-aside {
@@ -174,26 +187,30 @@
 
 .nav-chip {
   padding: 6px 14px;
-  border: 1px solid var(--glass-line);
-  border-radius: 999px;
-  background: rgb(255 255 255 / 3%);
+  border: 1px solid var(--hairline-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-interactive);
   color: var(--text-muted);
   font-size: 13px;
   transition:
-    color 160ms ease-out,
-    border-color 160ms ease-out,
-    background 160ms ease-out,
-    transform var(--motion-state) var(--snap);
+    color var(--dur-fast) var(--ease-press),
+    border-color var(--dur-fast) var(--ease-press),
+    background-color var(--dur-fast) var(--ease-press),
+    box-shadow var(--dur-fast) var(--ease-press),
+    transform var(--dur-instant) var(--ease-press);
 }
 
-.nav-chip:hover {
-  border-color: var(--glass-line-strong);
-  background: rgb(255 255 255 / 6%);
-  color: var(--text);
+@media (hover: hover) {
+  .nav-chip:hover {
+    border-color: var(--hairline-strong);
+    background: var(--surface-interactive-hover);
+    box-shadow: var(--rim-specular-soft);
+    color: var(--text);
+  }
 }
 
 .nav-chip:active {
-  transform: scale(0.96);
+  transform: scale(0.97);
 }
 
 .nav-chip.is-missing {
@@ -262,8 +279,8 @@
   background: var(--accent);
   box-shadow: 0 0 14px rgb(var(--accent-rgb) / 70%);
   transition:
-    transform var(--motion-state) var(--snap),
-    width var(--motion-state) var(--snap);
+    transform var(--dur-state) var(--ease-settle),
+    width var(--dur-state) var(--ease-settle);
 }
 
 .tab-panel {
@@ -304,7 +321,7 @@
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.12em;
+  letter-spacing: var(--track-kicker);
   text-transform: uppercase;
 }
 
@@ -347,7 +364,7 @@
   height: 4px;
   overflow: hidden;
   border-radius: 999px;
-  background: rgb(255 255 255 / 6%);
+  background: var(--surface-interactive-hover);
 }
 
 .bar > span {
@@ -374,7 +391,7 @@
   height: 4px;
   overflow: hidden;
   border-radius: 999px;
-  background: rgb(255 255 255 / 6%);
+  background: var(--surface-interactive-hover);
 }
 
 .split-bar > span {
@@ -396,7 +413,7 @@
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: rgb(255 255 255 / 8%);
+  background: var(--surface-interactive-hover);
   transition: background var(--motion-fast) ease-out, box-shadow var(--motion-fast) ease-out;
 }
 
@@ -670,7 +687,7 @@ button.segment:hover {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
-  align-items: baseline;
+  align-items: center;
   margin-bottom: var(--space-3);
 }
 
@@ -679,13 +696,17 @@ button.segment:hover {
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.12em;
+  letter-spacing: var(--track-kicker);
   text-transform: uppercase;
 }
 
 .section-note {
   color: var(--text-faint);
   font-size: 12.5px;
+}
+
+.section-action {
+  margin-left: auto;
 }
 
 .empty-line {
@@ -729,7 +750,7 @@ button.segment:hover {
 .task-row.is-done .task-text {
   color: var(--text-faint);
   text-decoration: line-through;
-  text-decoration-color: rgb(255 255 255 / 25%);
+  text-decoration-color: color-mix(in srgb, var(--text) 28%, transparent);
 }
 
 .task-minutes {
@@ -763,7 +784,7 @@ button.segment:hover {
   width: 5px;
   height: 9px;
   margin-top: -2px;
-  border: solid #0e1012;
+  border: solid var(--on-accent);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg) scale(0);
   transition: transform var(--motion-state) var(--snap);
@@ -794,7 +815,7 @@ button.segment:hover {
   color: var(--tone);
   font-size: 10.5px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: var(--track-ui);
   text-transform: uppercase;
   white-space: nowrap;
 }
@@ -1329,9 +1350,16 @@ button.habit-pill:hover, .daily-habit-row:focus-within .habit-pill {
   text-align: center;
 }
 
-.mini-cover:hover:not(:disabled) .mini-cover-image,
-.mini-cover:hover:not(:disabled) .mini-cover-blank {
-  transform: translateY(-3px) scale(1.02);
+@media (hover: hover) {
+  .mini-cover:hover:not(:disabled) .mini-cover-image,
+  .mini-cover:hover:not(:disabled) .mini-cover-blank {
+    transform: translateY(-3px) scale(1.018);
+  }
+}
+
+.mini-cover:focus-visible:not(:disabled) .mini-cover-image,
+.mini-cover:focus-visible:not(:disabled) .mini-cover-blank {
+  transform: translateY(-3px) scale(1.018);
 }
 
 .mini-cover-caption {
@@ -1376,7 +1404,7 @@ button.habit-pill:hover, .daily-habit-row:focus-within .habit-pill {
 }
 
 button.day-row:hover {
-  background: rgb(255 255 255 / 3%);
+  background: var(--surface-interactive);
 }
 
 .day-row.is-head {
@@ -2181,7 +2209,7 @@ button.heatmap-cell:hover {
   left: 7px;
   width: 5px;
   height: 9px;
-  border: solid #0e1012;
+  border: solid var(--on-accent);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
@@ -2600,7 +2628,7 @@ button.heatmap-cell:hover {
 
 .quest-toggle[aria-checked='true']::after {
   inset: 6px 7px 7px;
-  border: solid #0e1012;
+  border: solid var(--on-accent);
   border-width: 0 2px 2px 0;
   border-radius: 0;
   background: none;

@@ -210,13 +210,15 @@ describe('the day page', () => {
     const minutes = screen.getByTestId('edit-task-minutes');
     await user.clear(minutes);
     await user.type(minutes, '1.5');
-    expect(screen.getByTestId('edit-task-save')).toBeDisabled();
+    expect(screen.queryByTestId('edit-task-save')).not.toBeInTheDocument();
+    expect(minutes).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('edit-task')).toHaveTextContent('whole number from 0 to 1440');
     await user.clear(minutes);
     await user.type(minutes, '40');
     await user.click(screen.getByRole('button', { name: '+15' }));
-    await user.click(screen.getByTestId('edit-task-save'));
-    expect(act.onEditTask).toHaveBeenCalledWith(expect.objectContaining({ line: 19 }), { words: 'refactor settings', category: 'sport', minutes: 55 });
-    expect(screen.queryByTestId('edit-task')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('edit-task-close'));
+    expect(act.onEditTask).toHaveBeenLastCalledWith(expect.objectContaining({ line: 19 }), { words: 'refactor settings', category: 'sport', minutes: 55 });
+    await waitFor(() => expect(screen.queryByTestId('edit-task')).not.toBeInTheDocument());
 
     fireEvent.contextMenu(screen.getAllByTestId('task-card')[1] as HTMLElement);
     await user.click(screen.getByTestId('focus-menu-delete-task'));

@@ -54,12 +54,19 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 
 ## Shape and motion
 
-- Radius 6px. Borders are 1px hairlines. No shadows, gradients or blur.
-- Never a `backdrop-filter` on anything as big as the window (a dialog's backdrop, an overlay):
-  past 4096 device pixels, a full-screen window on a 5K display, WebKit draws it, and all inside
-  it, black. Dim with a tint instead. `test/css-guards.test.ts` checks it.
-- Motion only for a change of state (hover, a folder opening), 120ms ease-out. Nothing bounces
-  and nothing moves on load. `prefers-reduced-motion` turns it off.
+- Quiet Liquid Glass over tactile matte paper: shared dark-first tokens in `src/styles.css`
+  (`--surface-{canvas,rail,card,elevated,recessed,floating}`, `--hairline*`, `--rim-specular*`,
+  `--glass-sheen*`, `--shadow-*`, concentric `--radius-*`, opaque `--on-accent`, `--font-display`,
+  and two uppercase tracking stops `--track-ui` / `--track-kicker`) elevate both `solid` (default)
+  and `glass` modes. In `glass`, reading canvas stays most legible (`canvas > floating > card > rail`)
+  with single-pass wallpaper compositing and a quiet stationary zenith gradient when no wallpaper is set.
+  `@media (prefers-reduced-transparency: reduce)` restores opaque surfaces, borders and `none` blurs.
+- Never a `backdrop-filter` on anything as big as the window (a dialog's backdrop, an overlay, sidebars
+  or full-width toolbars): past 4096 device pixels (a 5K window), WebKit draws it black. Dim with a tint
+  instead. Only compact bounded badges and popovers listed in `test/css-guards.test.ts` blur behind them.
+- Zero-overshoot easing tokens (`--ease-press`, `--ease-settle`, `--ease-popover`) and durations
+  (`90 / 140 / 200 / 240 / 420ms`) drive subtle tactile state feedback (never bounce, never scroll reveals).
+  `prefers-reduced-motion` and `:root[data-motion="off"]` disable all animations and transitions.
 - The periodic pages, the homepage and the library are the exception to both, on purpose: they are
   where the day is reviewed and what was loved is kept, and they should feel alive. See "Periodic
   pages" and "Library and media pages". The menu bar uses the compact layout under "Menu bar item and panel".
@@ -251,11 +258,12 @@ Each plan has one destination. The picker shows the account, calendar name and c
 
 - **Daily note tasks**. Calendar plugin settings select sources for this vault. Each account calendar can contribute all events or just repeating ones. An event whose title matches a task category uses that category, with its first description line as the task. Other titles use the source’s chosen category or are skipped. Category exclusions apply across the selected calendars. Each occurrence is copied on its start date when the note is created. The copy begins unchecked with zero logged minutes. Calendar read failures leave the day usable with an explicit retry.
 
-- **Top**. Baskerville gives the Calendar’s date headings a distinct display face. SF Pro uses
-  tabular figures for times and durations. A single underlined logged-time control opens the
-  period’s activity, including productive time, recovery, completed tasks, events and every
-  category. A weekly summary links to the existing weekly note when available. The toolbar
-  keeps the date arrows beside the heading and groups calendar selection, Week and Day, and New task together.
+- **Top**. The system serif (`New York`, `--font-display`) with lining tabular figures gives Calendar's
+  date headings the same display voice as periodic pages and Home. SF Pro uses tabular figures for times
+  and durations. A fixed left-anchored `[ ‹ | Today | › ]` segmented glass capsule stays stationary across
+  all week and month lengths while the date heading aligns right. A single underlined logged-time control
+  opens the period's activity, including productive time, recovery, completed tasks, events and every
+  category. A weekly summary links to the existing weekly note when available.
 - **Time zone**. The city and UTC offset beside the date open a searchable zone picker. The app
   follows the Mac by default. A saved zone applies to timed events, scheduling and the
   current-time line across vaults. All-day entries stay on their calendar dates and daily
@@ -304,9 +312,11 @@ The menu bar shows the main window’s focus timer and gives quick access to the
   round or rest, compact tabular digits show elapsed or remaining time. The current task’s category
   sits beside the focus time, including when paused. The tooltip carries
   the round’s name and paused or resting state. The clock keeps time while the workspace is hidden.
-- **Panel**. Clicking the item opens a 392 × 568 point panel under it. Escape, a second click,
-  or loss of focus dismisses it. The panel uses a solid theme background, neutral dividers and an accent timeline.
-  The timeline marks the current time above three figures for the session, daily focus and elapsed day.
+- **Panel**. Clicking the item opens a 392 × 568 point panel under it (`SF Pro` tabular typography,
+  `14px` corner radius flush with `src-tauri/src/tray.rs`). Escape, a second click, or loss of focus
+  dismisses it. The panel renders a translucent theme tint over native macOS `Effect::HudWindow` vibrancy
+  (richer opacity in solid mode, airier in glass mode, fully opaque under `prefers-reduced-transparency`),
+  topped by a subtle specular rim, hairline dividers and an accent timeline.
 - **Shortcuts**. Daily note opens today’s note using the usual daily-note action. Calendar opens
   Epizen’s calendar with its tasks and events. These shortcuts are available when their features
   and the vault are ready. Open Epizen and Quit sit in the footer.
@@ -469,22 +479,21 @@ Letterboxd's film page; their palette is Epizen's. The covers bring the colour.
 
 ## Tabs and the right sidebar
 
-Obsidian's workspace in Epizen's own chrome: the sidebar's dark, hairlines, no glass.
+A calm macOS Liquid Glass strip over the matte workspace canvas.
 
-- **Tab bar**: a 40px strip of `--bg-sidebar` across the top of the main pane, a hairline under it.
-  Back and forward for the tab in front at its left, then the tabs (up to 184px each, the name ending
-  in "…"), + for a new one, and at the right the right sidebar's switch, in accent while it is open.
-  The tab in front takes the page's `--bg` and a hairline round its top, so it joins the page below;
-  the others are faint words on the strip. Its × shows on the tab in front and under the pointer.
+- **Tab bar**: a 44px strip (`--surface-rail`) across the top of the main pane, a subtle hairline under it
+  that illuminates with a soft underside cast shadow as content scrolls beneath (`data-scrolled="true"`,
+  no `backdrop-filter`). Recessed glass control capsules group the left sidebar toggle with back/forward
+  on the left, and the Spike (`22px`) and right sidebar switches on the right. Between them sit floating
+  30px pill tabs (`10px` radius, up to 188px each, "…" on overflow) and `+` for a new tab. The active tab
+  lifts with `--surface-floating`, a top specular rim and a soft control shadow; inactive neighbors carry
+  subtle vertical hairlines. Its × shows on the active tab and under the pointer.
 - **Pinned tabs** sit at the left with a small pin in accent where the × would be; a click on the pin
-  unpins. A right-click on a tab opens a small surface menu with a hairline: Pin or Unpin, and Close.
-- **Right sidebar**: as wide as the left one, `--bg-sidebar`, a hairline on its left. Its 40px head,
-  level with the tab bar, names the note in front in the label style. Below, panels that fold like
-  folders, with the same chevron, a label and a count: **Backlinks** (each linking note's title in
-  accent, its folder faint beside it, and up to two lines of the line that links) and **Local graph**
-  (the graph's look in a framed 248px panel: the note lit, its neighbours highlighted, a faint hint under
-  it). When the tab in front isn't a note, each panel says so in one faint line.
-- Hover, a tab coming forward and a panel folding take 120ms; nothing else moves.
+  unpins. A right-click opens a floating Liquid Glass menu (`.tab-menu`, blurred within the `SMALL` guard):
+  Pin or Unpin, Close, and Close other unpinned tabs.
+- **Right sidebar**: as wide as the left one, `--surface-rail`, a hairline on its left. Its 44px head,
+  level with the tab bar, names the note in front in the label style. Below, collapsible panels for
+  **Backlinks** and **Local graph** (`248px` recessed framed panel).
 
 ### Keyboard shortcuts
 
@@ -831,3 +840,22 @@ follow the corresponding plugins. A hidden panel can keep playing sound. Disabli
 closes the panel and stops sound while Focus timer keeps its own deadline. Existing vaults
 inherit the status item's former visibility on upgrade. Focus timer controls and pending-save
 recovery are also available from Settings → Focus timer when Calendar is disabled.
+
+**Language.** An opt-in per-vault plugin (`Language`, requiring `Periodic notes` and disabled by
+default on both new and upgraded vaults) adds a `Language` tab right after `CBT` on daily notes
+(`Overview | Tasks | Habits | Quests | CBT | Language`) and `/language` + `/english` commands in
+Spike. All state lives in ordinary Obsidian-compatible Markdown under the configured vault folder
+(`English/` by default, validated against hidden or `..` segments): `Profile.md` (CEFR `A1`–`C2`
+sub-skill indices, Nation's Four Strands balance and the spaced-retrieval Error & Concept Ledger),
+`Assessments/` (the Day-1 adaptive placement diagnostic and periodic check-ins), `Lessons/`
+(Writing, Grammar, Vocabulary and Speaking sessions keeping untouched learner prose or verbatim
+transcripts under `## Response`, structured `## Feedback`, and a `**Language:** [[...]]` link on
+that day's note), `Study Notes/`, and an optional `Curriculum Guide.md`. Study Notes are conscious:
+neither placement nor AI evaluation ever auto-creates files in `Study Notes/`; feedback links
+`[[Study Notes/...]]` only when the file exists in the vault and offers an explicit `+ Create Study
+Note` review sheet (or reviewed Spike proposal) when it does not. Reviewed prose uses calm
+`:root`-token `.lang-span` inline buttons paired with a synchronized `288px` feedback rail (and an
+anchored diff popover below `860px`, with no `backdrop-filter`): distinct underline geometry
+(`--metric-yellow` solid for grammar, `--graph-2` dashed for collocation/lexis, `--graph-3` dotted
+for register, `--accent-soft` for strengths) and muted `<del>` → semibold `<ins>` diffs on
+`--surface-interactive`, never red/green UI chrome.

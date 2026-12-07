@@ -5,9 +5,9 @@
 .insight-navigation, .insight-period { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 20px 0; }
 .insight-navigation strong, .insight-period strong { min-width: 150px; text-align: center; font: 20px var(--display); }
 .insight-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 24px 0; }
-.insight-totals > div { padding: 16px; border: 1px solid var(--glass-line); border-radius: 12px; background: rgb(0 0 0 / 12%); }
-.insight-totals span { display: block; color: var(--text-faint); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
-.insight-totals strong { display: block; margin-top: 8px; color: var(--text); font: 600 22px var(--numbers); }
+.insight-totals > div { padding: 16px; border: 1px solid var(--hairline-subtle); border-radius: var(--radius-md); background: var(--surface-recessed); }
+.insight-totals span { display: block; color: var(--text-faint); font-size: 11px; text-transform: uppercase; letter-spacing: var(--track-ui); }
+.insight-totals strong { display: block; margin-top: 8px; color: var(--text); font: 600 22px var(--numbers); font-variant-numeric: tabular-nums; }
 .insight-card { margin: 20px 0; padding: 24px; }
 .insight-card h2 { margin: 0; font-size: 16px; }
 .insight-subtitle { margin: 5px 0 16px; }
@@ -87,8 +87,8 @@
 .focus-breakdown { flex: 1; min-width: 0; }
 .focus-category { display: grid; grid-template-columns: 90px minmax(40px, 1fr) 110px; gap: 12px; align-items: center; margin: 12px 0; font-size: 13px; }
 .focus-category > span:first-child { overflow: hidden; text-overflow: ellipsis; }
-.focus-category small { color: var(--text-muted); text-align: right; }
-.focus-track, .habit-fill { overflow: hidden; background: rgb(255 255 255 / 6%); border-radius: 5px; }
+.focus-category small { color: var(--text-muted); font-variant-numeric: tabular-nums; text-align: right; }
+.focus-track, .habit-fill { overflow: hidden; background: var(--surface-interactive-hover); border-radius: 5px; }
 .focus-track { height: 5px; }
 .focus-track i, .habit-fill i { display: block; height: 100%; border-radius: inherit; }
 .habits-scroll { overflow-x: auto; }
@@ -96,8 +96,8 @@
 .habit-months > span { color: var(--text-muted); font-size: 11px; text-align: center; }
 .habit-months > .habit-name { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .habit-fill { height: 20px; }
-.home-shortcuts { display: flex; justify-content: flex-end; margin: 16px 0; }
-.home-see-all { margin-bottom: 12px; }
+.home-shortcuts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin: 0; }
+.home-fallback-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
 @container (max-width: 760px) { .focus-analysis { flex-direction: column; align-items: stretch; } .focus-analysis .donut { align-self: center; } .insight-totals { grid-template-columns: 1fr; } }
 
 .quest-xp-summary { padding: 24px; margin: 20px 0; }

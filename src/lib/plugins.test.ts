@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_PLUGINS, NO_PLUGINS, DEFAULT_HOME_SECTIONS, checkInSettings, effectivePlugins, pluginPreferencesPatch, pluginSettings, savedCheckIns, setPlugin } from './plugins';
+import { ALL_PLUGINS, NO_PLUGINS, DEFAULT_HOME_SECTIONS, DEFAULT_LANGUAGE_SETTINGS, checkInSettings, effectivePlugins, pluginPreferencesPatch, pluginSettings, savedCheckIns, savedLanguageSettings, setPlugin } from './plugins';
 
 describe('built-in plugins', () => {
   it('starts new vaults with the Markdown core and preserves existing configured vaults', () => {
     expect(pluginSettings({}, '/new')).toEqual(NO_PLUGINS);
-    expect(pluginSettings({ vaults: { '/old': { complete: true } } }, '/old')).toEqual({ ...ALL_PLUGINS, spike: false });
-    expect(pluginSettings({ legacyPeriodicVault: '/old', periodicFeatures: { habits: false, thoughtRecords: false } }, '/old')).toEqual({ ...ALL_PLUGINS, spike: false, habits: false, cbt: false });
+    expect(pluginSettings({ vaults: { '/old': { complete: true } } }, '/old')).toEqual({ ...ALL_PLUGINS, spike: false, language: false });
+    expect(pluginSettings({ legacyPeriodicVault: '/old', periodicFeatures: { habits: false, thoughtRecords: false } }, '/old')).toEqual({ ...ALL_PLUGINS, spike: false, language: false, habits: false, cbt: false });
     expect(pluginSettings({ legacyPeriodicVault: '/old' }, '/new')).toEqual(NO_PLUGINS);
   });
   it('retains child preferences while a parent is disabled and enables the required parent explicitly', () => {
@@ -53,4 +53,37 @@ it('migrates the menu bar from the previously effective timer and keeps later ch
   expect(read({ timer: true, periodic: false }).menubar).toBe(false);
   expect(read({ timer: true, periodic: true, menubar: false }).menubar).toBe(false);
   expect(effectivePlugins(setPlugin(NO_PLUGINS, 'menubar', true))).toEqual({ ...NO_PLUGINS, menubar: true });
+});
+
+it('keeps Language opt-in on existing vaults, enforces its Periodic notes dependency, and persists per-vault LanguageSettings', () => {
+  expect(pluginSettings({ vaults: { one: { complete: true, plugins: { periodic: true } } } }, 'one').language).toBe(false);
+  expect(pluginSettings({ vaults: { one: { complete: true, plugins: { periodic: true, language: true } } } }, 'one').language).toBe(true);
+  const enabled = setPlugin(NO_PLUGINS, 'language', true);
+  expect(enabled).toEqual({ ...NO_PLUGINS, periodic: true, language: true });
+  expect(effectivePlugins({ ...enabled, periodic: false }).language).toBe(false);
+
+  const patch = pluginPreferencesPatch(
+    { vaults: { two: { complete: true } } },
+    'one',
+    enabled,
+    DEFAULT_HOME_SECTIONS,
+    undefined,
+    undefined,
+    undefined,
+    {
+      languages: { english: true },
+      folders: { english: '  Languages/English/  ' },
+      dailyGoalMinutes: 30,
+      dailyExercisesGoal: 2,
+      autoCheckOnFinish: false,
+    },
+  );
+  expect(savedLanguageSettings(patch, 'one')).toEqual({
+    languages: { english: true },
+    folders: { english: 'Languages/English' },
+    dailyGoalMinutes: 30,
+    dailyExercisesGoal: 2,
+    autoCheckOnFinish: false,
+  });
+  expect(savedLanguageSettings(patch, 'two')).toEqual(DEFAULT_LANGUAGE_SETTINGS);
 });

@@ -23,9 +23,13 @@ describe('the CSS', () => {
     expect(sheets.length).toBeGreaterThan(3);
   });
 
-  // The small things that may blur what is behind them: a badge on a cover, a chip. A new one
-  // goes here on purpose, never a backdrop, an overlay or anything else that can be window-sized.
-  const SMALL = ['.cover-rating', '.quest-sphere', '.quest-tier', '.quest-when', '.quest-dialog-chip', '.quest-dialog-close', '.library-badge', '.media-kind-badge', '.media-genre'];
+  // Small, strictly bounded surfaces (<= 520px): cover badges, chips, and compact floating
+  // popovers/toolbars. Never a backdrop, overlay, sidebar, tray window, or anything that can
+  // approach WebKit's 4096-device-pixel limit on 5K displays.
+  const SMALL = [
+    '.cover-rating', '.quest-sphere', '.quest-tier', '.quest-when', '.quest-dialog-chip', '.quest-dialog-close', '.library-badge', '.media-kind-badge', '.media-genre',
+    '.tab-menu', '.tool-menu', '.date-picker.glass', '.note-format-tools', '.format-palette', '.base-popover',
+  ];
 
   it('blurs behind small things only, never behind something as big as the window', () => {
     const offenders = sheets.flatMap((file) =>

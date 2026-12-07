@@ -258,7 +258,7 @@ mood:
   return metadata + (period === 'week' ? '#### Plus\n\n#### Minus\n\n#### Next\n' : '## Month Summary\n');
 }
 
-export interface PeriodicFeatures { habits: boolean; thoughtRecords: boolean; quests?: boolean; timer?: boolean; statistics?: boolean; checkIns?: import('./plugins').CheckInSettings }
+export interface PeriodicFeatures { habits: boolean; thoughtRecords: boolean; language?: boolean; quests?: boolean; timer?: boolean; statistics?: boolean; checkIns?: import('./plugins').CheckInSettings }
 export const DEFAULT_PERIODIC_FEATURES: PeriodicFeatures = { habits: true, thoughtRecords: true };
 export function periodicFeatures(value: unknown): PeriodicFeatures {
   const stored = record(value);

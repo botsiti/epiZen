@@ -5,9 +5,22 @@
   color: var(--accent);
 }
 
-/* One small step between the page's cards, as between a periodic page's tiles. */
+/* Two-tier editorial vertical rhythm: tighter inside rows, calmer between chapters. */
 .home-frame > * + * {
-  margin-top: var(--space-3);
+  margin-top: var(--space-5);
+}
+
+.home-frame > .memento {
+  margin-top: var(--space-4);
+}
+
+.home-frame > .section {
+  margin-top: var(--space-6);
+}
+
+.home-frame .memento,
+.home-frame [data-testid='spheres'] {
+  box-shadow: var(--rim-specular-soft);
 }
 
 .card-head {
@@ -38,10 +51,10 @@
   align-self: center;
   margin: 0;
   overflow: hidden;
-  border: 1px solid var(--glass-line);
-  border-radius: 14px;
+  border: 1px solid var(--hairline-subtle);
+  border-radius: var(--radius-lg);
   /* The 1px gaps between cells show this as hairlines. */
-  background: var(--glass-line);
+  background: var(--hairline-subtle);
 }
 
 .hero-stat {
@@ -49,7 +62,7 @@
   align-content: start;
   gap: 4px;
   padding: 14px 18px;
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  background: var(--surface-recessed);
 }
 
 .hero-stat .tile-label {
@@ -78,9 +91,19 @@
 }
 
 .home-vault {
-  gap: var(--space-3);
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline-subtle);
   color: var(--text-faint);
   font-size: 12.5px;
+}
+
+.home-vault-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
 }
 
 .home-vault [data-testid='vault-name'] {
@@ -114,7 +137,7 @@
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.1em;
+  letter-spacing: var(--track-kicker);
   text-transform: uppercase;
 }
 
@@ -301,7 +324,7 @@
 .today-tasks li.is-done .today-task {
   color: var(--text-faint);
   text-decoration: line-through;
-  text-decoration-color: rgb(255 255 255 / 25%);
+  text-decoration-color: color-mix(in srgb, var(--text) 28%, transparent);
 }
 
 .today-minutes {
@@ -435,7 +458,7 @@
   background:
     linear-gradient(180deg, color-mix(in oklch, var(--tone) 13%, transparent) 0%, transparent 70%),
     var(--glass-face),
-    var(--bg);
+    var(--surface-card);
 }
 
 .lead-label {
@@ -469,9 +492,9 @@
 
 .lead-stats > div {
   padding: 10px 12px;
-  border: 1px solid var(--glass-line);
-  border-radius: 10px;
-  background: rgb(0 0 0 / 14%);
+  border: 1px solid var(--hairline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-recessed);
 }
 
 .lead-stats .tile-label {
@@ -559,12 +582,15 @@
   position: relative;
   display: block;
   margin-bottom: var(--space-2);
-  transition: transform var(--motion-state) var(--snap);
+  transition: transform var(--dur-state) var(--ease-settle);
 }
 
-.cover-card:hover .cover-frame {
-  transform: translateY(-3px) scale(1.02);
+@media (hover: hover) {
+  .cover-card:hover .cover-frame { transform: translateY(-3px) scale(1.018); }
 }
+
+.cover-card:focus-visible .cover-frame { transform: translateY(-3px) scale(1.018); }
+.cover-card:active .cover-frame { transform: scale(0.985); }
 
 .cover-image,
 .cover-blank {
@@ -599,10 +625,11 @@
   right: 8px;
   min-width: 32px;
   padding: 2px 8px;
-  border: 1px solid rgb(255 255 255 / 14%);
-  border-radius: 999px;
-  background: rgb(12 14 15 / 62%);
-  backdrop-filter: blur(10px) saturate(1.4);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--palette-bg) 68%, transparent);
+  backdrop-filter: var(--glass-blur-chip);
+  box-shadow: var(--rim-specular-soft), var(--shadow-control);
   color: var(--accent);
   font: 600 12.5px/1.25 var(--numbers);
   font-variant-numeric: tabular-nums;
@@ -636,19 +663,27 @@
 
 .shelf-all {
   padding: 4px 12px;
-  border: 1px solid var(--glass-line);
-  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-interactive);
   color: var(--text-muted);
   font-size: 12.5px;
   transition:
-    color 160ms ease-out,
-    border-color 160ms ease-out;
+    color var(--dur-fast) var(--ease-press),
+    border-color var(--dur-fast) var(--ease-press),
+    background-color var(--dur-fast) var(--ease-press),
+    transform var(--dur-instant) var(--ease-press);
 }
 
-.shelf-all:hover {
-  border-color: rgb(var(--accent-rgb) / 45%);
-  color: var(--accent);
+@media (hover: hover) {
+  .shelf-all:hover {
+    border-color: var(--hairline-accent);
+    background: var(--surface-interactive-hover);
+    color: var(--accent);
+  }
 }
+
+.shelf-all:active { transform: scale(0.97); }
 
 /* Narrow panes */
 

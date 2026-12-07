@@ -6,8 +6,8 @@
 .creation-preview { display: flex; align-items: flex-start; gap: 8px; padding: 12px; background: var(--surface); border-radius: 6px; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
 .creation-preview svg { flex: none; }
 .creation-submit { justify-self: start; padding: 10px 20px; align-self: flex-start; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
-.explorer-tools { display: flex; align-items: center; gap: 4px; padding: 8px 16px; border-bottom: 1px solid var(--border); margin-top: 8px; }
-.explorer-tools > span { flex: 1; font-size: 11px; color: var(--text-muted); }
+.explorer-tools { display: flex; align-items: center; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--hairline-subtle); margin-top: 8px; }
+.explorer-tools > span { flex: 1; font-size: 11px; font-weight: 600; letter-spacing: var(--track-ui); text-transform: uppercase; color: var(--text-faint); }
 .explorer-tools .icon-button { display: grid; place-items: center; width: 28px; height: 28px; }
 .tree-create { margin: 3px 10px 4px 0; }
 .tree-create-line { display: flex; gap: 4px; align-items: center; }
@@ -16,10 +16,11 @@
 .tree-action-error { font-size: 12px; color: var(--text); overflow-wrap: anywhere; margin: 4px 0 0; }
 .tree-drop-root { border-radius: 4px; padding: 4px; min-width: 0; }
 .tree .is-drop-target, .explorer-tools .is-drop-target { background: color-mix(in srgb, var(--accent) 15%, var(--bg-sidebar)); box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
-.library-dialog.note-move-picker { width: min(480px, calc(100% - 32px)); padding: 14px; gap: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.library-dialog.note-move-picker { width: min(480px, calc(100% - 32px)); padding: 14px; gap: 8px; background: var(--glass-sheen), var(--surface-floating); border: 1px solid var(--hairline-strong); border-radius: var(--radius-lg); box-shadow: var(--rim-specular), var(--shadow-dialog); }
 .note-move-picker .add-top { padding: 0 4px; }
 .note-move-picker .add-title { font: 550 14px/1.4 var(--font-ui); }
-.note-move-picker input { width: 100%; padding: 9px 12px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); color: var(--text); }
+.note-move-picker input { width: 100%; padding: 9px 12px; border-radius: var(--radius-sm); background: var(--surface-recessed); border: 1px solid var(--hairline); color: var(--text); transition: border-color var(--dur-fast) var(--ease-press), box-shadow var(--dur-fast) var(--ease-press); }
+.note-move-picker input:focus { outline: none; border-color: var(--hairline-accent); box-shadow: var(--focus-field); }
 .move-folder-list { display: flex; flex-direction: column; max-height: min(48vh, 360px); overflow: auto; }
 .move-folder-list button { flex: none; text-align: left; padding: 7px 10px; border-radius: 5px; font: 13px/1.4 var(--font-ui); overflow-wrap: anywhere; color: var(--text-muted); }
 .move-folder-list button:hover, .move-folder-list [aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }
