@@ -8,6 +8,7 @@ import { periodicPlugin } from './builtins/periodic';
 import { checkinsPlugin } from './builtins/checkins';
 import { habitsPlugin } from './builtins/habits';
 import { cbtPlugin } from './builtins/cbt';
+import { languagePlugin } from './builtins/language';
 import { questsPlugin } from './builtins/quests';
 import { statisticsPlugin } from './builtins/statistics';
 import { calendarPlugin } from './builtins/calendar';
@@ -26,6 +27,7 @@ const modules = {
   checkins: checkinsPlugin,
   habits: habitsPlugin,
   cbt: cbtPlugin,
+  language: languagePlugin,
   quests: questsPlugin,
   statistics: statisticsPlugin,
   calendar: calendarPlugin,

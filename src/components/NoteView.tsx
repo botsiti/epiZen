@@ -31,6 +31,7 @@ import { appendBase } from '../lib/bases/bases';
 import { replaceBaseBlock } from '../lib/bases/document';
 import { PeriodicPage } from './periodic/PeriodicPage';
 import type { PeriodicActions, PeriodicSpec } from './periodic/types';
+import { upsertDailyNoteLanguageLink } from '../lib/language/markdown';
 
 interface NoteProps {
   editingToolbar?: boolean;
@@ -77,11 +78,14 @@ interface ViewProps extends NoteProps {
   /** A task of this note was edited: the timer and the task's plans follow it. */
   onTaskChanged: (change: TaskChange) => void;
   onDeleteDailyTask: DeleteDailyTask;
+  onLanguageSaved?: (path: string, text: string) => void;
+  onRefreshVault?: () => Promise<void>;
+  onOpenSettings?: (section?: string) => void;
 }
 
 /** Loads a note from the vault and shows it, or edits it. */
 export function NoteView(props: ViewProps) {
-  const { path, files, onOpenLink, editing, onEditingChange, onSaved, onUnsaved, linkTargets, periodic, media, onOpenNote, onOpenPeriod, known, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle } = props;
+  const { path, files, onOpenLink, editing, onEditingChange, onSaved, onUnsaved, linkTargets, periodic, media, onOpenNote, onOpenPeriod, known, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onRefreshVault, onOpenSettings } = props;
   const { onDeleteDailyTask } = props;
   const [note, setNote] = useState<{ path: string; text?: string; error?: string }>({ path });
   // When the app learns a new text for this note (the timer wrote a block into it while it is
@@ -229,8 +233,20 @@ export function NoteView(props: ViewProps) {
         onImageAdded?.(saved);
         return saved;
       },
+      onRecordLanguageActivity: (lessonPath, label) =>
+        new Promise((settle) =>
+          change(
+            (text) => upsertDailyNoteLanguageLink(text, lessonPath, label),
+            "The language session wasn't linked in this daily note",
+            undefined,
+            settle,
+          ),
+        ),
+      onLanguageNoteSaved: onLanguageSaved ?? onSaved,
+      onRefreshVault,
+      onOpenSettings,
     }),
-    [change, onEditingChange, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle],
+    [change, onEditingChange, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onSaved, onRefreshVault, onOpenSettings],
   );
 
   // Read once the saves under way have landed: the editor this note was last open in (here, or in

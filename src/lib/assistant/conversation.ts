@@ -29,6 +29,18 @@ function validChange(value: unknown, root: string): value is AssistantChange {
 function validSources(value: unknown): boolean {
   return value === undefined || Array.isArray(value) && value.length <= 20 && value.every((raw) => { const source = object(raw); return string(source.title) && string(source.url) && /^https?:\/\//i.test(source.url); });
 }
+function validOpenLanguage(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  const allowed = new Set(['date', 'intent', 'mode', 'topic']);
+  if (Object.keys(item).some((key) => !allowed.has(key))) return false;
+  if (item.date !== undefined && !string(item.date)) return false;
+  if (item.intent !== undefined && !(string(item.intent) && ['curriculum', 'placement', 'check', 'exercise'].includes(item.intent))) return false;
+  if (item.mode !== undefined && !(string(item.mode) && ['writing', 'grammar', 'vocabulary', 'speaking'].includes(item.mode))) return false;
+  if (item.topic !== undefined && !string(item.topic)) return false;
+  return true;
+}
 /** Never convert damaged persisted conversations into an empty thread that could overwrite them. */
 export function parseConversation(value: unknown, root: string, id: string): { revision: number; state: Conversation } {
   const envelope = object(value), state = object(envelope.state);
@@ -45,7 +57,7 @@ export function parseConversation(value: unknown, root: string, id: string): { r
     const action = object(raw);
     if (!string(action.id) || !validCall(action.call) || !validChange(action.change, root) || !['review', 'approved', 'saved', 'failed', 'declined'].includes(String(action.status)) || (action.error !== undefined && !string(action.error))) return invalid();
     const result = object(action.result);
-    if (result.openCalendar !== undefined && (typeof result.openCalendar !== 'number' || !Number.isFinite(result.openCalendar)) || result.openPath !== undefined && !string(result.openPath) || result.openCbt !== undefined && typeof result.openCbt !== 'boolean' || result.startCbt !== undefined && typeof result.startCbt !== 'boolean' || result.change !== undefined && !validChange(result.change, root)) return invalid();
+    if (result.openCalendar !== undefined && (typeof result.openCalendar !== 'number' || !Number.isFinite(result.openCalendar)) || result.openPath !== undefined && !string(result.openPath) || result.openCbt !== undefined && typeof result.openCbt !== 'boolean' || result.startCbt !== undefined && typeof result.startCbt !== 'boolean' || !validOpenLanguage(result.openLanguage) || result.change !== undefined && !validChange(result.change, root)) return invalid();
   }
   if (state.run !== undefined) {
     const run = object(state.run);

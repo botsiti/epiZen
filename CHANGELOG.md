@@ -3,6 +3,13 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.25.0 — 2026-12-07
+
+A built-in Language plugin adds a daily-note tab for CEFR placement, writing, grammar, vocabulary
+and speaking practice, with AI feedback shown as highlights on the learner’s own text. The app
+and menu-bar panel move to one quieter Liquid Glass look, and Calendar task and event edits save
+as you type. [Full release notes](releases/0.25.0.md).
+
 ## 0.24.3 — 2026-12-02
 
 Focus follows the calendar’s time zone when choosing today’s tasks and logging sessions.

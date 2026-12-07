@@ -1,12 +1,12 @@
-import { useState, type ReactNode } from 'react';
-import { CHECK_INS, HOME_SECTIONS, PLUGINS, effectivePlugins, setPlugin, type CheckInSettings, type HomeSections, type PluginConfiguration, type PluginId, type PluginSettings } from '../../lib/plugins';
+import { useId, useState, type ReactNode } from 'react';
+import { CHECK_INS, HOME_SECTIONS, PLUGINS, effectivePlugins, setPlugin, type CheckInSettings, type HomeSections, type LanguageSettings, type PluginConfiguration, type PluginId, type PluginSettings } from '../../lib/plugins';
 import { PreferenceIcon } from './icons';
 import './plugins.css';
 import type { PluginDisplays } from '../../lib/pluginDisplay';
 import { manifests, pluginDependencies, type PluginSetupPage } from '../../lib/pluginCatalog';
 
-interface Props { calendarImportControl?: ReactNode; calendarZoneControl?: ReactNode; value: PluginConfiguration; onChange: (next: PluginConfiguration) => void; onSetup?: (section: PluginSetupPage) => void }
-export function PluginPreferences({ calendarZoneControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props) {
+interface Props { folders?: string[]; calendarImportControl?: ReactNode; calendarZoneControl?: ReactNode; value: PluginConfiguration; onChange: (next: PluginConfiguration) => void; onSetup?: (section: PluginSetupPage) => void }
+export function PluginPreferences({ folders, calendarZoneControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props) {
   const value = configuration.enabled;
   const onChange = (enabled: PluginSettings) => update({ ...configuration, enabled });
   const [expanded, setExpanded] = useState<PluginId>();
@@ -26,7 +26,7 @@ export function PluginPreferences({ calendarZoneControl, calendarImportControl, 
           </button>
           <input className="preference-switch" type="checkbox" role="switch" aria-label={`Enable ${plugin.name}`} checked={value[plugin.id]} onChange={(event) => onChange(setPlugin(value, plugin.id, event.target.checked))} />
         </div>
-        {expanded === plugin.id && <PluginOptions plugin={plugin} value={configuration} onChange={update} onSetup={onSetup} calendarZoneControl={calendarZoneControl} calendarImportControl={calendarImportControl} />}
+        {expanded === plugin.id && <PluginOptions plugin={plugin} folders={folders} value={configuration} onChange={update} onSetup={onSetup} calendarZoneControl={calendarZoneControl} calendarImportControl={calendarImportControl} />}
       </div>)}</div></section>;
   };
   return <div className="plugin-preferences" data-testid="plugin-settings">
@@ -41,11 +41,12 @@ export function PluginPreferences({ calendarZoneControl, calendarImportControl, 
   </div>;
 }
 
-export function PluginOptions({ plugin, calendarZoneControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props & { plugin: (typeof PLUGINS)[number] }) {
-  const { checks, home, display } = configuration;
+export function PluginOptions({ plugin, folders, calendarZoneControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props & { plugin: (typeof PLUGINS)[number] }) {
+  const { checks, home, display, language } = configuration;
   const onChecks = (checks: CheckInSettings) => update({ ...configuration, checks });
   const onHome = (home: HomeSections) => update({ ...configuration, home });
   const onDisplay = (display: PluginDisplays) => update({ ...configuration, display });
+  const onLanguage = (language: LanguageSettings) => update({ ...configuration, language });
   return <>
     {plugin.id !== 'spike' && <div className="plugin-options plugin-display-options" aria-label={`${plugin.name} display settings`}>
       <label>Layout<select aria-label={`${plugin.name} layout`} value={display[plugin.id].density} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], density: event.target.value as 'comfortable' | 'compact' } })}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
@@ -58,5 +59,57 @@ export function PluginOptions({ plugin, calendarZoneControl, calendarImportContr
     {plugin.id === 'spike' && <div className="plugin-options"><p>Set up your connection, desktop companion and voice.</p><button type="button" className="quiet-button" onClick={() => onSetup?.(manifests.spike.setup!.page)}>{manifests.spike.setup!.label}</button><p className="preferences-footnote">⌘8 opens and closes the Spike sidebar. Disabling the plugin keeps your conversations and preferences.</p></div>}
     {plugin.id === 'checkins' && <div className="plugin-options"><p>Show these fields on your daily note. Past entries remain in statistics.</p><div className="plugin-checks">{CHECK_INS.map(({ key, label }) => <label key={key}><input type="checkbox" aria-label={label} checked={checks.metrics.includes(key)} onChange={(event) => onChecks({ ...checks, metrics: event.target.checked ? [...checks.metrics, key] : checks.metrics.filter((item) => item !== key) })} />{label}<small>{key === 'sleep' ? 'Hours & minutes' : 'Daily rating'}</small></label>)}</div></div>}
     {plugin.id === 'home' && <div className="plugin-options"><p>Homepage sections</p><div className="plugin-checks">{HOME_SECTIONS.map(({ key, label }) => <label key={key}><input type="checkbox" checked={home[key]} onChange={(event) => onHome({ ...home, [key]: event.target.checked })} />{label}</label>)}</div><p className="preferences-footnote">Library, Quests and daily sections appear when their corresponding plugins are enabled.</p></div>}
+    {plugin.id === 'language' && <LanguagePluginOptions value={language} folders={folders} onChange={onLanguage} />}
   </>;
+}
+
+function LanguagePluginOptions({ value, folders, onChange }: { value: LanguageSettings; folders?: string[]; onChange: (next: LanguageSettings) => void }) {
+  const folderListId = useId();
+  const [minutesDraft, setMinutesDraft] = useState<string>();
+  const [exercisesDraft, setExercisesDraft] = useState<string>();
+  return <div className="plugin-options plugin-display-options" aria-label="Language practice settings">
+    <div>
+      <p>Languages to learn</p>
+      <div className="plugin-checks">
+        <label>
+          <input type="checkbox" checked={value.languages.english} onChange={(event) => onChange({ ...value, languages: { ...value.languages, english: event.target.checked } })} />
+          English
+        </label>
+      </div>
+    </div>
+    <label>
+      English vault folder
+      <input type="text" aria-label="English vault folder" list={folders?.length ? folderListId : undefined} value={value.folders.english} placeholder="English"
+        onChange={(event) => onChange({ ...value, folders: { ...value.folders, english: event.target.value } })} />
+    </label>
+    {folders && folders.length > 0 && <datalist id={folderListId}>{folders.map((folder) => <option key={folder} value={folder} />)}</datalist>}
+    <label>
+      Daily practice goal (minutes)
+      <input type="number" min={5} max={240} step={5} aria-label="Daily practice goal (minutes)" value={minutesDraft ?? String(value.dailyGoalMinutes)}
+        onChange={(event) => {
+          const raw = event.target.value;
+          setMinutesDraft(raw);
+          const parsed = Number(raw);
+          if (raw.trim() !== '' && Number.isFinite(parsed)) onChange({ ...value, dailyGoalMinutes: Math.min(240, Math.max(5, Math.round(parsed))) });
+        }}
+        onBlur={() => setMinutesDraft(undefined)} />
+    </label>
+    <label>
+      Daily exercises goal
+      <input type="number" min={1} max={20} step={1} aria-label="Daily exercises goal" value={exercisesDraft ?? String(value.dailyExercisesGoal)}
+        onChange={(event) => {
+          const raw = event.target.value;
+          setExercisesDraft(raw);
+          const parsed = Number(raw);
+          if (raw.trim() !== '' && Number.isFinite(parsed)) onChange({ ...value, dailyExercisesGoal: Math.min(20, Math.max(1, Math.round(parsed))) });
+        }}
+        onBlur={() => setExercisesDraft(undefined)} />
+    </label>
+    <div className="plugin-checks">
+      <label>
+        <input type="checkbox" checked={value.autoCheckOnFinish} onChange={(event) => onChange({ ...value, autoCheckOnFinish: event.target.checked })} />
+        Auto-check on Finish
+      </label>
+    </div>
+  </div>;
 }

@@ -4,7 +4,8 @@ import { withSavedCover } from '../../lib/assistant/changes';
 import { assistantInstructions, readAssistantGuidance } from '../../lib/assistant/context';
 import { conversationMarkdown, newConversation, parseConversation, parseConversationList, recentContext, stoppedRun, type Conversation, type ConversationAction, type ConversationSummary } from '../../lib/assistant/conversation';
 import { assistantTools, assertToolAvailable, createToolHandler } from '../../lib/assistant/tools';
-import type { AgentRun, AssistantContext, AssistantProvider, ToolCall, ToolResult } from '../../lib/assistant/types';
+import type { AgentRun, AssistantContext, AssistantProvider, OpenLanguageRequest, ResponseItem, ToolCall, ToolResult } from '../../lib/assistant/types';
+import { parseLanguageCommand } from '../../lib/language/commands';
 import { KINDS, noteFileName } from '../../lib/library';
 import { parseSearch, readDetails, searchRequests, type Service } from '../../lib/lookup';
 import { trackSave } from '../../lib/saving';
@@ -16,6 +17,7 @@ export interface AssistantHost {
   onOpen: (path: string, cbt?: boolean, startCbt?: boolean) => void;
   onRefresh: () => Promise<void>;
   onOpenCalendar?: (time: number) => void;
+  onOpenLanguage?: (request: OpenLanguageRequest) => void;
   onReply?: (text: string) => void;
 }
 export interface AssistantSnapshot {
@@ -23,7 +25,24 @@ export interface AssistantSnapshot {
   loaded: boolean; configured: boolean; busy: boolean; switching: boolean; progress?: string; error?: string; notice?: string;
 }
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
-const PROGRESS: Record<string, string> = { read_note: 'Reading a note', search_notes: 'Finding relevant notes', lookup_media: 'Looking up the title', save_thought_record: 'Preparing your thought record', add_media: 'Preparing a library entry', remember: 'Updating your profile', list_calendars: 'Reading your calendars', list_events: 'Checking your calendar' };
+const PROGRESS: Record<string, string> = { read_note: 'Reading a note', search_notes: 'Finding relevant notes', lookup_media: 'Looking up the title', save_thought_record: 'Preparing your thought record', add_media: 'Preparing a library entry', remember: 'Updating your profile', list_calendars: 'Reading your calendars', list_events: 'Checking your calendar', open_language: 'Opening Language studio', create_language_exercise: 'Preparing your language exercise', propose_study_note: 'Preparing a study note for review' };
+
+function slashCommandInstructions(input: readonly ResponseItem[]): string {
+  const latestUser = [...input].reverse().find((item) => item.role === 'user' && typeof item.content === 'string');
+  const text = typeof latestUser?.content === 'string' ? latestUser.content : '';
+  const parsed = text ? parseLanguageCommand(text) : undefined;
+  if (!parsed) return '';
+  if (parsed.kind === 'curriculum') {
+    return `\nSlash command routing for this turn: ${JSON.stringify(parsed)} — Call open_language with intent="curriculum" to open today’s Daily Note Language studio and summarize today’s recommended focus briefly.`;
+  }
+  if (parsed.kind === 'placement') {
+    return `\nSlash command routing for this turn: ${JSON.stringify(parsed)} — Call open_language with intent="placement" so the learner can take the CEFR placement diagnostic.`;
+  }
+  if (parsed.kind === 'check') {
+    return `\nSlash command routing for this turn: ${JSON.stringify(parsed)} — Review the target or latest lesson in the configured language folder with Focused Corrective Feedback, link only verified existing Study Notes, and use propose_study_note only for conscious learner-reviewed Study Note creation.`;
+  }
+  return `\nSlash command routing for this turn: ${JSON.stringify(parsed)} — Call create_language_exercise with mode=${JSON.stringify(parsed.mode)} and topic=${JSON.stringify(parsed.topic || parsed.rawRequest)} calibrated to Profile.md.`;
+}
 
 /** Owns drafts outside the sidebar's rendering boundary. Only this main-window controller runs tools. */
 export class AssistantController {
@@ -216,7 +235,7 @@ export class AssistantController {
           const context = this.context();
           const guidance = await readAssistantGuidance(context, api.assistantReadNote);
           this.active(signal);
-          const raw = await api.assistantRespond({ provider: context.settings.provider, model: context.settings.model, effort: context.settings.effort, instructions: assistantInstructions(context, guidance), input, tools: [...assistantTools(context.questAreas), { type: 'web_search' }] }, signal);
+          const raw = await api.assistantRespond({ provider: context.settings.provider, model: context.settings.model, effort: context.settings.effort, instructions: `${assistantInstructions(context, guidance)}${slashCommandInstructions(input)}`, input, tools: [...assistantTools(context.questAreas), { type: 'web_search' }] }, signal);
           this.active(signal); return parseAgentResponse(raw);
         },
         execute: (call, signal) => this.execute(call, signal),
@@ -251,7 +270,8 @@ export class AssistantController {
     }
     if (result.change) {
       if (!entry) {
-        entry = { id, call, result, change: result.change, status: this.context().settings.allowChanges ? 'approved' : 'review' };
+        const status = this.context().settings.allowChanges && call.name !== 'propose_study_note' ? 'approved' : 'review';
+        entry = { id, call, result, change: result.change, status };
         this.action(entry);
         try { await this.persist(); } catch (error) { this.action({ ...entry, status: 'failed', error: reason(error) }); throw new ActionNeedsReview(call, result); }
       }
@@ -286,11 +306,11 @@ export class AssistantController {
       if (this.alive && !signal.aborted) {
         // A refresh failure must not turn a confirmed save into a repeatable failed write.
         await this.host.onRefresh().catch(() => this.update({ error: 'Your change was saved. Refresh the vault to see its latest state.' }));
-        if (result.openPath || result.openCalendar !== undefined) await this.openResult(result).catch(() => this.update({ error: 'Your change was saved, but its page could not be opened. Open it from the file list.' }));
+        if (result.openPath || result.openCalendar !== undefined || result.openLanguage !== undefined) await this.openResult(result).catch(() => this.update({ error: 'Your change was saved, but its page could not be opened. Open it from the file list.' }));
       }
       return { value: { saved: true, description: entry.change.description, path: entry.change.kind === 'note' ? entry.change.path : undefined } };
     }
-    if (result.openPath || result.openCalendar !== undefined) await this.openResult(result);
+    if (result.openPath || result.openCalendar !== undefined || result.openLanguage !== undefined) await this.openResult(result);
     return result;
   }
   private async openResult(result: ToolResult) {
@@ -298,6 +318,7 @@ export class AssistantController {
     this.context();
     if (result.openCalendar !== undefined) this.host.onOpenCalendar?.(result.openCalendar);
     if (result.openPath) this.host.onOpen(result.openPath, result.openCbt, result.startCbt);
+    if (result.openLanguage) this.host.onOpenLanguage?.(result.openLanguage);
   }
   review = async (id: string, accept: boolean) => {
     if (this.snapshot.busy) return;

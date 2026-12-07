@@ -5,11 +5,15 @@ import { calendarDay, calendarMoment, systemCalendarZone } from '../calendarZone
 import { calendarRange, calendarSlot, openPeriod, periodDestination, planningDate, planningPeriod, questChange, questTier, sectionChange, tasksChange } from './planning';
 import { formatDate } from '../dates';
 import { KINDS, type MediaKind } from '../library';
+import { buildExerciseDraft, scanLanguageVault } from '../language/curriculum';
+import { findMatchingStudyNote, formatWikilink, languagePaths, serializeLesson, serializeStudyNote } from '../language/markdown';
+import { CEFR_BANDS, LEDGER_CATEGORIES, PRACTICE_MODE_LABELS, PRACTICE_MODES, cleanLanguageFolder, isCefrBand, isPracticeMode, normalizeLedgerCategory, type ContrastPair } from '../language/types';
+import { noteTitle } from '../links';
 import type { LookupResult } from '../lookup';
 import { periodicPath, type Period } from '../periodic';
 import { addMediaChange, appendText, captureLinkChange, createNoteChange, noteChange, replaceExcerpt, safeNotePath, thoughtRecordChange } from './changes';
 import { searchNotes } from './context';
-import { object, type AssistantContext, type ResponseItem, type ToolCall, type ToolResult } from './types';
+import { object, type AssistantContext, type OpenLanguageRequest, type ResponseItem, type ToolCall, type ToolResult } from './types';
 
 const text = { type: 'string' }, list = { type: 'array', items: text };
 const period = { type: 'string', enum: ['day', 'week', 'month'] }, date = { ...text, description: 'Local YYYY-MM-DD. Empty means today (or its week/month).' };
@@ -44,6 +48,39 @@ export const assistantTools = (areas: readonly { name: string }[] = SPHERES): Re
   definition('list_calendars', 'List the built-in Epizen calendar and connected account calendars, including which allow writes.', {}),
   definition('list_events', 'Read local calendar events within a range of at most 31 days. Times must be ISO dates with a timezone offset.', { from: text, to: text }),
   definition('create_event', 'Create an explicitly requested calendar event. Choose a known writable calendar; include ISO start and end with timezone offsets.', { calendar: text, title: text, start: text, end: text, notes: text }),
+  definition('open_language', 'Open the Daily Note Language studio tab for daily practice, CEFR placement, or writing review without modifying an existing daily note. Empty strings mean default.', {
+    date,
+    intent: { type: 'string', enum: ['', 'curriculum', 'placement', 'check', 'exercise'] },
+    mode: { type: 'string', enum: ['', ...PRACTICE_MODES] },
+    topic: text,
+  }),
+  definition('create_language_exercise', 'Create a tailored Language lesson note in <LanguageFolder>/Lessons/ and open the Language studio. Empty title, cefrLevel, prompt, or pushedTargets use personalized defaults from Profile.md.', {
+    mode: { type: 'string', enum: [...PRACTICE_MODES] },
+    topic: text,
+    title: text,
+    cefrLevel: { type: 'string', enum: ['', ...CEFR_BANDS] },
+    prompt: text,
+    pushedTargets: list,
+  }),
+  definition('propose_study_note', 'Propose a conscious, learner-reviewed Study Note in <LanguageFolder>/Study Notes/<Title>.md. Never claim the Study Note is saved until the user reviews and approves it.', {
+    title: text,
+    category: { type: 'string', enum: [...LEDGER_CATEGORIES] },
+    cefr: { type: 'string', enum: [...CEFR_BANDS] },
+    corePrinciple: text,
+    learnerOriginal: text,
+    learnerRevised: text,
+    contrastPairs: {
+      type: 'array',
+      maxItems: 10,
+      items: {
+        type: 'object',
+        properties: { incorrect: text, correct: text, note: text },
+        required: ['incorrect', 'correct', 'note'],
+        additionalProperties: false,
+      },
+    },
+    practiceCues: list,
+  }),
 ];
 
 export interface AssistantToolPorts {
@@ -73,9 +110,15 @@ function integer(args: Record<string, unknown>, key: string, min = 0, max = 1000
 const FEATURE_TOOLS: Record<string, (keyof NonNullable<AssistantContext['features']>)[]> = {
   start_cbt: ['periodic', 'cbt'], save_thought_record: ['periodic', 'cbt'], open_period: ['periodic'], add_tasks: ['periodic'], update_period_section: ['periodic'], add_quest: ['periodic', 'quests'],
   lookup_media: ['library'], add_lookup_media: ['library'], add_media: ['library'], list_calendars: ['calendar'], list_events: ['calendar'], create_event: ['calendar'], plan_block: ['calendar'],
+  open_language: ['periodic', 'language'], create_language_exercise: ['periodic', 'language'], propose_study_note: ['periodic', 'language'],
+};
+const OPTIONAL_TOOL_ARGS: Record<string, readonly string[]> = {
+  open_language: ['date', 'intent', 'mode', 'topic'],
+  create_language_exercise: ['title', 'cefrLevel', 'prompt', 'pushedTargets'],
+  propose_study_note: ['learnerOriginal', 'learnerRevised'],
 };
 export function assertToolAvailable(name: string, context: AssistantContext): void {
-  for (const feature of FEATURE_TOOLS[name] ?? []) if (context.features?.[feature] === false) throw new Error(`Enable ${feature === 'cbt' ? 'CBT' : feature} in Settings → Plugins to use this action. Your notes are unchanged.`);
+  for (const feature of FEATURE_TOOLS[name] ?? []) if (context.features?.[feature] === false) throw new Error(`Enable ${feature === 'cbt' ? 'CBT' : feature === 'language' ? 'Language' : feature} in Settings → Plugins to use this action. Your notes are unchanged.`);
 }
 function instant(value: string): number {
   const time = Date.parse(value);
@@ -95,7 +138,8 @@ export function createToolHandler(root: string, ports: AssistantToolPorts) {
     if (!spec) throw new Error(`Unknown assistant action: ${call.name}`);
     const args = object(JSON.parse(call.arguments) as unknown);
     const parameters = object(spec.parameters), allowed = Object.keys(object(parameters.properties));
-    if (Object.keys(args).some((key) => !allowed.includes(key)) || allowed.some((key) => !Object.hasOwn(args, key))) throw new Error('This action’s arguments do not match its schema.');
+    const optionalKeys = OPTIONAL_TOOL_ARGS[call.name] ?? [];
+    if (Object.keys(args).some((key) => !allowed.includes(key)) || allowed.some((key) => !optionalKeys.includes(key) && !Object.hasOwn(args, key))) throw new Error('This action’s arguments do not match its schema.');
     const context = ports.context();
     assertToolAvailable(call.name, context);
     const readFresh = async (path: string) => { const value = await ports.readNote(root, safeNotePath(path)); active(); return value; };
@@ -209,6 +253,148 @@ export function createToolHandler(root: string, ports: AssistantToolPorts) {
         if (!calendars.some((item) => item.id === calendar && item.writable)) throw new Error('List calendars and choose a writable calendar before scheduling.');
         if (!title || end <= start || end - start > 7 * 86400000) throw new Error('Choose a title and an event interval of up to one week.');
         return { openCalendar: start, change: { kind: 'calendar', root, calendar, title, start, end, notes: string(args, 'notes'), description: `Schedule ${title}` } };
+      }
+      case 'open_language': {
+        const rawDate = Object.hasOwn(args, 'date') ? string(args, 'date', 10) : '';
+        const rawIntent = Object.hasOwn(args, 'intent') ? string(args, 'intent', 20) : '';
+        const rawMode = Object.hasOwn(args, 'mode') ? string(args, 'mode', 20) : '';
+        const rawTopic = Object.hasOwn(args, 'topic') ? string(args, 'topic', 300).trim() : '';
+        if (rawIntent && !['curriculum', 'placement', 'check', 'exercise'].includes(rawIntent)) {
+          throw new Error('Choose curriculum, placement, check, or exercise.');
+        }
+        if (rawMode && !isPracticeMode(rawMode)) {
+          throw new Error('Choose writing, grammar, vocabulary, or speaking.');
+        }
+        const targetDate = planningDate(rawDate, context.now);
+        const isoDate = formatDate(targetDate, 'YYYY-MM-DD');
+        const path = periodDestination(context, 'day', targetDate);
+        const before = await existing(path);
+        const seed = await daySeed(before, 'day', targetDate);
+        const openLanguage: OpenLanguageRequest = {
+          date: isoDate,
+          ...(rawIntent ? { intent: rawIntent as OpenLanguageRequest['intent'] } : {}),
+          ...(rawMode && isPracticeMode(rawMode) ? { mode: rawMode } : {}),
+          ...(rawTopic ? { topic: rawTopic } : {}),
+        };
+        const opened = openPeriod(context, path, 'day', targetDate, before, false, seed);
+        return { ...opened, openLanguage };
+      }
+      case 'create_language_exercise': {
+        const rawMode = string(args, 'mode', 20);
+        if (!isPracticeMode(rawMode)) throw new Error('Choose writing, grammar, vocabulary, or speaking.');
+        const rawTopic = string(args, 'topic', 300).trim();
+        const rawTitle = Object.hasOwn(args, 'title') ? string(args, 'title', 300).trim() : '';
+        const rawCefr = Object.hasOwn(args, 'cefrLevel') ? string(args, 'cefrLevel', 8).trim() : '';
+        if (rawCefr && !isCefrBand(rawCefr)) throw new Error('Choose a CEFR band from A1 to C2.');
+        const rawPrompt = Object.hasOwn(args, 'prompt') ? string(args, 'prompt', 8000).trim() : '';
+        const rawPushed = Object.hasOwn(args, 'pushedTargets') ? strings(args, 'pushedTargets') : [];
+
+        const folder = cleanLanguageFolder(context.languageFolder ?? '') || 'English';
+        const scan = scanLanguageVault(folder, context.files, context.texts);
+        const todayIso = formatDate(context.now, 'YYYY-MM-DD');
+        const dailyCandidate = context.dailyPath ?? periodicPath('day', context.now, context.periodic);
+
+        const draft = buildExerciseDraft({
+          folder: scan.folder,
+          date: todayIso,
+          mode: rawMode,
+          ...(scan.profile ? { profile: scan.profile } : {}),
+          studyNotes: scan.studyNotes,
+          lessons: scan.lessons,
+          ...(rawTopic ? { topic: rawTopic } : {}),
+          dailyNoteTitle: noteTitle(dailyCandidate),
+          ...(rawCefr && isCefrBand(rawCefr) ? { cefrTarget: rawCefr } : {}),
+        });
+
+        const pushedOutputTargets =
+          rawPushed.length > 0
+            ? rawPushed.slice(0, 8).map((label) => {
+                const matched = findMatchingStudyNote(label, scan.studyNotes);
+                if (matched) {
+                  return {
+                    label: label.includes('[[') ? label : `${label} (${formatWikilink(matched.path, matched.title)})`,
+                    met: false,
+                    concept: matched.concept,
+                    studyNotePath: matched.path,
+                  };
+                }
+                return { label, met: false };
+              })
+            : draft.pushedOutputTargets;
+
+        const lesson = {
+          ...draft,
+          ...(rawTitle ? { title: rawTitle } : {}),
+          ...(rawPrompt ? { prompt: rawPrompt } : {}),
+          pushedOutputTargets,
+        };
+        const after = serializeLesson(lesson, scan.folder);
+        const openPath = context.files.some((file) => file.path === dailyCandidate) ? dailyCandidate : lesson.path;
+        return {
+          change: noteChange(
+            context,
+            lesson.path,
+            null,
+            after,
+            `Create ${PRACTICE_MODE_LABELS[rawMode].toLowerCase()} exercise: ${lesson.topic}`,
+          ),
+          openPath,
+          openLanguage: {
+            date: todayIso,
+            intent: 'exercise',
+            mode: rawMode,
+            topic: lesson.topic,
+          },
+        };
+      }
+      case 'propose_study_note': {
+        const title = string(args, 'title', 200).trim();
+        if (!title) throw new Error('Give the study note a clear concept title.');
+        const category = normalizeLedgerCategory(string(args, 'category', 60));
+        const rawCefr = string(args, 'cefr', 8).trim();
+        if (!isCefrBand(rawCefr)) throw new Error('Choose a CEFR band from A1 to C2.');
+        const corePrinciple = string(args, 'corePrinciple', 4000).trim();
+        if (!corePrinciple) throw new Error('Include a concise core principle for the study note.');
+        const learnerOriginal = Object.hasOwn(args, 'learnerOriginal') ? string(args, 'learnerOriginal', 2000).trim() : '';
+        const learnerRevised = Object.hasOwn(args, 'learnerRevised') ? string(args, 'learnerRevised', 2000).trim() : '';
+        if (!Array.isArray(args.contrastPairs) || args.contrastPairs.length > 10) {
+          throw new Error('Provide up to 10 contrast pairs.');
+        }
+        const contrastPairs: ContrastPair[] = args.contrastPairs.map((rawPair) => {
+          const pair = object(rawPair);
+          if (Object.keys(pair).some((key) => key !== 'incorrect' && key !== 'correct' && key !== 'note')) {
+            throw new Error('Each contrast pair may only contain incorrect, correct, and note.');
+          }
+          const incorrect = string(pair, 'incorrect', 500);
+          const correct = string(pair, 'correct', 500);
+          const note = Object.hasOwn(pair, 'note') ? string(pair, 'note', 300).trim() : '';
+          return {
+            incorrect,
+            correct,
+            ...(note ? { note } : {}),
+          };
+        });
+        const practiceCues = strings(args, 'practiceCues');
+
+        const folder = cleanLanguageFolder(context.languageFolder ?? '') || 'English';
+        const destination = languagePaths(folder).studyNote(title);
+        const after = serializeStudyNote(
+          {
+            title,
+            category,
+            cefr: rawCefr,
+            corePrinciple,
+            ...(learnerOriginal ? { learnerOriginal } : {}),
+            ...(learnerRevised ? { learnerRevised } : {}),
+            contrastPairs,
+            practiceCues,
+          },
+          { folder, date: formatDate(context.now, 'YYYY-MM-DD') },
+        );
+        return {
+          change: noteChange(context, destination, null, after, `Create study note: ${title.replace(/[\r\n]/g, ' ')}`),
+          openPath: destination,
+        };
       }
       default: throw new Error('This action is unavailable.');
     }

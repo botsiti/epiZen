@@ -1,11 +1,13 @@
 import { dailyCalendarImport, type DailyCalendarImport } from './dailyCalendarImport';
 import type { Settings } from './api';
+import { DEFAULT_LANGUAGE_SETTINGS, normalizeLanguageSettings, savedLanguageSettings, type LanguageSettings } from './language/types';
 import type { PluginDisplays } from './pluginDisplay';
 
 import { PLUGINS, pluginDependencies, type PluginId } from './pluginCatalog';
 export { PLUGINS, requiredPlugin, type PluginId } from './pluginCatalog';
+export { DEFAULT_LANGUAGE_SETTINGS, normalizeLanguageSettings, savedLanguageSettings, type LanguageSettings };
 export type PluginSettings = Record<PluginId, boolean>;
-export interface PluginConfiguration { enabled: PluginSettings; home: HomeSections; checks: CheckInSettings; display: PluginDisplays }
+export interface PluginConfiguration { enabled: PluginSettings; home: HomeSections; checks: CheckInSettings; display: PluginDisplays; language: LanguageSettings }
 export const NO_PLUGINS = Object.fromEntries(PLUGINS.map(({ id }) => [id, false])) as PluginSettings;
 export const ALL_PLUGINS = Object.fromEntries(PLUGINS.map(({ id }) => [id, true])) as PluginSettings;
 export const CHECK_INS = [{ key: 'mood', label: 'Mood' }, { key: 'energy', label: 'Energy' }, { key: 'focus', label: 'Focus' }, { key: 'soc', label: 'Social' }, { key: 'sleep', label: 'Sleep' }] as const;
@@ -48,6 +50,7 @@ export function pluginSettings(settings: Settings, root: string): PluginSettings
     if (typeof saved[id] === 'boolean') return [id, saved[id]];
     if (id === 'editingToolbar') return [id, existing];
     if (id === 'spike') return [id, assistant.enabled === true || assistant.desktopPet === true];
+    if (id === 'language') return [id, false];
     if (id === 'habits' && legacyDefaults) return [id, legacy.habits !== false];
     if (id === 'cbt' && legacyDefaults) return [id, legacy.thoughtRecords !== false];
     // Before the separate switch, only a functioning focus timer showed the status item.
@@ -63,9 +66,9 @@ export function setPlugin(configured: PluginSettings, id: PluginId, enabled: boo
   if (enabled) for (const parent of pluginDependencies[id]) next[parent] = true;
   return next;
 }
-export function pluginPreferencesPatch(settings: Settings, root: string, plugins: PluginSettings, sections: HomeSections, checks?: CheckInSettings, display?: PluginDisplays, imports?: DailyCalendarImport): Settings {
+export function pluginPreferencesPatch(settings: Settings, root: string, plugins: PluginSettings, sections: HomeSections, checks?: CheckInSettings, display?: PluginDisplays, imports?: DailyCalendarImport, language?: LanguageSettings): Settings {
   const vaults = record(settings.vaults);
-  return { vaults: { ...vaults, [root]: { ...record(vaults[root]), plugins, homeSections: sections, ...(checks ? { checkIns: checks } : {}), ...(display ? { pluginDisplay: display } : {}), ...(imports ? { dailyCalendarImport: imports } : {}) } } };
+  return { vaults: { ...vaults, [root]: { ...record(vaults[root]), plugins, homeSections: sections, ...(checks ? { checkIns: checks } : {}), ...(display ? { pluginDisplay: display } : {}), ...(imports ? { dailyCalendarImport: imports } : {}), ...(language ? { language: normalizeLanguageSettings(language) } : {}) } } };
 }
 export function savedCheckIns(settings: Settings, root: string): CheckInSettings {
   const vault = record(record(settings.vaults)[root]);

@@ -99,6 +99,12 @@ const timer = (): TimerApi => ({
 // jsdom lays nothing out: the grid's top is at 0, so a time's place is its minutes past 07:00.
 const HOUR = 44;
 const y = (h: number, m = 0) => ((h * 60 + m - 7 * 60) / 60) * HOUR;
+/** The day column's header button, found by its date rather than its text, which other buttons can share. */
+const dayHead = (date: Date) => {
+  const head = screen.getAllByRole('button').find((button) => button.dataset.testid === 'cal-day-head' && button.dataset.date === dayKey(date));
+  if (!head) throw new Error(`no header button for ${dayKey(date)}`);
+  return head;
+};
 
 function setup(source = TEXT) {
   // Runs the edit on the day's text, as the app's writer does, and answers with the note's path.
@@ -321,7 +327,7 @@ describe('the calendar', () => {
 
   it('shows a day with its tasks beside it', async () => {
     setup();
-    await userEvent.click(screen.getByRole('button', { name: new RegExp(`^\\w+${DAY.getDate()}`) }));
+    await userEvent.click(dayHead(DAY));
     expect(screen.getByTestId('cal-view')).toHaveAttribute('data-mode', 'day');
     const side = screen.getByTestId('cal-day-tasks');
     expect(within(side).getAllByTestId('cal-day-task').map((row) => row.textContent)).toEqual([expect.stringContaining('58m'), expect.stringContaining('30m')]);
@@ -397,7 +403,7 @@ describe('the calendar', () => {
     }];
     const user = userEvent.setup();
     setup(TEXT.replace('[minutes::58]', '[minutes::58] <!-- focus-id: work -->'));
-    await user.click(screen.getByRole('button', { name: new RegExp(`^\\w+${DAY.getDate()}`) }));
+    await user.click(dayHead(DAY));
     await screen.findByTestId('cal-plan');
     const side = within(screen.getByTestId('cal-day-tasks'));
     fireEvent.contextMenu(side.getByText('refactor the settings screen'));

@@ -840,3 +840,22 @@ follow the corresponding plugins. A hidden panel can keep playing sound. Disabli
 closes the panel and stops sound while Focus timer keeps its own deadline. Existing vaults
 inherit the status item's former visibility on upgrade. Focus timer controls and pending-save
 recovery are also available from Settings → Focus timer when Calendar is disabled.
+
+**Language.** An opt-in per-vault plugin (`Language`, requiring `Periodic notes` and disabled by
+default on both new and upgraded vaults) adds a `Language` tab right after `CBT` on daily notes
+(`Overview | Tasks | Habits | Quests | CBT | Language`) and `/language` + `/english` commands in
+Spike. All state lives in ordinary Obsidian-compatible Markdown under the configured vault folder
+(`English/` by default, validated against hidden or `..` segments): `Profile.md` (CEFR `A1`–`C2`
+sub-skill indices, Nation's Four Strands balance and the spaced-retrieval Error & Concept Ledger),
+`Assessments/` (the Day-1 adaptive placement diagnostic and periodic check-ins), `Lessons/`
+(Writing, Grammar, Vocabulary and Speaking sessions keeping untouched learner prose or verbatim
+transcripts under `## Response`, structured `## Feedback`, and a `**Language:** [[...]]` link on
+that day's note), `Study Notes/`, and an optional `Curriculum Guide.md`. Study Notes are conscious:
+neither placement nor AI evaluation ever auto-creates files in `Study Notes/`; feedback links
+`[[Study Notes/...]]` only when the file exists in the vault and offers an explicit `+ Create Study
+Note` review sheet (or reviewed Spike proposal) when it does not. Reviewed prose uses calm
+`:root`-token `.lang-span` inline buttons paired with a synchronized `288px` feedback rail (and an
+anchored diff popover below `860px`, with no `backdrop-filter`): distinct underline geometry
+(`--metric-yellow` solid for grammar, `--graph-2` dashed for collocation/lexis, `--graph-3` dotted
+for register, `--accent-soft` for strengths) and muted `<del>` → semibold `<ins>` diffs on
+`--surface-interactive`, never red/green UI chrome.

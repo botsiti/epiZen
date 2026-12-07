@@ -32,7 +32,8 @@ import { DEFAULT_SOURCES, type LibrarySources } from '../../lib/librarySources';
 import { DEFAULT_FILE_PREFERENCES, folderProblem, type FilePreferences } from '../../lib/filePreferences';
 import { SettingRow } from './SettingRow';
 import { DailyImport } from './DailyImport';
-import { ALL_PLUGINS, DEFAULT_HOME_SECTIONS, checkInSettings, effectivePlugins, setPlugin, type PluginConfiguration, type PluginSettings, type HomeSections } from '../../lib/plugins';
+import { ALL_PLUGINS, DEFAULT_HOME_SECTIONS, DEFAULT_LANGUAGE_SETTINGS, checkInSettings, effectivePlugins, normalizeLanguageSettings, setPlugin, type PluginConfiguration, type PluginSettings, type HomeSections, type LanguageSettings } from '../../lib/plugins';
+import { languageFolderProblem } from '../../lib/language/types';
 import { PluginOptions, PluginPreferences } from './PluginPreferences';
 import { pluginDisplays, type PluginDisplays } from '../../lib/pluginDisplay';
 import './settings.css';
@@ -46,6 +47,7 @@ export interface SettingsDraft {
   pluginDisplay?: PluginDisplays;
   plugins?: PluginSettings;
   homeSections?: HomeSections;
+  language?: LanguageSettings;
   recognition?: PeriodicRecognition;
   periodic: PeriodicSettings;
   birthDate: string;
@@ -77,6 +79,7 @@ interface Props {
   initialSection?: Section;
   plugins?: PluginSettings;
   homeSections?: HomeSections;
+  language?: LanguageSettings;
   periodic: PeriodicSettings;
   birthDate: string;
   lifetimeYears?: number;
@@ -91,13 +94,13 @@ interface Props {
   onSave: (settings: SettingsDraft) => Promise<void>;
 }
 
-export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, spikeSettings, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, sources = DEFAULT_SOURCES, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
+export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, spikeSettings, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, sources = DEFAULT_SOURCES, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
   const id = useId();
   const heading = useRef<HTMLElement>(null);
   const [section, setSection] = useState<Section>(initialSection ?? (plugins ? 'plugins' : 'periodic'));
   const [seenSection, setSeenSection] = useState(initialSection);
   if (initialSection !== seenSection) { setSeenSection(initialSection); if (initialSection) setSection(initialSection); }
-  const [pluginDraft, setPluginDraft] = useState<PluginConfiguration>(() => ({ enabled: plugins ?? ALL_PLUGINS, home: homeSections, checks: checkInSettings(features.checkIns), display: pluginDisplay ?? pluginDisplays() }));
+  const [pluginDraft, setPluginDraft] = useState<PluginConfiguration>(() => ({ enabled: plugins ?? ALL_PLUGINS, home: homeSections, checks: checkInSettings(features.checkIns), display: pluginDisplay ?? pluginDisplays(), language: language ?? DEFAULT_LANGUAGE_SETTINGS }));
   const [selectedPeriod, setSelectedPeriod] = useState<Period>('day');
   const [query, setQuery] = useState('');
   // Keep unsubmitted connection fields in this Settings tab while browsing its sections.
@@ -141,6 +144,8 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
     if (!validLifetimeYears(Number(years))) { setSection('home'); setState({ error: 'Enter a positive whole number of years within the calendar range.' }); return 'Settings'; }
     const invalidFolder = folderProblem(fileDraft.noteFolder) ?? folderProblem(fileDraft.folderParent) ?? folderProblem(fileDraft.attachmentFolder);
     if (invalidFolder) { setSection('files'); setState({ error: invalidFolder }); return 'Settings'; }
+    const invalidLanguageFolder = languageFolderProblem(pluginDraft.language.folders.english);
+    if (invalidLanguageFolder) { if (section !== 'plugins' && section !== 'language') setSection('language'); setState({ error: invalidLanguageFolder }); return 'Settings'; }
     const keepBlankCategory = Boolean(rulesDraft?.categories.some((item) => isBlankNewCategory(item, rulesDraft.base)));
     let rewards: SettingsDraft['rewards'];
     if (rulesDraft && !keepBlankCategory) {
@@ -159,7 +164,8 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
     setSaving(true); setState({});
     try {
       const nextFeatures = plugins ? { ...featureDraft, habits: pluginDraft.enabled.habits, thoughtRecords: pluginDraft.enabled.cbt, checkIns: { ...pluginDraft.checks, enabled: pluginDraft.enabled.checkins } } : featureDraft;
-      await onSave({ ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display } : {}), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
+      const nextLanguage = normalizeLanguageSettings(pluginDraft.language);
+      await onSave({ ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage } : language ? { language: nextLanguage } : {}), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
       if (rewards) deferredRewardsRef.current = false;
       if (revisionRef.current === startedRevision) {
         if (!keepBlankCategory) setRulesDraft(undefined);
@@ -195,6 +201,7 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
   const setReading = (next: PeriodicRecognition) => { setRecognitionDraft(next); changed(); };
   const inlinePlugin = PLUGINS.find((plugin) => plugin.id === section && !plugin.setup);
   const pluginControls = {
+    folders,
     value: pluginDraft,
     onChange: (next: PluginConfiguration) => { setPluginDraft(next); changed(); },
     onSetup: navigate,

@@ -1,6 +1,6 @@
 import { NoteViewToggle } from '../editor/NoteViewToggle';
 import { useAutosave } from '../useAutosave';
-import { PluginAppearance, usePluginDisplay } from '../workspace/PluginDisplay';
+import { PluginAppearance, PluginSurface, usePluginDisplay } from '../workspace/PluginDisplay';
 import { useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent } from 'react';
 import { HabitIcon } from '../habits/HabitIcon';
 import { HabitValueControl } from '../habits/HabitValueControl';
@@ -25,12 +25,16 @@ import { DeleteTask, EditTask } from '../calendar/TaskDialogs';
 import { Tags, ThoughtWizard } from './ThoughtWizard';
 import type { PeriodicActions, PeriodicSpec } from './types';
 import { SleepField } from './SleepField';
-import { checkInSettings, CHECK_INS } from '../../lib/plugins';
+import { checkInSettings, CHECK_INS, DEFAULT_LANGUAGE_SETTINGS } from '../../lib/plugins';
+import { LanguageTab } from '../language/LanguageTab';
 
-const TABS = ['Overview', 'Tasks', 'Habits', 'Quests', 'CBT'] as const;
+const TABS = ['Overview', 'Tasks', 'Habits', 'Quests', 'CBT', 'Language'] as const;
 type Tab = (typeof TABS)[number];
 // The tab last shown, so the next day opens on it too. Kept for the session only.
 let lastTab: Tab = 'Overview';
+const EMPTY_LANGUAGE_PATHS: readonly string[] = [];
+const EMPTY_LANGUAGE_TEXTS: ReadonlyMap<string, string> = new Map();
+const DEFAULT_LANGUAGE_AI_CONFIG = { enabled: false, provider: 'codex', model: 'gpt-6.1-sol', effort: 'default' } as const;
 
 interface Props {
   spec: PeriodicSpec;
@@ -51,6 +55,12 @@ export function DayPage({ spec, path, text, actions }: Props) {
     setSeenThoughtRecord(spec.focusThoughtRecord);
     if (spec.features?.thoughtRecords !== false) setTab('CBT');
   }
+  const language = Boolean(spec.features?.language);
+  const [seenLanguageFocus, setSeenLanguageFocus] = useState<number>();
+  if (spec.focusLanguage !== undefined && spec.focusLanguage.token !== seenLanguageFocus) {
+    setSeenLanguageFocus(spec.focusLanguage.token);
+    if (language) setTab('Language');
+  }
   // The thought-record wizard: open on a record to edit it, or on nothing for a new one.
   const [wizard, setWizard] = useState<{ record?: ThoughtRecord }>();
   const [seenStart, setSeenStart] = useState<number>();
@@ -64,7 +74,7 @@ export function DayPage({ spec, path, text, actions }: Props) {
   };
   const habits = spec.features?.habits !== false;
   const thoughtRecords = spec.features?.thoughtRecords !== false;
-  const tabs = TABS.filter((item) => (habits || item !== 'Habits') && (thoughtRecords || item !== 'CBT') && (spec.features?.quests !== false || item !== 'Quests'));
+  const tabs = TABS.filter((item) => (habits || item !== 'Habits') && (thoughtRecords || item !== 'CBT') && (spec.features?.quests !== false || item !== 'Quests') && (language || item !== 'Language'));
   const activeTab = tabs.includes(tab) ? tab : 'Overview';
   const { date } = spec;
   const done = day.numbers.done;
@@ -119,6 +129,28 @@ export function DayPage({ spec, path, text, actions }: Props) {
           <QuestBoard quests={questsIn(spec.quests, date, addDays(date, 1))} art={spec.art} today={today()} onToggle={actions.onQuestToggle} onProgress={actions.onQuestProgress} onChange={actions.onQuestChange} />
         )}
         {activeTab === 'CBT' && thoughtRecords && <StreamTab day={day} actions={actions} thoughtRecords={thoughtRecords} onOpen={(record) => setWizard({ record })} />}
+        {activeTab === 'Language' && language && (
+          <PluginSurface id="language">
+            <LanguageTab
+              date={formatDate(date, 'YYYY-MM-DD')}
+              dailyNotePath={path}
+              dailyNoteTitle={noteTitle(path)}
+              vaultRoot={spec.language?.vaultRoot ?? ''}
+              settings={spec.language?.settings ?? DEFAULT_LANGUAGE_SETTINGS}
+              aiConfig={spec.language?.aiConfig ?? DEFAULT_LANGUAGE_AI_CONFIG}
+              voiceSettings={spec.language?.voiceSettings}
+              spokenReplies={spec.language?.spokenReplies}
+              filePaths={spec.language?.filePaths ?? EMPTY_LANGUAGE_PATHS}
+              texts={spec.language?.texts ?? EMPTY_LANGUAGE_TEXTS}
+              focus={spec.focusLanguage}
+              onOpenNote={actions.onOpenNote}
+              onOpenSettings={actions.onOpenSettings}
+              onNoteSaved={actions.onLanguageNoteSaved ?? (() => undefined)}
+              onRefreshVault={actions.onRefreshVault ?? (() => Promise.resolve())}
+              onRecordDailyActivity={actions.onRecordLanguageActivity}
+            />
+          </PluginSurface>
+        )}
       </div>
       {thoughtRecords && wizard && (
         <ThoughtWizard

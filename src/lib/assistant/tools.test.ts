@@ -1,5 +1,7 @@
 import { withSavedCover } from './changes';
 import { parseNote } from '../frontmatter';
+import { parseLesson, parseStudyNote, serializeProfile, serializeStudyNote } from '../language/markdown';
+import { createManualProfile } from '../language/placement';
 import { expect, it, vi } from 'vitest';
 import { builtInPeriodicText, DEFAULT_PERIODIC } from '../periodic';
 import { DEFAULT_ASSISTANT, type AssistantContext, type ToolCall } from './types';
@@ -113,4 +115,83 @@ it('includes calendar tasks in the reviewed daily-note creation and preserves an
   expect(existing.change.before).toBe(builtInPeriodicText('day', context.now));
   expect(existing.change.after).not.toContain('Swim');
   expect(ports.newDayText).toHaveBeenCalledTimes(1);
+});
+
+it('opens Language without writing an existing daily note, creates tailored exercises and conscious Study Notes, and honors feature gating', async () => {
+  const { ports, execute } = setup();
+  const profileMd = serializeProfile(createManualProfile('B2', '2026-11-08'), 'English');
+  const noteMd = serializeStudyNote(
+    { title: 'Present Perfect Continuous', category: 'Grammar', cefr: 'B2', corePrinciple: 'Ongoing active work.', contrastPairs: [], practiceCues: [] },
+    { date: '2026-11-08' },
+  );
+  ports.context = () => ({
+    ...context,
+    dailyPath: 'Today.md',
+    languageFolder: 'English',
+    features: { periodic: true, cbt: true, quests: true, library: true, calendar: true, language: true },
+    files: [
+      { path: 'Today.md', kind: 'note' },
+      { path: 'English/Profile.md', kind: 'note' },
+      { path: 'English/Study Notes/Present Perfect Continuous.md', kind: 'note' },
+    ],
+    texts: new Map([
+      ['Today.md', '### Tasks\n'],
+      ['English/Profile.md', profileMd],
+      ['English/Study Notes/Present Perfect Continuous.md', noteMd],
+    ]),
+  });
+  vi.mocked(ports.readNote).mockResolvedValue('### Tasks\n');
+
+  const opened = await execute(call('open_language', { date: '', intent: 'curriculum', mode: '', topic: '' }), signal());
+  expect(opened.change).toBeUndefined();
+  expect(opened.openPath).toBe('Today.md');
+  expect(opened.openLanguage).toEqual({ date: '2026-11-08', intent: 'curriculum' });
+
+  const exercise = await execute(
+    call('create_language_exercise', {
+      mode: 'writing',
+      topic: 'the future of AI',
+      title: '',
+      cefrLevel: '',
+      prompt: '',
+      pushedTargets: ['Present Perfect Continuous'],
+    }),
+    signal(),
+  );
+  if (exercise.change?.kind !== 'note') throw new Error('Expected lesson creation');
+  expect(exercise.change.before).toBeNull();
+  expect(exercise.change.path).toBe('English/Lessons/2026-11-08 Writing - The Future of AI.md');
+  expect(exercise.openLanguage).toEqual({
+    date: '2026-11-08',
+    intent: 'exercise',
+    mode: 'writing',
+    topic: 'The Future of AI',
+  });
+  const parsedLesson = parseLesson(exercise.change.after, exercise.change.path);
+  expect(parsedLesson?.cefrTarget).toBe('B2');
+  expect(parsedLesson?.pushedOutputTargets[0]?.studyNotePath).toBe('English/Study Notes/Present Perfect Continuous.md');
+
+  const studyProposal = await execute(
+    call('propose_study_note', {
+      title: 'Make vs Do Collocations',
+      category: 'Collocation',
+      cefr: 'B2',
+      corePrinciple: 'Use make for outcomes and breakthroughs; use do for tasks.',
+      learnerOriginal: 'Teams did a breakthrough.',
+      learnerRevised: 'Teams made a breakthrough.',
+      contrastPairs: [{ incorrect: 'do a breakthrough', correct: 'make a breakthrough', note: 'outcome noun' }],
+      practiceCues: ['Check nouns of creation after do/make.'],
+    }),
+    signal(),
+  );
+  if (studyProposal.change?.kind !== 'note') throw new Error('Expected study note proposal');
+  expect(studyProposal.change.before).toBeNull();
+  expect(studyProposal.change.path).toBe('English/Study Notes/Make vs Do Collocations.md');
+  expect(parseStudyNote(studyProposal.change.after, studyProposal.change.path)?.category).toBe('Collocation');
+
+  ports.context = () => ({
+    ...context,
+    features: { periodic: true, cbt: true, quests: true, library: true, calendar: true, language: false },
+  });
+  await expect(execute(call('open_language', {}), signal())).rejects.toThrow('Enable Language in Settings → Plugins');
 });

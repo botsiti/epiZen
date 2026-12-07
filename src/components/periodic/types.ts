@@ -9,6 +9,10 @@ import type { WeekHeading } from '../../lib/sections';
 import type { DayEntry } from '../../lib/rollup';
 import type { TaskEdit } from '../../lib/timeblocks';
 import type { MonthlyField } from '../../lib/monthlyReview';
+import type { VoiceSettings } from '../../lib/assistant/voice';
+import type { LanguageAiConfig } from '../../lib/language/ai';
+import type { LanguageSettings } from '../../lib/language/types';
+import type { LanguageTabFocus } from '../language/LanguageTab';
 
 /** What a periodic page reads besides its own note. Built by App from the vault; nothing in the note is code. */
 export interface PeriodicSpec {
@@ -17,6 +21,17 @@ export interface PeriodicSpec {
   focusToday?: Date;
   /** Explicit assistant request to open the form; a saved record only reveals the tab. */
   startThoughtRecord?: number;
+  /** Assistant or slash-command deep-link to reveal the Language tab and optional mode/intent. */
+  focusLanguage?: LanguageTabFocus;
+  language?: {
+    settings: LanguageSettings;
+    vaultRoot: string;
+    filePaths: readonly string[];
+    texts: ReadonlyMap<string, string>;
+    aiConfig: LanguageAiConfig;
+    voiceSettings?: VoiceSettings;
+    spokenReplies?: boolean;
+  };
   period: Period;
   features?: PeriodicFeatures;
   habits?: Habit[];
@@ -85,4 +100,9 @@ export interface PeriodicActions {
   onRecoverMonthlySection: (field: MonthlyField, value: string, source: string, expected: string, problem: string) => void;
   /** Stores a user-selected image as a new vault attachment. */
   onImportExpensePhoto: (bytes: Uint8Array) => Promise<string>;
+  /** Links a completed language lesson into the currently open daily note through its serialized writer. */
+  onRecordLanguageActivity?: (lessonPath: string, label: string) => Promise<string | undefined>;
+  onLanguageNoteSaved?: (path: string, text: string) => void;
+  onRefreshVault?: () => Promise<void>;
+  onOpenSettings?: (section?: string) => void;
 }

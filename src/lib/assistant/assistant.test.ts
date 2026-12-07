@@ -5,6 +5,9 @@ import { parseRecords } from '../cbt';
 import { assistantInstructions, readAssistantGuidance, currentAssistantContext, routingContext, searchNotes } from './context';
 import { addMediaChange, captureLinkChange, replaceExcerpt, safeNotePath, thoughtRecordChange } from './changes';
 import { continueRun, parseAgentResponse, startRun, ActionNeedsReview, type AgentPorts } from './agent';
+import { newConversation, parseConversation } from './conversation';
+import { serializeProfile, serializeStudyNote } from '../language/markdown';
+import { createManualProfile } from '../language/placement';
 import { DEFAULT_ASSISTANT, assistantPreferencesPatch, vaultAssistantSettings, type AgentRun, type AssistantContext, type ToolCall } from './types';
 
 const context: AssistantContext = {
@@ -156,9 +159,55 @@ it('reads only the root guides, refreshes their content, bounds excerpts and rep
 
 it('keeps multilingual and escaped guide/profile/note context within the native request byte limit', () => {
   const text = '🧬Я\n\u0000'.repeat(16000);
-  const ctx = { ...context, currentPath: 'Current.md', settings: { ...context.settings, shareCurrentNote: true }, texts: new Map([['Current.md', text], [context.settings.profilePath, text]]) };
+  const langProfile = serializeProfile({ ...createManualProfile('B2', '2026-11-08'), activeFocusTargets: Array.from({ length: 40 }, (_, i) => `Focus ${i} ${'🧬'.repeat(80)}`) }, 'English');
+  const studyNote = serializeStudyNote({ title: 'Present Perfect Continuous', category: 'Grammar', cefr: 'B2', corePrinciple: 'Ongoing actions.', contrastPairs: [], practiceCues: [] }, { date: '2026-11-08' });
+  const files = [
+    { path: 'Current.md', kind: 'note' as const },
+    { path: context.settings.profilePath, kind: 'note' as const },
+    { path: 'English/Profile.md', kind: 'note' as const },
+    { path: 'English/Study Notes/Present Perfect Continuous.md', kind: 'note' as const },
+  ];
+  const texts = new Map([
+    ['Current.md', text],
+    [context.settings.profilePath, text],
+    ['English/Profile.md', langProfile],
+    ['English/Study Notes/Present Perfect Continuous.md', studyNote],
+  ]);
+  const ctx: AssistantContext = {
+    ...context,
+    currentPath: 'Current.md',
+    languageFolder: 'English',
+    features: { periodic: true, cbt: true, quests: true, library: true, calendar: true, language: true },
+    settings: { ...context.settings, shareCurrentNote: true },
+    files,
+    texts,
+  };
   const instructions = assistantInstructions(ctx, { 'AGENTS.md': text, 'SPIKE.MD': text });
   expect(new TextEncoder().encode(instructions).length).toBeLessThan(100000);
   expect(instructions).toContain('🧬Я');
   expect(instructions).toContain('Current note data');
+  expect(instructions).toContain('Language learner context');
+  expect(instructions).toContain('Present Perfect Continuous');
+  expect(routingContext(ctx).language).toMatchObject({ folder: 'English', profile: 'English/Profile.md' });
+});
+
+it('validates openLanguage in persisted conversations and rejects malformed openLanguage payloads', () => {
+  const base = newConversation('/demo-copy');
+  const validAction = {
+    id: 'run:call-1',
+    call: { type: 'function_call' as const, call_id: 'call-1', name: 'create_language_exercise', arguments: '{}' },
+    change: { kind: 'note' as const, root: '/demo-copy', path: 'English/Lessons/2026-11-08 Writing - AI.md', before: null, after: '# AI\n', description: 'Create exercise' },
+    result: { openPath: 'English/Lessons/2026-11-08 Writing - AI.md', openLanguage: { date: '2026-11-08', intent: 'exercise' as const, mode: 'writing' as const, topic: 'AI' } },
+    status: 'review' as const,
+  };
+  const parsed = parseConversation({ revision: 1, state: { ...base, actions: [validAction] } }, '/demo-copy', base.id);
+  expect(parsed.state.actions[0]?.result.openLanguage).toEqual({ date: '2026-11-08', intent: 'exercise', mode: 'writing', topic: 'AI' });
+
+  expect(() =>
+    parseConversation(
+      { revision: 1, state: { ...base, actions: [{ ...validAction, result: { openLanguage: { intent: 'invalid-intent' } } }] } },
+      '/demo-copy',
+      base.id,
+    ),
+  ).toThrow('unreadable');
 });
