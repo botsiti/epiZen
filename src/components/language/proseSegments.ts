@@ -1,12 +1,70 @@
 import {
+  buildRichStudyNoteProposal,
+  countWords,
   findIssueQuoteRange,
   normalizeLedgerCategory,
   type CefrBand,
-  type ContrastPair,
   type FeedbackIssue,
   type StudyNoteProposal,
 } from '../../lib/language';
 import { textIdentity } from '../../lib/text';
+
+export function stripRawBackticks(raw: string): string {
+  return raw.replace(/`([^`]+)`/g, '$1');
+}
+
+export interface EssayStats {
+  words: number;
+  errorCount: number;
+  strengthCount: number;
+  errorsPer100w: string;
+  focusLabels: string[];
+}
+
+const SHORT_CATEGORY_LABEL: Readonly<Record<string, string>> = {
+  grammar: 'grammar',
+  collocation: 'word pairs',
+  lexis: 'word choice',
+  register: 'tone',
+};
+
+/**
+ * Computes calm, scannable header pill statistics matching the reviewed-essay card layout
+ * (`190 words · 5 errors · 2.6 / 100w · focus: articles, word pairs`).
+ */
+export function computeEssayStats(text: string, issues: readonly FeedbackIssue[]): EssayStats {
+  const words = countWords(text);
+  const errors = issues.filter((issue) => issue.category !== 'strength');
+  const strengthCount = issues.length - errors.length;
+  const errorCount = errors.length;
+  const rate = words > 0 ? (errorCount / words) * 100 : 0;
+  const errorsPer100w = rate === 0 ? '0' : rate < 10 ? rate.toFixed(1) : rate.toFixed(1);
+
+  // Rank focus tags by frequency (prefer concise concept tags when repeating, fallback to categories).
+  const counts = new Map<string, { label: string; n: number }>();
+  for (const issue of errors) {
+    const raw = (issue.concept || SHORT_CATEGORY_LABEL[issue.category] || issue.category)
+      .replace(/\s*\([^)]*\)/g, '')
+      .trim();
+    const label = raw.length <= 24 ? raw.toLowerCase() : (SHORT_CATEGORY_LABEL[issue.category] ?? issue.category);
+    const key = textIdentity(label);
+    const prev = counts.get(key);
+    if (prev) prev.n += 1;
+    else counts.set(key, { label, n: 1 });
+  }
+  const focusLabels = [...counts.values()]
+    .sort((a, b) => b.n - a.n || a.label.localeCompare(b.label))
+    .slice(0, 2)
+    .map((entry) => entry.label);
+
+  return {
+    words,
+    errorCount,
+    strengthCount,
+    errorsPer100w,
+    focusLabels,
+  };
+}
 
 export type ProseSegment =
   | {
@@ -178,50 +236,15 @@ export function buildProposalFromIssue(
     return (pKey && pKey === desiredKey) || (pKey && pKey === conceptKey);
   });
 
-  if (matched) {
-    return {
-      ...matched,
-      ...(matched.learnerOriginal ? {} : issue.exactQuote ? { learnerOriginal: issue.exactQuote } : {}),
-      ...(matched.learnerRevised ? {} : issue.replacement ? { learnerRevised: issue.replacement } : {}),
-      ...(matched.sourceLessonPath
-        ? {}
-        : sourceLessonPath
-          ? { sourceLessonPath }
-          : {}),
-    };
-  }
-
-  const pairs: ContrastPair[] = [];
-  if (issue.exactQuote.trim() && issue.replacement?.trim()) {
-    pairs.push({
-      incorrect: issue.exactQuote.trim(),
-      correct: issue.replacement.trim(),
-      note: 'from today’s draft',
-    });
-  } else {
-    pairs.push({
-      incorrect: '',
-      correct: '',
-    });
-  }
-
-  const cues: string[] = [];
-  if (issue.noticingCue?.trim()) {
-    cues.push(issue.noticingCue.trim());
-  }
-  cues.push(`Write one original sentence applying ${desiredTitle} to your current work or studies.`);
-
-  return {
+  return buildRichStudyNoteProposal({
     title: desiredTitle,
     category: normalizeLedgerCategory(issue.category),
     cefr: issue.band ?? fallbackBand,
-    corePrinciple:
-      issue.explanation.trim() ||
-      `Focus pattern for ${desiredTitle} (${issue.band ?? fallbackBand}).`,
+    corePrinciple: issue.explanation.trim(),
     ...(issue.exactQuote.trim() ? { learnerOriginal: issue.exactQuote.trim() } : {}),
     ...(issue.replacement?.trim() ? { learnerRevised: issue.replacement.trim() } : {}),
-    contrastPairs: pairs,
-    practiceCues: cues,
+    ...(issue.noticingCue?.trim() ? { noticingCue: issue.noticingCue.trim() } : {}),
     ...(sourceLessonPath ? { sourceLessonPath } : {}),
-  };
+    ...(matched ? { existingProposal: matched } : {}),
+  });
 }

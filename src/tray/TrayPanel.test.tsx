@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { parseDay } from '../lib/day';
-import { initialTimer, pause, start, startRest, type TimerState } from '../lib/timer';
+import { initialTimer, pause, start, startRest, tick, type TimerState } from '../lib/timer';
 import { panelView } from '../lib/tray';
 import { TrayPanel } from './TrayPanel';
 
@@ -133,6 +133,21 @@ describe('the menu bar’s panel', () => {
     const { send, user } = setup();
     await user.click(screen.getByTestId('tray-rest'));
     expect(send).toHaveBeenLastCalledWith({ kind: 'rest' });
+  });
+
+  it('asks whether to Relax, Skip or Exit in the menu bar when a Pomodoro finishes', async () => {
+    const running = start(initialTimer(), AT, { id: 'pomo-done', task: REVIEW, mode: 'pomodoro', minutes: 20 });
+    const finished = tick(running, AT + 20 * 60_000).state;
+    const { send, user } = setup(finished, AT + 20 * 60_000);
+    expect(screen.getByTestId('tray-break-prompt')).toHaveTextContent('You’ve got a Pomo.');
+    expect(screen.getByTestId('tray-break-prompt')).toHaveTextContent('Time to relax · 5 min break.');
+
+    await user.click(screen.getByTestId('tray-break-relax'));
+    expect(send).toHaveBeenLastCalledWith({ kind: 'start-break' });
+    await user.click(screen.getByTestId('tray-break-skip'));
+    expect(send).toHaveBeenLastCalledWith({ kind: 'skip-break' });
+    await user.click(screen.getByTestId('tray-break-exit'));
+    expect(send).toHaveBeenLastCalledWith({ kind: 'dismiss-break' });
   });
 
   it('opens today’s note, calendar and Epizen, and quits', async () => {

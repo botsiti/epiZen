@@ -8,9 +8,11 @@ import { formatMinutes } from '../../lib/day';
 import { addDays, addMonths, day, formatDate, startOfMonth, startOfWeek } from '../../lib/dates';
 import { earned, penalty, questsIn, questXp, type Quest, type QuestChange, type QuestEntry } from '../../lib/quests';
 import { rollup, type DayEntry } from '../../lib/rollup';
+import type { PomodoroRecord } from '../../lib/timer';
 import { Donut } from '../periodic/charts';
 import { QuestBoard } from '../periodic/Quests';
 import { FocusActivity } from './FocusActivity';
+import { PomodoroStats } from './PomodoroStats';
 import '../periodic/periodic.css';
 import './insights.css';
 
@@ -60,7 +62,25 @@ function MonthNavigation({ month, onChange, today }: { month: Date; onChange: (d
 }
 
 type Range = 'Weekly' | 'Monthly' | 'Yearly';
-export function StatisticsPage({ days, dayOf, today, showHabits, showQuestXp, rewards }: { showQuestXp?: boolean; rewards?: RewardSettings; days: DayEntry[]; dayOf: (date: Date) => DayEntry; today: Date; showHabits: boolean }) {
+export function StatisticsPage({
+  days,
+  dayOf,
+  today,
+  showHabits,
+  showQuestXp,
+  rewards,
+  pomodoroHistory,
+  vault,
+}: {
+  showQuestXp?: boolean;
+  rewards?: RewardSettings;
+  days: DayEntry[];
+  dayOf: (date: Date) => DayEntry;
+  today: Date;
+  showHabits: boolean;
+  pomodoroHistory?: readonly PomodoroRecord[];
+  vault?: string;
+}) {
   const display = usePluginDisplay('statistics');
   const taskColor = useTaskColor();
   const [period, setPeriod] = useState(today);
@@ -75,6 +95,7 @@ export function StatisticsPage({ days, dayOf, today, showHabits, showQuestXp, re
   return <div className="periodic-frame insights" data-testid="statistics-page">
     <header className="insights-header"><h1>Statistics</h1></header>
     {display.sections.activity && <FocusActivity dayOf={dayOf} today={today} />}
+    <PomodoroStats days={days} history={pomodoroHistory} today={today} vault={vault} />
     <section className="card glass insight-card"><div className="insight-card-head"><h2>Focus time by category</h2><div className="insight-range" role="group" aria-label="Focus period">{(['Weekly', 'Monthly', 'Yearly'] as const).map((item) => <button key={item} className={range === item ? 'chip-filter is-on' : 'chip-filter'} aria-pressed={range === item} onClick={() => setRange(item)}>{item}</button>)}</div></div>
       <div className="insight-period"><button className="shelf-all" onClick={() => changePeriod(-1)} aria-label="Previous focus period">←</button><strong>{periodLabel}</strong><button className="shelf-all" onClick={() => changePeriod(1)} aria-label="Next focus period">→</button></div>
       <div className="focus-analysis"><Donut parts={summary.byCategory.map(([meta, value]) => ({ color: taskColor(meta.name), value, label: `${meta.name}: ${formatMinutes(value)}` }))} center={<><strong>{formatMinutes(summary.totals.logged)}</strong><span>Focus time</span></>} /><div className="focus-breakdown">{summary.byCategory.length === 0 ? <p className="empty-line">No time logged in this period.</p> : summary.byCategory.map(([meta, value]) => <div className="focus-category" key={meta.name}><span style={{ color: taskColor(meta.name) }}>{meta.name}</span><span className="focus-track"><i style={{ width: `${summary.totals.logged ? value / summary.totals.logged * 100 : 0}%`, background: taskColor(meta.name) }} /></span><small>{Math.round(value / summary.totals.logged * 100)}% · {formatMinutes(value)}</small></div>)}</div></div>

@@ -96,7 +96,7 @@ When evaluating a Writing essay, Speaking transcript, or completed Grammar/Vocab
        - Try noticing: Which verb pairs with abstract discoveries or milestones (*make a discovery*, *make progress*)?
        - Study note: *(suggested: Make vs Do Collocations)*
      ```
-   - Follow **Richard Schmidt's Noticing Hypothesis**: pair a brief metalinguistic `Try noticing:` self-repair cue with a clear `Why:` explanation.
+   - Keep every `Why:` line **ADHD-friendly and straightforward**: 1 short sentence (~10–18 words) in plain everyday English, zero dense linguistics jargon. Pair with an optional ultra-short `Try noticing:` quick trick.
    - Check `<Language>/Study Notes/` before filling `Study note:`:
      - File exists on disk → `Study note: [[English/Study Notes/<Title>|<Title>]]`
      - File does NOT exist on disk → `Study note: *(suggested: <Concept Title>)*`

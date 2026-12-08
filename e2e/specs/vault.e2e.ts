@@ -1218,9 +1218,10 @@ describe('the demo vault', () => {
     await browser.waitUntil(() => read() === summarised, { timeout: 5000, timeoutMsg: 'the summary never reached the note' });
 
     await showTab('Tasks');
+    await clickInPage('[data-testid="composer-category-trigger"]');
     expect(await $$('[data-testid="composer-category"][aria-checked="true"]').length).toBe(1);
     await clickInPage('[data-testid="composer-category"][data-category="sport"]');
-    await expect($('[data-testid="composer-category"][data-category="sport"]')).toHaveAttribute('aria-checked', 'true');
+    await expect($('[data-testid="composer-category-trigger"]')).toHaveText('sport');
     await expect($('[data-testid="composer-text"]')).toBeFocused();
     await screenshot('25-day-task-composer');
     await browser.keys('evening run');
@@ -1241,6 +1242,14 @@ describe('the demo vault', () => {
       .replace('\ndone: 80\n', '\ndone: 67\n');
     await browser.waitUntil(() => read() === added, { timeout: 5000, timeoutMsg: 'the minutes never reached the note' });
     expect(await $$('[data-testid="task-card"]').length).toBe(6);
+    // Add and tick an actionable subtask under the new task.
+    const addedCard = $(`[data-testid="task-card"][data-line="${added.split('\n').indexOf('- [ ] #daily/sport — evening run [minutes::30]')}"]`);
+    await addedCard.$('[data-testid="task-add-subtask"]').click();
+    await addedCard.$('[data-testid="subtask-add-input"]').setValue('Warm up stretch');
+    await browser.keys('Enter');
+    await browser.waitUntil(() => read().includes('    - [ ] Warm up stretch'), { timeout: 5000, timeoutMsg: 'the subtask never reached the note' });
+    await addedCard.$('[data-testid="subtask-tick"]').click();
+    await browser.waitUntil(() => read().includes('    - [x] Warm up stretch'), { timeout: 5000, timeoutMsg: 'the subtask tick never reached the note' });
     await screenshot('25-day-tasks');
 
     // A right-click edits a task in place: new words, the same category and minutes.
@@ -1962,6 +1971,7 @@ describe('the demo vault', () => {
     await showMonth('August 2026');
     await $('[data-testid="calendar-day"][data-date="2026-08-14"]').click();
     await showTab('Tasks');
+    await clickInPage('[data-testid="composer-category-trigger"]');
     await clickInPage('[data-testid="composer-category"][data-category="sport"]');
     await expect($('[data-testid="composer-text"]')).toBeFocused();
     await browser.keys('combined install check');

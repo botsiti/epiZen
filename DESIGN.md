@@ -176,9 +176,13 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   to updates over 420ms, continuing from the displayed value when interrupted.
 - **Day**: tiles for XP, time logged (productive and recovery), tasks and habits; a check-in card
   where mood, energy, focus and social are set with a tap on a segment, and sleep and plan done are
-  typed; a donut of time by category; the tasks with clear tick feedback. Further tabs: task
-  cards with a composer, habit rows with illustrated icons and current and record streaks on hover or focus, the quests, and the stream (gratitude,
-  important, the stream itself, and thought-record sessions). No timeline: the calendar draws time.
+  typed; a donut of time by category; the tasks with clear tick feedback. Further tabs: a full-width
+  Tasks tab with a 54px progressive-disclosure composer (compact category popover `.composer-category-menu`
+  and optional inline draft steps) over unified Open and collapsible Completed editorial sheets, where
+  each task supports inline actionable Markdown subtasks (`    - [ ] step`), live step progress, quick
+  Pomodoro focus and inline editing; habit rows with illustrated icons and current and record streaks on
+  hover or focus, the quests, and the stream (gratitude, important, the stream itself, and thought-record
+  sessions). No timeline: the calendar draws time.
 - **Thought records**: the Obsidian CBT wizard in five steps, opened from the hero's Thought record
   chip or the Stream tab. A dark sage glass dialog with the bird, serif italic titles, a progress
   line, the emotion wheel (six cores around a soft colour ring, the open one lifted with a white
@@ -291,10 +295,16 @@ Each plan has one destination. The picker shows the account, calendar name and c
   are what counts, and the calendar is Calendar.
 - **Day**: one wide column and, beside it, the day's tasks with their minutes; pointing at one
   lights its events.
-- **Timer**. A compact digital readout shows remaining or elapsed time, the timer mode and the task.
-  The session colour ties the progress rail and primary transport control to the category. Paused
-  rounds show Resume. Rest has its own colour and duration choices. The sidebar pill carries the
-  task and time while the session is active.
+- **Timer**. A compact digital readout shows remaining or elapsed time, the timer mode, Pomodoro cycle
+  pips (collapsing to `N/M` above 6 rounds) and the task. The session colour ties the progress rail and
+  primary transport control to the category. Paused rounds show Resume. Short and long breaks use `--rest`
+  and trigger automatically after the configured Pomodoro interval (or present an actionable ready prompt
+  when auto-start is off). Settings → Focus timer configures Pomodoro, short break and long break durations,
+  rounds per long break, auto-start break / next Pomodoro toggles, break notifications (native macOS banner
+  plus a zero-blur in-app `.break-toast`) and synthesized Web Audio break melodies with live preview. Both
+  Focus timer settings and Statistics include visual Pomodoro statistics across Today, Week, Month and Year
+  with category-stacked bar charts and category breakdowns. The sidebar pill carries the task and time while
+  the session is active.
 - **Writes**: drawing on empty time (a drag, or a click for half an hour, on 15-minute marks) plans
   a task: an event in Calendar written as Senioro writes one (the category as its title, the task's
   words as its notes, in the category's calendar), linked to the task. The note only gets the task
@@ -323,7 +333,10 @@ The menu bar shows the main window’s focus timer and gives quick access to the
 - **Sound**. Choose White noise, Brown noise, Rain or Forest birds. The player has a dedicated Play/Pause
   control and volume slider. The two field recordings ship with their CC0 credits. Playback
   continues while the panel is closed. Quitting or disabling the tray stops playback.
-- **Tasks**. The active timer has one place to pause, resume, stop, or skip rest. The task list
+- **Tasks**. The active timer has one place to pause, resume, stop, or skip rest. When a Pomodoro
+  finishes with Auto-start break disabled (the default), the menu bar shows the ready break duration
+  and opens directly to an intuitive completion screen (`You’ve got a Pomo. / Time to relax.`) with
+  Relax, Skip (starts the next focus round) and Exit controls. The task list
   shows open tasks in note order with their category and logged time. The category label uses the
   first linked plan’s calendar colour for today, falling back to the task category’s colour. Completed tasks sit under
   a closed disclosure with a count and show struck-through titles when expanded. Ready tasks
@@ -843,19 +856,27 @@ recovery are also available from Settings → Focus timer when Calendar is disab
 
 **Language.** An opt-in per-vault plugin (`Language`, requiring `Periodic notes` and disabled by
 default on both new and upgraded vaults) adds a `Language` tab right after `CBT` on daily notes
-(`Overview | Tasks | Habits | Quests | CBT | Language`) and `/language` + `/english` commands in
-Spike. All state lives in ordinary Obsidian-compatible Markdown under the configured vault folder
-(`English/` by default, validated against hidden or `..` segments): `Profile.md` (CEFR `A1`–`C2`
-sub-skill indices, Nation's Four Strands balance and the spaced-retrieval Error & Concept Ledger),
-`Assessments/` (the Day-1 adaptive placement diagnostic and periodic check-ins), `Lessons/`
-(Writing, Grammar, Vocabulary and Speaking sessions keeping untouched learner prose or verbatim
-transcripts under `## Response`, structured `## Feedback`, and a `**Language:** [[...]]` link on
-that day's note), `Study Notes/`, and an optional `Curriculum Guide.md`. Study Notes are conscious:
-neither placement nor AI evaluation ever auto-creates files in `Study Notes/`; feedback links
-`[[Study Notes/...]]` only when the file exists in the vault and offers an explicit `+ Create Study
-Note` review sheet (or reviewed Spike proposal) when it does not. Reviewed prose uses calm
-`:root`-token `.lang-span` inline buttons paired with a synchronized `288px` feedback rail (and an
-anchored diff popover below `860px`, with no `backdrop-filter`): distinct underline geometry
-(`--metric-yellow` solid for grammar, `--graph-2` dashed for collocation/lexis, `--graph-3` dotted
-for register, `--accent-soft` for strengths) and muted `<del>` → semibold `<ins>` diffs on
-`--surface-interactive`, never red/green UI chrome.
+(`Overview | Tasks | Habits | Quests | CBT | Language`), a read-only `DailyEssayCard` on that day's
+`Overview` tab whenever today has saved or reviewed language practice, visual read-mode pages for
+`language-study-note` and `language-lesson` files (switching cleanly to raw Markdown via `⌘E`), and
+`/language` + `/english` commands in Spike. All state lives in ordinary Obsidian-compatible Markdown
+under the configured vault folder (`English/` by default, validated against hidden or `..` segments):
+`Profile.md` (CEFR `A1`–`C2` sub-skill indices, Nation's Four Strands balance and the spaced-retrieval
+Error & Concept Ledger), `Assessments/` (the Day-1 adaptive placement diagnostic and periodic
+check-ins), `Lessons/` (Writing, Grammar, Vocabulary and Speaking sessions keeping untouched learner
+prose or verbatim transcripts under `## Response` / `## Transcript`, structured `## Feedback`, and a
+`**Language:** [[...]]` link on that day's note), `Study Notes/`, and an optional `Curriculum
+Guide.md`. Study Notes are conscious: neither placement nor AI evaluation ever auto-creates files in
+`Study Notes/`. Instead of a generic recommendation hero, the `Language` tab highlights the learner's
+clickable `MistakesBoard` (`All / Needs note / Saved`) alongside a streamlined mode bar; clicking a
+mistake opens its quick rule, real slips and a conscious `+ Create study note` action (opening
+`StudyNoteSheet` with a live visual card preview and optional AI card drafting). Study notes render as
+minimalistic, glanceable visual rule cards (`memory_hook` shortcut bar, Core Rule, `Quick Rules`
+formula cards, red/green `Don't say → Say` contrast pairs, `Watch Out` traps, `From My Writing`
+history and an interactive `10-second check` tap quiz with zero disk writes). Grammar and Vocabulary
+use a focused one-at-a-time tap-to-answer stepper (4-option multiple choice and word-chunk tiles, no
+answer-spoiling hints). Speaking provides calm cue points and microphone dictation/transcription with
+no robotic system TTS playback. Reviewed essays render screenshot-clean marked copy over untouched
+learner prose using `:root` `--metric-red` strikethrough cut pills and toggleable `--metric-green`
+add pills paired with a synchronized `312px` ADHD-friendly feedback rail (or inline inspector on the
+daily overview card and narrow panes, with zero `backdrop-filter`).

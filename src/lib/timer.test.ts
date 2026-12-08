@@ -3,18 +3,22 @@ import {
   blockBetween,
   dayKey,
   dayOfKey,
+  dismissPendingBreak,
   formatSeconds,
   heartbeat,
   initialTimer,
   pause,
   readTimer,
+  resetCycle,
   restLeft,
   restore,
   resume,
   retask,
+  setPrefs,
   setRest,
   settle,
   shownSeconds,
+  skipBreakToFocus,
   start,
   startRest,
   stop,
@@ -76,22 +80,87 @@ describe('the timer', () => {
     ]);
   });
 
-  it('completes a pomodoro: writes the block, starts the rest and chimes, and never starts the next round', () => {
+  it('completes a pomodoro: writes the block, records history, waits for break confirmation by default, and supports auto-start break when enabled', () => {
     const running = begin('pomodoro', at(10, 0), 25);
     const almost = tick(running, at(10, 24, 59));
     expect(almost.chime).toBeUndefined();
     expect(almost.state.session?.id).toBe('s1');
     expect(almost.state.pending).toEqual([]);
+    // By default autoStartBreak is off: presents pendingBreak instead of auto-starting rest.
     const done = tick(running, at(10, 25));
     expect(done.chime).toBe('focus');
+    expect(done.event).toMatchObject({ kind: 'focus', breakKind: 'short', breakSeconds: 300, autoStarted: false, cycleCompleted: 1, cycleTarget: 4 });
     expect(done.state.session).toBeUndefined();
+    expect(done.state.rest).toBeUndefined();
+    expect(done.state.pendingBreak).toMatchObject({ kind: 'short', seconds: 300, minutes: 25, cycleCompleted: 1, cycleTarget: 4 });
+    expect(done.state.cycleCount).toBe(1);
+    expect(done.state.history).toHaveLength(1);
+    expect(done.state.history[0]).toMatchObject({ day: '2026-10-27', start: min(10, 0), end: min(10, 25), minutes: 25, category: 'code', taskLabel: 'mrSuit skills' });
     expect(blocks(done.state)).toEqual([['2026-10-27', min(10, 0), min(10, 25)]]);
-    expect(done.state.rest).toEqual({ startedAt: at(10, 25), seconds: 367 });
-    expect(restLeft(done.state.rest!, at(10, 26))).toBe(307);
-    const rested = tick(done.state, at(10, 31, 7));
+
+    // Clicking Relax starts the earned rest; clicking Skip starts the next round immediately.
+    const relaxed = startRest(done.state, at(10, 25));
+    expect(relaxed.rest).toEqual({ startedAt: at(10, 25), seconds: 300, kind: 'short' });
+    expect(restLeft(relaxed.rest!, at(10, 26))).toBe(240);
+    const rested = tick(relaxed, at(10, 30));
     expect(rested.chime).toBe('rest');
+    expect(rested.event).toMatchObject({ kind: 'rest', breakKind: 'short', autoStartedFocus: false });
     expect(rested.state.rest).toBeUndefined();
     expect(rested.state.session).toBeUndefined();
+
+    const skipped = skipBreakToFocus(done.state, at(10, 25, 10), 's-next');
+    expect(skipped.pendingBreak).toBeUndefined();
+    expect(skipped.session).toMatchObject({ id: 's-next', mode: 'pomodoro', planned: 25 * 60, task: TASK });
+  });
+
+  it('triggers a long break after the configured number of Pomodoros and resets the cycle', () => {
+    let state = setPrefs(initialTimer(), { minutes: 20, rest: 5 * 60, longBreak: 20 * 60, longBreakInterval: 3, autoStartBreak: true });
+    for (let round = 1; round <= 3; round += 1) {
+      const startAt = at(9 + round, 0);
+      state = start(state, startAt, { id: `r${round}`, task: TASK, mode: 'pomodoro', minutes: 20 });
+      const finished = tick(state, startAt + 20 * 60_000);
+      state = finished.state;
+      if (round < 3) {
+        expect(finished.event).toMatchObject({ kind: 'focus', breakKind: 'short', breakSeconds: 300, cycleCompleted: round, cycleTarget: 3 });
+        expect(state.rest).toEqual({ startedAt: startAt + 20 * 60_000, seconds: 300, kind: 'short' });
+        expect(state.cycleCount).toBe(round);
+      } else {
+        expect(finished.event).toMatchObject({ kind: 'focus', breakKind: 'long', breakSeconds: 1200, cycleCompleted: 3, cycleTarget: 3 });
+        expect(state.rest).toEqual({ startedAt: startAt + 20 * 60_000, seconds: 1200, kind: 'long' });
+        expect(state.cycleCount).toBe(0);
+      }
+    }
+    expect(state.history).toHaveLength(3);
+  });
+
+  it('offers a pending break when autoStartBreak is off, and auto-starts next Pomodoro when autoStartPomodoro is on', () => {
+    let state = setPrefs(initialTimer(), { minutes: 20, rest: 300, longBreak: 1200, longBreakInterval: 2, autoStartBreak: false, autoStartPomodoro: true });
+    state = start(state, at(10, 0), { id: 'p1', task: TASK, mode: 'pomodoro', minutes: 20 });
+    const done = tick(state, at(10, 20));
+    expect(done.state.rest).toBeUndefined();
+    expect(done.state.pendingBreak).toMatchObject({ kind: 'short', seconds: 300, minutes: 20, cycleCompleted: 1, cycleTarget: 2 });
+    expect(done.event).toMatchObject({ kind: 'focus', autoStarted: false, breakKind: 'short' });
+    // Dismissing clears it; starting rest launches it with the pending break duration.
+    expect(dismissPendingBreak(done.state).pendingBreak).toBeUndefined();
+    const resting = startRest(done.state, at(10, 21));
+    expect(resting.pendingBreak).toBeUndefined();
+    expect(resting.rest).toEqual({ startedAt: at(10, 21), seconds: 300, kind: 'short' });
+    // When rest expires on the same day with autoStartPomodoro enabled, next round begins automatically.
+    const nextRound = tick(resting, at(10, 26), () => 'p2');
+    expect(nextRound.chime).toBe('rest');
+    expect(nextRound.event).toMatchObject({ kind: 'rest', autoStartedFocus: true });
+    expect(nextRound.state.session).toMatchObject({ id: 'p2', mode: 'pomodoro', planned: 20 * 60, task: TASK });
+    expect(resetCycle(done.state).cycleCount).toBe(0);
+  });
+
+  it('does not auto-start a next Pomodoro across midnight onto yesterday’s task', () => {
+    let state = setPrefs(initialTimer(), { minutes: 20, rest: 300, autoStartBreak: true, autoStartPomodoro: true });
+    state = start(state, at(23, 38), { id: 'late', task: TASK, mode: 'pomodoro', minutes: 20 });
+    const rested = tick(state, at(23, 58)).state;
+    const afterMidnight = tick(rested, at(0, 5, 0, 28));
+    expect(afterMidnight.chime).toBe('rest');
+    expect(afterMidnight.event).toMatchObject({ kind: 'rest', autoStartedFocus: false });
+    expect(afterMidnight.state.session).toBeUndefined();
   });
 
   it('counts a pomodoro’s pauses out of its round, and seals it where the round was reached', () => {
@@ -106,8 +175,8 @@ describe('the timer', () => {
     const state = setRest(initialTimer(), 600);
     expect(state.prefs.rest).toBe(600);
     const resting = startRest(state, at(12, 0));
-    expect(resting.rest).toEqual({ startedAt: at(12, 0), seconds: 600 });
-    expect(setRest(resting, 180).rest).toEqual({ startedAt: at(12, 0), seconds: 180 });
+    expect(resting.rest).toEqual({ startedAt: at(12, 0), seconds: 600, kind: 'short' });
+    expect(setRest(resting, 180).rest).toEqual({ startedAt: at(12, 0), seconds: 180, kind: 'short' });
     expect(start(resting, at(12, 1), { id: 's2', task: TASK, mode: 'stopwatch' }).rest).toBeUndefined();
   });
 
@@ -150,10 +219,12 @@ describe('the timer', () => {
     const saved = readTimer(JSON.parse(JSON.stringify(restore(stopped, at(11, 0)))));
     expect(saved).toEqual(stopped);
     expect(settle(saved, saved.pending[0]!.id).pending).toEqual([]);
-    expect(readTimer({ session: { id: 1 }, pending: [{ id: 'x' }], prefs: { minutes: 9999, rest: -1 } })).toEqual({
+    expect(readTimer({ session: { id: 1 }, pending: [{ id: 'x' }], prefs: { minutes: 9999, rest: -1, longBreak: 99999, longBreakInterval: 99, melody: 'unknown' } })).toEqual({
       ...initialTimer(),
-      prefs: { mode: 'pomodoro', minutes: 240, rest: 10 },
+      prefs: { ...initialTimer().prefs, mode: 'pomodoro', minutes: 240, rest: 10, longBreak: 7200, longBreakInterval: 12, melody: 'aurora' },
     });
+    // Preserves legacy saved rest durations (e.g. 367s) cleanly.
+    expect(readTimer({ pending: [], prefs: { mode: 'pomodoro', minutes: 25, rest: 367 } }).prefs.rest).toBe(367);
     expect(readTimer('nonsense')).toEqual(initialTimer());
   });
 

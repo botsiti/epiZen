@@ -441,8 +441,8 @@ export const DETERMINISTIC_PROSE_PATTERNS: readonly HeuristicPattern[] = [
     band: 'B2',
     replace: (m) => `${m[1] ?? 'have'} been ${(m[2] ?? 'working').replace(/ed$/i, '')}ing`,
     explanation:
-      'Active ongoing meaning uses have/has been + verb-ing; combining been + past participle creates an unintended passive.',
-    noticingCue: 'Is the subject actively performing this ongoing action, or receiving it?',
+      'They are doing the action right now → use have/has been + -ing. (-ed makes it passive.)',
+    noticingCue: 'Who is doing the action? Subject = -ing. Someone else = -ed.',
   },
   {
     regex: /\b(do|did|does|doing|done)\s+(a\s+)?(breakthrough|mistake|mistakes|decision|decisions|progress|effort)\b/gi,
@@ -464,8 +464,8 @@ export const DETERMINISTIC_PROSE_PATTERNS: readonly HeuristicPattern[] = [
       const cap = (m[1] ?? '')[0] === (m[1] ?? '')[0]?.toUpperCase() ? mapped[0]!.toUpperCase() + mapped.slice(1) : mapped;
       return `${cap} ${m[2] ?? ''}${m[3] ?? ''}`;
     },
-    explanation: 'Outcomes, choices, errors, and breakthroughs collocate with make rather than do.',
-    noticingCue: 'Does this noun describe a result/choice you create (make) or a routine activity (do)?',
+    explanation: 'New results (mistake, decision, breakthrough) use make, not do.',
+    noticingCue: 'Does something new exist afterward? Yes = make. Just a task = do.',
   },
   {
     regex: /\bimpact\s+to\b/gi,
@@ -473,17 +473,68 @@ export const DETERMINISTIC_PROSE_PATTERNS: readonly HeuristicPattern[] = [
     concept: 'Noun Preposition Collocations',
     band: 'B2',
     replace: () => 'impact on',
-    explanation: 'As a noun or verb of effect, impact takes the preposition on (or upon in formal prose), not to.',
-    noticingCue: 'Check which preposition naturally follows nouns of influence (impact/effect/influence on).',
+    explanation: 'Impact always connects with on, never to.',
+    noticingCue: 'Remember as one chunk: impact-on, effect-on, influence-on.',
   },
   {
-    regex: /\bdepend\s+of\b/gi,
+    regex: /\bdepend(s|ed|ing)?\s+of\b/gi,
     category: 'collocation',
     concept: 'Verb Preposition Collocations',
     band: 'B1',
-    replace: () => 'depend on',
-    explanation: 'Depend always pairs with on (or upon), never of.',
-    noticingCue: 'Which preposition follows verbs of reliance (depend/rely/count on)?',
+    replace: (m) => `depend${m[1] ?? ''} on`,
+    explanation: 'Depend always pairs with on, never of.',
+    noticingCue: 'Same family: depend on, rely on, count on.',
+  },
+  {
+    regex: /\bmore\s+(faster|sadder|bigger|better|worse|easier|harder|smaller|older|younger|sad|fast|big)\b/gi,
+    category: 'grammar',
+    concept: 'Comparative Structures',
+    band: 'A2',
+    replace: (m) => {
+      const w = (m[1] ?? '').toLowerCase();
+      if (w === 'sad') return 'sadder';
+      if (w === 'fast') return 'faster';
+      if (w === 'big') return 'bigger';
+      return m[1] ?? w;
+    },
+    explanation: 'Short words take -er only — never put "more" in front of them.',
+    noticingCue: '1 syllable = -er. 2+ syllables = more. Never both.',
+  },
+  {
+    regex: /\b([Ii]n)\s+(USA|UK|United States|United Kingdom)\b/g,
+    category: 'grammar',
+    concept: 'Articles (a / an / the)',
+    band: 'B1',
+    replace: (m) => `${m[1] ?? 'in'} the ${m[2] ?? 'USA'}`,
+    explanation: 'Countries with States or Kingdom always need "the".',
+    noticingCue: 'Always say: the USA, the UK, the Netherlands.',
+  },
+  {
+    regex: /\b(to|for|in)\s+the\s+society\b/gi,
+    category: 'grammar',
+    concept: 'Articles (a / an / the)',
+    band: 'B1',
+    replace: (m) => `${m[1] ?? 'for'} society`,
+    explanation: 'Society in general does not take "the".',
+    noticingCue: 'General concept (society, nature, life) → drop "the".',
+  },
+  {
+    regex: /\b(informations|advices|equipments|feedbacks)\b/gi,
+    category: 'grammar',
+    concept: 'Countable vs Uncountable Nouns',
+    band: 'B1',
+    replace: (m) => (m[1] ?? '').slice(0, -1),
+    explanation: 'Uncountable noun — it stays singular and never gets -s.',
+    noticingCue: 'No -s on information, advice, feedback, research, equipment.',
+  },
+  {
+    regex: /\bsince\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten|many|several|a few)\s+(years?|months?|weeks?|days?|hours?)\b/gi,
+    category: 'grammar',
+    concept: 'Present Perfect Duration',
+    band: 'B1',
+    replace: (m) => `for ${m[1] ?? ''} ${m[2] ?? ''}`,
+    explanation: 'Use "for" with a length of time. "Since" is only for a start point (since 2022).',
+    noticingCue: 'How long = for. When it started = since.',
   },
   {
     regex: /\ba\s+lot\s+of\s+(big\s+)?(changes|things|problems|issues)\b/gi,
@@ -491,8 +542,8 @@ export const DETERMINISTIC_PROSE_PATTERNS: readonly HeuristicPattern[] = [
     concept: 'Formal & Professional Register',
     band: 'B2',
     replace: (m) => `substantial ${m[2] ?? 'shifts'}`,
-    explanation: 'In analytical prose, replace conversational quantifiers (a lot of) with precise academic modifiers.',
-    noticingCue: 'Could a single high-precision adjective + noun carry this phrase more crisply?',
+    explanation: 'Swap casual "a lot of" for one sharper word in essays.',
+    noticingCue: 'One precise word hits harder than "a lot of big...".',
   },
 ];
 
@@ -542,10 +593,10 @@ export function detectDeterministicIssues(text: string, targetBand: CefrBand): F
           range: [match.index, match.index + exactQuote.length],
         });
       }
-      if (issues.length >= 5) break;
+      if (issues.length >= 8) break;
       match = regex.exec(text);
     }
-    if (issues.length >= 5) break;
+    if (issues.length >= 8) break;
   }
 
   // Detect one concrete strength sentence with contrastive/concessive framing if present.

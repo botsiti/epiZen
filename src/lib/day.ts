@@ -14,6 +14,17 @@ export interface TimeBlock {
   line: number;
 }
 
+/** An indented checklist step under a parent daily task, e.g. `    - [ ] Draft release notes`. */
+export interface DaySubtask {
+  line: number;
+  offset: number;
+  done: boolean;
+  /** Raw text after `- [ ] `, kept for exact conditional matching on edits/toggles. */
+  text: string;
+  /** Readable label for the checklist step. */
+  label: string;
+}
+
 export interface DayTask extends Omit<Task, 'category'> {
   /** The task as it reads: no tag, fields or comments. */
   label: string;
@@ -21,6 +32,8 @@ export interface DayTask extends Omit<Task, 'category'> {
   habitValue?: number;
   category?: Category;
   blocks: TimeBlock[];
+  /** Actionable checklist steps indented under this task. */
+  subtasks: DaySubtask[];
 }
 
 export interface DayTotals {
@@ -68,7 +81,14 @@ export interface Day {
 
 const BLOCK = /^[ \t]*(?:>[ \t]*)*[-*+][ \t]+(\d{1,2}):(\d{2})[ \t]*[–—-][ \t]*(\d{1,2}):(\d{2})\b/;
 const SUBTASK = /^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+\[[ xX]\]/;
+const FOCUS_ID_TAG = /<!--\s*focus-id:\s*[\w-]+\s*-->/;
 const indent = (line: string) => /^[ \t]*/.exec(line)?.[0].replace(/\t/g, '    ').length ?? 0;
+const quoteDepth = (line: string) => (/^[ \t]*(?:>[ \t]*)*/.exec(line)?.[0].match(/>/g) ?? []).length;
+/** Indentation of a list item inside its quote level (tabs expand to 4 spaces). */
+const listDepth = (line: string) => {
+  const afterQuotes = line.replace(/^[ \t]*(?:>[ \t]*)+/, '');
+  return (/^[ \t]*/.exec(afterQuotes)?.[0] ?? '').replace(/\t/g, '    ').length;
+};
 
 /**
  * The time blocks listed under the task on that line, one indent deeper. A subtask's blocks
@@ -149,10 +169,49 @@ export function parseDay(text: string): Day {
       label: taskLabel(task.text),
       category: task.category === undefined ? undefined : category(task.category),
       blocks: blocksUnder(lines, task.line),
+      subtasks: [],
     }),
   );
-  // The template's empty `- [ ] ` is a place to type, not a task.
-  const tasks = all.filter((task) => !task.habit && (task.label || task.category || task.minutes));
+  // Group plain indented checklist items under their parent task while preserving categorized
+  // or timed nested tasks (and top-level tasks) as full daily tasks.
+  const tasks: DayTask[] = [];
+  let parent: { task: DayTask; quotes: number; depth: number } | undefined;
+  for (const item of all) {
+    if (item.habit) continue;
+    const raw = lines[item.line] ?? '';
+    const q = quoteDepth(raw);
+    const d = listDepth(raw);
+    const isPlainChild =
+      parent !== undefined &&
+      q === parent.quotes &&
+      d > parent.depth &&
+      item.category === undefined &&
+      item.minutes === undefined &&
+      !FOCUS_ID_TAG.test(item.text) &&
+      lines.slice(parent.task.line + 1, item.line).every((mid) => {
+        if (!mid.trim()) return true;
+        return quoteDepth(mid) === parent!.quotes && listDepth(mid) > parent!.depth;
+      });
+    if (isPlainChild && parent) {
+      if (item.label || item.text.trim()) {
+        parent.task.subtasks.push({
+          line: item.line,
+          offset: item.offset,
+          done: item.done,
+          text: item.text,
+          label: item.label || item.text.trim(),
+        });
+      }
+      continue;
+    }
+    // The template's empty `- [ ] ` is a place to type, not a task.
+    if (item.label || item.category || item.minutes) {
+      tasks.push(item);
+      parent = { task: item, quotes: q, depth: d };
+    } else {
+      parent = undefined;
+    }
+  }
   const habits = all.filter((task) => task.habit && task.label);
 
   const numbers: Record<string, number> = {};

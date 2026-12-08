@@ -182,4 +182,25 @@ describe('summary and plan done', () => {
     expect(parseDay('---\ndone: 99\n---\n### Tasks\n').numbers.done).toBe(0);
     expect(parseDay('### Tasks\n- [x] #daily/code — a\n- [ ] #daily/code — b\n- [x] #daily/code — c\n').numbers.done).toBe(67);
   });
+
+  it('nests plain indented subtasks under their parent task without inflating top-level plan done', () => {
+    const md = `### Tasks
+- [ ] #daily/code — epinutri prepare everything for the release [minutes::45]
+    - 10:00–10:25
+    - [x] Draft release notes
+    - [ ] Run verification suite
+    - [ ] Tag and publish build
+- [x] #daily/sport — morning run [minutes::30]
+`;
+    const parsed = parseDay(md);
+    expect(parsed.tasks).toHaveLength(2);
+    expect(parsed.numbers.done).toBe(50);
+    expect(parsed.tasks[0]?.blocks).toHaveLength(1);
+    expect(parsed.tasks[0]?.subtasks.map((s) => [s.done, s.label])).toEqual([
+      [true, 'Draft release notes'],
+      [false, 'Run verification suite'],
+      [false, 'Tag and publish build'],
+    ]);
+    expect(parsed.tasks[1]?.subtasks).toEqual([]);
+  });
 });

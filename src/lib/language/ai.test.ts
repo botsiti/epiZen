@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  GENERATE_STUDY_NOTE_TOOL,
   PROPOSE_LANGUAGE_CURRICULUM_TOOL,
   REPORT_LANGUAGE_EVALUATION_TOOL,
   UNTRUSTED_LEARNER_DELIMITER,
   evaluateLanguageLessonAi,
   evaluatePlacementWritingAi,
   generateLanguageCurriculumAi,
+  generateStudyNoteAi,
   isLanguageAiConfigured,
   type LanguageAiConfig,
   type LanguageAiPort,
@@ -418,5 +420,101 @@ describe('language AI bridge', () => {
         port: textOnlyPort,
       }),
     ).rejects.toThrow(/structured language evaluation/);
+  });
+
+  it('generates rich visual Study Note card drafts and parses Duolingo multiple-choice AI drills', async () => {
+    const studyPort: LanguageAiPort = {
+      connection: vi.fn().mockResolvedValue({ configured: true }),
+      respond: vi.fn().mockResolvedValue(
+        toolReply(GENERATE_STUDY_NOTE_TOOL, {
+          title: 'Articles (a / an / the)',
+          category: 'Grammar',
+          cefr: 'B1',
+          memoryHook: 'A/AN = any one · THE = specific · Ø = general',
+          corePrinciple: 'Use **the** with union countries (*the USA*) and drop it for general ideas (*society*).',
+          quickRules: [
+            { pattern: 'the + USA / UK', meaning: 'Plural or union country names take "the".', example: 'in the USA' },
+          ],
+          contrastPairs: [
+            { incorrect: 'in USA', correct: 'in the USA', note: 'union country' },
+          ],
+          watchOut: ['Never add "the" before general society or life.'],
+          practiceCues: ['Scan singular nouns for a/an/the before finishing.'],
+          quickChecks: [
+            {
+              question: 'Many people in ___ USA heard about it.',
+              options: ['the', 'a', 'an'],
+              correctIndex: 0,
+              why: 'USA takes **the**.',
+            },
+          ],
+        }),
+      ),
+    };
+
+    const card = await generateStudyNoteAi({
+      config: codexConfig,
+      concept: 'Articles (a / an / the)',
+      category: 'Grammar',
+      cefr: 'B1',
+      learnerOriginal: 'In USA almost 30% use it.',
+      learnerRevised: 'In the USA almost 30% use it.',
+      sourceLessonPath: 'English/Lessons/2026-11-08 Writing - Health.md',
+      folder: 'English',
+      port: studyPort,
+    });
+
+    expect(card.memoryHook).toContain('A/AN');
+    expect(card.quickRules).toHaveLength(1);
+    expect(card.quickChecks?.[0]?.options).toEqual(['the', 'a', 'an']);
+    expect(card.learnerOriginal).toBe('In USA almost 30% use it.');
+
+    const profile = createManualProfile('B1', '2026-11-08');
+    const drillPort: LanguageAiPort = {
+      connection: vi.fn().mockResolvedValue({ configured: true }),
+      respond: vi.fn().mockResolvedValue(
+        toolReply(PROPOSE_LANGUAGE_CURRICULUM_TOOL, {
+          recommendedMode: 'grammar',
+          options: [],
+          exercise: {
+            include: true,
+            mode: 'grammar',
+            strand: 'language-focused-learning',
+            title: 'Grammar: Articles',
+            topic: 'Articles',
+            cefrTarget: 'B1',
+            prompt: 'Tap the right article.',
+            talkingPoints: [],
+            targetConcepts: ['Articles (a / an / the)'],
+            pushedTargets: [],
+            drills: [
+              {
+                concept: 'Articles (a / an / the)',
+                band: 'B1',
+                instruction: 'Pick the right article',
+                prompt: 'In ___ USA people love coffee.',
+                blankSentence: 'In ___ USA people love coffee.',
+                options: ['a', 'an', 'the', 'no article'],
+                expectedAnswers: ['the'],
+                explanation: 'USA always takes "the".',
+              },
+            ],
+          },
+        }),
+      ),
+    };
+
+    const generated = await generateLanguageCurriculumAi({
+      config: codexConfig,
+      profile,
+      recentLessons: [],
+      studyNotes: [],
+      date: '2026-11-08',
+      folder: 'English',
+      requestedMode: 'grammar',
+      port: drillPort,
+    });
+    expect(generated.customLesson?.drills[0]?.interaction).toBe('choice');
+    expect(generated.customLesson?.drills[0]?.options).toEqual(['a', 'an', 'the', 'no article']);
   });
 });

@@ -245,5 +245,3 @@
 .shortcut-groups { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; gap: 22px; }
 .shortcut-groups h3 { margin: 0 0 9px; font-size: 14px; font-weight: 600; }
 @container preference-page (max-width: 650px) { .shortcut-groups { grid-template-columns: 1fr; } }
-
-.settings-focus-timer { max-width: 440px; }

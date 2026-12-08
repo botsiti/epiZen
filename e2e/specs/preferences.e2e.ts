@@ -99,6 +99,14 @@ describe('focused preferences and file creation', () => {
     const before = snapshotVault(root);
     await $('[data-testid="open-settings"]').click();
     await section('timer');
+    await expect($('[data-testid="focus-timer-settings"]')).toBeDisplayed();
+    await expect($('[data-testid="pomodoro-stats"]')).toBeDisplayed();
+    await $('[data-testid="pomo-duration-input"]').setValue('20');
+    await $('[data-testid="pomo-interval-input"]').setValue('3');
+    await $('[data-testid="pomo-test-notification"]').click();
+    await expect($('[data-testid="break-toast"]')).toBeDisplayed();
+    await screenshot('176-settings-focus-timer');
+    await $('[data-testid="break-toast-dismiss"]').click();
     await $('[data-testid="timer-rest"]').click();
     await expect($('[data-testid="timer-pill"]')).toBeDisplayed();
     await section('appearance');

@@ -545,16 +545,20 @@ describe('LanguageTab', () => {
       );
     });
 
-    // Switch to Grammar mode and complete an item in the 5-item contextualized micro-set
+    // Switch to Grammar mode and complete an item using Duolingo-style tap-to-answer (zero Hint spoiler pills!)
     await user.click(screen.getByTestId('mode-pill-grammar'));
     expect(screen.getByTestId('drills-list')).toBeVisible();
-    const firstDrillInput = screen.getByTestId('drill-input-1');
-    fireEvent.change(firstDrillInput, {
-      target: {
-        value:
-          'If the team had tested the backup server, the migration would not have failed.',
-      },
-    });
+    expect(screen.queryByText(/^Hint:/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('start-recommended-button')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Grammar Lab:/i)).not.toBeInTheDocument();
+
+    const firstCard = screen.getByTestId('drill-card-1');
+    const optionButtons = within(firstCard).queryAllByRole('radio');
+    if (optionButtons.length > 0) {
+      await user.click(optionButtons[0]!);
+    } else {
+      await user.click(screen.getByTestId('drill-tile-1-0'));
+    }
     await user.click(screen.getByTestId('drill-check-1'));
     expect(screen.getByTestId('drill-feedback-1')).toBeVisible();
 
@@ -565,6 +569,66 @@ describe('LanguageTab', () => {
       );
       expect(grammarLessons.length).toBeGreaterThan(0);
     });
+  });
+
+  it('replaces Grammar Lab with MistakesBoard, recommends creating a visual rule card with live preview, and omits robotic TTS in Speaking', async () => {
+    const initialProfile = serializeProfile(createManualProfile('B1', TEST_DATE, 20), 'English');
+    const vault = createFakeVault({
+      'English/Profile.md': initialProfile,
+    });
+    vi.mocked(api.assistantConnection).mockResolvedValue({ configured: false });
+
+    const user = userEvent.setup();
+    render(<StatefulHarness vault={vault} />);
+
+    // Old Grammar Lab / Start recommended card is gone; MistakesBoard is shown instead.
+    expect(screen.queryByTestId('start-recommended-button')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Grammar Lab/i)).not.toBeInTheDocument();
+    const board = screen.getByTestId('mistakes-board');
+    expect(board).toBeVisible();
+
+    // Check an essay with an offline mistake so it appears with a real wrong -> right snippet.
+    fireEvent.change(screen.getByTestId('writing-prose-input'), {
+      target: {
+        value: 'In USA this drug had a more sad side for the society and did a mistake.',
+      },
+    });
+    await user.click(screen.getByTestId('finish-and-check-button'));
+    await waitFor(() => {
+      expect(screen.getByTestId('reviewed-prose')).toBeVisible();
+    });
+
+    // Click a mistake in MistakesBoard -> shows recommendation + "+ Create study note".
+    const makeDoRow = within(screen.getByTestId('mistakes-board'))
+      .getAllByTestId('mistake-row')
+      .find((el) => el.getAttribute('data-concept') === 'Make vs Do Collocations');
+    expect(makeDoRow).toBeDefined();
+    await user.click(makeDoRow!);
+
+    const detail = screen.getByTestId('mistake-detail');
+    expect(detail).toBeVisible();
+    expect(detail).toHaveTextContent(/Recommended:/i);
+    await user.click(screen.getByTestId('mistake-create-note-button'));
+
+    // StudyNoteSheet opens with rich template + live visual card preview (nothing written yet!).
+    expect(screen.getByTestId('study-note-sheet')).toBeVisible();
+    expect(vault.files.has('English/Study Notes/Make vs Do Collocations.md')).toBe(false);
+    await user.click(screen.getByTestId('study-note-tab-preview'));
+    expect(screen.getByTestId('study-note-preview')).toHaveTextContent('MAKE = create a result');
+
+    await user.click(screen.getByTestId('save-study-note'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('study-note-sheet')).not.toBeInTheDocument();
+    });
+    const savedNote = vault.files.get('English/Study Notes/Make vs Do Collocations.md') ?? '';
+    expect(savedNote).toContain('memory_hook:');
+    expect(savedNote).toContain('## Quick Rules');
+    expect(savedNote).toContain('## Quick Check');
+
+    // Speaking mode has zero robotic "Read prompt aloud" TTS button.
+    await user.click(screen.getByTestId('mode-pill-speaking'));
+    expect(screen.queryByRole('button', { name: /read prompt aloud/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /read aloud/i })).not.toBeInTheDocument();
   });
 
   it('supports Speaking Studio editable transcript, self-noticing phrase, and narrow-width anchored diff popover', async () => {

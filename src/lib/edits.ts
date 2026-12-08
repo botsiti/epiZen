@@ -43,14 +43,20 @@ const EMPTY_TASK = /^[ \t]*[-*+][ \t]+\[ \][ \t]*\r?$/;
  * Adds `- [ ] #daily/<category> — <words>` to the note's Tasks section, after its last task and
  * the time listed under it. The template's empty `- [ ] ` is filled in rather than left above it.
  * With `minutes` (0 too, for a task the timer or the calendar is about to log time on) the line
- * ends in `[minutes::N]`.
+ * ends in `[minutes::N]`. Optional `subtasks` are written immediately below as indented checklist items.
  */
-export function addTask(text: string, categoryName: string, words: string, minutes?: number): string {
+export function addTask(text: string, categoryName: string, words: string, minutes?: number, subtasks?: readonly string[]): string {
   const category = textIdentity(categoryName);
   const label = words.trim();
   if (!/^[\p{L}\p{M}\p{N}_-]+$/u.test(category)) throw new Error('A category is one word, like code or sport.');
   if (!label) throw new Error('Say what the task is.');
   if (/[\r\n]/.test(label)) throw new Error('A task is one line.');
+  const cleanedSteps: string[] = [];
+  for (const rawStep of subtasks ?? []) {
+    if (/[\r\n]/.test(rawStep)) throw new Error('A subtask is one line.');
+    const trimmed = rawStep.trim();
+    if (trimmed) cleanedSteps.push(trimmed);
+  }
   const eol = lineEnding(text);
   if (!eol) throw new Error("This note mixes line endings, so Epizen won't add to it.");
   const lines = text.split(eol);
@@ -66,8 +72,12 @@ export function addTask(text: string, categoryName: string, words: string, minut
     else if (line.trim()) break;
   }
   const task = `- [ ] #daily/${category} — ${label}${minutes !== undefined && minutes >= 0 ? ` [minutes::${Math.round(minutes)}]` : ''}`;
-  if (last > heading && EMPTY_TASK.test(lines[last] ?? '')) lines[last] = task;
-  else lines.splice(last + 1, 0, task);
+  const stepLines = cleanedSteps.map((step) => `    - [ ] ${step}`);
+  if (last > heading && EMPTY_TASK.test(lines[last] ?? '')) {
+    lines.splice(last, 1, task, ...stepLines);
+  } else {
+    lines.splice(last + 1, 0, task, ...stepLines);
+  }
   return lines.join(eol);
 }
 

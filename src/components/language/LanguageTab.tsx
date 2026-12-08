@@ -3,12 +3,13 @@ import type { VoiceSettings } from '../../lib/assistant/voice';
 import {
   buildDailyCurriculum,
   buildExerciseDraft,
+  buildProposalFromMistake,
   CEFR_BAND_NAMES,
   CEFR_BANDS,
   cleanLanguageFolder,
+  collectLearnerMistakes,
   isPracticeMode,
   languagePaths,
-  NATION_STRAND_LABELS,
   parseCustomExerciseRequest,
   parseLanguageCommand,
   PRACTICE_MODE_LABELS,
@@ -18,6 +19,7 @@ import {
   type FeedbackIssue,
   type LanguageLesson,
   type LanguageSettings,
+  type LearnerMistakeSummary,
   type PracticeMode,
   type StudyNoteProposal,
 } from '../../lib/language';
@@ -27,6 +29,7 @@ import { textIdentity } from '../../lib/text';
 import { CountUp } from '../periodic/motion';
 import { Bar, Section, Tile } from '../periodic/parts';
 import { usePluginDisplay } from '../workspace/PluginDisplay';
+import { MistakesBoard } from './MistakesBoard';
 import { PlacementWizard } from './PlacementWizard';
 import { PracticeStudio } from './PracticeStudio';
 import { buildProposalFromIssue, disambiguateNewNotePath } from './proseSegments';
@@ -41,6 +44,8 @@ export interface LanguageTabFocus {
   intent?: 'curriculum' | 'placement' | 'check' | 'exercise';
   mode?: PracticeMode;
   topic?: string;
+  lessonPath?: string;
+  studyNoteProposal?: StudyNoteProposal;
 }
 
 export interface LanguageTabProps {
@@ -79,7 +84,6 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
     settings,
     aiConfig,
     voiceSettings,
-    spokenReplies,
     filePaths,
     texts,
     focus,
@@ -195,9 +199,13 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
     );
   }, [scan.profile, scan.lessons, scan.studyNotes, date, actions.aiPlanOverride]);
 
+  const mistakes = useMemo(
+    () => collectLearnerMistakes(scan.profile, scan.lessons, scan.studyNotes, date),
+    [scan.profile, scan.lessons, scan.studyNotes, date],
+  );
+
   const initialMode =
     modeFromViewPreference(preferredInitialView) ??
-    curriculum?.recommended.mode ??
     'writing';
 
   const [selectedMode, setSelectedMode] = useState<PracticeMode>(initialMode);
@@ -210,6 +218,7 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
     undefined,
   );
   const [appendedIssueIds, setAppendedIssueIds] = useState<Set<string>>(() => new Set());
+  const [appendedMistakeKeys, setAppendedMistakeKeys] = useState<Set<string>>(() => new Set());
   const [adoptedLessonPaths, setAdoptedLessonPaths] = useState<Set<string>>(() => new Set());
 
   const buildFreshDisambiguatedDraft = useCallback(
@@ -236,11 +245,21 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
     [effectiveTexts],
   );
 
-  // Handle incoming focus deep-links from Spike / slash commands.
+  // Handle incoming focus deep-links from Spike / slash commands / Daily Note Overview card.
   const [seenFocusToken, setSeenFocusToken] = useState<number | undefined>(undefined);
   if (focus && focus.token !== seenFocusToken) {
     setSeenFocusToken(focus.token);
-    if (focus.intent === 'placement') {
+    if (focus.studyNoteProposal) {
+      setStudyNoteProposal(focus.studyNoteProposal);
+    }
+    if (focus.lessonPath) {
+      const target = scan.lessons.find((l) => l.path === focus.lessonPath);
+      if (target) {
+        setAdoptedLessonPaths((prev) => new Set(prev).add(target.path));
+        setSelectedMode(target.mode);
+        setDraftsByMode((prev) => ({ ...prev, [target.mode]: target }));
+      }
+    } else if (focus.intent === 'placement') {
       setPlacementOpen(true);
     } else if (focus.intent === 'exercise') {
       const targetMode = focus.mode ?? selectedMode;
@@ -276,18 +295,21 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
     }
   }
 
-  const existingTodayDraft = useMemo(
+  const existingTodayLesson = useMemo(
     () =>
       scan.lessons.find(
         (l) => l.date === date && l.mode === selectedMode && l.status === 'draft',
+      ) ??
+      scan.lessons.find(
+        (l) => l.date === date && l.mode === selectedMode,
       ),
     [scan.lessons, date, selectedMode],
   );
 
   // Resolve the active lesson for the selected mode:
-  // 1. User's in-memory studio draft for this mode, or
-  // 2. An existing draft from today for this mode if none created yet, or
-  // 3. A fresh disambiguated curriculum-aligned exercise draft.
+  // 1. User's in-memory studio draft/lesson for this mode, or
+  // 2. An existing draft or reviewed lesson from today for this mode (so feedback stays visible!), or
+  // 3. A fresh disambiguated exercise draft.
   const activeLesson: LanguageLesson = useMemo(() => {
     const heldDraft = draftsByMode[selectedMode];
     if (heldDraft) {
@@ -319,7 +341,7 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
       return heldDraft;
     }
 
-    if (existingTodayDraft) return existingTodayDraft;
+    if (existingTodayLesson) return existingTodayLesson;
 
     const modeOpt = curriculum?.modeOptions[selectedMode];
     return buildFreshDisambiguatedDraft({
@@ -335,7 +357,7 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
   }, [
     draftsByMode,
     selectedMode,
-    existingTodayDraft,
+    existingTodayLesson,
     buildFreshDisambiguatedDraft,
     scan.lessons,
     scan.profile,
@@ -349,8 +371,8 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
   const isAdoptedExistingLesson =
     adoptedLessonPaths.has(activeLesson.path) ||
     (draftsByMode[selectedMode] === undefined &&
-      existingTodayDraft !== undefined &&
-      activeLesson.path === existingTodayDraft.path);
+      existingTodayLesson !== undefined &&
+      activeLesson.path === existingTodayLesson.path);
 
   useEffect(() => {
     if (!isAdoptedExistingLesson) return;
@@ -477,6 +499,59 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
     if (ok) {
       setAppendedIssueIds((prev) => new Set(prev).add(issueId));
     }
+  };
+
+  const handleCreateNoteFromMistake = (mistake: LearnerMistakeSummary) => {
+    setStudyNoteProposal(buildProposalFromMistake(mistake));
+  };
+
+  const handleAppendMistakeExample = async (mistake: LearnerMistakeSummary) => {
+    const latest = mistake.examples[0];
+    if (!mistake.existingStudyNotePath || !latest?.original || !latest.replacement) return;
+    const ok = await actions.appendSentenceToStudyNote(
+      mistake.existingStudyNotePath,
+      latest.original,
+      latest.replacement,
+    );
+    if (ok) {
+      setAppendedMistakeKeys((prev) => new Set(prev).add(mistake.key));
+    }
+  };
+
+  const handlePracticeMistake = (mistake: LearnerMistakeSummary) => {
+    const targetMode: PracticeMode =
+      mistake.category === 'Collocation' || mistake.category === 'Lexis' || mistake.category === 'Register'
+        ? 'vocabulary'
+        : 'grammar';
+    const nextLesson = buildFreshDisambiguatedDraft({
+      folder,
+      date,
+      mode: targetMode,
+      ...(scan.profile ? { profile: scan.profile } : {}),
+      studyNotes: scan.studyNotes,
+      lessons: scan.lessons,
+      topic: mistake.concept,
+      cefrTarget: mistake.band,
+      targetConcepts: [mistake.concept],
+      dailyNoteTitle,
+    });
+    setSelectedMode(targetMode);
+    setDraftsByMode((prev) => ({ ...prev, [targetMode]: nextLesson }));
+  };
+
+  const handleStartFreshModeExercise = (mode: PracticeMode = selectedMode) => {
+    const modeOpt = curriculum?.modeOptions[mode];
+    const fresh = buildFreshDisambiguatedDraft({
+      folder,
+      date,
+      mode,
+      ...(scan.profile ? { profile: scan.profile } : {}),
+      studyNotes: scan.studyNotes,
+      lessons: scan.lessons,
+      ...(modeOpt ? { cefrTarget: modeOpt.cefrTarget, strand: modeOpt.strand, targetConcepts: modeOpt.targetConcepts } : {}),
+      dailyNoteTitle,
+    });
+    setDraftsByMode((prev) => ({ ...prev, [mode]: fresh }));
   };
 
   // Gentle notice when English is disabled in Language settings.
@@ -711,118 +786,60 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
             </Tile>
           </div>
 
-          <div className="card glass lang-curriculum-card" data-testid="language-curriculum-bar">
-            {showCurriculum && curriculum && (
-              <div className="lang-recommended-row">
-                <div className="lang-recommended-info">
-                  <p className="kicker">
-                    Recommended · {NATION_STRAND_LABELS[curriculum.recommended.strand]} · ~
-                    {curriculum.recommended.estimatedMinutes} min
-                  </p>
-                  <h3 className="lang-recommended-title">{curriculum.recommended.title}</h3>
-                  <p className="lang-recommended-rationale">{curriculum.recommended.rationale}</p>
-                </div>
+          {showCurriculum && (
+            <MistakesBoard
+              mistakes={mistakes}
+              studyNotes={scan.studyNotes}
+              showStudyNotes={showStudyNotes}
+              appendedMistakeKeys={appendedMistakeKeys}
+              onCreateStudyNote={handleCreateNoteFromMistake}
+              onOpenNote={onOpenNote}
+              onAppendExample={(mistake) => {
+                void handleAppendMistakeExample(mistake);
+              }}
+              onPracticeMistake={handlePracticeMistake}
+            />
+          )}
 
-                <div className="lang-recommended-actions">
-                  <button
-                    type="button"
-                    className="primary-button"
-                    onClick={() => {
-                      const rec = curriculum.recommended;
-                      const recLesson = buildFreshDisambiguatedDraft({
-                        folder,
-                        date,
-                        mode: rec.mode,
-                        ...(scan.profile ? { profile: scan.profile } : {}),
-                        studyNotes: scan.studyNotes,
-                        lessons: scan.lessons,
-                        topic: rec.topic,
-                        cefrTarget: rec.cefrTarget,
-                        strand: rec.strand,
-                        targetConcepts: rec.targetConcepts,
-                        dailyNoteTitle,
-                      });
-                      setSelectedMode(rec.mode);
-                      setDraftsByMode((prev) => ({ ...prev, [rec.mode]: recLesson }));
-                    }}
-                    data-testid="start-recommended-button"
-                  >
-                    Start recommended
-                  </button>
-                  <button
-                    type="button"
-                    className="nav-chip"
-                    disabled={actions.busyAction === 'generating-curriculum'}
-                    onClick={() => {
-                      void actions.requestAiCurriculum({ requestedMode: selectedMode }).then((res) => {
-                        const custom = res.customLesson;
-                        if (custom) {
-                          const safeLesson: LanguageLesson = {
-                            ...custom,
-                            path: disambiguateNewNotePath(
-                              custom.path,
-                              effectivePaths,
-                              effectiveTexts,
-                            ),
-                          };
-                          setSelectedMode(safeLesson.mode);
-                          setDraftsByMode((prev) => ({
-                            ...prev,
-                            [safeLesson.mode]: safeLesson,
-                          }));
-                        }
-                      });
-                    }}
-                    data-testid="ai-refresh-curriculum"
-                  >
-                    {actions.busyAction === 'generating-curriculum'
-                      ? 'Refreshing…'
-                      : 'Refresh Curriculum'}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="lang-mode-and-topic">
-              <div className="lang-mode-switcher" role="group" aria-label="Practice mode">
-                {PRACTICE_MODES.map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className={selectedMode === mode ? 'lang-mode-pill is-active' : 'lang-mode-pill'}
-                    aria-pressed={selectedMode === mode}
-                    onClick={() => setSelectedMode(mode)}
-                    data-testid={`mode-pill-${mode}`}
-                  >
-                    {PRACTICE_MODE_LABELS[mode]}
-                  </button>
-                ))}
-              </div>
-
-              <form
-                className="composer-row lang-custom-form"
-                onSubmit={(event) => {
-                  void handleStartCustomOrSlash(event);
-                }}
-              >
-                <input
-                  type="text"
-                  value={customRequest}
-                  onChange={(event) => setCustomRequest(event.target.value)}
-                  placeholder="Ask for any topic or run /english — e.g. write an essay about the future of AI…"
-                  aria-label="Custom topic or /english command"
-                  data-testid="custom-topic-input"
-                />
+          <div className="lang-controls-bar" data-testid="language-mode-bar">
+            <div className="lang-mode-switcher" role="group" aria-label="Practice mode">
+              {PRACTICE_MODES.map((mode) => (
                 <button
-                  type="submit"
-                  className="nav-chip is-action"
-                  disabled={!customRequest.trim()}
-                  data-testid="create-custom-exercise-button"
+                  key={mode}
+                  type="button"
+                  className={selectedMode === mode ? 'lang-mode-pill is-active' : 'lang-mode-pill'}
+                  aria-pressed={selectedMode === mode}
+                  onClick={() => setSelectedMode(mode)}
+                  data-testid={`mode-pill-${mode}`}
                 >
-                  Create exercise
+                  {PRACTICE_MODE_LABELS[mode]}
                 </button>
-              </form>
+              ))}
             </div>
+
+            <form
+              className="composer-row lang-custom-form"
+              onSubmit={(event) => {
+                void handleStartCustomOrSlash(event);
+              }}
+            >
+              <input
+                type="text"
+                value={customRequest}
+                onChange={(event) => setCustomRequest(event.target.value)}
+                placeholder="Any topic or /english — e.g. write an essay about AI…"
+                aria-label="Custom topic or /english command"
+                data-testid="custom-topic-input"
+              />
+              <button
+                type="submit"
+                className="nav-chip is-action"
+                disabled={!customRequest.trim()}
+                data-testid="create-custom-exercise-button"
+              >
+                Create exercise
+              </button>
+            </form>
           </div>
 
           <PracticeStudio
@@ -831,7 +848,6 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
             settings={settings}
             aiConfig={aiConfig}
             voiceSettings={voiceSettings}
-            spokenReplies={spokenReplies}
             showStudyNotes={showStudyNotes}
             busyAction={actions.busyAction}
             aiNotice={actions.aiNotice}
@@ -861,6 +877,7 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
               if (res.ok) updateActiveLesson(res.lesson);
             }}
             onDismissConflict={actions.dismissConflict}
+            onNewExercise={() => handleStartFreshModeExercise(selectedMode)}
             onOpenNote={onOpenNote}
             onOpenSettings={onOpenSettings}
             onOpenStudyNoteSheet={handleOpenStudyNoteSheet}
@@ -938,7 +955,10 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
           folder={folder}
           initialProposal={studyNoteProposal}
           isSaving={actions.busyAction === 'saving-study-note'}
+          isGeneratingAi={actions.busyAction === 'generating-study-note'}
+          onGenerateWithAi={aiConfig.enabled ? actions.generateStudyNoteDraft : undefined}
           onSave={actions.saveStudyNote}
+          onOpenCreated={onOpenNote}
           onClose={() => setStudyNoteProposal(undefined)}
         />
       )}

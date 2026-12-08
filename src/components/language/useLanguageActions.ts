@@ -35,6 +35,7 @@ import {
   evaluateLanguageLessonAi,
   evaluatePlacementWritingAi,
   generateLanguageCurriculumAi,
+  generateStudyNoteAi,
   isLanguageAiConfigured,
   type LanguageAiConfig,
 } from '../../lib/language/ai';
@@ -63,6 +64,7 @@ export type LanguageBusyAction =
   | 'saving-placement'
   | 'upgrading-placement'
   | 'saving-study-note'
+  | 'generating-study-note'
   | 'appending-study-note'
   | 'saving-guide';
 
@@ -1151,6 +1153,33 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
     [],
   );
 
+  const generateStudyNoteDraft = useCallback(
+    async (draft: StudyNoteProposal): Promise<StudyNoteProposal> => {
+      const state = current.current;
+      const abort = new AbortController();
+      activeAbort.current = abort;
+      setBusyAction('generating-study-note');
+      try {
+        return await generateStudyNoteAi({
+          config: state.aiConfig,
+          concept: draft.title,
+          category: draft.category,
+          cefr: draft.cefr,
+          ...(draft.learnerOriginal ? { learnerOriginal: draft.learnerOriginal } : {}),
+          ...(draft.learnerRevised ? { learnerRevised: draft.learnerRevised } : {}),
+          contextExplanation: draft.corePrinciple,
+          ...(draft.sourceLessonPath ? { sourceLessonPath: draft.sourceLessonPath } : {}),
+          folder: state.cleanFolder,
+          signal: abort.signal,
+        });
+      } finally {
+        if (activeAbort.current === abort) activeAbort.current = undefined;
+        if (mounted.current) setBusyAction(undefined);
+      }
+    },
+    [],
+  );
+
   const aiPlanOverride =
     aiPlanState && aiPlanState.date === date && aiPlanState.folder === cleanFolder
       ? aiPlanState.plan
@@ -1175,6 +1204,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
     upgradePlacementWithAi,
     saveManualLevel,
     saveStudyNote,
+    generateStudyNoteDraft,
     appendSentenceToStudyNote,
     createCurriculumGuide,
     requestAiCurriculum,
