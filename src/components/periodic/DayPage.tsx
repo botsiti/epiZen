@@ -1,7 +1,7 @@
 import { NoteViewToggle } from '../editor/NoteViewToggle';
 import { useAutosave } from '../useAutosave';
 import { PluginAppearance, PluginSurface, usePluginDisplay } from '../workspace/PluginDisplay';
-import { useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent } from 'react';
+import { useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { HabitIcon } from '../habits/HabitIcon';
 import { HabitValueControl } from '../habits/HabitValueControl';
 import { habitTone } from '../../lib/habitStyle';
@@ -22,11 +22,14 @@ import { questsIn } from '../../lib/quests';
 import { QuestBoard } from './Quests';
 import { FocusMenu } from '../calendar/FocusMenu';
 import { DeleteTask, EditTask } from '../calendar/TaskDialogs';
+import { DailyTasksView } from './DailyTasks';
 import { Tags, ThoughtWizard } from './ThoughtWizard';
 import type { PeriodicActions, PeriodicSpec } from './types';
 import { SleepField } from './SleepField';
 import { checkInSettings, CHECK_INS, DEFAULT_LANGUAGE_SETTINGS } from '../../lib/plugins';
-import { LanguageTab } from '../language/LanguageTab';
+import type { LanguageLesson, StudyNoteProposal } from '../../lib/language';
+import { DailyEssayCard } from '../language/DailyEssayCard';
+import { LanguageTab, type LanguageTabFocus } from '../language/LanguageTab';
 
 const TABS = ['Overview', 'Tasks', 'Habits', 'Quests', 'CBT', 'Language'] as const;
 type Tab = (typeof TABS)[number];
@@ -56,11 +59,25 @@ export function DayPage({ spec, path, text, actions }: Props) {
     if (spec.features?.thoughtRecords !== false) setTab('CBT');
   }
   const language = Boolean(spec.features?.language);
+  const [localLanguageFocus, setLocalLanguageFocus] = useState<LanguageTabFocus>();
+  const localLanguageToken = useRef(10000);
   const [seenLanguageFocus, setSeenLanguageFocus] = useState<number>();
   if (spec.focusLanguage !== undefined && spec.focusLanguage.token !== seenLanguageFocus) {
     setSeenLanguageFocus(spec.focusLanguage.token);
+    setLocalLanguageFocus(undefined);
     if (language) setTab('Language');
   }
+  const effectiveLanguageFocus = localLanguageFocus ?? spec.focusLanguage;
+  const openLessonInLanguageTab = (lesson: LanguageLesson, studyNoteProposal?: StudyNoteProposal) => {
+    localLanguageToken.current += 1;
+    setLocalLanguageFocus({
+      token: localLanguageToken.current,
+      mode: lesson.mode,
+      lessonPath: lesson.path,
+      ...(studyNoteProposal ? { studyNoteProposal } : {}),
+    });
+    choose('Language');
+  };
   // The thought-record wizard: open on a record to edit it, or on nothing for a new one.
   const [wizard, setWizard] = useState<{ record?: ThoughtRecord }>();
   const [seenStart, setSeenStart] = useState<number>();
@@ -122,7 +139,15 @@ export function DayPage({ spec, path, text, actions }: Props) {
 
       <Tabs tabs={tabs} active={activeTab} onChange={choose} />
       <div className="tab-panel" key={activeTab}>
-        {activeTab === 'Overview' && <Overview day={day} spec={spec} actions={actions} isToday={canFocus} />}
+        {activeTab === 'Overview' && (
+          <Overview
+            day={day}
+            spec={spec}
+            actions={actions}
+            isToday={canFocus}
+            onOpenLanguageLesson={openLessonInLanguageTab}
+          />
+        )}
         {activeTab === 'Tasks' && <TasksTab day={day} spec={spec} actions={actions} isToday={canFocus} />}
         {activeTab === 'Habits' && <HabitsTab day={day} spec={spec} actions={actions} />}
         {activeTab === 'Quests' && (
@@ -142,7 +167,7 @@ export function DayPage({ spec, path, text, actions }: Props) {
               spokenReplies={spec.language?.spokenReplies}
               filePaths={spec.language?.filePaths ?? EMPTY_LANGUAGE_PATHS}
               texts={spec.language?.texts ?? EMPTY_LANGUAGE_TEXTS}
-              focus={spec.focusLanguage}
+              focus={effectiveLanguageFocus}
               onOpenNote={actions.onOpenNote}
               onOpenSettings={actions.onOpenSettings}
               onNoteSaved={actions.onLanguageNoteSaved ?? (() => undefined)}
@@ -228,10 +253,23 @@ function YesterdayGaps({ spec, onOpen }: { spec: PeriodicSpec; onOpen: () => voi
   );
 }
 
-function Overview({ day, spec, actions, isToday }: { day: Day; spec: PeriodicSpec; actions: PeriodicActions; isToday: boolean }) {
+function Overview({
+  day,
+  spec,
+  actions,
+  isToday,
+  onOpenLanguageLesson,
+}: {
+  day: Day;
+  spec: PeriodicSpec;
+  actions: PeriodicActions;
+  isToday: boolean;
+  onOpenLanguageLesson: (lesson: LanguageLesson, studyNoteProposal?: StudyNoteProposal) => void;
+}) {
   const { totals } = day;
   const checks = checkInSettings(spec.features?.checkIns);
   const [open, setOpen] = useState<Open>();
+  const dateIso = formatDate(spec.date, 'YYYY-MM-DD');
   return (
     <>
       <div className="tiles">
@@ -265,6 +303,17 @@ function Overview({ day, spec, actions, isToday }: { day: Day; spec: PeriodicSpe
         <CheckIn day={day} spec={spec} onSet={actions.onSetProperty} />
         <TimeCard day={day} />
       </div>
+      {spec.features?.language && spec.language && (
+        <DailyEssayCard
+          date={dateIso}
+          settings={spec.language.settings}
+          filePaths={spec.language.filePaths}
+          texts={spec.language.texts}
+          onOpenNote={actions.onOpenNote}
+          onOpenInLanguageTab={(lesson) => onOpenLanguageLesson(lesson)}
+          onRequestStudyNote={(proposal, lesson) => onOpenLanguageLesson(lesson, proposal)}
+        />
+      )}
       {spec.features?.habits !== false && <Section title="Daily habits" i={6}><HabitsTab day={day} spec={spec} actions={actions} /></Section>}
       {(day.tasks.length > 0 || day.gratitude) && (
         <Section title="Tasks" note={`${totals.tasksDone} of ${totals.tasks} done`} i={6}>
@@ -457,6 +506,10 @@ function TaskActions({ open, tasks, isToday, categories, actions, onOpen }: { op
         onSave={(edit) => {
           actions.onEditTask(task, edit);
         }}
+        onToggleSubtask={actions.onToggleSubtask}
+        onAddSubtask={actions.onAddSubtask ? (words) => actions.onAddSubtask!(task, words) : undefined}
+        onEditSubtask={actions.onEditSubtask}
+        onDeleteSubtask={actions.onDeleteSubtask}
         onDeleteTask={() => actions.onDeleteTask(task)}
       />
     );
@@ -488,6 +541,7 @@ function TaskActions({ open, tasks, isToday, categories, actions, onOpen }: { op
 function TaskRow({ task, onToggle, onMenu }: { task: DayTask; onToggle: (task: DayTask) => void; onMenu: (event: MouseEvent) => void }) {
   const taskColor = useTaskColor();
   const color = taskColor(task.category?.name);
+  const doneSteps = task.subtasks.filter((step) => step.done).length;
   return (
     <li className={task.done ? 'task-row is-done' : 'task-row'} style={{ '--tone': color } as CSSProperties} onContextMenu={onMenu}>
       <label>
@@ -499,6 +553,11 @@ function TaskRow({ task, onToggle, onMenu }: { task: DayTask; onToggle: (task: D
           data-line={task.line}
         />
         <span className="task-text">{task.label || <span className="faint">untitled</span>}</span>
+        {task.subtasks.length > 0 && (
+          <span className="task-row-steps" title={`${doneSteps} of ${task.subtasks.length} steps complete`}>
+            {doneSteps}/{task.subtasks.length}
+          </span>
+        )}
       </label>
       {task.category && <span className="chip">{task.category.name}</span>}
       <span className="task-minutes">{task.minutes ? formatMinutes(task.minutes) : ''}</span>
@@ -510,186 +569,9 @@ function TasksTab({ day, spec, actions, isToday }: { day: Day; spec: PeriodicSpe
   const [open, setOpen] = useState<Open>();
   return (
     <>
-      <Composer categories={spec.categories} onAdd={actions.onAddTask} />
-      {day.tasks.length ? (
-        <>
-          <p className="tasks-hint">{isToday ? 'Right-click a task to focus on it, edit it or delete it.' : 'Right-click a task to edit it or delete it.'}</p>
-          <div className="task-cards">
-            {day.tasks.map((task, i) => (
-              <TaskCard key={task.line} task={task} i={i} onToggle={actions.onToggle} onMinutes={actions.onSetMinutes} onMenu={menuOn(task, setOpen)} />
-            ))}
-          </div>
-        </>
-      ) : (
-        <p className="empty-line">No tasks yet. Add one above; it goes under the note's Tasks heading.</p>
-      )}
+      <DailyTasksView day={day} spec={spec} actions={actions} isToday={isToday} onOpenMenu={setOpen} />
       {open && <TaskActions open={open} tasks={day.tasks} isToday={isToday} categories={spec.categories} actions={actions} onOpen={setOpen} />}
     </>
-  );
-}
-
-function TaskCard({
-  task,
-  i,
-  onToggle,
-  onMinutes,
-  onMenu,
-}: {
-  task: DayTask;
-  i: number;
-  onToggle: (task: DayTask) => void;
-  onMinutes: (task: DayTask, minutes: number) => void;
-  onMenu: (event: MouseEvent) => void;
-}) {
-  const taskColor = useTaskColor();
-  const color = taskColor(task.category?.name);
-  const xp = Math.round(task.earnedXp ?? (task.minutes ?? 0) * (task.category?.multiplier ?? 1));
-  return (
-    <div
-      className={task.done ? 'task-card glass rise is-done' : 'task-card glass rise'}
-      style={{ ...order(i), '--tone': color } as CSSProperties}
-      onContextMenu={onMenu}
-      data-testid="task-card"
-      data-line={task.line}
-    >
-      <div className="task-card-top">
-        <input
-          type="checkbox"
-          className="tick"
-          checked={task.done}
-          aria-label={task.label || 'untitled task'}
-          onChange={() => onToggle(task)}
-          data-testid="task-card-tick"
-          data-line={task.line}
-        />
-        {task.category && <span className="chip">{task.category.name}</span>}
-        <span className="task-card-xp">{xp} XP</span>
-      </div>
-      <p className="task-card-title">{task.label || <span className="faint">untitled</span>}</p>
-      <div className="task-card-foot">
-        <Minutes value={task.minutes} onSet={(minutes) => onMinutes(task, minutes)} />
-      </div>
-    </div>
-  );
-}
-
-/**
- * The minutes spent on a task, set from its card: a click opens a field for the total, with +15,
- * +30 and +60 beside it. The field writes on Enter or when left; Escape lets it go.
- */
-function Minutes({ value, onSet }: { value?: number; onSet: (minutes: number) => void }) {
-  const [draft, setDraft] = useState<string>();
-  const [problem, setProblem] = useState(false);
-  const current = value ?? 0;
-  if (draft === undefined) {
-    return (
-      <button type="button" className="minutes-button" onClick={() => setDraft(current ? String(current) : '')} title="Set the minutes spent on this task" data-testid="task-minutes">
-        {current ? formatMinutes(current) : '+ minutes'}
-      </button>
-    );
-  }
-  const commit = (text: string) => {
-    const number = Number(text.trim());
-    if (text.trim() === '' || !Number.isInteger(number) || number < 0 || number > 1440) {
-      setProblem(true);
-      return;
-    }
-    setDraft(undefined);
-    setProblem(false);
-    if (number !== current) onSet(number);
-  };
-  return (
-    <span className="minutes-edit">
-      <input
-        autoFocus
-        value={draft}
-        inputMode="numeric"
-        placeholder="min"
-        aria-label="Minutes spent"
-        aria-invalid={problem || undefined}
-        title={problem ? 'Minutes are a whole number from 0 to 1440.' : undefined}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={(event) => {
-          // Leaving for one of the + buttons isn't leaving the edit.
-          if (event.relatedTarget instanceof HTMLElement && event.relatedTarget.dataset.minutesStep) return;
-          commit(draft);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') commit(draft);
-          if (event.key === 'Escape') {
-            setDraft(undefined);
-            setProblem(false);
-          }
-        }}
-        data-testid="task-minutes-field"
-      />
-      <span className="faint">min</span>
-      {[15, 30, 60].map((step) => (
-        <button key={step} type="button" className="step-button" data-minutes-step={step} onClick={() => commit(String((Number(draft) || current) + step))}>
-          +{step}
-        </button>
-      ))}
-    </span>
-  );
-}
-
-/** Adds a task under the note's Tasks heading: a category and the words. Its time comes later. */
-function Composer({ categories, onAdd }: { categories: string[]; onAdd: (category: string, words: string) => void }) {
-  const taskColor = useTaskColor();
-  const input = useRef<HTMLInputElement>(null);
-  const [chosen, setChosen] = useState(categories[0] ?? 'code');
-  const [words, setWords] = useState('');
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!words.trim()) return;
-    onAdd(chosen, words);
-    setWords('');
-    input.current?.focus({ preventScroll: true });
-  };
-  return (
-    <form className="composer glass rise" onSubmit={submit} data-testid="composer">
-      <div className="composer-row">
-        <input ref={input} autoFocus value={words} onChange={(event) => setWords(event.target.value)} placeholder="What would you like to do?" aria-label="Task" data-testid="composer-text" />
-        <button type="submit" className="primary-button" disabled={!words.trim()} data-testid="composer-add">
-          Add task
-        </button>
-      </div>
-      <span className="composer-label">Category</span>
-      <div className="composer-categories composer-category-grid" role="radiogroup" aria-label="Category">
-        {categories.map((name, index) => {
-          const color = taskColor(name);
-          return (
-            <button
-              key={name}
-              type="button"
-              role="radio"
-              aria-checked={name === chosen}
-              tabIndex={name === chosen ? 0 : -1}
-              className={name === chosen ? 'chip is-chosen' : 'chip'}
-              style={{ '--tone': color } as CSSProperties}
-              onClick={() => {
-                setChosen(name);
-                input.current?.focus({ preventScroll: true });
-              }}
-              onKeyDown={(event) => {
-                const direction = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
-                if (!direction) return;
-                event.preventDefault();
-                const next = (index + direction + categories.length) % categories.length;
-                setChosen(categories[next] as string);
-                event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
-              }}
-              data-testid="composer-category"
-              data-category={name}
-            >
-              <span className="composer-category-dot" aria-hidden="true" />
-              <span className="composer-category-name">{name}</span>
-              {name === chosen && <span className="composer-category-check" aria-hidden="true">✓</span>}
-            </button>
-          );
-        })}
-      </div>
-    </form>
   );
 }
 

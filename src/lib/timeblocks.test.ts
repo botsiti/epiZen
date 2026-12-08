@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseDay } from './day';
-import { addBlock, addTaskWithBlock, addTaskWithFocusId, deleteTask, editTask, findTask, newTaskLabel, nextFocusId, setMinutes, withFocusId, type LineRef } from './timeblocks';
+import { addBlock, addSubtask, addTaskWithBlock, addTaskWithFocusId, deleteSubtask, deleteTask, editSubtask, editTask, findTask, newTaskLabel, nextFocusId, setMinutes, withFocusId, type LineRef } from './timeblocks';
+import { addTask } from './edits';
+import { toggleTask } from './dashboard';
 
 // A day as Senioro writes it (the brief's example), with a task the old way and an empty one.
 const DAY = `---
@@ -114,6 +116,51 @@ describe('subtasks', () => {
       '    - 10:00–10:10',
       '    - [ ] #daily/code — child [minutes::20]',
     ]);
+  });
+
+  it('adds, edits, toggles and deletes plain subtasks without touching time blocks or sibling tasks', () => {
+    const withTask = addTask(DAY, 'code', 'prepare release', undefined, ['Draft notes', 'Run tests']);
+    const parsed = parseDay(withTask);
+    const parent = parsed.tasks.find((t) => t.label === 'prepare release')!;
+    expect(parent.subtasks.map((s) => s.label)).toEqual(['Draft notes', 'Run tests']);
+
+    // Adding a time block places it above the subtasks.
+    const withTime = addBlock(withTask, ref(withTask, parent.line), min(15, 0), min(15, 20));
+    const afterTime = parseDay(withTime).tasks.find((t) => t.label === 'prepare release')!;
+    expect(afterTime.blocks).toHaveLength(1);
+    expect(afterTime.subtasks.map((s) => s.label)).toEqual(['Draft notes', 'Run tests']);
+    expect(afterTime.blocks[0]!.line).toBeLessThan(afterTime.subtasks[0]!.line);
+
+    // Appending another subtask puts it after existing subtasks.
+    const added = addSubtask(withTime, ref(withTime, afterTime.line), 'Publish tag');
+    const afterAdd = parseDay(added).tasks.find((t) => t.label === 'prepare release')!;
+    expect(afterAdd.subtasks.map((s) => s.label)).toEqual(['Draft notes', 'Run tests', 'Publish tag']);
+
+    // Toggling one subtask flips only that single checkbox byte.
+    const toggled = toggleTask(added, afterAdd.subtasks[1]!);
+    expect(toggled.length).toBe(added.length);
+    const afterToggle = parseDay(toggled).tasks.find((t) => t.label === 'prepare release')!;
+    expect(afterToggle.subtasks.map((s) => s.done)).toEqual([false, true, false]);
+
+    // Editing a checked subtask keeps its `[x]` state and indentation.
+    const edited = editSubtask(toggled, ref(toggled, afterToggle.subtasks[1]!.line), 'Run full verification');
+    expect(lines(edited)[afterToggle.subtasks[1]!.line]).toBe('    - [x] Run full verification');
+
+    // Deleting a subtask removes only that line, leaving parent, blocks and sibling subtasks intact.
+    const deleted = deleteSubtask(edited, ref(edited, afterToggle.subtasks[0]!.line));
+    const afterDelete = parseDay(deleted).tasks.find((t) => t.label === 'prepare release')!;
+    expect(afterDelete.blocks).toHaveLength(1);
+    expect(afterDelete.subtasks.map((s) => s.label)).toEqual(['Run full verification', 'Publish tag']);
+
+    // Preserves CRLF line endings cleanly.
+    const crlf = withTask.replace(/\n/g, '\r\n');
+    const crlfAdded = addSubtask(crlf, ref(crlf, parent.line), 'Ship it');
+    expect(crlfAdded).not.toMatch(/(?<!\r)\n/);
+    expect(parseDay(crlfAdded).tasks.find((t) => t.label === 'prepare release')?.subtasks.at(-1)?.label).toBe('Ship it');
+
+    // Refuses empty or multiline subtask text.
+    expect(() => addSubtask(withTask, ref(withTask, parent.line), '   ')).toThrow(/step/);
+    expect(() => addSubtask(withTask, ref(withTask, parent.line), 'a\nb')).toThrow(/one line/);
   });
 });
 

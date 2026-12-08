@@ -16,10 +16,13 @@ import { Calendar } from './components/Calendar';
 import { calendarDay, calendarZonePreference, systemCalendarZone } from './lib/calendarZone';
 import { calendarHours, type Hours } from './lib/schedule';
 import { CalendarView } from './components/calendar/CalendarView';
+import { BreakToast } from './components/calendar/BreakToast';
 import { chime } from './components/calendar/chime';
+import { buildBreakAlert, deliverSystemNotification, testBreakAlert, type BreakAlert } from './components/calendar/notifications';
+import { FocusTimerSettings } from './components/settings/FocusTimerSettings';
 import { HabitPreferences } from './components/habits/HabitPreferences';
 import { taskRefs } from './components/calendar/taskRefs';
-import { TimerCard, TimerPill } from './components/calendar/Timer';
+import { TimerPill } from './components/calendar/Timer';
 import type { FocusHow } from './components/calendar/FocusMenu';
 import type { DeleteDailyTask, TaskChange, TaskChoice } from './components/calendar/types';
 import { useDailyCalendarImport } from './components/calendar/useDailyCalendarImport';
@@ -930,7 +933,16 @@ export function App() {
     },
     [changeDay, changeNote, periodic, periodicNotes, vault],
   );
-  const timerDeps = useMemo((): TimerDeps => ({ save: (state) => updateSettings({ timer: state }), write: writeBlock, chime }), [writeBlock]);
+  const [breakAlert, setBreakAlert] = useState<BreakAlert>();
+  const breakAlertSeq = useRef(0);
+  const handleTimerEvent = useCallback<NonNullable<TimerDeps['onEvent']>>((event, prefs) => {
+    if (!prefs.breakNotifications) return;
+    breakAlertSeq.current += 1;
+    const alert = buildBreakAlert(event, breakAlertSeq.current);
+    setBreakAlert(alert);
+    void deliverSystemNotification(alert);
+  }, []);
+  const timerDeps = useMemo((): TimerDeps => ({ save: (state) => updateSettings({ timer: state }), write: writeBlock, chime, onEvent: handleTimerEvent }), [writeBlock, handleTimerEvent]);
   const timer = useTimer(timerDeps, settings.timer, status?.state === 'open', plugins.timer);
   useEffect(() => { timerBusy.current = Boolean(timer.state.session || timer.state.rest || timer.state.pending.length || timer.saveError); }, [timer.state, timer.saveError]);
   const [noteMenu, setNoteMenu] = useState<{ path: string; x: number; y: number; node?: GraphNode }>();
@@ -1248,6 +1260,25 @@ export function App() {
           onAssistant={plugins.spike ? () => setAssistantOpen((open) => !open) : undefined}
           assistantOpen={assistantOpen}
         />
+        {breakAlert && (
+          <BreakToast
+            alert={breakAlert}
+            rest={timer.state.rest}
+            onStartBreak={(seconds, kind) => timer.startRest(seconds, kind)}
+            onSkipBreak={() => {
+              if (timer.state.rest) timer.endRest();
+              else if (timer.state.pendingBreak) timer.skipBreakToFocus();
+            }}
+            onStartNext={() => {
+              const last = timer.state.lastTask;
+              if (last && last.vault === vault && last.day === dayKey(focusToday)) {
+                timer.start(last, 'pomodoro', timer.state.prefs.minutes);
+              }
+            }}
+            onPause={timer.pause}
+            onDismiss={() => setBreakAlert(undefined)}
+          />
+        )}
         <AutosaveRecovery value={(path, draft, why) => showUnsaved(tab.id, path, draft, why)}>
         <main className={view.kind === 'graph' ? 'main is-graph' : view.kind === 'settings' ? 'main is-preferences' : view.kind === 'calendar' ? 'main is-calendar' : 'main'} ref={main} onScroll={onMainScroll} inert={fileBusy}>
           {/* Only the tab in front is drawn, afresh for each tab: an editor leaving saves as it goes. */}
@@ -1296,7 +1327,7 @@ export function App() {
             )}
             {view.kind === 'quests' && <QuestPage days={dailyNotes} rewards={rewards} quests={quests} art={art} today={todayNote.date} onToggle={onQuestToggle} onProgress={onQuestProgress} onChange={onQuestChange} />}
             {view.kind === 'habits' && <HabitsPage enabled={features.habits} onOpenSettings={() => go({ kind: 'settings' })} habits={habitCatalog.habits} problems={habitCatalog.problems} days={recordedDays} today={todayNote.date} areas={rewards?.areas} {...habitActions} onOpenDay={(date) => openPeriodicOrSay('day', date)} onOpenNote={openNote} />}
-            {view.kind === 'statistics' && <StatisticsPage showQuestXp={plugins.quests} rewards={rewards} days={dailyNotes} dayOf={dayOf} today={todayNote.date} showHabits={features.habits} />}
+            {view.kind === 'statistics' && <StatisticsPage showQuestXp={plugins.quests} rewards={rewards} days={dailyNotes} dayOf={dayOf} today={todayNote.date} showHabits={features.habits} pomodoroHistory={timer.state.history} vault={vault} />}
             {view.kind === 'summaries' && <Summaries scales={dailyFacts.scales} today={todayNote.date} days={dailyNotes} lifetimeYears={lifetimeYears} birthDate={birthDate} monthOf={monthOf} onOpenPeriod={openPeriodicOrSay} />}
             {fileActionError && <p className="note-warning" role="alert">{fileActionError}</p>}
             {editError && (
@@ -1321,6 +1352,7 @@ export function App() {
                 onRename={() => chooseNoteAction(view.path, 'rename')}
                 onSaved={noteSaved}
                 onLanguageSaved={languageNoteSaved}
+                languageNote={{ enabled: plugins.language, settings: languageSettings, aiConfig: languageAiConfig, texts }}
                 onRefreshVault={refresh}
                 onOpenSettings={openSettingsSection}
                 onUnsaved={(path, text, message) => showUnsaved(tab.id, path, text, message)}
@@ -1404,8 +1436,27 @@ export function App() {
               }}
               menuBarNotice={menuBar.problem && <p className="preferences-error" role="alert">{menuBar.problem} <button type="button" className="quiet-button" onClick={menuBar.retry}>Retry menu bar</button></p>}
               habitSettings={<HabitPreferences habits={habitCatalog.habits} problems={habitCatalog.problems} days={recordedDays} today={todayNote.date} areas={rewards?.areas} onOpenNote={openNote} {...habitActions} />}
-              timerSettings={() => <div className="settings-focus-timer"><TimerCard key={focusToday.getTime()} timer={timer} tasks={taskRefs(todayEntry, todayEntry.path ? texts.get(todayEntry.path) : undefined)} categories={categories}
-                timeZone={calendarTimeZone} onStart={(choice) => void startTimer(focusToday, choice)} />{startProblem && <p role="alert">{startProblem}</p>}</div>}
+              timerSettings={() => (
+                <FocusTimerSettings
+                  key={focusToday.getTime()}
+                  timer={timer}
+                  tasks={taskRefs(todayEntry, todayEntry.path ? texts.get(todayEntry.path) : undefined)}
+                  categories={categories}
+                  timeZone={calendarTimeZone}
+                  onStart={(choice) => void startTimer(focusToday, choice)}
+                  startProblem={startProblem}
+                  days={dailyNotes}
+                  today={todayNote.date}
+                  vault={vault}
+                  onTestNotification={() => {
+                    breakAlertSeq.current += 1;
+                    const alert = testBreakAlert(breakAlertSeq.current, timer.state.prefs.rest);
+                    setBreakAlert(alert);
+                    void deliverSystemNotification(alert);
+                  }}
+                  onOpenStatistics={plugins.statistics ? () => go({ kind: 'statistics' }) : undefined}
+                />
+              )}
               wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} spikeSettings={(onBack) => <AssistantConfiguration value={assistantSettings} pluginEnabled={plugins.spike} profileExists={files.some((file) => file.path === assistantSettings.profilePath)} onSave={saveAssistantSettings} onOpenProfile={() => openNote(assistantSettings.profilePath)} onBack={onBack} />} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} sources={sources} fileDefaults={preferences.fileDefaults} periodic={periodic} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
             {view.kind === 'problem' && <Problem title={view.title} message={view.message} onBack={back} />}
             </PluginRoute>

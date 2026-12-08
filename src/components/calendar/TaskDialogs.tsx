@@ -12,7 +12,7 @@ import {
 } from 'react';
 import type { CalendarEvent } from '../../lib/api';
 import { useTaskColor } from '../CategoryColors';
-import { formatMinutes, type DayTask } from '../../lib/day';
+import { formatMinutes, type DaySubtask, type DayTask } from '../../lib/day';
 import { flushBeforeClose, trackSave } from '../../lib/saving';
 import { focusIdOf, newTaskLabel, type TaskEdit } from '../../lib/timeblocks';
 import { AutosaveRecovery } from '../useAutosave';
@@ -508,6 +508,10 @@ export function EditTask({
   showCompletion,
   onCancel,
   onSave,
+  onToggleSubtask,
+  onAddSubtask,
+  onEditSubtask,
+  onDeleteSubtask,
   onDeleteTask,
   onRemoveFromCalendar,
 }: {
@@ -518,10 +522,17 @@ export function EditTask({
   showCompletion?: boolean;
   onCancel: () => void;
   onSave: (edit: TaskEdit, done?: boolean) => void | Promise<void>;
+  onToggleSubtask?: (subtask: DaySubtask) => void;
+  onAddSubtask?: (words: string) => Promise<string | undefined>;
+  onEditSubtask?: (subtask: DaySubtask, words: string) => Promise<string | undefined>;
+  onDeleteSubtask?: (subtask: DaySubtask) => Promise<string | undefined>;
   onDeleteTask?: () => Promise<void>;
   onRemoveFromCalendar?: () => Promise<void>;
 }) {
   const toneOf = useTaskColor();
+  const [newStep, setNewStep] = useState('');
+  const [stepError, setStepError] = useState<string>();
+  const [stepBusy, setStepBusy] = useState(false);
   const initialBase: TaskBaseline = {
     done: task.done,
     words: task.label,
@@ -664,6 +675,110 @@ export function EditTask({
           </span>
         )}
       </label>
+      {(onAddSubtask || task.subtasks.length > 0) && (
+        <div className="edit-task-subtasks" style={{ '--tone': toneOf(chosen) } as CSSProperties} data-testid="edit-task-subtasks">
+          <div className="edit-task-subtasks-head">
+            <span>Steps</span>
+            {task.subtasks.length > 0 && (
+              <small>
+                {task.subtasks.filter((step) => step.done).length}/{task.subtasks.length}
+              </small>
+            )}
+          </div>
+          {task.subtasks.length > 0 && (
+            <ul className="edit-task-subtask-list">
+              {task.subtasks.map((step) => (
+                <li key={step.line} className={step.done ? 'edit-subtask-item is-done' : 'edit-subtask-item'}>
+                  <input
+                    type="checkbox"
+                    checked={step.done}
+                    aria-label={step.label}
+                    disabled={!onToggleSubtask}
+                    onChange={() => onToggleSubtask?.(step)}
+                  />
+                  {onEditSubtask ? (
+                    <input
+                      type="text"
+                      defaultValue={step.label}
+                      aria-label={`Edit step ${step.label}`}
+                      onBlur={(event) => {
+                        const trimmed = event.currentTarget.value.trim();
+                        if (trimmed && trimmed !== step.label) {
+                          void onEditSubtask(step, trimmed).then((err) => err && setStepError(err));
+                        }
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          event.currentTarget.blur();
+                        }
+                      }}
+                    />
+                  ) : (
+                    <span>{step.label}</span>
+                  )}
+                  {onDeleteSubtask && (
+                    <button
+                      type="button"
+                      className="edit-subtask-remove"
+                      aria-label={`Delete step ${step.label}`}
+                      onClick={() => void onDeleteSubtask(step).then((err) => err && setStepError(err))}
+                    >
+                      ×
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {onAddSubtask && (
+            <div className="edit-subtask-add">
+              <input
+                type="text"
+                value={newStep}
+                disabled={stepBusy}
+                placeholder="+ Add a step…"
+                aria-label="Add step"
+                onChange={(event) => setNewStep(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    const trimmed = newStep.trim();
+                    if (!trimmed || stepBusy) return;
+                    setStepBusy(true);
+                    setStepError(undefined);
+                    void onAddSubtask(trimmed).then((err) => {
+                      setStepBusy(false);
+                      if (err) setStepError(err);
+                      else setNewStep('');
+                    });
+                  }
+                }}
+                data-testid="edit-task-subtask-input"
+              />
+              <button
+                type="button"
+                className="step-button"
+                disabled={stepBusy || !newStep.trim()}
+                onClick={() => {
+                  const trimmed = newStep.trim();
+                  if (!trimmed || stepBusy) return;
+                  setStepBusy(true);
+                  setStepError(undefined);
+                  void onAddSubtask(trimmed).then((err) => {
+                    setStepBusy(false);
+                    if (err) setStepError(err);
+                    else setNewStep('');
+                  });
+                }}
+              >
+                Add
+              </button>
+            </div>
+          )}
+          {stepError && <span className="cal-editor-meta is-error">{stepError}</span>}
+        </div>
+      )}
       <div className="composer-categories" role="radiogroup" aria-label="Category">
         {options.map((name) => (
           <button

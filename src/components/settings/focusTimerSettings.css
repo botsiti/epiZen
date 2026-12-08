@@ -1,0 +1,485 @@
+/* Settings → Focus timer: Pomodoro cycle preview, options, melodies & statistics. */
+
+.settings-focus-timer {
+  max-width: 920px;
+  display: grid;
+  gap: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pomo-stage {
+  display: grid;
+  grid-template-columns: minmax(300px, 1.05fr) minmax(260px, 0.95fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.pomo-stage-timer {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.pomo-cycle-card,
+.pomo-panel {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--glass-sheen), var(--surface-card);
+  box-shadow: var(--rim-specular-soft), var(--shadow-card);
+}
+
+.pomo-cycle-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 18px;
+}
+
+.pomo-cycle-head,
+.pomo-cycle-foot,
+.pomo-panel-head,
+.pomo-melody-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pomo-cycle-total {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.pomo-cycle-track {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pomo-cycle-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pomo-cycle-node {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--text-muted);
+  font: 550 12px/1.2 var(--font-numbers);
+}
+
+.pomo-cycle-node.is-done {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--rim-accent);
+}
+
+.pomo-cycle-node.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft-strong);
+  color: var(--text);
+}
+
+.pomo-cycle-sep {
+  color: var(--text-faint);
+  font: 500 11px/1 var(--font-numbers);
+}
+
+.pomo-cycle-sep.is-active {
+  color: var(--rest);
+  font-weight: 600;
+}
+
+.pomo-cycle-long-node {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--rest) 34%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--rest) 13%, var(--surface-recessed));
+  color: var(--rest);
+  font: 550 11.5px/1.2 var(--font-numbers);
+}
+
+.pomo-cycle-long-node.is-active {
+  border-color: transparent;
+  background: var(--rest);
+  color: var(--on-accent);
+  box-shadow: var(--rim-accent);
+}
+
+.pomo-cycle-foot {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.pomo-cycle-reset {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+}
+
+.pomo-cycle-reset:hover {
+  background: var(--accent-soft);
+}
+
+/* Band 2: Two side-by-side panels */
+
+.pomo-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.pomo-panel {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px;
+}
+
+.pomo-panel-head {
+  margin-bottom: 12px;
+}
+
+.pomo-panel-head h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.pomo-preset-pills {
+  display: inline-flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.pomo-preset-pill {
+  padding: 3px 9px;
+  border: 1px solid var(--hairline-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-recessed);
+  color: var(--text-muted);
+  font: 500 11.5px/1.3 var(--font-numbers);
+  transition: background-color var(--dur-fast) var(--ease-press), border-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press);
+}
+
+.pomo-preset-pill:hover {
+  border-color: var(--hairline-strong);
+  color: var(--text);
+}
+
+.pomo-preset-pill.is-active {
+  border-color: var(--hairline-accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pomo-option-list {
+  display: grid;
+}
+
+.pomo-option-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 11px 0;
+}
+
+.pomo-option-row + .pomo-option-row {
+  border-top: 1px solid var(--hairline-subtle);
+}
+
+.pomo-option-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pomo-option-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pomo-option-title strong {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 550;
+}
+
+.pomo-option-copy small {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.pomo-option-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.pomo-option-dot.is-focus {
+  background: var(--accent);
+}
+
+.pomo-option-dot.is-short {
+  background: color-mix(in srgb, var(--rest) 68%, var(--text-muted));
+}
+
+.pomo-option-dot.is-long {
+  background: var(--rest);
+}
+
+.pomo-option-dot.is-cycle {
+  background: transparent;
+  border: 1.5px solid var(--accent);
+}
+
+/* Tactile numeric stepper capsule */
+
+.pomo-stepper {
+  display: inline-grid;
+  grid-template-columns: 28px 72px 28px;
+  align-items: stretch;
+  height: 32px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  box-shadow: var(--rim-inset);
+  overflow: hidden;
+  transition: border-color var(--dur-fast) var(--ease-press), box-shadow var(--dur-fast) var(--ease-press);
+}
+
+.pomo-stepper:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-field);
+}
+
+.pomo-step-btn {
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1;
+  transition: background-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press);
+}
+
+.pomo-step-btn:hover:not(:disabled) {
+  background: var(--surface-interactive-hover);
+  color: var(--text);
+}
+
+.pomo-step-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.pomo-step-field {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-inline: 1px solid var(--hairline-subtle);
+  padding-inline: 4px;
+  cursor: text;
+}
+
+.preferences .pomo-step-field input {
+  width: 30px;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font: 600 13px/1 var(--font-numbers);
+  text-align: right;
+  outline: none;
+}
+
+.preferences .pomo-step-field input:focus {
+  box-shadow: none;
+}
+
+.pomo-step-field span {
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+/* Toggles & Melodies */
+
+.pomo-toggle-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.pomo-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 0;
+  cursor: pointer;
+}
+
+.pomo-toggle-row + .pomo-toggle-row {
+  border-top: 1px solid var(--hairline-subtle);
+}
+
+.pomo-toggle-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.pomo-toggle-copy strong {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 550;
+}
+
+.pomo-toggle-copy small {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.pomo-toggle-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.pomo-test-btn,
+.pomo-preview-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  min-height: 26px;
+  padding: 3px 9px;
+}
+
+.pomo-melody-panel {
+  gap: 12px;
+}
+
+.pomo-melody-head {
+  margin: 0;
+}
+
+.pomo-melody-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.pomo-melody-title h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.pomo-melody-title small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.pomo-melody-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pomo-melody-chip {
+  display: grid;
+  gap: 2px;
+  min-height: 46px;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-recessed);
+  text-align: left;
+  transition:
+    background-color var(--dur-fast) var(--ease-press),
+    border-color var(--dur-fast) var(--ease-press),
+    box-shadow var(--dur-fast) var(--ease-press);
+}
+
+.pomo-melody-chip:hover {
+  border-color: var(--hairline-strong);
+  background: var(--surface-interactive-hover);
+}
+
+.pomo-melody-chip.is-chosen {
+  border-color: var(--hairline-accent);
+  background: var(--accent-soft);
+  box-shadow: var(--rim-specular-soft);
+}
+
+.pomo-melody-chip[data-playing='true'] {
+  border-color: var(--accent);
+  box-shadow: var(--focus-field);
+}
+
+.pomo-melody-name {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.25;
+}
+
+.pomo-melody-tag {
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.pomo-melody-chip.is-chosen .pomo-melody-tag {
+  color: var(--accent);
+}
+
+@container preference-page (max-width: 720px) {
+  .pomo-melody-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container preference-page (max-width: 680px) {
+  .pomo-stage,
+  .pomo-settings-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@container preference-page (max-width: 440px) {
+  .pomo-melody-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

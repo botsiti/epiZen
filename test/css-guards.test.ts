@@ -28,7 +28,7 @@ describe('the CSS', () => {
   // approach WebKit's 4096-device-pixel limit on 5K displays.
   const SMALL = [
     '.cover-rating', '.quest-sphere', '.quest-tier', '.quest-when', '.quest-dialog-chip', '.quest-dialog-close', '.library-badge', '.media-kind-badge', '.media-genre',
-    '.tab-menu', '.tool-menu', '.date-picker.glass', '.note-format-tools', '.format-palette', '.base-popover',
+    '.tab-menu', '.tool-menu', '.date-picker.glass', '.note-format-tools', '.format-palette', '.base-popover', '.composer-category-menu',
   ];
 
   it('blurs behind small things only, never behind something as big as the window', () => {

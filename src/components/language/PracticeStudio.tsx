@@ -3,8 +3,6 @@ import type { VoiceSettings } from '../../lib/assistant/voice';
 import {
   cefrBandRank,
   countWords,
-  isDrillAnswerCorrect,
-  NATION_STRAND_LABELS,
   PRACTICE_MODE_LABELS,
   type CefrBand,
   type DrillItem,
@@ -15,7 +13,9 @@ import {
 import type { LanguageAiConfig } from '../../lib/language/ai';
 import { Bar } from '../periodic/parts';
 import { useVoice } from '../useVoice';
+import { DrillSession } from './DrillSession';
 import { FeedbackRail, HighlightedProse } from './FeedbackRail';
+import { computeEssayStats } from './proseSegments';
 import type {
   LanguageAiNotice,
   LanguageBusyAction,
@@ -27,6 +27,13 @@ function wordRangeForBand(band: CefrBand): { min: number; max: number } {
   if (rank <= 1) return { min: 45, max: 80 };
   if (rank <= 3) return { min: 140, max: 200 };
   return { min: 220, max: 320 };
+}
+
+function speakingTargetSeconds(band: CefrBand): number {
+  const rank = cefrBandRank(band);
+  if (rank <= 1) return 60;
+  if (rank <= 3) return 90;
+  return 120;
 }
 
 function formatElapsed(totalSeconds: number): string {
@@ -50,7 +57,6 @@ export interface PracticeStudioProps {
   settings: LanguageSettings;
   aiConfig: LanguageAiConfig;
   voiceSettings?: VoiceSettings;
-  spokenReplies?: boolean;
   showStudyNotes: boolean;
   busyAction?: LanguageBusyAction;
   aiNotice?: LanguageAiNotice;
@@ -64,6 +70,7 @@ export interface PracticeStudioProps {
   onCancelAi: () => void;
   onRecoverConflict: () => Promise<void>;
   onDismissConflict: () => void;
+  onNewExercise?: () => void;
   onOpenNote: (path: string) => void;
   onOpenSettings?: (section?: string) => void;
   onOpenStudyNoteSheet: (issue: FeedbackIssue) => void;
@@ -76,7 +83,6 @@ export function PracticeStudio({
   settings,
   aiConfig,
   voiceSettings,
-  spokenReplies = false,
   showStudyNotes,
   busyAction,
   aiNotice,
@@ -90,6 +96,7 @@ export function PracticeStudio({
   onCancelAi,
   onRecoverConflict,
   onDismissConflict,
+  onNewExercise,
   onOpenNote,
   onOpenSettings,
   onOpenStudyNoteSheet,
@@ -103,14 +110,12 @@ export function PracticeStudio({
   const [seenPath, setSeenPath] = useState(lesson.path);
   const [isRedrafting, setIsRedrafting] = useState(false);
   const [selectedIssueId, setSelectedIssueId] = useState<string | undefined>(undefined);
-  const [targetsOpen, setTargetsOpen] = useState(true);
-  const [checkedDrills, setCheckedDrills] = useState<Record<string, boolean>>({});
+  const [targetsOpen, setTargetsOpen] = useState(false);
   const [copiedConflict, setCopiedConflict] = useState(false);
 
   if (lesson.path !== seenPath) {
     setSeenPath(lesson.path);
     setSelectedIssueId(undefined);
-    setCheckedDrills({});
     setIsRedrafting(false);
   }
 
@@ -153,11 +158,17 @@ export function PracticeStudio({
   }, [voice.phase, voice.seconds]);
 
   const isProseMode = lesson.mode === 'writing' || lesson.mode === 'speaking';
+  const isDrillMode = lesson.mode === 'grammar' || lesson.mode === 'vocabulary';
   const hasFeedback = Boolean(lesson.feedback);
   const showingReviewed = isProseMode && hasFeedback && !isRedrafting;
   const wordCount = countWords(lesson.response);
   const targetRange = wordRangeForBand(lesson.cefrTarget);
+  const speakGoalSec = speakingTargetSeconds(lesson.cefrTarget);
   const metTargetsCount = lesson.pushedOutputTargets.filter((t) => t.met).length;
+  const stats =
+    isProseMode && lesson.feedback
+      ? computeEssayStats(lesson.response, lesson.feedback.issues)
+      : undefined;
 
   const isBusy =
     busyAction === 'saving-draft' ||
@@ -194,9 +205,13 @@ export function PracticeStudio({
     }
   };
 
+  const showSideRail = isProseMode && hasFeedback;
+  const evalBadge =
+    lesson.feedback?.evaluationLabel ?? lesson.feedback?.cefrEstimate ?? lesson.cefrTarget;
+
   return (
     <section
-      className={hasFeedback ? 'lang-studio-grid has-rail' : 'lang-studio-grid'}
+      className={showSideRail ? 'lang-studio-grid has-rail' : 'lang-studio-grid'}
       data-testid="practice-studio"
       data-mode={lesson.mode}
     >
@@ -204,28 +219,48 @@ export function PracticeStudio({
         <header className="lang-studio-head">
           <div className="lang-studio-title-wrap">
             <p className="kicker">
-              {PRACTICE_MODE_LABELS[lesson.mode]} · {NATION_STRAND_LABELS[lesson.strand]} · Target{' '}
-              {lesson.cefrTarget}
-            </p>
-            <h3 className="lang-studio-title">{lesson.title}</h3>
-            <p className="lang-studio-path faint">
-              <code>{lesson.path}</code>
-              {existsOnDisk && (
+              {PRACTICE_MODE_LABELS[lesson.mode]}
+              {hasFeedback ? ' · Checked' : ''}
+              {existsOnDisk ? (
                 <>
                   {' · '}
                   <button
                     type="button"
-                    className="lang-inline-link"
+                    className="lang-inline-link lang-kicker-link"
                     onClick={() => onOpenNote(lesson.path)}
                   >
-                    Open note
+                    Open full note ↗
                   </button>
                 </>
-              )}
+              ) : null}
             </p>
+            <h3 className="lang-studio-title">{lesson.title}</h3>
           </div>
 
-          {isProseMode && hasFeedback && (
+          <div className="lang-studio-head-right">
+            <span className="lang-cefr-badge" title={`CEFR ${evalBadge}`}>
+              {evalBadge}
+            </span>
+          </div>
+        </header>
+
+        {showingReviewed && stats && (
+          <div className="lang-reviewed-toolbar">
+            <div className="lang-stat-pills">
+              <span className="lang-stat-pill count">
+                {stats.words} {stats.words === 1 ? 'word' : 'words'}
+              </span>
+              <span className="lang-stat-pill count">
+                {stats.errorCount} {stats.errorCount === 1 ? 'error' : 'errors'}
+              </span>
+              <span className="lang-stat-pill count">{stats.errorsPer100w} / 100w</span>
+              {stats.focusLabels.length > 0 && (
+                <span className="lang-stat-pill">
+                  focus: {stats.focusLabels.join(', ')}
+                </span>
+              )}
+            </div>
+
             <div className="lang-view-toggle" role="group" aria-label="Response view mode">
               <button
                 type="button"
@@ -234,7 +269,7 @@ export function PracticeStudio({
                 onClick={() => setIsRedrafting(false)}
                 data-testid="toggle-reviewed-view"
               >
-                Reviewed view
+                Marked copy
               </button>
               <button
                 type="button"
@@ -246,37 +281,48 @@ export function PracticeStudio({
                 Edit / Redraft
               </button>
             </div>
-          )}
-        </header>
+          </div>
+        )}
 
-        <div className="lang-prompt-box">
-          <p className="lang-prompt-text">{cleanTargetLabel(lesson.prompt)}</p>
-          {lesson.mode === 'speaking' && (
-            <div className="lang-prompt-audio-row">
-              {lesson.talkingPoints && lesson.talkingPoints.length > 0 && (
-                <ul className="lang-talking-points">
+        {isProseMode && hasFeedback && isRedrafting && (
+          <div className="lang-view-toggle" role="group" aria-label="Response view mode">
+            <button
+              type="button"
+              className="nav-chip"
+              aria-pressed={false}
+              onClick={() => setIsRedrafting(false)}
+              data-testid="toggle-reviewed-view"
+            >
+              ← Back to marked copy
+            </button>
+            <button
+              type="button"
+              className="nav-chip is-action"
+              aria-pressed
+              onClick={() => setIsRedrafting(true)}
+              data-testid="toggle-edit-view"
+            >
+              Editing draft
+            </button>
+          </div>
+        )}
+
+        {!showingReviewed && !isDrillMode && (
+          <div className="lang-prompt-box">
+            <p className="lang-prompt-text">{cleanTargetLabel(lesson.prompt)}</p>
+            {lesson.mode === 'speaking' &&
+              lesson.talkingPoints &&
+              lesson.talkingPoints.length > 0 && (
+                <ol className="lang-talking-points">
                   {lesson.talkingPoints.map((point) => (
                     <li key={point}>{point}</li>
                   ))}
-                </ul>
+                </ol>
               )}
-              <div className="lang-chip-row">
-                <button
-                  type="button"
-                  className="quiet-chip"
-                  onClick={() => {
-                    if (voice.phase === 'speaking') voice.cancel();
-                    else void voice.speak(cleanTargetLabel(lesson.prompt));
-                  }}
-                >
-                  {voice.phase === 'speaking' ? 'Stop audio' : 'Read prompt aloud'}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+          </div>
+        )}
 
-        {lesson.pushedOutputTargets.length > 0 && (
+        {!showingReviewed && lesson.pushedOutputTargets.length > 0 && (
           <div className="lang-pushed-targets">
             <button
               type="button"
@@ -285,7 +331,7 @@ export function PracticeStudio({
               onClick={() => setTargetsOpen((prev) => !prev)}
             >
               <span className="kicker">
-                Pushed Output Targets ({metTargetsCount}/{lesson.pushedOutputTargets.length})
+                Optional goals ({metTargetsCount}/{lesson.pushedOutputTargets.length})
               </span>
               <span className="faint">{targetsOpen ? 'Hide' : 'Show'}</span>
             </button>
@@ -309,7 +355,7 @@ export function PracticeStudio({
                           className="lang-inline-link"
                           onClick={() => onOpenNote(targetNotePath)}
                         >
-                          [[Note]]
+                          Open note →
                         </button>
                       )}
                     </div>
@@ -398,101 +444,40 @@ export function PracticeStudio({
           </p>
         )}
 
-        {lesson.mode === 'grammar' || lesson.mode === 'vocabulary' ? (
-          <div className="lang-drills-list" data-testid="drills-list">
-            {lesson.drills.map((drill, idx) => {
-              const wasCheckedLocally = Boolean(checkedDrills[drill.id]);
-              const isEvaluated = drill.correct !== undefined || wasCheckedLocally;
-              const isCorrect =
-                drill.correct !== undefined
-                  ? drill.correct
-                  : drill.expectedAnswers.length > 0
-                    ? isDrillAnswerCorrect(drill.answer, drill.expectedAnswers)
-                    : drill.answer.trim().length > 0;
-
-              return (
-                <div
-                  key={drill.id || idx}
-                  className="lang-drill-card"
-                  data-testid={`drill-card-${drill.index}`}
-                >
-                  <div className="lang-drill-head">
-                    <span className="kicker">
-                      Item {drill.index} · {drill.band} · {drill.concept}
-                    </span>
-                    {drill.targetHint && (
-                      <span className="lang-hint-pill">Hint: {drill.targetHint}</span>
-                    )}
-                  </div>
-                  <p className="lang-drill-instruction">{drill.instruction}</p>
-                  <p className="lang-drill-prompt">“{drill.prompt}”</p>
-                  <div className="composer-row">
-                    <input
-                      type="text"
-                      value={drill.answer}
-                      onChange={(event) => updateDrillAnswer(idx, event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' && drill.answer.trim()) {
-                          event.preventDefault();
-                          setCheckedDrills((prev) => ({ ...prev, [drill.id]: true }));
-                        }
-                      }}
-                      placeholder="Write the full natural sentence…"
-                      aria-label={`Item ${drill.index} answer`}
-                      data-testid={`drill-input-${drill.index}`}
-                    />
-                    <button
-                      type="button"
-                      className="nav-chip"
-                      disabled={!drill.answer.trim()}
-                      onClick={() =>
-                        setCheckedDrills((prev) => ({ ...prev, [drill.id]: true }))
-                      }
-                      data-testid={`drill-check-${drill.index}`}
-                    >
-                      Check
-                    </button>
-                  </div>
-
-                  {isEvaluated && drill.answer.trim() !== '' && (
-                    <p
-                      className="lang-drill-feedback"
-                      data-correct={isCorrect ? 'true' : 'false'}
-                      data-testid={`drill-feedback-${drill.index}`}
-                    >
-                      {isCorrect ? (
-                        <>
-                          <strong>Accurate:</strong> {drill.explanation}
-                        </>
-                      ) : (
-                        <>
-                          <strong>Target:</strong>{' '}
-                          {drill.expectedAnswers[0] ? `“${drill.expectedAnswers[0]}” — ` : ''}
-                          {drill.explanation}
-                        </>
-                      )}
-                    </p>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+        {isDrillMode ? (
+          <DrillSession
+            lessonPath={lesson.path}
+            mode={lesson.mode as 'grammar' | 'vocabulary'}
+            drills={lesson.drills}
+            showStudyNotes={showStudyNotes}
+            isBusy={isBusy}
+            onUpdateAnswer={updateDrillAnswer}
+            onFinishSession={() => {
+              void onFinishAndCheck(true);
+            }}
+            onNewSet={onNewExercise}
+            onCreateStudyNote={onOpenStudyNoteSheet}
+          />
         ) : lesson.mode === 'speaking' ? (
           <div className="lang-speaking-studio">
             <div className="lang-voice-bar glass" data-phase={voice.phase}>
               <div className="lang-voice-meter">
+                <span className="lang-voice-dot" data-phase={voice.phase} aria-hidden="true" />
                 <span className="kicker">
                   {voice.phase === 'recording'
                     ? 'Listening'
                     : voice.phase === 'transcribing'
                       ? 'Transcribing'
                       : voice.phase === 'requesting'
-                        ? 'Microphone'
-                        : 'Voice Recorder'}
+                        ? 'Starting mic'
+                        : 'Ready to speak'}
                 </span>
                 <Bar share={voice.phase === 'recording' ? Math.max(0.06, voice.level) : 0} />
                 <span className="count lang-voice-timer">
-                  {formatElapsed(voice.phase === 'recording' ? voice.seconds : lesson.durationSeconds ?? 0)}
+                  {formatElapsed(
+                    voice.phase === 'recording' ? voice.seconds : (lesson.durationSeconds ?? 0),
+                  )}
+                  <span className="faint"> / {formatElapsed(speakGoalSec)}</span>
                 </span>
               </div>
 
@@ -501,7 +486,7 @@ export function PracticeStudio({
                   <>
                     <button
                       type="button"
-                      className="nav-chip is-action"
+                      className="primary-button"
                       onClick={() => {
                         void voice.start();
                       }}
@@ -529,7 +514,7 @@ export function PracticeStudio({
                       onClick={voice.stop}
                       data-testid="speaking-send"
                     >
-                      Send voice
+                      Stop & transcribe
                     </button>
                     <button
                       type="button"
@@ -566,6 +551,7 @@ export function PracticeStudio({
                 selectedIssueId={selectedIssueId}
                 showStudyNotes={showStudyNotes}
                 appendedIssueIds={appendedIssueIds}
+                label="Marked transcript"
                 onSelectIssue={setSelectedIssueId}
                 onOpenNote={onOpenNote}
                 onOpenStudyNoteSheet={onOpenStudyNoteSheet}
@@ -573,7 +559,7 @@ export function PracticeStudio({
               />
             ) : (
               <label className="field lang-prose-field">
-                <span>Transcript (editable)</span>
+                <span>Your transcript</span>
                 <textarea
                   rows={7}
                   value={lesson.response}
@@ -584,7 +570,7 @@ export function PracticeStudio({
                       wordCount: countWords(event.target.value),
                     })
                   }
-                  placeholder="Record your spoken response above, or type/edit your verbatim transcript here…"
+                  placeholder="Hit Record and talk naturally — your transcript lands here so you can check it…"
                   aria-label="Spoken transcript"
                   data-testid="speaking-transcript-input"
                 />
@@ -592,7 +578,7 @@ export function PracticeStudio({
             )}
 
             <label className="field">
-              <span>Self-Noticing Phrase (optional)</span>
+              <span>One phrase you want to say better (optional)</span>
               <input
                 type="text"
                 value={lesson.selfNoticing ?? ''}
@@ -602,7 +588,7 @@ export function PracticeStudio({
                     selfNoticing: event.target.value,
                   })
                 }
-                placeholder="Highlight one phrase from your transcript you want to express more naturally…"
+                placeholder="e.g. do a mistake → make a mistake"
                 aria-label="Self-noticing phrase"
                 data-testid="speaking-self-noticing"
               />
@@ -611,33 +597,43 @@ export function PracticeStudio({
         ) : (
           <div className="lang-writing-studio">
             {showingReviewed && lesson.feedback ? (
-              <HighlightedProse
-                text={lesson.response}
-                issues={lesson.feedback.issues}
-                selectedIssueId={selectedIssueId}
-                showStudyNotes={showStudyNotes}
-                appendedIssueIds={appendedIssueIds}
-                onSelectIssue={setSelectedIssueId}
-                onOpenNote={onOpenNote}
-                onOpenStudyNoteSheet={onOpenStudyNoteSheet}
-                onAppendToStudyNote={onAppendToStudyNote}
-              />
+              <>
+                <HighlightedProse
+                  text={lesson.response}
+                  issues={lesson.feedback.issues}
+                  selectedIssueId={selectedIssueId}
+                  showStudyNotes={showStudyNotes}
+                  appendedIssueIds={appendedIssueIds}
+                  onSelectIssue={setSelectedIssueId}
+                  onOpenNote={onOpenNote}
+                  onOpenStudyNoteSheet={onOpenStudyNoteSheet}
+                  onAppendToStudyNote={onAppendToStudyNote}
+                />
+                <p className="lang-marked-hint faint">
+                  Click any red mark to see the plain-English fix and turn it into a study note.
+                </p>
+              </>
             ) : (
-              <textarea
-                className="lang-prose-composer"
-                rows={10}
-                value={lesson.response}
-                onChange={(event) =>
-                  onChangeLesson({
-                    ...lesson,
-                    response: event.target.value,
-                    wordCount: countWords(event.target.value),
-                  })
-                }
-                placeholder="Write in your own words. Click Finish & Check when ready…"
-                aria-label="Essay response"
-                data-testid="writing-prose-input"
-              />
+              <div className="lang-composer-wrap">
+                <textarea
+                  className="lang-prose-composer"
+                  rows={10}
+                  value={lesson.response}
+                  onChange={(event) =>
+                    onChangeLesson({
+                      ...lesson,
+                      response: event.target.value,
+                      wordCount: countWords(event.target.value),
+                    })
+                  }
+                  placeholder="Start writing in your own words. When done, hit Finish & Check for red/green feedback…"
+                  aria-label="Essay response"
+                  data-testid="writing-prose-input"
+                />
+                <div className="lang-word-meter" aria-hidden="true">
+                  <Bar share={Math.min(1, wordCount / Math.max(1, targetRange.min))} />
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -649,7 +645,7 @@ export function PracticeStudio({
                 <strong className="lang-word-num">{wordCount}</strong>{' '}
                 {wordCount === 1 ? 'word' : 'words'}
                 {lesson.mode === 'writing'
-                  ? ` · Target ${targetRange.min}–${targetRange.max}`
+                  ? ` · Goal ${targetRange.min}–${targetRange.max}`
                   : ''}
               </>
             ) : (
@@ -657,7 +653,7 @@ export function PracticeStudio({
                 <strong className="lang-word-num">
                   {lesson.drills.filter((d) => d.answer.trim().length > 0).length}
                 </strong>{' '}
-                / {lesson.drills.length} items answered
+                / {lesson.drills.length} answered
               </>
             )}
           </div>
@@ -666,7 +662,7 @@ export function PracticeStudio({
             {busyAction === 'checking-ai' ? (
               <>
                 <span className="lang-analyzing-label faint" data-testid="analyzing-status">
-                  Analyzing patterns…
+                  Checking your writing…
                 </span>
                 <button
                   type="button"
@@ -679,6 +675,16 @@ export function PracticeStudio({
               </>
             ) : (
               <>
+                {hasFeedback && onNewExercise && (
+                  <button
+                    type="button"
+                    className="quiet-chip"
+                    onClick={onNewExercise}
+                    data-testid="new-exercise-button"
+                  >
+                    + New {PRACTICE_MODE_LABELS[lesson.mode].toLowerCase()}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="nav-chip"
@@ -712,7 +718,11 @@ export function PracticeStudio({
                   }}
                   data-testid="finish-and-check-button"
                 >
-                  {busyAction === 'finishing' ? 'Saving…' : 'Finish & Check'}
+                  {busyAction === 'finishing'
+                    ? 'Saving…'
+                    : hasFeedback && isProseMode
+                      ? 'Re-check'
+                      : 'Finish & Check'}
                 </button>
               </>
             )}
@@ -720,21 +730,12 @@ export function PracticeStudio({
         </footer>
       </div>
 
-      {lesson.feedback && (
+      {showSideRail && lesson.feedback && (
         <FeedbackRail
           feedback={lesson.feedback}
           selectedIssueId={selectedIssueId}
           showStudyNotes={showStudyNotes}
           appendedIssueIds={appendedIssueIds}
-          isSpeakingModel={voice.phase === 'speaking'}
-          onSpeakReformulation={
-            spokenReplies || lesson.mode === 'speaking'
-              ? (text) => {
-                  void voice.speak(text);
-                }
-              : undefined
-          }
-          onStopSpeaking={voice.cancel}
           onSelectIssue={setSelectedIssueId}
           onOpenNote={onOpenNote}
           onOpenStudyNoteSheet={onOpenStudyNoteSheet}

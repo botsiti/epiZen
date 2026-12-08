@@ -167,6 +167,8 @@ export const publishTray = (status: { visible: boolean; clock: unknown; tooltip:
 export const onTrayCommand = (handler: (command: unknown) => void) => listen<unknown>('epizen://tray-command', (event) => handler(event.payload));
 /** In the main window: the round or rest it published has run out, though its own timers may be held back. */
 export const onTimerDue = (handler: () => void) => listen('epizen://timer-due', handler);
+/** Posts a local macOS notification when a Pomodoro focus round or break ends. */
+export const timerNotify = (title: string, body: string, subtitle?: string) => invoke<void>('timer_notify', { title, body, subtitle });
 /** In the panel: what the main window last published; `null` before it has. */
 export const focusRecording = (sound: 'rain' | 'forest') => invoke<ArrayBuffer>('tray_recording', { sound });
 /** What the panel shows, as last published; `null` before the main window has published. */

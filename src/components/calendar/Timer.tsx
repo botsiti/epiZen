@@ -3,7 +3,7 @@ import { usePluginDisplay } from '../workspace/PluginDisplay';
 import { useState, type CSSProperties } from 'react';
 import { useTaskColor } from '../CategoryColors';
 import { clock } from '../../lib/day';
-import { CUSTOM_MINUTES, formatSeconds, POMODORO_PRESETS, REST_PRESETS, restLeft, shownSeconds } from '../../lib/timer';
+import { CUSTOM_MINUTES, formatSeconds, POMODORO_PRESETS, restLeft, shownSeconds } from '../../lib/timer';
 import { primeChime } from './chime';
 import { TaskPicker } from './TaskPicker';
 import type { DayTaskRef, TaskChoice } from './types';
@@ -22,16 +22,58 @@ interface CardProps {
   onStart: (choice: TaskChoice) => void;
 }
 
+/** Cycle progress pips (`● ● ○ ▬`), collapsing to `3/8` when the cycle is longer than 6 rounds. */
+function CyclePips({
+  completed,
+  target,
+  running,
+  isLongBreak,
+}: {
+  completed: number;
+  target: number;
+  running: boolean;
+  isLongBreak: boolean;
+}) {
+  const label = isLongBreak
+    ? 'Long break after completing a full cycle'
+    : `Cycle progress: ${completed} of ${target} Pomodoros before long break`;
+  if (target > 6) {
+    return (
+      <span className="timer-cycle-badge" aria-label={label} title={label} data-testid="timer-cycle">
+        {isLongBreak ? `${target}/${target}` : `${completed}/${target}`}
+      </span>
+    );
+  }
+  return (
+    <span className="timer-cycle" aria-label={label} title={label} data-testid="timer-cycle">
+      {Array.from({ length: target }, (_, index) => {
+        const done = isLongBreak || index < completed;
+        const active = !isLongBreak && running && index === completed;
+        return <span key={index} className={`timer-cycle-pip${done ? ' is-done' : ''}${active ? ' is-active' : ''}`} aria-hidden="true" />;
+      })}
+      <span className={isLongBreak ? 'timer-cycle-long is-active' : 'timer-cycle-long'} aria-hidden="true" />
+    </span>
+  );
+}
+
 /** The session readout is shared by Calendar and Focus timer preferences. */
 export function TimerCard({ timer, tasks, categories, onStart, timeZone }: CardProps) {
   const toneOf = useTaskColor();
   const display = usePluginDisplay('timer');
   const { state } = timer;
-  const { session, rest, prefs } = state;
+  const { session, rest, pendingBreak, prefs } = state;
   const counting = Boolean(rest ?? (session && session.pausedAt === undefined));
   const now = useNow(counting, 250);
   const [picking, setPicking] = useState(false);
-  const phase = session ? (session.pausedAt === undefined ? 'running' : 'paused') : rest ? 'rest' : 'idle';
+  const phase = session
+    ? session.pausedAt === undefined
+      ? 'running'
+      : 'paused'
+    : rest
+      ? 'rest'
+      : pendingBreak
+        ? 'break-ready'
+        : 'idle';
 
   const start = (choice: TaskChoice) => {
     primeChime();
@@ -40,46 +82,185 @@ export function TimerCard({ timer, tasks, categories, onStart, timeZone }: CardP
   };
 
   const mode = session?.mode ?? prefs.mode;
-  const duration = session?.planned ?? (rest ? rest.seconds : mode === 'pomodoro' ? prefs.minutes * 60 : undefined);
+  const restKind = rest?.kind ?? pendingBreak?.kind ?? 'short';
+  const duration = session?.planned ?? (rest ? rest.seconds : pendingBreak ? pendingBreak.seconds : mode === 'pomodoro' ? prefs.minutes * 60 : undefined);
   const seconds = session ? shownSeconds(session, now) : rest ? restLeft(rest, now) : duration ?? 0;
-  const tone = session ? toneOf(session.task.category) : rest ? REST_TONE : 'var(--accent)';
-  const kind = rest ? 'Rest' : mode === 'pomodoro' ? 'Pomodoro' : 'Stopwatch';
-  const status = phase === 'paused' ? 'Paused' : phase === 'running' ? 'Focusing' : undefined;
+  const tone = session ? toneOf(session.task.category) : rest || pendingBreak ? REST_TONE : 'var(--accent)';
+  const kind = rest
+    ? restKind === 'long'
+      ? 'Long break'
+      : 'Short break'
+    : pendingBreak
+      ? restKind === 'long'
+        ? 'Long break ready'
+        : 'Short break ready'
+      : mode === 'pomodoro'
+        ? 'Pomodoro'
+        : 'Stopwatch';
+  const status =
+    phase === 'paused'
+      ? 'Paused'
+      : phase === 'running'
+        ? 'Focusing'
+        : phase === 'rest'
+          ? restKind === 'long'
+            ? 'Long'
+            : 'Rest'
+          : undefined;
   const since = session && new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(session.stretchStartedAt);
   const progress = duration ? Math.max(0, Math.min(100, (1 - seconds / duration) * 100)) : undefined;
+  const showCycle = mode === 'pomodoro' || Boolean(rest) || Boolean(pendingBreak);
+  const shortMin = Math.max(1, Math.round(prefs.rest / 60));
+  const longMin = Math.max(1, Math.round(prefs.longBreak / 60));
+
+  // Quick rest duration switches during an active rest: configured short, configured long, plus +5m.
+  const restChoices: { seconds: number; kind: 'short' | 'long'; label: string }[] = [
+    { seconds: prefs.rest, kind: 'short', label: `Short · ${formatSeconds(prefs.rest)}` },
+    ...(prefs.longBreak !== prefs.rest ? [{ seconds: prefs.longBreak, kind: 'long' as const, label: `Long · ${formatSeconds(prefs.longBreak)}` }] : []),
+  ];
 
   return (
-    <section className={`timer-card is-${phase}`} style={{ '--tone': tone } as CSSProperties}
-      aria-label="Focus timer" data-testid="timer" data-density={display.density} data-state={phase}>
+    <section
+      className={`timer-card is-${phase}${restKind === 'long' && (rest || pendingBreak) ? ' is-long-break' : ''}`}
+      style={{ '--tone': tone } as CSSProperties}
+      aria-label="Focus timer"
+      data-testid="timer"
+      data-density={display.density}
+      data-state={phase}
+      data-rest-kind={rest || pendingBreak ? restKind : undefined}
+    >
       <div className="timer-heading">
-        <span className="timer-kind"><CalendarGlyph name="timer" />{kind}{!rest && duration && <small>· {duration / 60} min</small>}</span>
-        {status && <span className="timer-state" title={since ? `Session since ${since}` : undefined}>{status}</span>}
+        <span className="timer-kind">
+          <CalendarGlyph name="timer" />
+          {kind}
+          {!rest && !pendingBreak && duration && <small>· {Math.round(duration / 60)}m</small>}
+        </span>
+        <span className="timer-heading-end">
+          {showCycle && (
+            <CyclePips
+              completed={pendingBreak ? pendingBreak.cycleCompleted : state.cycleCount}
+              target={prefs.longBreakInterval}
+              running={Boolean(session && session.mode === 'pomodoro')}
+              isLongBreak={restKind === 'long' && Boolean(rest || pendingBreak)}
+            />
+          )}
+          {status && (
+            <span className="timer-state" title={since ? `Session since ${since}` : undefined}>
+              {status}
+            </span>
+          )}
+        </span>
       </div>
       <div className="timer-readout">
-        <span className="timer-time" role="timer" aria-label={duration ? 'Time remaining' : 'Time elapsed'} data-testid="timer-time">{formatSeconds(seconds)}</span>
+        <span className="timer-time" role="timer" aria-label={duration ? 'Time remaining' : 'Time elapsed'} data-testid="timer-time">
+          {formatSeconds(seconds)}
+        </span>
         <div className="timer-actions">
-          {session ? <>
-            <button type="button" className="timer-control is-primary" onClick={phase === 'paused' ? timer.resume : timer.pause} data-testid={phase === 'paused' ? 'timer-resume' : 'timer-pause'}>
-              <CalendarGlyph name={phase === 'paused' ? 'play' : 'pause'} />{phase === 'paused' ? 'Resume' : 'Pause'}
+          {session ? (
+            <>
+              <button
+                type="button"
+                className="timer-control is-primary"
+                onClick={phase === 'paused' ? timer.resume : timer.pause}
+                data-testid={phase === 'paused' ? 'timer-resume' : 'timer-pause'}
+              >
+                <CalendarGlyph name={phase === 'paused' ? 'play' : 'pause'} />
+                {phase === 'paused' ? 'Resume' : 'Pause'}
+              </button>
+              <button type="button" className="timer-control is-icon" aria-label="Stop" title="Stop focus session" onClick={timer.stop} data-testid="timer-stop">
+                <CalendarGlyph name="stop" />
+              </button>
+            </>
+          ) : rest ? (
+            <button type="button" className="timer-control" onClick={timer.endRest} data-testid="timer-skip-rest">
+              Skip rest
             </button>
-            <button type="button" className="timer-control is-icon" aria-label="Stop" title="Stop focus session" onClick={timer.stop} data-testid="timer-stop"><CalendarGlyph name="stop" /></button>
-          </> : rest ? <button type="button" className="timer-control" onClick={timer.endRest} data-testid="timer-skip-rest">Skip rest</button> : <>
-            <button type="button" className="timer-control is-primary" onClick={() => setPicking((open) => !open)} aria-expanded={picking} data-testid="timer-start"><CalendarGlyph name="play" />Start focus…</button>
-            <button type="button" className="timer-control" onClick={() => timer.startRest()} title={`Rest for ${formatSeconds(prefs.rest)}`} data-testid="timer-rest">Rest</button>
-          </>}
+          ) : pendingBreak ? (
+            <>
+              <button
+                type="button"
+                className="timer-control is-primary"
+                onClick={() => {
+                  primeChime();
+                  timer.startRest(pendingBreak.seconds, pendingBreak.kind);
+                }}
+                data-testid="timer-start-break"
+              >
+                <CalendarGlyph name="play" />
+                Start break
+              </button>
+              <button type="button" className="timer-control" onClick={timer.dismissPendingBreak} data-testid="timer-skip-break">
+                Skip
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="timer-control is-primary" onClick={() => setPicking((open) => !open)} aria-expanded={picking} data-testid="timer-start">
+                <CalendarGlyph name="play" />
+                Start focus…
+              </button>
+              <button
+                type="button"
+                className="timer-control"
+                onClick={() => {
+                  primeChime();
+                  timer.startRest();
+                }}
+                title={`Rest for ${formatSeconds(prefs.rest)}`}
+                data-testid="timer-rest"
+              >
+                Rest
+              </button>
+            </>
+          )}
         </div>
       </div>
-      {session && <p className="timer-task" title={`${session.task.label} · since ${since}`}>
-        {session.task.category && <span className="timer-category">{session.task.category}</span>}
-        <span className="timer-task-label">{session.task.label}</span>
-      </p>}
-      {!session && !rest && <p className="timer-description">{mode === 'pomodoro' ? `${formatSeconds(prefs.rest)} rest after focus` : 'Counts up until you stop'}</p>}
-      {rest && <div className="timer-presets" role="radiogroup" aria-label="Rest">
-        {REST_PRESETS.map((value) => <button key={value} type="button" role="radio" aria-checked={rest.seconds === value}
-          className={rest.seconds === value ? 'preset is-chosen' : 'preset'} onClick={() => timer.setRest(value)}>{formatSeconds(value)}</button>)}
-      </div>}
-      {(session || rest) && progress !== undefined && <div className="timer-progress" role="progressbar" aria-label={rest ? 'Rest elapsed' : 'Round elapsed'}
-        aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }} /></div>}
+      {session && (
+        <p className="timer-task" title={`${session.task.label} · since ${since}`}>
+          {session.task.category && <span className="timer-category">{session.task.category}</span>}
+          <span className="timer-task-label">{session.task.label}</span>
+        </p>
+      )}
+      {pendingBreak && !session && !rest && (
+        <p className="timer-description">
+          {pendingBreak.kind === 'long'
+            ? `Logged ${pendingBreak.minutes}m · ${pendingBreak.cycleCompleted}/${pendingBreak.cycleTarget} cycle complete`
+            : `Logged ${pendingBreak.minutes}m · ${pendingBreak.cycleCompleted}/${pendingBreak.cycleTarget} rounds done`}
+        </p>
+      )}
+      {!session && !rest && !pendingBreak && (
+        <p className="timer-description">
+          {mode === 'pomodoro'
+            ? `${shortMin}m short · ${longMin}m long after ${prefs.longBreakInterval}`
+            : 'Counts up until you stop'}
+        </p>
+      )}
+      {rest && (
+        <div className="timer-presets" role="group" aria-label="Break length">
+          {restChoices.map((choice) => {
+            const chosen = rest.seconds === choice.seconds && restKind === choice.kind;
+            return (
+              <button
+                key={choice.kind}
+                type="button"
+                aria-pressed={chosen}
+                className={chosen ? 'preset is-chosen' : 'preset'}
+                onClick={() => timer.setRest(choice.seconds, choice.kind)}
+              >
+                {choice.label}
+              </button>
+            );
+          })}
+          <button type="button" className="preset" onClick={() => timer.setRest(rest.seconds + 5 * 60, restKind)}>
+            +5m
+          </button>
+        </div>
+      )}
+      {(session || rest) && progress !== undefined && (
+        <div className="timer-progress" role="progressbar" aria-label={rest ? 'Rest elapsed' : 'Round elapsed'} aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}>
+          <span style={{ width: `${progress}%` }} />
+        </div>
+      )}
       {timer.saveError && <p className="timer-problem">The timer couldn’t save itself: {timer.saveError}</p>}
       {state.pending
         .filter((block) => timer.failures.has(block.id))
@@ -119,7 +300,15 @@ function StartFocus({ timer, tasks, categories, onCancel, onStart }: { timer: Ti
       <p className="kicker">Focus today</p>
       <div className="switch" role="radiogroup" aria-label="Kind of timer">
         {(['pomodoro', 'stopwatch'] as const).map((mode) => (
-          <button key={mode} type="button" role="radio" aria-checked={prefs.mode === mode} className={prefs.mode === mode ? 'switch-option is-chosen' : 'switch-option'} onClick={() => timer.setPrefs({ mode })} data-testid={`timer-mode-${mode}`}>
+          <button
+            key={mode}
+            type="button"
+            role="radio"
+            aria-checked={prefs.mode === mode}
+            className={prefs.mode === mode ? 'switch-option is-chosen' : 'switch-option'}
+            onClick={() => timer.setPrefs({ mode })}
+            data-testid={`timer-mode-${mode}`}
+          >
             {mode === 'pomodoro' ? 'Pomodoro' : 'Stopwatch'}
           </button>
         ))}
@@ -176,17 +365,41 @@ function StartFocus({ timer, tasks, categories, onCancel, onStart }: { timer: Ti
 export function TimerPill({ timer, onOpen }: { timer: TimerApi; onOpen: () => void }) {
   const toneOf = useTaskColor();
   const display = usePluginDisplay('timer');
-  const { session, rest } = timer.state;
+  const { session, rest, pendingBreak } = timer.state;
   const counting = Boolean(rest ?? (session && session.pausedAt === undefined));
   const now = useNow(counting, 250);
   const unwritten = timer.state.pending.some((block) => timer.failures.has(block.id));
-  if (!session && !rest && !unwritten) return null;
-  const tone = session ? toneOf(session.task.category) : rest ? REST_TONE : 'var(--text-muted)';
-  const label = session ? session.task.label : rest ? 'Rest' : 'Time not written';
-  const time = session ? formatSeconds(shownSeconds(session, now)) : rest ? formatSeconds(restLeft(rest, now)) : '!';
+  if (!session && !rest && !pendingBreak && !unwritten) return null;
+  const tone = session ? toneOf(session.task.category) : rest || pendingBreak ? REST_TONE : 'var(--text-muted)';
+  const label = session
+    ? session.task.label
+    : rest
+      ? rest.kind === 'long'
+        ? 'Long break'
+        : 'Short break'
+      : pendingBreak
+        ? pendingBreak.kind === 'long'
+          ? 'Long break ready'
+          : 'Break ready'
+        : 'Time not written';
+  const time = session
+    ? formatSeconds(shownSeconds(session, now))
+    : rest
+      ? formatSeconds(restLeft(rest, now))
+      : pendingBreak
+        ? formatSeconds(pendingBreak.seconds)
+        : '!';
   const paused = session?.pausedAt !== undefined;
   return (
-    <button type="button" className={paused ? 'timer-pill is-paused' : 'timer-pill'} style={{ '--tone': tone } as CSSProperties} onClick={onOpen} title="Open focus timer" data-testid="timer-pill" data-density={display.density}>
+    <button
+      type="button"
+      className={paused ? 'timer-pill is-paused' : 'timer-pill'}
+      style={{ '--tone': tone } as CSSProperties}
+      onClick={onOpen}
+      title="Open focus timer"
+      data-testid="timer-pill"
+      data-density={display.density}
+    >
       <span className="timer-pill-dot" aria-hidden="true" />
       <span className="timer-pill-label">{paused ? `Paused · ${label}` : label}</span>
       <span className="timer-pill-time">{time}</span>

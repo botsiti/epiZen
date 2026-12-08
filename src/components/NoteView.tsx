@@ -12,7 +12,7 @@ import { readSection, writeSection } from '../lib/sections';
 import { recoveryText, writeMonthlySection } from '../lib/monthlyReview';
 import type { MonthlyField } from '../lib/monthlyReview';
 import { replaceThoughts, splitThoughts } from '../lib/thoughts';
-import { editTask, focusIdOf, newTaskLabel, setMinutes } from '../lib/timeblocks';
+import { addSubtask, deleteSubtask, editSubtask, editTask, focusIdOf, newTaskLabel, setMinutes } from '../lib/timeblocks';
 import type { FocusHow } from './calendar/FocusMenu';
 import type { DeleteDailyTask, TaskChange, TaskChoice } from './calendar/types';
 import { formatValue, parseNote, type Properties } from '../lib/frontmatter';
@@ -31,7 +31,12 @@ import { appendBase } from '../lib/bases/bases';
 import { replaceBaseBlock } from '../lib/bases/document';
 import { PeriodicPage } from './periodic/PeriodicPage';
 import type { PeriodicActions, PeriodicSpec } from './periodic/types';
-import { upsertDailyNoteLanguageLink } from '../lib/language/markdown';
+import { ErrorBoundary } from './ErrorBoundary';
+import { LessonNotePage } from './language/LessonNotePage';
+import { StudyNotePage } from './language/StudyNotePage';
+import { isLanguageLessonNote, isLanguageStudyNote, upsertDailyNoteLanguageLink } from '../lib/language/markdown';
+import type { LanguageAiConfig } from '../lib/language/ai';
+import type { LanguageSettings } from '../lib/language/types';
 
 interface NoteProps {
   editingToolbar?: boolean;
@@ -81,6 +86,13 @@ interface ViewProps extends NoteProps {
   onLanguageSaved?: (path: string, text: string) => void;
   onRefreshVault?: () => Promise<void>;
   onOpenSettings?: (section?: string) => void;
+  /** Optional context for rendering `language-study-note` and `language-lesson` notes richly. */
+  languageNote?: {
+    enabled: boolean;
+    settings: LanguageSettings;
+    aiConfig: LanguageAiConfig;
+    texts: ReadonlyMap<string, string>;
+  };
 }
 
 /** Loads a note from the vault and shows it, or edits it. */
@@ -168,7 +180,30 @@ export function NoteView(props: ViewProps) {
         }, 'Nothing was ticked');
       },
       onSetProperty: (key, value) => new Promise((settled) => change((text) => setProperty(text, key, value), `${key} wasn't set`, undefined, settled)),
-      onAddTask: (category, words, minutes) => change((text) => syncPlanDone(addTask(text, category, words, minutes)), 'The task wasn\'t added'),
+      onAddTask: (category, words, minutes, subtasks) =>
+        change((text) => syncPlanDone(addTask(text, category, words, minutes, subtasks)), "The task wasn't added"),
+      onToggleSubtask: (subtask) => {
+        change((text) => {
+          const target = parseTasks(text).find((t) => !t.habit && t.line === subtask.line && t.done === subtask.done && t.text === subtask.text);
+          if (!target) throw new Error('That step changed in the note.');
+          return toggleTask(text, target);
+        }, 'Nothing was ticked');
+      },
+      onAddSubtask: (task, words) =>
+        new Promise((settled) => {
+          const seen = seenLine(task.line);
+          change((text) => addSubtask(text, { line: task.line, text: seen }, words), undefined, undefined, settled);
+        }),
+      onEditSubtask: (subtask, words) =>
+        new Promise((settled) => {
+          const seen = seenLine(subtask.line);
+          change((text) => editSubtask(text, { line: subtask.line, text: seen }, words), undefined, undefined, settled);
+        }),
+      onDeleteSubtask: (subtask) =>
+        new Promise((settled) => {
+          const seen = seenLine(subtask.line);
+          change((text) => deleteSubtask(text, { line: subtask.line, text: seen }), undefined, undefined, settled);
+        }),
       onSetSummary: (summary, expected) => new Promise((settle) => change((text) => {
         if ((parseDay(text).summary ?? '') !== expected) throw new Error('The daily summary changed on disk.');
         return setSummary(text, summary);
@@ -344,7 +379,57 @@ export function NoteView(props: ViewProps) {
     {periodic?.period === 'month' && <button type="button" className="quiet-button" onClick={() => setReviewPath(path)} data-testid="open-month-review">Monthly review</button>}
     <NoteViewToggle editing={false} onClick={() => onEditingChange(true)} />
   </>);
-  return <NoteContent onChangeBase={(before, after, occurrence) => new Promise<void>((resolve, reject) => change((text) => replaceBaseBlock(text, before, after, occurrence), undefined, undefined, (problem) => problem ? reject(new Error(problem)) : resolve()))} path={path} text={note.text} files={files} onOpenLink={onOpenLink} actions={edit} onRename={props.onRename} beforeBody={addingTable && <TableBuilder path={path} onCancel={() => setAddingTable(false)} onOpenLink={onOpenLink} onSave={(source) => new Promise<void>((resolve, reject) => change((text) => appendBase(text, source), undefined, () => setAddingTable(false), (problem) => problem ? reject(new Error(problem)) : resolve()))} />} />;
+  const plainNote = (
+    <NoteContent
+      onChangeBase={(before, after, occurrence) => new Promise<void>((resolve, reject) => change((text) => replaceBaseBlock(text, before, after, occurrence), undefined, undefined, (problem) => problem ? reject(new Error(problem)) : resolve()))}
+      path={path}
+      text={note.text}
+      files={files}
+      onOpenLink={onOpenLink}
+      actions={edit}
+      onRename={props.onRename}
+      beforeBody={addingTable && <TableBuilder path={path} onCancel={() => setAddingTable(false)} onOpenLink={onOpenLink} onSave={(source) => new Promise<void>((resolve, reject) => change((text) => appendBase(text, source), undefined, () => setAddingTable(false), (problem) => problem ? reject(new Error(problem)) : resolve()))} />}
+    />
+  );
+  if (props.languageNote?.enabled !== false) {
+    const parsedMeta = parseNote(note.text);
+    if (!parsedMeta.error && isLanguageStudyNote(parsedMeta.properties)) {
+      return (
+        <ErrorBoundary label="Study note view" frame={() => plainNote}>
+          <StudyNotePage
+            path={path}
+            text={note.text}
+            files={files}
+            onOpenLink={onOpenLink}
+            onEdit={() => onEditingChange(true)}
+            onRename={props.onRename}
+          />
+        </ErrorBoundary>
+      );
+    }
+    if (!parsedMeta.error && isLanguageLessonNote(parsedMeta.properties)) {
+      return (
+        <ErrorBoundary label="Lesson note view" frame={() => plainNote}>
+          <LessonNotePage
+            path={path}
+            text={note.text}
+            vaultRoot={vaultRoot}
+            files={files}
+            texts={props.languageNote?.texts}
+            settings={props.languageNote?.settings}
+            aiConfig={props.languageNote?.aiConfig}
+            onOpenLink={onOpenLink}
+            onOpenNote={onOpenNote}
+            onNoteSaved={onLanguageSaved ?? onSaved}
+            onRefreshVault={onRefreshVault}
+            onEdit={() => onEditingChange(true)}
+            onRename={props.onRename}
+          />
+        </ErrorBoundary>
+      );
+    }
+  }
+  return plainNote;
 }
 
 type SaveState = { kind: 'idle' | 'saving' | 'saved' } | { kind: 'failed'; message: string };

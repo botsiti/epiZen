@@ -5,6 +5,8 @@ import {
   applyFeedbackToProfile,
   buildDailyCurriculum,
   buildExerciseDraft,
+  buildRichStudyNoteProposal,
+  collectLearnerMistakes,
   createManualProfile,
   DEFAULT_LANGUAGE_SETTINGS,
   evaluateOfflineSubmission,
@@ -20,6 +22,7 @@ import {
   parseLesson,
   parseProfile,
   parseStudyNote,
+  parseStudyNoteDocument,
   PLACEMENT_ITEMS,
   resolveIssueRanges,
   sanitizeLanguageFileName,
@@ -726,5 +729,92 @@ describe('/language and /english slash command parser', () => {
       mode: 'writing',
       topic: 'urban design',
     });
+  });
+});
+
+describe('Rich visual Study Note templates, Duolingo drill round-trips, and Mistakes aggregation', () => {
+  it('round-trips the minimalistic visual Study Note template with memory_hook, Quick Rules, Watch Out, Quick Check, CRLF and extra sections', () => {
+    const proposal = buildRichStudyNoteProposal({
+      title: 'Articles (a / an / the)',
+      category: 'Grammar',
+      cefr: 'B1',
+      learnerOriginal: 'In USA it creates problems for the society.',
+      learnerRevised: 'In the USA it creates problems for society.',
+      sourceLessonPath: 'English/Lessons/2026-08-10 Writing - Health.md',
+    });
+    const raw =
+      serializeStudyNote(proposal, { date: '2026-08-10', eol: '\r\n' }) +
+      '\r\n## My Extra Notes\r\nRemember Cyrillic has no articles.\r\n';
+    expect(raw).not.toMatch(/(?<!\r)\n/);
+    expect(raw).toContain('memory_hook:');
+    expect(raw).toContain('## Quick Rules\r\n');
+    expect(raw).toContain('## Watch Out\r\n');
+    expect(raw).toContain('## Quick Check\r\n');
+
+    const doc = parseStudyNoteDocument(raw, 'English/Study Notes/Articles (a an the).md');
+    expect(doc).toBeDefined();
+    expect(doc?.memoryHook).toContain('A/AN');
+    expect(doc?.quickRules.length).toBeGreaterThanOrEqual(2);
+    expect(doc?.contrastPairs.length).toBeGreaterThanOrEqual(2);
+    expect(doc?.watchOut.length).toBeGreaterThanOrEqual(1);
+    expect(doc?.writingExamples).toEqual([
+      {
+        original: 'In USA it creates problems for the society.',
+        revised: 'In the USA it creates problems for society.',
+      },
+    ]);
+    expect(doc?.quickChecks.length).toBeGreaterThanOrEqual(1);
+    expect(doc?.extraMarkdown).toContain('Remember Cyrillic has no articles.');
+
+    // Appending a new example keeps CRLF and all other sections intact.
+    const appended = appendExampleToStudyNote(
+      raw,
+      'an double-edged sword',
+      'a double-edged sword',
+    );
+    expect(appended).not.toMatch(/(?<!\r)\n/);
+    expect(appended).toContain('- **Original:** "an double-edged sword"\r\n');
+    expect(appended).toContain('## Quick Check\r\n');
+  });
+
+  it('serializes and parses Duolingo-style tap options and word tiles without spoiler hints', () => {
+    const draft = buildExerciseDraft({
+      date: '2026-08-10',
+      mode: 'grammar',
+      cefrTarget: 'B1',
+      targetConcepts: ['Articles (a / an / the)', 'Concessive Clauses'],
+    });
+    expect(draft.drills.every((d) => !d.targetHint)).toBe(true);
+    expect(draft.drills.some((d) => (d.options?.length ?? 0) >= 4)).toBe(true);
+    const md = serializeLesson(draft, 'English', '\n');
+    expect(md).not.toContain('*(Hint:');
+    const reparsed = parseLesson(md, draft.path);
+    expect(reparsed?.drills.length).toBe(5);
+    expect(reparsed?.drills.some((d) => (d.options?.length ?? 0) >= 4)).toBe(true);
+  });
+
+  it('collects and deduplicates real lesson mistakes with Profile ledger gaps and links live Study Notes', () => {
+    const profile = createManualProfile('B1', '2026-08-10', 20);
+    const lesson = buildExerciseDraft({
+      date: '2026-08-10',
+      mode: 'writing',
+      topic: 'GLP-1 Drugs',
+      cefrTarget: 'B1',
+    });
+    lesson.response =
+      'In USA people did a mistake and shared useful informations for the society, which is a more sad trend since 3 years.';
+    lesson.status = 'reviewed';
+    lesson.feedback = evaluateOfflineSubmission(lesson, []);
+
+    const mistakes = collectLearnerMistakes(profile, [lesson], [], '2026-08-10');
+    const concepts = mistakes.map((m) => m.concept);
+    expect(concepts).toContain('Articles (a / an / the)');
+    expect(concepts).toContain('Make vs Do Collocations');
+    expect(concepts).toContain('Comparative Structures');
+    expect(concepts).toContain('Countable vs Uncountable Nouns');
+    const articles = mistakes.find((m) => m.concept === 'Articles (a / an / the)');
+    expect(articles?.count).toBeGreaterThanOrEqual(2);
+    expect(articles?.examples.length).toBeGreaterThanOrEqual(1);
+    expect(articles?.existingStudyNotePath).toBeUndefined();
   });
 });

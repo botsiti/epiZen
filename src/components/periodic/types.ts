@@ -1,6 +1,6 @@
 import type { Habit } from '../../lib/habits';
 import type { RecordInput, ThoughtRecord } from '../../lib/cbt';
-import type { DayTask } from '../../lib/day';
+import type { DaySubtask, DayTask } from '../../lib/day';
 import type { FocusHow } from '../calendar/FocusMenu';
 import type { MediaItem } from '../../lib/media';
 import type { Period, PeriodicFeatures } from '../../lib/periodic';
@@ -70,7 +70,15 @@ export interface PeriodicActions {
   onManageHabits?: () => void;
   /** Settles with a problem on failure, so a field can retain its unsaved draft. */
   onSetProperty: (key: string, value: string) => void | Promise<string | undefined>;
-  onAddTask: (category: string, words: string, minutes?: number) => void;
+  onAddTask: (category: string, words: string, minutes?: number, subtasks?: readonly string[]) => void;
+  /** Ticks or unticks one indented subtask without rewriting top-level plan done. */
+  onToggleSubtask?: (subtask: DaySubtask) => void;
+  /** Appends an indented checklist step under a parent task; resolves with an error on failure. */
+  onAddSubtask?: (task: DayTask, words: string) => Promise<string | undefined>;
+  /** Rewrites one subtask label in place; resolves with an error on failure. */
+  onEditSubtask?: (subtask: DaySubtask, words: string) => Promise<string | undefined>;
+  /** Removes one subtask line; resolves with an error on failure. */
+  onDeleteSubtask?: (subtask: DaySubtask) => Promise<string | undefined>;
   /** The minutes spent on a task already on the day's list. */
   onSetMinutes: (task: { line: number }, minutes: number) => void;
   /** A task's words, category and minutes, rewritten on its line. */

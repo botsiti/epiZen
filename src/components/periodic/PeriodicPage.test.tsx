@@ -65,6 +65,10 @@ const actions = (): PeriodicActions => ({
   onToggle: vi.fn(),
   onSetProperty: vi.fn(),
   onAddTask: vi.fn(),
+  onToggleSubtask: vi.fn(),
+  onAddSubtask: vi.fn(() => Promise.resolve(undefined)),
+  onEditSubtask: vi.fn(() => Promise.resolve(undefined)),
+  onDeleteSubtask: vi.fn(() => Promise.resolve(undefined)),
   onSetSummary: vi.fn().mockResolvedValue(undefined),
   onSetMinutes: vi.fn(),
   onEditTask: vi.fn(),
@@ -143,6 +147,7 @@ describe('the day page', () => {
 
     await user.click(screen.getByRole('tab', { name: 'Tasks' }));
     expect(screen.getByTestId('composer-text')).toHaveFocus();
+    await user.click(screen.getByTestId('composer-category-trigger'));
     await user.click(screen.getByRole('radio', { name: 'sport' }));
     expect(screen.getByTestId('composer-text')).toHaveFocus();
     await user.keyboard('evening run');
@@ -162,26 +167,71 @@ describe('the day page', () => {
     expect(act.onSetMinutes).toHaveBeenCalledWith(expect.objectContaining({ line: 19 }), 75);
   });
 
-  it('offers every category and supports keyboard selection when adding a task', async () => {
+  it('offers every category in a compact popover and supports keyboard selection when adding a task', async () => {
     const user = userEvent.setup();
     const act = actions();
     const categories = ['code', 'business', 'sport', 'kaizen', 'meditation', 'leisure', 'book', 'english', 'biology', 'cinema', 'extra'];
     render(<PeriodicPage spec={{ ...spec('day'), categories }} path="d.md" text={DAY} actions={act} />);
     await user.click(screen.getByRole('tab', { name: 'Tasks' }));
+    // Compact on arrival: category grid stays collapsed behind its pill until opened.
+    expect(screen.queryByTestId('composer-category-menu')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('composer-category-trigger'));
     const last = screen.getByRole('radio', { name: 'extra' });
     await user.click(last);
-    expect(last).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByTestId('composer-category-menu')).not.toBeInTheDocument();
+    expect(screen.getByTestId('composer-category-trigger')).toHaveTextContent('extra');
     expect(screen.getByTestId('composer-text')).toHaveFocus();
-    // Tab still reaches the selected category; arrow navigation keeps focus in the group.
+    // Tab reaches the category pill; ArrowRight / ArrowLeft cycle categories cleanly.
     await user.tab();
-    expect(last).toHaveFocus();
+    expect(screen.getByTestId('composer-category-trigger')).toHaveFocus();
     await user.keyboard('{ArrowRight}');
-    expect(screen.getByRole('radio', { name: 'code' })).toHaveFocus();
+    expect(screen.getByTestId('composer-category-trigger')).toHaveTextContent('code');
     await user.keyboard('{ArrowLeft}');
-    expect(last).toHaveFocus();
+    expect(screen.getByTestId('composer-category-trigger')).toHaveTextContent('extra');
     await user.type(screen.getByTestId('composer-text'), 'A new task{Enter}');
     expect(act.onAddTask).toHaveBeenCalledWith('extra', 'A new task');
     expect(screen.getByTestId('composer-text')).toHaveValue('');
+  });
+
+  it('creates tasks with draft steps and supports adding, ticking, editing and deleting subtasks inline', async () => {
+    const user = userEvent.setup();
+    const act = actions();
+    const DAY_WITH_STEPS = DAY.replace(
+      '    - 09:26–10:24\n',
+      '    - 09:26–10:24\n    - [x] Draft release notes\n    - [ ] Run test suite\n',
+    );
+    render(<PeriodicPage spec={spec('day')} path="d.md" text={DAY_WITH_STEPS} actions={act} />);
+    await user.click(screen.getByRole('tab', { name: 'Tasks' }));
+
+    // Existing subtasks render inside the parent task card with progress indicator.
+    const firstCard = screen.getAllByTestId('task-card')[0]!;
+    expect(within(firstCard).getByTestId('task-subtasks-toggle')).toHaveTextContent('1/2');
+    const stepTicks = within(firstCard).getAllByTestId('subtask-tick');
+    expect(stepTicks).toHaveLength(2);
+    await user.click(stepTicks[1]!);
+    expect(act.onToggleSubtask).toHaveBeenCalledWith(expect.objectContaining({ label: 'Run test suite', done: false }));
+
+    // Inline add step on an existing task.
+    await user.click(within(firstCard).getByTestId('task-add-subtask'));
+    await user.type(within(firstCard).getByTestId('subtask-add-input'), 'Tag release{Enter}');
+    expect(act.onAddSubtask).toHaveBeenCalledWith(expect.objectContaining({ label: 'refactor the settings screen' }), 'Tag release');
+
+    // Inline edit & delete subtask.
+    await user.click(within(firstCard).getByRole('button', { name: 'Run test suite' }));
+    const editStep = within(firstCard).getByTestId('subtask-edit-input');
+    await user.clear(editStep);
+    await user.type(editStep, 'Run full check{Enter}');
+    expect(act.onEditSubtask).toHaveBeenCalledWith(expect.objectContaining({ label: 'Run test suite' }), 'Run full check');
+    await user.click(within(firstCard).getByRole('button', { name: 'Delete step Draft release notes' }));
+    expect(act.onDeleteSubtask).toHaveBeenCalledWith(expect.objectContaining({ label: 'Draft release notes' }));
+
+    // Create a brand new task with multiple draft steps from the composer.
+    await user.type(screen.getByTestId('composer-text'), 'Ship v0.26');
+    await user.click(screen.getByTestId('composer-steps-toggle'));
+    await user.type(screen.getByTestId('composer-step-input'), 'Write changelog{Enter}');
+    await user.type(screen.getByTestId('composer-step-input'), 'Smoke test app{Enter}');
+    await user.click(screen.getByTestId('composer-add'));
+    expect(act.onAddTask).toHaveBeenCalledWith('code', 'Ship v0.26', undefined, ['Write changelog', 'Smoke test app']);
   });
 
   it('shows a task card’s minutes, not its time blocks', async () => {

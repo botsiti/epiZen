@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type FormEvent } from 'react';
 import { formatMinutes } from '../lib/day';
-import { CUSTOM_MINUTES, POMODORO_PRESETS } from '../lib/timer';
+import { CUSTOM_MINUTES, formatSeconds, POMODORO_PRESETS, type PendingBreak } from '../lib/timer';
 import { customMinutes, panelNow, startCommand, type PanelNow, type PanelTask, type PanelView, type RoundHow, type TrayCommand, type TrayDestination } from '../lib/tray';
 import { FocusSound } from './FocusSound';
 
@@ -22,42 +22,50 @@ export function TrayPanel({ view, now, send, onOpen, onQuit, problem }: Props) {
   const soundEnabled = !!view && view.options?.sound !== false;
   const activeSoundDot = soundEnabled && soundPlaying && !sounds;
 
+  const pendingBreak = view?.options?.timer !== false && !view?.session && !view?.rest ? view?.pendingBreak : undefined;
+
   return (
     <div className="tray" data-density={view?.options?.density} data-testid="tray">
-      {shown && view && (
-        <header className="tray-head">
-          <Head shown={shown} />
-          {view.options?.timer !== false && <Now view={view} shown={shown} send={send} />}
-        </header>
-      )}
-      <nav className="tray-nav" aria-label="Menu bar shortcuts">
-        <div className="tray-nav-group">
-          <button type="button" className="tray-button tray-nav-item" disabled={!view?.navigation?.dailyNote} onClick={() => onOpen('daily-note')} data-testid="tray-open-daily">
-            <TrayGlyph name="note" /> Daily note
-          </button>
-          <span className="tray-nav-divider" aria-hidden="true" />
-          <button type="button" className="tray-button tray-nav-item" disabled={!view?.navigation?.calendar} onClick={() => onOpen('calendar')} data-testid="tray-open-calendar">
-            <TrayGlyph name="calendar" /> Calendar
-          </button>
-        </div>
-        {soundEnabled && (
-          <button type="button" className="tray-button tray-sound-toggle" aria-expanded={sounds} aria-controls="tray-sounds" data-playing={soundPlaying ? 'true' : undefined} onClick={() => setSounds(!sounds)}>
-            <TrayGlyph name="sound" /> Sound{activeSoundDot && <span className="tray-sound-dot" aria-hidden="true" />}
-          </button>
-        )}
-      </nav>
-      {soundEnabled && <FocusSound key={view?.scope ?? view?.vault} expanded={sounds} onPlaybackChange={setSoundPlaying} />}
-      {(problem || view?.warning) && <p className="tray-warning" role="status">{problem ?? view?.warning}</p>}
-      <span className="tray-divider" aria-hidden="true" />
-      {shown && view ? (
-        <div className="tray-scroll">
-          {view.options?.tasks !== false && <Tasks key={JSON.stringify([view.scope ?? view.vault, view.day])} view={view} send={send} />}
-        </div>
+      {pendingBreak && view ? (
+        <BreakPrompt pending={pendingBreak} nextMinutes={view.prefs.minutes} send={send} />
       ) : (
-        <div className="tray-loading">
-          <span className="tray-loading-mark" aria-hidden="true"><TrayGlyph name="clock" size={20} /></span>
-          <p className="tray-empty">Epizen is opening…</p>
-        </div>
+        <>
+          {shown && view && (
+            <header className="tray-head">
+              <Head shown={shown} />
+              {view.options?.timer !== false && <Now view={view} shown={shown} send={send} />}
+            </header>
+          )}
+          <nav className="tray-nav" aria-label="Menu bar shortcuts">
+            <div className="tray-nav-group">
+              <button type="button" className="tray-button tray-nav-item" disabled={!view?.navigation?.dailyNote} onClick={() => onOpen('daily-note')} data-testid="tray-open-daily">
+                <TrayGlyph name="note" /> Daily note
+              </button>
+              <span className="tray-nav-divider" aria-hidden="true" />
+              <button type="button" className="tray-button tray-nav-item" disabled={!view?.navigation?.calendar} onClick={() => onOpen('calendar')} data-testid="tray-open-calendar">
+                <TrayGlyph name="calendar" /> Calendar
+              </button>
+            </div>
+            {soundEnabled && (
+              <button type="button" className="tray-button tray-sound-toggle" aria-expanded={sounds} aria-controls="tray-sounds" data-playing={soundPlaying ? 'true' : undefined} onClick={() => setSounds(!sounds)}>
+                <TrayGlyph name="sound" /> Sound{activeSoundDot && <span className="tray-sound-dot" aria-hidden="true" />}
+              </button>
+            )}
+          </nav>
+          {soundEnabled && <FocusSound key={view?.scope ?? view?.vault} expanded={sounds} onPlaybackChange={setSoundPlaying} />}
+          {(problem || view?.warning) && <p className="tray-warning" role="status">{problem ?? view?.warning}</p>}
+          <span className="tray-divider" aria-hidden="true" />
+          {shown && view ? (
+            <div className="tray-scroll">
+              {view.options?.tasks !== false && <Tasks key={JSON.stringify([view.scope ?? view.vault, view.day])} view={view} send={send} />}
+            </div>
+          ) : (
+            <div className="tray-loading">
+              <span className="tray-loading-mark" aria-hidden="true"><TrayGlyph name="clock" size={20} /></span>
+              <p className="tray-empty">Epizen is opening…</p>
+            </div>
+          )}
+        </>
       )}
       <footer className="tray-foot">
         <button type="button" className="tray-button tray-reveal" onClick={() => onOpen()} data-testid="tray-open">
@@ -68,6 +76,107 @@ export function TrayPanel({ view, now, send, onOpen, onQuit, problem }: Props) {
         </button>
       </footer>
     </div>
+  );
+}
+
+/** Intuitive Pomodoro completion screen inside the menu bar panel: Relax, Skip break, or Exit. */
+function BreakPrompt({ pending, nextMinutes, send }: { pending: PendingBreak; nextMinutes: number; send: Props['send'] }) {
+  const isLong = pending.kind === 'long';
+  const breakLabel = formatSeconds(pending.seconds);
+  const breakMinutes = Math.max(1, Math.round(pending.seconds / 60));
+  const ticks = Array.from({ length: 19 }, (_, index) => -90 + index * 10);
+
+  return (
+    <section className="tray-break-prompt" aria-label="Pomodoro complete" data-testid="tray-break-prompt">
+      <div className="tray-break-top">
+        <span className="tray-break-kicker">{isLong ? 'Long break' : 'Pomodoro'}</span>
+        <span
+          className="tray-break-cycle"
+          aria-label={`${pending.cycleCompleted} of ${pending.cycleTarget} Pomodoros in cycle`}
+        >
+          {pending.cycleTarget <= 6 ? (
+            <>
+              {Array.from({ length: pending.cycleTarget }, (_, index) => (
+                <i key={index} className={index < pending.cycleCompleted ? 'tray-cycle-dot is-done' : 'tray-cycle-dot'} aria-hidden="true" />
+              ))}
+              <i className={isLong ? 'tray-cycle-long is-active' : 'tray-cycle-long'} aria-hidden="true" />
+            </>
+          ) : (
+            <span className="tray-cycle-count">
+              {pending.cycleCompleted}/{pending.cycleTarget}
+            </span>
+          )}
+        </span>
+      </div>
+
+      <div className="tray-break-center">
+        <div className="tray-break-emblem" aria-hidden="true">
+          <svg width="152" height="140" viewBox="0 0 152 140" fill="none">
+            <defs>
+              <linearGradient id="trayPomoBody" x1="42" y1="36" x2="108" y2="112" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#f6b38b" />
+                <stop offset="55%" stopColor="#ee9680" />
+                <stop offset="100%" stopColor="#e48082" />
+              </linearGradient>
+              <linearGradient id="trayPomoStem" x1="76" y1="29" x2="76" y2="48" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#68c99d" />
+                <stop offset="100%" stopColor="#86d8ac" stopOpacity="0.65" />
+              </linearGradient>
+            </defs>
+            {ticks.map((deg) => {
+              const rad = (deg * Math.PI) / 180;
+              const x1 = 76 + Math.cos(rad) * 48;
+              const y1 = 74 + Math.sin(rad) * 48;
+              const x2 = 76 + Math.cos(rad) * 56;
+              const y2 = 74 + Math.sin(rad) * 56;
+              return <line key={deg} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#d8b85c" strokeOpacity="0.68" strokeWidth="1.5" strokeLinecap="round" />;
+            })}
+            <path d="M35 39l2.4 5.6 5.6 2.4-5.6 2.4L35 55l-2.4-5.6L27 47l5.6-2.4z" fill="#ddb85c" fillOpacity="0.88" />
+            <ellipse cx="76" cy="76" rx="37" ry="33" fill="url(#trayPomoBody)" />
+            <path d="M76 32c1.2 4.5 4.2 6.8 10 6.5-3.6 3.5-4.8 7-3.4 10.5-3.8-2.4-6.6-2.6-6.6-2.6s-2.8.2-6.6 2.6c1.4-3.5.2-7-3.4-10.5 5.8.3 8.8-2 10-6.5z" fill="url(#trayPomoStem)" />
+          </svg>
+        </div>
+
+        <h2 className="tray-break-title">{isLong ? 'Cycle complete.' : 'You’ve got a Pomo.'}</h2>
+        <p className="tray-break-sub">
+          {isLong ? `Time for a ${breakMinutes} min long break.` : `Time to relax · ${breakMinutes} min break.`}
+        </p>
+        {pending.task.label && (
+          <p className="tray-break-task" title={pending.task.label}>
+            {pending.minutes}m logged · {pending.task.label}
+          </p>
+        )}
+
+        <div className="tray-break-actions">
+          <button
+            type="button"
+            className="tray-break-btn is-primary"
+            onClick={() => send({ kind: 'start-break' })}
+            data-testid="tray-break-relax"
+          >
+            <span>Relax</span>
+            <small>{breakLabel}</small>
+          </button>
+          <button
+            type="button"
+            className="tray-break-btn is-outline"
+            onClick={() => send({ kind: 'skip-break' })}
+            title={`Skip break and start a ${nextMinutes} min Pomodoro`}
+            data-testid="tray-break-skip"
+          >
+            Skip
+          </button>
+          <button
+            type="button"
+            className="tray-break-btn is-quiet"
+            onClick={() => send({ kind: 'dismiss-break' })}
+            data-testid="tray-break-exit"
+          >
+            Exit
+          </button>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -132,7 +241,7 @@ function Now({ view, shown, send }: { view: PanelView; shown: PanelNow; send: Pr
   const paused = round?.state === 'paused';
   const state = round ? (paused ? 'paused' : 'running') : rest ? 'rest' : 'idle';
   const progress = round?.progress ?? rest?.progress;
-  const description = round ? (paused ? 'Paused' : round.kind) : rest ? 'Rest' : undefined;
+  const description = round ? (paused ? 'Paused' : round.kind) : rest ? (view.rest?.kind === 'long' ? 'Long break' : 'Rest') : undefined;
   const currentTask = view.tasks.find((task) => task.current);
   const tone = rest ? 'var(--rest)' : (currentTask?.color ?? 'var(--accent)');
   const unlistedCurrent = Boolean(round && !view.tasks.some((task) => task.current && !task.done));

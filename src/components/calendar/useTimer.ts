@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
+  dismissPendingBreak,
   endRest,
   initialTimer,
   pause,
   readTimer,
+  resetCycle,
   restore,
   resume,
   retask,
@@ -11,11 +13,14 @@ import {
   setPrefs,
   setRest,
   settle,
+  skipBreakToFocus,
   start,
   startRest,
   stop,
   tick,
+  type BreakKind,
   type PendingBlock,
+  type TimerEvent,
   type TimerMode,
   type TimerPrefs,
   type TimerState,
@@ -28,7 +33,9 @@ export interface TimerDeps {
   save: (state: TimerState) => Promise<unknown>;
   /** Writes a finished stretch into its daily note. */
   write: (block: PendingBlock) => Promise<void>;
-  chime: (kind: 'focus' | 'rest') => void;
+  chime: (kind: 'focus' | 'rest' | 'long-break', melody?: TimerPrefs['melody']) => void;
+  /** Called whenever a Pomodoro round or break completes, for desktop & in-app notifications. */
+  onEvent?: (event: TimerEvent, prefs: TimerPrefs) => void;
 }
 
 export interface TimerView {
@@ -44,10 +51,13 @@ export interface TimerApi extends TimerView {
   pause: () => void;
   resume: () => void;
   stop: () => void;
-  startRest: (seconds?: number) => void;
+  startRest: (seconds?: number, kind?: BreakKind) => void;
   endRest: () => void;
-  setRest: (seconds: number) => void;
-  setPrefs: (prefs: Partial<Pick<TimerPrefs, 'mode' | 'minutes'>>) => void;
+  dismissPendingBreak: () => void;
+  skipBreakToFocus: () => void;
+  resetCycle: () => void;
+  setRest: (seconds: number, kind?: BreakKind) => void;
+  setPrefs: (prefs: Partial<TimerPrefs>) => void;
   /** Tries a block that couldn't be written again, or lets it go. */
   holdWrites: () => Promise<() => void>;
   moveNote: (vault: string, from: string, to: string) => Promise<void>;
@@ -125,9 +135,13 @@ class TimerRuntime {
 
   tick() {
     if (!this.loaded || !this.enabled) return;
-    const { state, chime } = tick(this.state, Date.now());
-    if (chime) this.deps.chime(chime);
+    const { state, chime, event } = tick(this.state, Date.now(), () => crypto.randomUUID());
+    if (chime) {
+      const cue = chime === 'focus' && event?.kind === 'focus' && event.breakKind === 'long' ? 'long-break' : chime;
+      this.deps.chime(cue, state.prefs.melody);
+    }
     this.set(state);
+    if (event) this.deps.onEvent?.(event, state.prefs);
   }
 
   private set(next: TimerState) {
@@ -160,7 +174,10 @@ class TimerRuntime {
   async holdWrites() {
     this.holds++;
     await Promise.all(this.writing.values());
-    return () => { this.holds--; if (this.persisted) this.flush(this.persisted); };
+    return () => {
+      this.holds--;
+      if (this.persisted) this.flush(this.persisted);
+    };
   }
 
   async moveNote(vault: string, from: string, to: string) {
@@ -240,9 +257,12 @@ export function useTimer(deps: TimerDeps, stored: unknown, ready: boolean, enabl
       pause: () => runtime.apply(pause),
       resume: () => runtime.apply(resume),
       stop: () => runtime.apply(stop),
-      startRest: (seconds) => runtime.apply((state, now) => startRest(state, now, seconds)),
+      startRest: (seconds, kind) => runtime.apply((state, now) => startRest(state, now, seconds, kind)),
       endRest: () => runtime.apply(endRest),
-      setRest: (seconds) => runtime.apply((state) => setRest(state, seconds)),
+      dismissPendingBreak: () => runtime.apply(dismissPendingBreak),
+      skipBreakToFocus: () => runtime.apply((state, now) => skipBreakToFocus(state, now, crypto.randomUUID())),
+      resetCycle: () => runtime.apply(resetCycle),
+      setRest: (seconds, kind) => runtime.apply((state) => setRest(state, seconds, kind)),
       setPrefs: (prefs) => runtime.apply((state) => setPrefs(state, prefs)),
       retry: (id) => runtime.retry(id),
       retryAll: () => runtime.retryAll(),

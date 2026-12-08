@@ -163,6 +163,20 @@ describe('Language built-in plugin: CEFR placement, writing review, conscious st
     await expect($('[data-testid="existing-study-note-chip"]')).toHaveText(
       expect.stringContaining('[[Make vs Do Collocations]]'),
     );
+
+    // Open the saved Study Note and verify the custom minimalistic visual rule card renders.
+    await $('[data-testid="existing-study-note-chip"]').click();
+    await $('[data-testid="study-note-page"]').waitForDisplayed();
+    await screenshot('244b-language-study-note-page');
+
+    // Return to today's Daily Note Overview and verify the reviewed essay card appears right inside it.
+    await pressCommand('d', { shift: true });
+    await showTab('Overview');
+    await $('[data-testid="daily-essay-card"]').waitForDisplayed();
+    await screenshot('244c-language-daily-essay-card');
+    await showTab('Language');
+    await expect($('[data-testid="mistakes-board"]')).toBeDisplayed();
+    await expect($('[data-testid="start-recommended-button"]')).not.toBeExisting();
   });
 
   it('reopens the same daily note from Settings after a completed lesson', async () => {

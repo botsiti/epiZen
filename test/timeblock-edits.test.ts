@@ -9,7 +9,7 @@ import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseDay } from '../src/lib/day';
-import { addBlock, addTaskWithBlock, addTaskWithFocusId, deleteTask, editTask, withFocusId, type LineRef } from '../src/lib/timeblocks';
+import { addBlock, addSubtask, addTaskWithBlock, addTaskWithFocusId, deleteSubtask, deleteTask, editSubtask, editTask, withFocusId, type LineRef } from '../src/lib/timeblocks';
 
 const original = fileURLToPath(new URL('../demo-vault', import.meta.url));
 const DAYS = 'Calendar/2026/days 2026';
@@ -142,5 +142,24 @@ describe('time block writes on a copy of the demo vault', () => {
       expect(now.filter((_, i) => i !== at)).toEqual(old);
       restore(path);
     }
+  });
+
+  it('adding, editing and deleting a subtask changes only that one note and preserves every other line', () => {
+    const first = trackedTasks()[0]!;
+    const { path, text, task } = first;
+    const afterAdd = run(path, (t) => addSubtask(t, ref(text, task.line), 'Verify checklist'));
+    expect(afterAdd.differ).toEqual([path]);
+    const addedLine = afterAdd.now.indexOf('    - [ ] Verify checklist');
+    expect(addedLine).toBe((task.blocks.at(-1)?.line ?? task.line) + 1);
+    expect(afterAdd.now.filter((_, i) => i !== addedLine)).toEqual(afterAdd.old);
+
+    const addedText = afterAdd.now.join('\n');
+    const afterEdit = run(path, () => editSubtask(addedText, ref(addedText, addedLine), 'Verify release checklist'));
+    expect(afterEdit.differ).toEqual([path]);
+    expect(afterEdit.now[addedLine]).toBe('    - [ ] Verify release checklist');
+
+    const editedText = afterEdit.now.join('\n');
+    const afterDelete = run(path, () => deleteSubtask(editedText, ref(editedText, addedLine)));
+    expect(afterDelete.differ).toEqual([]);
   });
 });

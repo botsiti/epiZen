@@ -3,7 +3,7 @@ export const languagePlugin = {
   description: 'CEFR placement, daily practice, AI feedback and study notes.',
   viewLabel: 'Initial practice mode', views: ['Recommended', 'Writing', 'Grammar', 'Vocabulary', 'Speaking'],
   sections: [
-    { key: 'curriculum', label: 'Daily curriculum recommendations' },
+    { key: 'curriculum', label: 'Mistakes & pattern radar' },
     { key: 'studyNotes', label: 'Study note links & suggestions' },
   ],
 } as const;

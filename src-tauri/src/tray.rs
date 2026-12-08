@@ -65,6 +65,9 @@ pub enum Clock {
     },
     #[serde(rename_all = "camelCase")]
     Rest { ends_at: i64 },
+    /// A Pomodoro finished and is waiting for the user to relax or skip the break.
+    #[serde(rename_all = "camelCase")]
+    Ready { seconds: i64 },
 }
 
 /// Focus counted by `now`, in milliseconds, as `elapsed` in `src/lib/timer.ts` counts it.
@@ -99,13 +102,14 @@ pub fn title(clock: &Clock, now: i64) -> Option<String> {
             let left = ((ends_at - now).max(0) + 999) / 1000;
             (left > 0).then(|| padded(left))
         }
+        Clock::Ready { seconds } => Some(padded((*seconds).max(0))),
     }
 }
 
 /// How long until the title changes, or `None` when only a new publish can change it.
 pub fn next_change(clock: &Clock, now: i64) -> Option<Duration> {
     let ms = match clock {
-        Clock::Idle | Clock::Focus { paused: true, .. } => return None,
+        Clock::Idle | Clock::Focus { paused: true, .. } | Clock::Ready { .. } => return None,
         Clock::Focus { accumulated, since, planned, .. } => {
             let counted = focused(*accumulated, *since, false, now).max(0);
             // A pomodoro at 00:00 stays there until the window starts the rest.
@@ -612,6 +616,7 @@ mod tests {
         let stopwatch: Clock = serde_json::from_str(r#"{"kind":"focus","accumulated":0,"since":10,"paused":true}"#).unwrap();
         assert!(matches!(stopwatch, Clock::Focus { planned: None, paused: true, category: None, .. }));
         assert_eq!(serde_json::from_str::<Clock>(r#"{"kind":"rest","endsAt":42}"#).unwrap(), Clock::Rest { ends_at: 42 });
+        assert_eq!(serde_json::from_str::<Clock>(r#"{"kind":"ready","seconds":300}"#).unwrap(), Clock::Ready { seconds: 300 });
         assert_eq!(serde_json::from_str::<Clock>(r#"{"kind":"idle"}"#).unwrap(), Clock::Idle);
     }
 
@@ -635,6 +640,7 @@ mod tests {
         assert_eq!(title(&rest, AT + 1).as_deref(), Some("04:12"));
         assert_eq!(title(&rest, AT + 1000).as_deref(), Some("04:11"));
         assert_eq!(title(&rest, AT + 252_000), None);
+        assert_eq!(title(&Clock::Ready { seconds: 300 }, AT).as_deref(), Some("05:00"));
         assert_eq!(title(&Clock::Idle, AT), None);
     }
 
@@ -646,6 +652,7 @@ mod tests {
         assert_eq!(next_change(&Clock::Rest { ends_at: AT + 252_000 }, AT), Some(Duration::from_millis(1000)));
         assert_eq!(next_change(&stopwatch(0, AT, true), AT), None);
         assert_eq!(next_change(&Clock::Idle, AT), None);
+        assert_eq!(next_change(&Clock::Ready { seconds: 300 }, AT), None);
         assert_eq!(next_change(&pomodoro(25, AT), AT + 25 * 60_000), None);
         assert_eq!(next_change(&Clock::Rest { ends_at: AT }, AT), None);
     }
@@ -658,6 +665,7 @@ mod tests {
         let paused = Clock::Focus { accumulated: 0, since: AT, paused: true, planned: Some(60), category: None };
         assert!(!due(&paused, AT + 120_000));
         assert!(due(&Clock::Rest { ends_at: AT }, AT));
+        assert!(!due(&Clock::Ready { seconds: 300 }, AT));
         assert!(!due(&Clock::Idle, AT));
     }
 

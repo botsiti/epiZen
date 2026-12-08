@@ -6,7 +6,7 @@ const keywords: Partial<Record<PluginId, string>> = {
   home: 'birth birthday memento lifetime years sections dashboard',
   periodic: 'daily task categories tags rewards weekly monthly import dates calendar habits thought records format folder',
   habits: 'routine track archive reactivate continue history schedule',
-  timer: 'pomodoro stopwatch minutes rest recovery',
+  timer: 'pomodoro stopwatch minutes rest short long break cycle auto start melody sound notification statistics',
   library: 'books podcasts movies films music albums library sources artwork',
   quests: 'task categories life spheres rewards points productivity focus timer',
   spike: 'assistant voice connection api companion desktop microphone',

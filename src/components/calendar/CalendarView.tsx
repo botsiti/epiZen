@@ -3,7 +3,8 @@ import { useTaskColor } from '../CategoryColors';
 import { usePluginDisplay } from '../workspace/PluginDisplay';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { addDays, formatDate, isoWeek, parseDate, sameDay, startOfWeek } from '../../lib/dates';
-import { formatMinutes, parseDay } from '../../lib/day';
+import { parseTasks, toggleTask } from '../../lib/dashboard';
+import { formatMinutes, parseDay, type DaySubtask } from '../../lib/day';
 import type { CalendarEvent } from '../../lib/api';
 import { allDayOn, calendarFor, planText, planTimes, plansOn, taskUrl, type PlanBlock, type TaskLink } from '../../lib/plans';
 import { rollup, type DayEntry } from '../../lib/rollup';
@@ -14,7 +15,7 @@ import { useNow } from './useNow';
 import { DEFAULT_HOURS, shownHours, type Hours } from '../../lib/schedule';
 import { CalendarActivity, CalendarDayHours } from './CalendarDetails';
 import { addTask, syncPlanDone } from '../../lib/edits';
-import { addTaskWithFocusId, editTask, focusIdOf, newTaskLabel, withFocusId, type TaskEdit } from '../../lib/timeblocks';
+import { addSubtask, addTaskWithFocusId, deleteSubtask, editSubtask, editTask, focusIdOf, newTaskLabel, withFocusId, type TaskEdit } from '../../lib/timeblocks';
 import { dayKey } from '../../lib/timer';
 import { CountUp } from '../periodic/motion';
 import { primeChime } from './chime';
@@ -268,6 +269,52 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
   const editingPlan = dialog?.kind === 'plan' ? dialog.plan : undefined;
   const linkedTask = editingPlan?.task;
   const taskLink = editingPlan?.link;
+  const liveEditTask = useMemo(() => {
+    if (dialog?.kind !== 'edit') return undefined;
+    if (!dialog.path) return dialog.item.task;
+    const text = textOf(dialog.path);
+    if (!text) return dialog.item.task;
+    const id = focusIdOf(dialog.item.ref.text);
+    const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
+    const tasks = parseDay(text).tasks;
+    return (id ? tasks.find((item) => focusIdOf(lines[item.line] ?? '') === id) : undefined)
+      ?? tasks.find((item) => item.line === dialog.item.task.line)
+      ?? dialog.item.task;
+  }, [dialog, textOf]);
+  const subtaskHandlers = (path: string | undefined, fallback: DayTaskRef) => {
+    if (!path) return {};
+    const lineOf = (line: number) => (textOf(path) ?? '').split('\n')[line]?.replace(/\r$/, '') ?? '';
+    const run = async (edit: (text: string) => string): Promise<string | undefined> => {
+      try {
+        await onWriteTask(path, edit);
+        return undefined;
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
+    };
+    return {
+      onToggleSubtask: (step: DaySubtask) => {
+        void run((text) => {
+          const target = parseTasks(text).find((t) => !t.habit && t.line === step.line && t.done === step.done && t.text === step.text);
+          if (!target) throw new Error('That step changed in the note.');
+          return toggleTask(text, target);
+        });
+      },
+      onAddSubtask: (words: string) =>
+        run((text) => {
+          const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
+          const id = focusIdOf(fallback.ref.text);
+          const tasks = parseDay(text).tasks;
+          const live =
+            (id ? tasks.find((item) => focusIdOf(lines[item.line] ?? '') === id) : undefined) ??
+            tasks.find((item) => item.line === fallback.task.line) ??
+            fallback.task;
+          return addSubtask(text, { line: live.line, text: lines[live.line] ?? fallback.ref.text }, words);
+        }),
+      onEditSubtask: (step: DaySubtask, words: string) => run((text) => editSubtask(text, { line: step.line, text: lineOf(step.line) }, words)),
+      onDeleteSubtask: (step: DaySubtask) => run((text) => deleteSubtask(text, { line: step.line, text: lineOf(step.line) })),
+    };
+  };
   const planRange = editingPlan && new Intl.DateTimeFormat('en-GB', {
     timeZone: zone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).formatRange(editingPlan.event.start, editingPlan.event.end);
@@ -465,10 +512,11 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
         <EditTask
           key={`edit-${editPath ?? dayKey(dialog.date)}-${dialog.item.ref.line}`}
           showCompletion
-          task={dialog.item.task}
+          task={liveEditTask ?? dialog.item.task}
           categories={categories}
           onCancel={closeDialog}
           onSave={(edit, done) => editOn(dialog.date, dialog.item, edit, done)}
+          {...subtaskHandlers(editPath, dialog.item)}
           onDeleteTask={editPath ? () => deleteTaskNow({ path: editPath, date: dialog.date, ref: (activeTaskRef.current ?? dialog.item).ref }) : undefined}
         />
       )}
@@ -482,6 +530,7 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
           note={taskLink.note}
           onCancel={closeDialog}
           onSave={(edit, done) => editOn(calendarDay(editingPlan.event.start, zone), linkedTask, edit, done, taskLink)}
+          {...subtaskHandlers(taskLink.note, linkedTask)}
           onRemoveFromCalendar={editingPlan.event.writable ? () => removeEventNow(editingPlan.event) : undefined}
           onDeleteTask={editingPlan.event.writable ? () => deleteTaskNow({ path: taskLink.note, date: calendarDay(editingPlan.event.start, zone), ref: (activeTaskRef.current ?? linkedTask).ref, event: editingPlan.event }) : undefined}
         />

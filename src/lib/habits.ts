@@ -169,7 +169,7 @@ export function withHabits(day: Day, habits: Habit[], date: Date, today: Date): 
     const owner = habits.find((h) => habitMatches(h, record));
     return owner ? { ...record, habitId: owner.id, label: owner.name } : record;
   });
-  for (const habit of habits) if (habitActive(habit, date) && !records.some((r) => habitMatches(habit, r))) records.push({ line: -1, offset: -1, text: habit.name, label: habit.name, done: false, habit: true, habitId: habit.id, blocks: [] });
+  for (const habit of habits) if (habitActive(habit, date) && !records.some((r) => habitMatches(habit, r))) records.push({ line: -1, offset: -1, text: habit.name, label: habit.name, done: false, habit: true, habitId: habit.id, blocks: [], subtasks: [] });
   // A scheduled habit keeps its place when its first check-in materializes in Markdown.
   // Unmanaged checkboxes retain their relative order from the note.
   const order = new Map(habits.map((habit, i) => [habit.id, i]));

@@ -879,6 +879,174 @@ body.tray-body {
 .tray[data-density="compact"] .tray-start { min-height: 21px; font-size: 11px; }
 .tray[data-density="compact"] .tray-foot { padding: 6px 8px; }
 
+/* Pomodoro complete prompt inside the menu bar popover ("You've got a Pomo. Time to relax.") */
+
+.tray-break-prompt {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 20px 18px;
+}
+
+.tray-break-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tray-break-kicker {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.tray-break-cycle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tray-cycle-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid var(--hairline-strong);
+}
+
+.tray-cycle-dot.is-done {
+  border-color: transparent;
+  background: var(--rest);
+}
+
+.tray-cycle-long {
+  width: 10px;
+  height: 5px;
+  margin-left: 1px;
+  border-radius: var(--radius-pill, 9999px);
+  border: 1px solid var(--hairline-strong);
+}
+
+.tray-cycle-long.is-active {
+  border-color: transparent;
+  background: var(--rest);
+}
+
+.tray-cycle-count {
+  color: var(--text-muted);
+  font: 600 11px/1 var(--font-numbers, var(--font-ui));
+  font-variant-numeric: tabular-nums;
+}
+
+.tray-break-center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding-bottom: 6px;
+}
+
+.tray-break-emblem {
+  margin-bottom: 10px;
+}
+
+.tray-break-title {
+  margin: 0;
+  color: var(--text);
+  font: 600 22px/1.2 var(--font-numbers, var(--font-ui));
+  letter-spacing: -0.025em;
+}
+
+.tray-break-sub {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+
+.tray-break-task {
+  margin: 6px 0 0;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-faint);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tray-break-actions {
+  display: grid;
+  gap: 10px;
+  width: 214px;
+  margin-top: 24px;
+}
+
+.tray-break-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill, 9999px);
+  font: 550 14px/1 var(--font-ui);
+  transition:
+    background-color var(--dur-fast) var(--ease-press),
+    border-color var(--dur-fast) var(--ease-press),
+    color var(--dur-fast) var(--ease-press),
+    transform var(--dur-instant) var(--ease-press),
+    filter var(--dur-fast) var(--ease-press);
+}
+
+.tray-break-btn:active {
+  transform: scale(0.97);
+}
+
+.tray-break-btn.is-primary {
+  background: var(--rest);
+  color: var(--on-accent);
+  box-shadow: var(--rim-accent), var(--shadow-control);
+  font-weight: 600;
+}
+
+.tray-break-btn.is-primary small {
+  font: 500 12px/1 var(--font-numbers, var(--font-ui));
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+
+.tray-break-btn.is-primary:hover {
+  filter: brightness(1.06);
+}
+
+.tray-break-btn.is-outline {
+  border: 1px solid color-mix(in srgb, var(--rest) 58%, transparent);
+  background: color-mix(in srgb, var(--rest) 7%, transparent);
+  color: var(--rest);
+}
+
+.tray-break-btn.is-outline:hover {
+  border-color: var(--rest);
+  background: color-mix(in srgb, var(--rest) 14%, transparent);
+}
+
+.tray-break-btn.is-quiet {
+  border: 1px solid color-mix(in srgb, var(--rest) 34%, var(--hairline));
+  background: transparent;
+  color: color-mix(in srgb, var(--rest) 76%, var(--text-muted));
+}
+
+.tray-break-btn.is-quiet:hover {
+  border-color: color-mix(in srgb, var(--rest) 58%, var(--hairline-strong));
+  background: var(--surface-interactive);
+  color: var(--text);
+}
+
 /* Reduced motion & e2e deterministic mode */
 
 @media (prefers-reduced-motion: reduce) {

@@ -429,7 +429,7 @@ Epizen's `resolveIssueRanges` parser (`src/lib/language/markdown.ts`) matches ea
 
 ## 6. `Study Notes/<Concept>.md` (`type: language-study-note`)
 
-**Conscious Creation Only**—never write this file without explicit learner confirmation.
+**Conscious Creation Only**—never write this file without explicit learner confirmation. Epizen renders `type: language-study-note` files as minimalistic, ADHD-friendly visual rule cards while keeping 100% standard Obsidian Markdown underneath. Older notes containing only `Core Principle`, `From My Writing`, `Contrast Pairs`, and `Practice Cues` remain fully supported.
 
 ```markdown
 ---
@@ -440,6 +440,7 @@ category: Grammar
 cefr: B2
 created: 2026-08-10
 last_reviewed: 2026-08-10
+memory_hook: "have/has been + -ING = active  ·  + -ED = passive"
 aliases:
   - Active vs Passive Present Perfect Progressive
 source_lessons:
@@ -452,20 +453,35 @@ tags:
 # Present Perfect Continuous
 
 > [!note] Core Principle
-> Use **have/has been + verb-ing** for an ongoing active action that began in the past and continues into (or has visible effects in) the present. Never combine *been + past participle* unless the subject is genuinely receiving a passive action.
+> Use **have/has been + verb-ing** when the subject started doing something in the past and is **still doing it**. Only use **been + past participle** when the subject receives the action.
 
-## From My Writing
-- **Original:** "Digital tools *have been worked* as both an assistant and a distraction."
-- **Revised:** "Digital tools **have been working** (or **have functioned**) as both an assistant and a distraction."
+## Quick Rules
+- `have / has + been + verb-ing` — Active: the subject IS doing the ongoing work. *(Scientists have been studying sleep for years.)*
+- `have / has + been + verb-ed` — Passive: something happens TO the subject. *(Sleep has been studied for years.)*
 
 ## Contrast Pairs
-- ✗ *Researchers have been studied this effect since 2020.* (passive by mistake)
+- ✗ *Researchers have been studied this effect since 2020.*
 - ✓ *Researchers **have been studying** this effect since 2020.* (active ongoing research)
 - ✓ *This effect **has been studied** extensively since 2020.* (true passive: effect receives action)
 
+## Watch Out
+- Ask one question: **Who is doing it?** Subject = **-ing**. Someone else = **-ed**.
+- Skip **-ing** with state verbs (*know, own, believe*): say *have known*, not *have been knowing*.
+
+## From My Writing
+- **Original:** "Digital tools have been worked as both an assistant and a distraction."
+- **Revised:** "Digital tools have been working as both an assistant and a distraction."
+
 ## Practice Cues
-- Describe one skill you started learning months ago that you are still practicing today.
-- Contrast something you *have been building* (ongoing process) with something you *have built* (completed result).
+- Name one skill you **have been practicing** this month.
+- Check every *have been + -ed* in your draft: is the subject really passive?
+
+## Quick Check
+- **Q:** Engineers ___ this bug since Monday.
+  - [x] have been tracking
+  - [ ] have been tracked
+  - [ ] were tracking
+  - Why: Engineers are doing the action right up to now → **have been tracking**.
 ```
 
 When the learner later asks to add a new example from a subsequent lesson to an existing Study Note, conditionally append a new `- **Original:** ...` / `- **Revised:** ...` pair at the bottom of `## From My Writing` (and update `last_reviewed: YYYY-MM-DD` in frontmatter), preserving all other sections and line endings.

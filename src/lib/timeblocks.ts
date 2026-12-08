@@ -170,6 +170,70 @@ export function deleteTask(text: string, task: LineRef): string {
   return lines.join(eol);
 }
 
+const SUBTASK_LINE = /^([ \t]*(?:>[ \t]*)*)([-*+]|\d+[.)])[ \t]+\[[ xX]\]/;
+
+/**
+ * Appends an indented Markdown checklist step under `parent`, after its existing time blocks and
+ * subtasks. Preserves the note's line endings and leaves every other line byte-for-byte identical.
+ */
+export function addSubtask(text: string, parent: LineRef, words: string): string {
+  if (/[\r\n]/.test(words)) throw new Error('A subtask is one line.');
+  const label = words.trim();
+  if (!label) throw new Error('Say what the step is.');
+  const { lines, eol } = split(text);
+  const at = taskAtRef(text, lines, parent).line;
+  const parentLine = lines[at] ?? '';
+  const parentPrefix = /^[ \t]*(?:>[ \t]*)*/.exec(parentLine)?.[0] ?? '';
+  const parentDepth = parentPrefix.replace(/^.*>/, '').replace(/\t/g, '    ').length;
+  const parentQuotes = (parentPrefix.match(/>/g) ?? []).length;
+
+  let last = at;
+  let existingIndent: string | undefined;
+  for (let i = at + 1; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    if (!line.trim()) continue;
+    const prefix = /^[ \t]*(?:>[ \t]*)*/.exec(line)?.[0] ?? '';
+    const quotes = (prefix.match(/>/g) ?? []).length;
+    const depth = prefix.replace(/^.*>/, '').replace(/\t/g, '    ').length;
+    if (quotes !== parentQuotes || depth <= parentDepth) break;
+    last = i;
+    const subMatch = SUBTASK_LINE.exec(line);
+    if (subMatch && !existingIndent) existingIndent = subMatch[1];
+  }
+
+  const childPrefix = existingIndent ?? `${parentPrefix}    `;
+  lines.splice(last + 1, 0, `${childPrefix}- [ ] ${label}`);
+  return lines.join(eol);
+}
+
+/**
+ * Rewrites only the label of an existing subtask line while preserving its indent, list marker and
+ * checkbox state. Refuses if the line changed or is ambiguous.
+ */
+export function editSubtask(text: string, subtask: LineRef, words: string): string {
+  if (/[\r\n]/.test(words)) throw new Error('A subtask is one line.');
+  const label = words.trim();
+  if (!label) throw new Error('Say what the step is.');
+  const { lines, eol } = split(text);
+  const at = taskAtRef(text, lines, subtask).line;
+  const current = lines[at] ?? '';
+  const match = TASK_HEAD.exec(current);
+  if (!match) throw new Error('That subtask has changed in the note');
+  const [, head = ''] = match;
+  const updated = `${head}${label}`;
+  if (updated === current) return text;
+  lines[at] = updated;
+  return lines.join(eol);
+}
+
+/**
+ * Removes one subtask line (and any lines indented deeper under it), leaving its parent task,
+ * sibling subtasks and time blocks untouched.
+ */
+export function deleteSubtask(text: string, subtask: LineRef): string {
+  return deleteTask(text, subtask);
+}
+
 /** What the timer and the calendar remember of a task, to find it again in the note's later text. */
 export interface TaskSnapshot {
   label: string;

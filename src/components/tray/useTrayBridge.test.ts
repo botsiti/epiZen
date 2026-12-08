@@ -52,6 +52,9 @@ const timer = (state: TimerState = initialTimer()): TimerApi => ({
   stop: vi.fn(),
   startRest: vi.fn(),
   endRest: vi.fn(),
+  dismissPendingBreak: vi.fn(),
+  skipBreakToFocus: vi.fn(),
+  resetCycle: vi.fn(),
   setRest: vi.fn(),
   setPrefs: vi.fn(),
   retry: vi.fn(),
@@ -91,10 +94,18 @@ describe('the panel’s commands in the main window', () => {
     expect(onStale).toHaveBeenCalledTimes(1);
   });
 
-  it('pause, resume, stop, rest and skip the rest on the one timer', () => {
+  it('pause, resume, stop, rest, skip the rest and handle Pomodoro break prompts on the one timer', () => {
     const api = timer();
-    for (const kind of ['pause', 'resume', 'stop', 'rest', 'skip-rest'] as const) runCommand({ kind }, { timer: api, ...actions() });
-    for (const call of [api.pause, api.resume, api.stop, api.startRest, api.endRest]) expect(call).toHaveBeenCalledTimes(1);
+    for (const kind of ['pause', 'resume', 'stop', 'rest', 'skip-rest', 'start-break', 'skip-break', 'dismiss-break'] as const) {
+      runCommand({ kind }, { timer: api, ...actions() });
+    }
+    expect(api.pause).toHaveBeenCalledTimes(1);
+    expect(api.resume).toHaveBeenCalledTimes(1);
+    expect(api.stop).toHaveBeenCalledTimes(1);
+    expect(api.startRest).toHaveBeenCalledTimes(2);
+    expect(api.endRest).toHaveBeenCalledTimes(1);
+    expect(api.skipBreakToFocus).toHaveBeenCalledTimes(1);
+    expect(api.dismissPendingBreak).toHaveBeenCalledTimes(1);
   });
 });
 

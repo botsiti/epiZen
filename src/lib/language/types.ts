@@ -344,17 +344,87 @@ export interface ContrastPair {
   note?: string;
 }
 
+export interface StudyNoteQuickRule {
+  /** Short memorable formula, e.g. `MAKE + result` or `have/has been + verb-ing`. */
+  pattern: string;
+  /** Plain one-line explanation of when to use it. */
+  meaning: string;
+  /** Optional tiny italic example list, e.g. `mistake, decision, breakthrough`. */
+  example?: string;
+}
+
+export interface StudyNoteQuickCheck {
+  /** Sentence with `___` blank or short recall prompt. */
+  question: string;
+  /** 2–4 concise answer choices. */
+  options: string[];
+  /** 0-based index of the right choice. */
+  correctIndex: number;
+  /** One short plain-English takeaway shown after tapping. */
+  why: string;
+}
+
+export interface StudyNoteWritingExample {
+  original?: string;
+  revised?: string;
+}
+
 export interface StudyNoteProposal {
   title: string;
   category: LedgerCategory;
   cefr: CefrBand;
+  /** Ultra-short 1-line glanceable formula / mental anchor (e.g. `MAKE = result · DO = task`). */
+  memoryHook?: string;
   corePrinciple: string;
+  quickRules?: StudyNoteQuickRule[];
   learnerOriginal?: string;
   learnerRevised?: string;
   contrastPairs: ContrastPair[];
+  watchOut?: string[];
   practiceCues: string[];
+  quickChecks?: StudyNoteQuickCheck[];
   aliases?: string[];
   sourceLessonPath?: string;
+}
+
+export interface StudyNoteDocument extends StudyNoteSummary {
+  memoryHook?: string;
+  quickRules: StudyNoteQuickRule[];
+  contrastPairs: ContrastPair[];
+  watchOut: string[];
+  writingExamples: StudyNoteWritingExample[];
+  practiceCues: string[];
+  quickChecks: StudyNoteQuickCheck[];
+  /** Any additional custom H2 sections authored by the user in Obsidian, preserved verbatim. */
+  extraMarkdown?: string;
+}
+
+export interface LearnerMistakeExample {
+  original: string;
+  replacement?: string;
+  explanation?: string;
+  date: string;
+  lessonPath: string;
+  lessonTitle: string;
+}
+
+export interface LearnerMistakeSummary {
+  key: string;
+  concept: string;
+  category: LedgerCategory;
+  band: CefrBand;
+  count: number;
+  stage: number;
+  lastSeen: string;
+  nextDue?: string;
+  isDue: boolean;
+  /** One-line plain-English takeaway (preferring real issue explanation or curated rule hook). */
+  summary: string;
+  memoryHook?: string;
+  examples: LearnerMistakeExample[];
+  existingStudyNotePath?: string;
+  existingStudyNoteTitle?: string;
+  suggestedStudyNoteTitle: string;
 }
 
 export interface LessonFeedback {
@@ -378,14 +448,25 @@ export type DrillItemKind =
   | 'register-shift'
   | 'cloze';
 
+export type DrillInteraction = 'choice' | 'tiles' | 'text';
+
 export interface DrillItem {
   id: string;
   index: number;
   kind?: DrillItemKind;
+  /** Interactive mode for Duolingo-style practice (`choice` by default when `options` are present). */
+  interaction?: DrillInteraction;
   concept: string;
   band: CefrBand;
   instruction: string;
   prompt: string;
+  /** Sentence containing `___` where the picked option slots in visually. */
+  blankSentence?: string;
+  /** 2–4 tap-to-pick choices (Duolingo multiple choice / fill-in-the-blank). */
+  options?: string[];
+  /** Word/phrase tiles for tap-to-build exercises. */
+  chunks?: string[];
+  /** @deprecated Legacy hint from older Markdown notes; intentionally not shown as a spoiler pill. */
   targetHint?: string;
   expectedAnswers: string[];
   explanation: string;

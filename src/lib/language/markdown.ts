@@ -20,6 +20,7 @@ import {
   shiftCefrBand,
   type CefrBand,
   type ContrastPair,
+  type DrillInteraction,
   type DrillItem,
   type ErrorLedgerEntry,
   type FeedbackCategory,
@@ -38,8 +39,12 @@ import {
   type PushedOutputTarget,
   type RubricScores,
   type SkillScore,
+  type StudyNoteDocument,
   type StudyNoteProposal,
+  type StudyNoteQuickCheck,
+  type StudyNoteQuickRule,
   type StudyNoteSummary,
+  type StudyNoteWritingExample,
 } from './types';
 
 const FORBIDDEN_FILENAME_CHARS = /[\\/:*?"<>|#^[\]]+/g;
@@ -1228,13 +1233,32 @@ function serializeDrillsLines(drills: readonly DrillItem[]): string[] {
   drills.forEach((drill, idx) => {
     if (idx > 0) lines.push('');
     const num = drill.index || idx + 1;
-    const hintSuffix = drill.targetHint ? ` *(Hint: ${drill.targetHint})*` : '';
-    const expectedComment =
-      drill.expectedAnswers.length > 0
-        ? ` <!-- key: ${drill.expectedAnswers.map((a) => a.replace(/-->/g, '')).join(' | ')} ;; why: ${drill.explanation.replace(/-->/g, '')} -->`
-        : '';
-    lines.push(`${num}. **[${drill.band}] ${drill.concept}** — ${drill.instruction}${hintSuffix}${expectedComment}`);
-    lines.push(`   ${drill.prompt.replace(/\r?\n/g, ' ')}`);
+    const cleanComment = (val: string) => val.replace(/-->/g, '').replace(/\r?\n/g, ' ').trim();
+    const commentParts: string[] = [];
+    if (drill.expectedAnswers.length > 0) {
+      commentParts.push(`key: ${drill.expectedAnswers.map(cleanComment).join(' | ')}`);
+    }
+    if (drill.explanation.trim()) {
+      commentParts.push(`why: ${cleanComment(drill.explanation)}`);
+    }
+    if (drill.interaction && drill.interaction !== 'text') {
+      commentParts.push(`mode: ${drill.interaction}`);
+    }
+    if (drill.blankSentence?.trim()) {
+      commentParts.push(`blank: ${cleanComment(drill.blankSentence)}`);
+    }
+    if (drill.options && drill.options.length > 0) {
+      commentParts.push(`opts: ${drill.options.map(cleanComment).join(' | ')}`);
+    }
+    if (drill.chunks && drill.chunks.length > 0) {
+      commentParts.push(`tiles: ${drill.chunks.map(cleanComment).join(' | ')}`);
+    }
+    const expectedComment = commentParts.length > 0 ? ` <!-- ${commentParts.join(' ;; ')} -->` : '';
+    lines.push(`${num}. **[${drill.band}] ${drill.concept}** — ${drill.instruction}${expectedComment}`);
+    lines.push(`   ${(drill.blankSentence || drill.prompt).replace(/\r?\n/g, ' ')}`);
+    if (drill.options && drill.options.length > 0) {
+      lines.push(`   - Options: ${drill.options.map((o) => `\`${o.replace(/`/g, "'")}\``).join(' · ')}`);
+    }
     lines.push(`   > Answer:${drill.answer ? ` ${drill.answer.replace(/\r?\n/g, ' ')}` : ''}`);
     if (drill.feedback) {
       const prefix = drill.correct === true ? '✓ ' : drill.correct === false ? '→ ' : '';
@@ -1268,15 +1292,36 @@ function parseDrillsLines(sectionLines: readonly string[], fallbackBand: CefrBan
 
       let expectedAnswers: string[] = [];
       let explanation = '';
-      const commentMatch = /<!--[ \t]*key:[ \t]*(.*?)(?:[ \t]*;;[ \t]*why:[ \t]*(.*?))?[ \t]*-->/.exec(
-        instructionRest,
-      );
-      if (commentMatch) {
-        expectedAnswers = (commentMatch[1] ?? '')
-          .split('|')
-          .map((s) => s.trim())
-          .filter(Boolean);
-        explanation = (commentMatch[2] ?? '').trim();
+      let interaction: DrillInteraction | undefined;
+      let blankSentence: string | undefined;
+      let options: string[] | undefined;
+      let chunks: string[] | undefined;
+
+      const commentMatch = /<!--[ \t]*(.*?)[ \t]*-->/.exec(instructionRest);
+      if (commentMatch?.[1]) {
+        const segments = commentMatch[1].split(/[ \t]*;;[ \t]*/);
+        for (const seg of segments) {
+          const colonIdx = seg.indexOf(':');
+          if (colonIdx < 0) continue;
+          const k = seg.slice(0, colonIdx).trim().toLowerCase();
+          const v = seg.slice(colonIdx + 1).trim();
+          if (!v) continue;
+          if (k === 'key') {
+            expectedAnswers = v.split('|').map((s) => s.trim()).filter(Boolean);
+          } else if (k === 'why') {
+            explanation = v;
+          } else if (k === 'mode' && (v === 'choice' || v === 'tiles' || v === 'text')) {
+            interaction = v;
+          } else if (k === 'blank') {
+            blankSentence = v;
+          } else if (k === 'opts') {
+            const parsedOpts = v.split('|').map((s) => s.trim()).filter(Boolean);
+            if (parsedOpts.length >= 2) options = parsedOpts;
+          } else if (k === 'tiles') {
+            const parsedTiles = v.split('|').map((s) => s.trim()).filter(Boolean);
+            if (parsedTiles.length >= 2) chunks = parsedTiles;
+          }
+        }
         instructionRest = instructionRest.replace(commentMatch[0], '').trim();
       }
 
@@ -1290,10 +1335,14 @@ function parseDrillsLines(sectionLines: readonly string[], fallbackBand: CefrBan
       current = {
         id: `drill-${index}`,
         index,
+        ...(interaction ? { interaction } : {}),
         concept,
         band,
         instruction: instructionRest,
         prompt: '',
+        ...(blankSentence ? { blankSentence } : {}),
+        ...(options ? { options } : {}),
+        ...(chunks ? { chunks } : {}),
         ...(targetHint ? { targetHint } : {}),
         expectedAnswers,
         explanation,
@@ -1303,6 +1352,20 @@ function parseDrillsLines(sectionLines: readonly string[], fallbackBand: CefrBan
     }
 
     if (!current || !trimmed) continue;
+
+    const optionsBullet = /^[-*+][ \t]+Options:[ \t]*(.+)$/i.exec(trimmed);
+    if (optionsBullet?.[1]) {
+      if (!current.options || current.options.length === 0) {
+        const extracted = [...optionsBullet[1].matchAll(/`([^`]+)`/g)]
+          .map((m) => (m[1] ?? '').trim())
+          .filter(Boolean);
+        if (extracted.length >= 2) {
+          current.options = extracted;
+          if (!current.interaction) current.interaction = 'choice';
+        }
+      }
+      continue;
+    }
 
     const answerMatch = /^>\s*Answer:[ \t]*(.*)$/i.exec(trimmed);
     if (answerMatch) {
@@ -1571,6 +1634,23 @@ export function updateLessonMarkdown(existingText: string, lesson: LanguageLesso
 // 1.4 Study Notes/<Concept>.md & Curriculum Guide.md
 // ---------------------------------------------------------------------------
 
+export function isLanguageStudyNote(properties: Properties): boolean {
+  return propString(properties, 'type')?.toLowerCase() === 'language-study-note';
+}
+
+export function isLanguageLessonNote(properties: Properties): boolean {
+  return propString(properties, 'type')?.toLowerCase() === 'language-lesson';
+}
+
+const STUDY_NOTE_MANAGED_SECTIONS = new Set([
+  'quick rules',
+  'contrast pairs',
+  'watch out',
+  'from my writing',
+  'practice cues',
+  'quick check',
+]);
+
 export function serializeStudyNote(
   proposal: StudyNoteProposal,
   options: { folder?: string; date?: string; eol?: '\n' | '\r\n' } = {},
@@ -1579,6 +1659,7 @@ export function serializeStudyNote(
   const date = options.date ?? new Date().toISOString().slice(0, 10);
   const title = proposal.title.trim() || 'Study Note';
   const category: LedgerCategory = proposal.category;
+  const cleanHook = proposal.memoryHook?.replace(/\r?\n/g, ' ').trim();
 
   const fmLines: string[] = [
     '---',
@@ -1589,6 +1670,7 @@ export function serializeStudyNote(
     `cefr: ${proposal.cefr}`,
     `created: ${date}`,
     `last_reviewed: ${date}`,
+    ...(cleanHook ? [`memory_hook: ${yamlScalar(cleanHook)}`] : []),
   ];
 
   if (proposal.aliases && proposal.aliases.length > 0) {
@@ -1610,10 +1692,44 @@ export function serializeStudyNote(
       .trim()
       .split(/\r?\n/)
       .map((line) => `> ${line}`),
-    '',
-    '## From My Writing',
   ];
 
+  const validRules = (proposal.quickRules ?? []).filter(
+    (r) => r.pattern.trim().length > 0 || r.meaning.trim().length > 0,
+  );
+  if (validRules.length > 0) {
+    bodyLines.push('', '## Quick Rules');
+    for (const rule of validRules) {
+      const pat = rule.pattern.replace(/\r?\n/g, ' ').replace(/`/g, "'").trim();
+      const meaning = rule.meaning.replace(/\r?\n/g, ' ').trim();
+      const ex = rule.example?.replace(/\r?\n/g, ' ').trim();
+      const exSuffix = ex ? ` *(${ex})*` : '';
+      if (pat && meaning) {
+        bodyLines.push(`- \`${pat}\` — ${meaning}${exSuffix}`);
+      } else if (pat) {
+        bodyLines.push(`- \`${pat}\`${exSuffix}`);
+      } else {
+        bodyLines.push(`- ${meaning}${exSuffix}`);
+      }
+    }
+  }
+
+  const validPairs = proposal.contrastPairs.filter(
+    (p) => p.incorrect.trim().length > 0 || p.correct.trim().length > 0,
+  );
+  if (validPairs.length > 0) {
+    bodyLines.push('', '## Contrast Pairs');
+    for (const pair of validPairs) {
+      linesForContrastPair(pair, bodyLines);
+    }
+  }
+
+  const validWatchOut = (proposal.watchOut ?? []).map((w) => w.replace(/\r?\n/g, ' ').trim()).filter(Boolean);
+  if (validWatchOut.length > 0) {
+    bodyLines.push('', '## Watch Out', ...validWatchOut.map((item) => `- ${item}`));
+  }
+
+  bodyLines.push('', '## From My Writing');
   if (proposal.learnerOriginal?.trim() || proposal.learnerRevised?.trim()) {
     if (proposal.learnerOriginal?.trim()) {
       bodyLines.push(`- **Original:** "${proposal.learnerOriginal.trim().replace(/\r?\n/g, ' ')}"`);
@@ -1625,15 +1741,27 @@ export function serializeStudyNote(
     bodyLines.push('- *(Add sentences from your essays here as you notice this pattern.)*');
   }
 
-  if (proposal.contrastPairs.length > 0) {
-    bodyLines.push('', '## Contrast Pairs');
-    for (const pair of proposal.contrastPairs) {
-      linesForContrastPair(pair, bodyLines);
-    }
+  const validCues = proposal.practiceCues.map((c) => c.replace(/\r?\n/g, ' ').trim()).filter(Boolean);
+  if (validCues.length > 0) {
+    bodyLines.push('', '## Practice Cues', ...validCues.map((cue) => `- ${cue}`));
   }
 
-  if (proposal.practiceCues.length > 0) {
-    bodyLines.push('', '## Practice Cues', ...proposal.practiceCues.map((cue) => `- ${cue.trim()}`));
+  const validChecks = (proposal.quickChecks ?? []).filter(
+    (q) => q.question.trim().length > 0 && q.options.filter((o) => o.trim()).length >= 2,
+  );
+  if (validChecks.length > 0) {
+    bodyLines.push('', '## Quick Check');
+    for (const check of validChecks) {
+      bodyLines.push(`- **Q:** ${check.question.replace(/\r?\n/g, ' ').trim()}`);
+      const opts = check.options.map((o) => o.replace(/\r?\n/g, ' ').trim()).filter(Boolean);
+      const safeCorrect = Math.min(Math.max(0, check.correctIndex), opts.length - 1);
+      opts.forEach((opt, idx) => {
+        bodyLines.push(`  - [${idx === safeCorrect ? 'x' : ' '}] ${opt}`);
+      });
+      if (check.why.trim()) {
+        bodyLines.push(`  - Why: ${check.why.replace(/\r?\n/g, ' ').trim()}`);
+      }
+    }
   }
 
   return `${fmLines.join(eol)}${eol}${eol}${bodyLines.join(eol)}${eol}`;
@@ -1649,7 +1777,203 @@ function linesForContrastPair(pair: ContrastPair, out: string[]): void {
   }
 }
 
-export function parseStudyNote(text: string, path: string): StudyNoteSummary | undefined {
+function stripOuterEmphasis(raw: string): string {
+  const s = raw.trim();
+  if (s.startsWith('*') && s.endsWith('*') && !s.startsWith('**') && s.length >= 2) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function parseQuickRulesLines(lines: readonly string[]): StudyNoteQuickRule[] {
+  const rules: StudyNoteQuickRule[] = [];
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    const bullet = /^[-*+][ \t]+(.+)$/.exec(trimmed);
+    if (!bullet?.[1]) continue;
+    let rest = bullet[1].trim();
+    let example: string | undefined;
+    const exMatch = /[ \t]+\*\((.+?)\)\*[ \t]*$/.exec(rest);
+    if (exMatch?.[1]) {
+      example = exMatch[1].trim();
+      rest = rest.slice(0, exMatch.index).trim();
+    }
+    const codeMatch = /^`([^`]+)`(?:[ \t]*[—–-][ \t]*(.*))?$/.exec(rest);
+    if (codeMatch?.[1]) {
+      rules.push({
+        pattern: codeMatch[1].trim(),
+        meaning: (codeMatch[2] ?? '').trim(),
+        ...(example ? { example } : {}),
+      });
+      continue;
+    }
+    const boldMatch = /^\*\*(.+?)\*\*(?:[ \t]*[:—–-][ \t]*(.*))?$/.exec(rest);
+    if (boldMatch?.[1]) {
+      rules.push({
+        pattern: boldMatch[1].trim(),
+        meaning: (boldMatch[2] ?? '').trim(),
+        ...(example ? { example } : {}),
+      });
+      continue;
+    }
+    const dashMatch = /^(.+?)[ \t]+[—–][ \t]+(.+)$/.exec(rest);
+    if (dashMatch?.[1] && dashMatch[2]) {
+      rules.push({
+        pattern: dashMatch[1].trim(),
+        meaning: dashMatch[2].trim(),
+        ...(example ? { example } : {}),
+      });
+      continue;
+    }
+    rules.push({ pattern: '', meaning: rest, ...(example ? { example } : {}) });
+  }
+  return rules;
+}
+
+function parseContrastPairsLines(lines: readonly string[]): ContrastPair[] {
+  const pairs: ContrastPair[] = [];
+  let pendingIncorrect: string | undefined;
+
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    const bad = /^[-*+][ \t]+[✗✘x×][ \t]+(.+)$/i.exec(trimmed);
+    if (bad?.[1] && /^[✗✘×]/.test(trimmed.replace(/^[-*+][ \t]+/, ''))) {
+      if (pendingIncorrect !== undefined) {
+        pairs.push({ incorrect: pendingIncorrect, correct: '' });
+      }
+      let text = bad[1].trim();
+      const noteM = /[ \t]+\(([^()]+)\)[ \t]*$/.exec(text);
+      if (noteM) text = text.slice(0, noteM.index).trim();
+      pendingIncorrect = stripOuterEmphasis(text);
+      continue;
+    }
+    const good = /^[-*+][ \t]+[✓✔][ \t]+(.+)$/.exec(trimmed);
+    if (good?.[1]) {
+      let text = good[1].trim();
+      let note: string | undefined;
+      const noteM = /[ \t]+\(([^()]+)\)[ \t]*$/.exec(text);
+      if (noteM?.[1]) {
+        note = noteM[1].trim();
+        text = text.slice(0, noteM.index).trim();
+      }
+      pairs.push({
+        incorrect: pendingIncorrect ?? '',
+        correct: stripOuterEmphasis(text),
+        ...(note ? { note } : {}),
+      });
+      pendingIncorrect = undefined;
+      continue;
+    }
+    // Also support single-line `wrong -> right` bullets authored manually.
+    const arrow = /^[-*+][ \t]+(.+?)[ \t]+(?:→|->)[ \t]+(.+)$/.exec(trimmed);
+    if (arrow?.[1] && arrow[2]) {
+      if (pendingIncorrect !== undefined) {
+        pairs.push({ incorrect: pendingIncorrect, correct: '' });
+        pendingIncorrect = undefined;
+      }
+      pairs.push({
+        incorrect: stripOuterEmphasis(arrow[1]),
+        correct: stripOuterEmphasis(arrow[2]),
+      });
+    }
+  }
+  if (pendingIncorrect !== undefined) {
+    pairs.push({ incorrect: pendingIncorrect, correct: '' });
+  }
+  return pairs;
+}
+
+function parseWritingExamplesLines(lines: readonly string[]): StudyNoteWritingExample[] {
+  const examples: StudyNoteWritingExample[] = [];
+  let pendingOriginal: string | undefined;
+
+  const unwrap = (raw: string) => raw.trim().replace(/^["“]+|["”]+$/g, '').trim();
+
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    const orig = /^[-*+][ \t]+\*\*Original:\*\*[ \t]*(.+)$/i.exec(trimmed);
+    if (orig?.[1]) {
+      if (pendingOriginal !== undefined) {
+        examples.push({ original: pendingOriginal });
+      }
+      pendingOriginal = unwrap(orig[1]);
+      continue;
+    }
+    const rev = /^[-*+][ \t]+\*\*Revised:\*\*[ \t]*(.+)$/i.exec(trimmed);
+    if (rev?.[1]) {
+      examples.push({
+        ...(pendingOriginal !== undefined ? { original: pendingOriginal } : {}),
+        revised: unwrap(rev[1]),
+      });
+      pendingOriginal = undefined;
+    }
+  }
+  if (pendingOriginal !== undefined) {
+    examples.push({ original: pendingOriginal });
+  }
+  return examples;
+}
+
+function parseQuickChecksLines(lines: readonly string[]): StudyNoteQuickCheck[] {
+  const checks: StudyNoteQuickCheck[] = [];
+  let current: { question: string; options: string[]; correctIndex: number; why: string } | undefined;
+
+  const flush = () => {
+    if (current && current.question && current.options.length >= 2) {
+      checks.push({
+        question: current.question,
+        options: current.options,
+        correctIndex: current.correctIndex >= 0 ? current.correctIndex : 0,
+        why: current.why,
+      });
+    }
+    current = undefined;
+  };
+
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const qMatch = /^[-*+][ \t]+\*\*Q:\*\*[ \t]*(.+)$/i.exec(raw.trimStart());
+    if (qMatch?.[1] && !/^[ \t]+[-*+]/.test(raw)) {
+      flush();
+      current = { question: qMatch[1].trim(), options: [], correctIndex: -1, why: '' };
+      continue;
+    }
+    if (!current) continue;
+    const optMatch = /^[ \t]+[-*+][ \t]+\[([ xX])\][ \t]+(.+)$/.exec(raw);
+    if (optMatch?.[2]) {
+      const idx = current.options.length;
+      current.options.push(optMatch[2].trim());
+      if ((optMatch[1] ?? '').toLowerCase() === 'x' && current.correctIndex < 0) {
+        current.correctIndex = idx;
+      }
+      continue;
+    }
+    const whyMatch = /^[ \t]+[-*+][ \t]+Why:[ \t]*(.+)$/i.exec(raw);
+    if (whyMatch?.[1]) {
+      current.why = whyMatch[1].trim();
+    }
+  }
+  flush();
+  return checks;
+}
+
+function parsePlainBullets(lines: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (/^[-*+][ \t]+\*\(Add sentences/i.test(trimmed)) continue;
+    const m = /^[-*+][ \t]+(.+)$/.exec(trimmed);
+    if (m?.[1]?.trim()) out.push(m[1].trim());
+  }
+  return out;
+}
+
+/**
+ * Parses a full `type: language-study-note` Markdown note for Epizen's visual `StudyNotePage`
+ * renderer. Backward-compatible with v0.25.0 notes and preserves extra custom H2 sections.
+ */
+export function parseStudyNoteDocument(text: string, path: string): StudyNoteDocument | undefined {
   const { properties, body, error } = parseNote(text);
   if (error) return undefined;
   const title = noteTitle(path);
@@ -1661,6 +1985,7 @@ export function parseStudyNote(text: string, path: string): StudyNoteSummary | u
   const cefr: CefrBand = isCefrBand(rawCefr) ? rawCefr : 'B1';
   const aliases = propStringList(properties, 'aliases');
   const sourceLessons = propStringList(properties, 'source_lessons');
+  const memoryHook = propString(properties, 'memory_hook');
 
   const lines = body.split(/\r?\n/);
   let corePrinciple: string | undefined;
@@ -1674,10 +1999,22 @@ export function parseStudyNote(text: string, path: string): StudyNoteSummary | u
   }
 
   const sections = splitH2Sections(lines);
-  const fromWriting = sections.find((s) => s.title.toLowerCase() === 'from my writing');
-  const examplesCount = fromWriting
-    ? fromWriting.lines.filter((line) => /^[-*+][ \t]+\*\*(Original|Revised):\*\*/i.test(line.trim())).length
-    : 0;
+  const byTitle = (name: string) => sections.find((s) => s.title.toLowerCase() === name);
+
+  const quickRules = parseQuickRulesLines(byTitle('quick rules')?.lines ?? []);
+  const contrastPairs = parseContrastPairsLines(byTitle('contrast pairs')?.lines ?? []);
+  const watchOut = parsePlainBullets(byTitle('watch out')?.lines ?? []);
+  const fromWritingLines = byTitle('from my writing')?.lines ?? [];
+  const writingExamples = parseWritingExamplesLines(fromWritingLines);
+  const practiceCues = parsePlainBullets(byTitle('practice cues')?.lines ?? []);
+  const quickChecks = parseQuickChecksLines(byTitle('quick check')?.lines ?? []);
+
+  const examplesCount = fromWritingLines.filter((line) =>
+    /^[-*+][ \t]+\*\*(Original|Revised):\*\*/i.test(line.trim()),
+  ).length;
+
+  const extraSections = extractUnhandledH2Sections(body, STUDY_NOTE_MANAGED_SECTIONS, '\n');
+  const extraMarkdown = extraSections.length > 0 ? extraSections.join('\n\n') : undefined;
 
   return {
     path,
@@ -1690,7 +2027,33 @@ export function parseStudyNote(text: string, path: string): StudyNoteSummary | u
     aliases,
     sourceLessons,
     ...(corePrinciple ? { corePrinciple } : {}),
+    ...(memoryHook ? { memoryHook } : {}),
     examplesCount,
+    quickRules,
+    contrastPairs,
+    watchOut,
+    writingExamples,
+    practiceCues,
+    quickChecks,
+    ...(extraMarkdown ? { extraMarkdown } : {}),
+  };
+}
+
+export function parseStudyNote(text: string, path: string): StudyNoteSummary | undefined {
+  const doc = parseStudyNoteDocument(text, path);
+  if (!doc) return undefined;
+  return {
+    path: doc.path,
+    title: doc.title,
+    concept: doc.concept,
+    category: doc.category,
+    cefr: doc.cefr,
+    ...(doc.created ? { created: doc.created } : {}),
+    ...(doc.lastReviewed ? { lastReviewed: doc.lastReviewed } : {}),
+    aliases: doc.aliases,
+    sourceLessons: doc.sourceLessons,
+    ...(doc.corePrinciple ? { corePrinciple: doc.corePrinciple } : {}),
+    examplesCount: doc.examplesCount,
   };
 }
 

@@ -3,23 +3,45 @@ import { formatDate } from './dates';
 import { LAST_MINUTE } from './timeblocks';
 
 // The focus timer, as Senioro runs it (AppController's start, pause, resume, commit and rest),
-// as pure functions over (state, now). Nothing here writes a note: a stretch of focus that is
-// over becomes a pending block in the state, which is saved to the app's settings before the
-// app writes it to the note and taken out after. A crash in between replays the same block on
-// the next start, and writing the same range twice adds nothing (`addBlock` skips it).
+// extended with Pomodoro cycles (short & long breaks, auto-start, melodies, notifications and
+// session history) as pure functions over (state, now). Nothing here writes a note: a stretch of
+// focus that is over becomes a pending block in the state, which is saved to the app's settings
+// before the app writes it to the note and taken out after. A crash in between replays the same
+// block on the next start, and writing the same range twice adds nothing (`addBlock` skips it).
 
 export type TimerMode = 'stopwatch' | 'pomodoro';
+export type BreakKind = 'short' | 'long';
+export type ChimeMelody = 'aurora' | 'marimba' | 'wind-chime' | 'zen-bowl' | 'classic' | 'silent';
+
+export const CHIME_MELODIES: readonly { id: ChimeMelody; name: string; tag: string }[] = [
+  { id: 'aurora', name: 'Aurora', tag: 'Celesta' },
+  { id: 'marimba', name: 'Marimba', tag: 'Warm wood' },
+  { id: 'wind-chime', name: 'Wind Chime', tag: 'Airy' },
+  { id: 'zen-bowl', name: 'Zen Bowl', tag: 'Deep' },
+  { id: 'classic', name: 'Temple Bell', tag: 'Minimal' },
+  { id: 'silent', name: 'Silent', tag: 'Off' },
+];
+
+const MELODY_IDS = new Set<string>(CHIME_MELODIES.map((item) => item.id));
 
 /** Focus rounds, in minutes; Custom takes 1 to 240. */
 export const POMODORO_PRESETS = [25, 42] as const;
 export const CUSTOM_MINUTES = { min: 1, max: 240 } as const;
-/** Rests, in seconds: 3:00, 6:07 (Senioro's default), 10:00 and 15:00. */
-export const REST_PRESETS = [180, 367, 600, 900] as const;
-export const DEFAULT_REST = 367;
+export const SHORT_BREAK_LIMITS = { min: 1, max: 60 } as const;
+export const LONG_BREAK_LIMITS = { min: 1, max: 120 } as const;
+export const LONG_BREAK_INTERVAL_LIMITS = { min: 1, max: 12 } as const;
+
+/** Rests, in seconds: 5:00, 10:00, 15:00 and 20:00. */
+export const REST_PRESETS = [300, 600, 900, 1200] as const;
+export const DEFAULT_REST = 300;
+export const DEFAULT_LONG_BREAK = 900;
+export const DEFAULT_LONG_BREAK_INTERVAL = 4;
 /** A pause shorter than this is a micro-pause: resuming continues the same block. */
 export const MICRO_PAUSE_SECONDS = 60;
 /** How often a running session is saved, so a crash or a quit loses at most this much. */
 export const HEARTBEAT_SECONDS = 30;
+/** Keep settings bounded while preserving years of completed Pomodoro history. */
+export const MAX_HISTORY_RECORDS = 5000;
 
 /** The task a session logs time on, as it read when the session started. */
 export interface TimerTask {
@@ -60,6 +82,35 @@ export interface Rest {
   startedAt: number;
   /** In seconds. */
   seconds: number;
+  /** Whether this rest is a short or long Pomodoro break. */
+  kind?: BreakKind;
+}
+
+/** A finished Pomodoro waiting for the user to start or skip its break when auto-start is off. */
+export interface PendingBreak {
+  kind: BreakKind;
+  seconds: number;
+  completedAt: number;
+  task: TimerTask;
+  minutes: number;
+  cycleCompleted: number;
+  cycleTarget: number;
+}
+
+/** One completed Pomodoro session kept in app settings for Pomodoro statistics. */
+export interface PomodoroRecord {
+  id: string;
+  /** Local calendar day `YYYY-MM-DD`. */
+  day: string;
+  /** Wall-clock start/end in minutes since midnight, matching the note's time block. */
+  start: number;
+  end: number;
+  /** Planned focus duration, in minutes. */
+  minutes: number;
+  completedAt: number;
+  category?: string;
+  taskLabel: string;
+  vault?: string;
 }
 
 /** A finished stretch of focus that the note doesn't hold yet: minutes since midnight of `day`. */
@@ -76,18 +127,70 @@ export interface TimerPrefs {
   mode: TimerMode;
   /** The focus round last chosen, in minutes. */
   minutes: number;
-  /** The rest after a round, in seconds. */
+  /** Short break after a Pomodoro round, in seconds. */
   rest: number;
+  /** Long break after `longBreakInterval` Pomodoro rounds, in seconds. */
+  longBreak: number;
+  /** Number of completed Pomodoros before triggering a long break. */
+  longBreakInterval: number;
+  /** Automatically begin a short or long break when a Pomodoro finishes. */
+  autoStartBreak: boolean;
+  /** Automatically begin the next Pomodoro on the same task when a break finishes. */
+  autoStartPomodoro: boolean;
+  /** Melody played when a Pomodoro or break finishes. */
+  melody: ChimeMelody;
+  /** Deliver desktop & in-app notifications when breaks start or end. */
+  breakNotifications: boolean;
 }
 
 export interface TimerState {
   session?: Session;
   rest?: Rest;
+  pendingBreak?: PendingBreak;
+  lastTask?: TimerTask;
+  /** Completed Pomodoros in the current cycle (`0` to `longBreakInterval - 1`). */
+  cycleCount: number;
+  /** Completed Pomodoro history for visual statistics. */
+  history: PomodoroRecord[];
   pending: PendingBlock[];
   prefs: TimerPrefs;
 }
 
-export const initialTimer = (): TimerState => ({ pending: [], prefs: { mode: 'pomodoro', minutes: 25, rest: DEFAULT_REST } });
+export type TimerEvent =
+  | {
+      kind: 'focus';
+      breakKind: BreakKind;
+      breakSeconds: number;
+      autoStarted: boolean;
+      task: TimerTask;
+      minutes: number;
+      cycleCompleted: number;
+      cycleTarget: number;
+    }
+  | {
+      kind: 'rest';
+      breakKind: BreakKind;
+      autoStartedFocus: boolean;
+      task?: TimerTask;
+      nextMinutes: number;
+    };
+
+export const initialTimer = (): TimerState => ({
+  cycleCount: 0,
+  history: [],
+  pending: [],
+  prefs: {
+    mode: 'pomodoro',
+    minutes: 25,
+    rest: DEFAULT_REST,
+    longBreak: DEFAULT_LONG_BREAK,
+    longBreakInterval: DEFAULT_LONG_BREAK_INTERVAL,
+    autoStartBreak: false,
+    autoStartPomodoro: false,
+    melody: 'aurora',
+    breakNotifications: true,
+  },
+});
 
 export const dayKey = (date: Date) => formatDate(date, 'YYYY-MM-DD');
 /** `2026-10-27` → that day, at local midnight. */
@@ -97,6 +200,11 @@ export function dayOfKey(key: string): Date {
 }
 const clampMinutes = (minutes: number) => Math.min(CUSTOM_MINUTES.max, Math.max(CUSTOM_MINUTES.min, Math.round(minutes) || CUSTOM_MINUTES.min));
 const clampRest = (seconds: number) => Math.min(2 * 60 * 60, Math.max(10, Math.round(seconds) || DEFAULT_REST));
+const clampLongBreak = (seconds: number) =>
+  Math.min(LONG_BREAK_LIMITS.max * 60, Math.max(LONG_BREAK_LIMITS.min * 60, Math.round(seconds) || DEFAULT_LONG_BREAK));
+const clampInterval = (count: number) =>
+  Math.min(LONG_BREAK_INTERVAL_LIMITS.max, Math.max(LONG_BREAK_INTERVAL_LIMITS.min, Math.round(count) || DEFAULT_LONG_BREAK_INTERVAL));
+const readMelody = (value: unknown): ChimeMelody => (typeof value === 'string' && MELODY_IDS.has(value) ? (value as ChimeMelody) : 'aurora');
 
 /** The part of a session its time is counted from: all the menu bar's panel is sent of it. */
 export type SessionTime = Pick<Session, 'mode' | 'planned' | 'accumulated' | 'segmentStartedAt' | 'pausedAt' | 'stretchStartedAt'>;
@@ -157,6 +265,33 @@ function seal(state: TimerState, session: Session, end: number): TimerState {
   return { ...state, pending: [...state.pending, { id, task: session.task, ...block }] };
 }
 
+/** Records a completed Pomodoro in settings history so visual stats update immediately. */
+function recordPomodoro(state: TimerState, session: Session, end: number): PomodoroRecord[] {
+  if (!session.planned) return state.history;
+  const effectiveEnd = cappedEnd(session, end);
+  const minutes = Math.max(1, Math.round(session.planned / 60));
+  const block = blockBetween(session.stretchStartedAt, effectiveEnd, session.task.timeZone);
+  const moment = calendarMoment(effectiveEnd, session.task.timeZone ?? systemCalendarZone());
+  const day = block?.day ?? moment.toPlainDate().toString();
+  const endMinute = block?.end ?? moment.hour * 60 + moment.minute;
+  const startMinute = block?.start ?? Math.max(0, endMinute - minutes);
+  const id = `${session.id}@${day}T${startMinute}-${endMinute}`;
+  if (state.history.some((item) => item.id === id)) return state.history;
+  const entry: PomodoroRecord = {
+    id,
+    day,
+    start: startMinute,
+    end: endMinute,
+    minutes,
+    completedAt: effectiveEnd,
+    ...(session.task.category ? { category: session.task.category } : {}),
+    taskLabel: session.task.label,
+    ...(session.task.vault ? { vault: session.task.vault } : {}),
+  };
+  const next = [...state.history, entry];
+  return next.length > MAX_HISTORY_RECORDS ? next.slice(next.length - MAX_HISTORY_RECORDS) : next;
+}
+
 /**
  * A task edited in its note: the session on it and the blocks owed to it take its new words and
  * category, so they still find it there. Tasks are matched as the timer would find them: by
@@ -165,29 +300,45 @@ function seal(state: TimerState, session: Session, end: number): TimerState {
 export function moveTimerNote(state: TimerState, vault: string, from: string, to: string): TimerState {
   const matches = (task: TimerTask) => task.vault === vault && task.path === from;
   const session = state.session;
-  if (!(session && matches(session.task)) && !state.pending.some(block => matches(block.task))) return state;
+  const last = state.lastTask;
+  const pendingBreak = state.pendingBreak;
+  const anyMatch =
+    (session && matches(session.task)) ||
+    (last && matches(last)) ||
+    (pendingBreak && matches(pendingBreak.task)) ||
+    state.pending.some((block) => matches(block.task));
+  if (!anyMatch) return state;
   return {
     ...state,
     session: session && matches(session.task) ? { ...session, task: { ...session.task, path: to } } : session,
-    pending: state.pending.map(block => matches(block.task) ? { ...block, task: { ...block.task, path: to } } : block),
+    lastTask: last && matches(last) ? { ...last, path: to } : last,
+    pendingBreak: pendingBreak && matches(pendingBreak.task) ? { ...pendingBreak, task: { ...pendingBreak.task, path: to } } : pendingBreak,
+    pending: state.pending.map((block) => (matches(block.task) ? { ...block, task: { ...block.task, path: to } } : block)),
   };
 }
 
 export function retask(state: TimerState, path: string, before: { label: string; category?: string }, after: { label: string; category?: string }): TimerState {
   const category = (name?: string) => name?.toLowerCase() ?? '';
   const follows = (task: TimerTask) => task.path === path && task.label === before.label && category(task.category) === category(before.category);
-  if (!(state.session && follows(state.session.task)) && !state.pending.some((block) => follows(block.task))) return state;
+  const anyMatch =
+    (state.session && follows(state.session.task)) ||
+    (state.lastTask && follows(state.lastTask)) ||
+    (state.pendingBreak && follows(state.pendingBreak.task)) ||
+    state.pending.some((block) => follows(block.task));
+  if (!anyMatch) return state;
   const moved = (task: TimerTask): TimerTask => (follows(task) ? { ...task, label: after.label, category: after.category } : task);
   return {
     ...state,
     session: state.session && { ...state.session, task: moved(state.session.task) },
+    lastTask: state.lastTask && moved(state.lastTask),
+    pendingBreak: state.pendingBreak && { ...state.pendingBreak, task: moved(state.pendingBreak.task) },
     pending: state.pending.map((block) => ({ ...block, task: moved(block.task) })),
   };
 }
 
 /**
  * Starts a session on the task. One session at a time: a session already running is stopped
- * first (its stretch written), and a rest ends.
+ * first (its stretch written), and any rest or pending break ends.
  */
 export function start(state: TimerState, now: number, next: { id: string; task: TimerTask; mode: TimerMode; minutes?: number }): TimerState {
   const settled = stop(state, now);
@@ -204,7 +355,7 @@ export function start(state: TimerState, now: number, next: { id: string; task: 
     heartbeat: now,
   };
   const prefs = { ...settled.prefs, mode: next.mode, minutes: next.mode === 'pomodoro' ? minutes : settled.prefs.minutes };
-  return { ...settled, session, rest: undefined, prefs };
+  return { ...settled, session, rest: undefined, pendingBreak: undefined, lastTask: next.task, prefs };
 }
 
 export function pause(state: TimerState, now: number): TimerState {
@@ -234,43 +385,134 @@ export function stop(state: TimerState, now: number): TimerState {
 }
 
 /**
- * What time alone changes, checked every second: a pomodoro that reached its round is written
- * and a rest begins (the next round never starts on its own), a rest that ran out ends, and a
- * running session takes a heartbeat every 30 seconds. `chime` says which of the first two
- * just happened. Nothing due gives back the same state.
+ * What time alone changes, checked every second: a pomodoro that reached its round is written,
+ * logged to history, advances the cycle and starts or offers a short/long break; a rest that ran
+ * out ends (and optionally auto-starts the next Pomodoro on the same day's task); and a running
+ * session takes a heartbeat every 30 seconds. Nothing due gives back the same state.
  */
-export function tick(state: TimerState, now: number): { state: TimerState; chime?: 'focus' | 'rest' } {
+export function tick(state: TimerState, now: number, nextId?: () => string): { state: TimerState; chime?: 'focus' | 'rest'; event?: TimerEvent } {
   let next = state;
   let chime: 'focus' | 'rest' | undefined;
+  let event: TimerEvent | undefined;
   if (next.rest && now >= next.rest.startedAt + next.rest.seconds * 1000) {
+    const finishedKind: BreakKind = next.rest.kind ?? 'short';
     next = { ...next, rest: undefined };
     chime = 'rest';
+    let autoStartedFocus = false;
+    const task = next.lastTask;
+    if (next.prefs.autoStartPomodoro && task && !next.session) {
+      const todayIso = calendarMoment(now, task.timeZone ?? systemCalendarZone()).toPlainDate().toString();
+      if (task.day === todayIso) {
+        next = start(next, now, { id: nextId ? nextId() : `auto-${now}`, task, mode: 'pomodoro', minutes: next.prefs.minutes });
+        autoStartedFocus = true;
+      }
+    }
+    event = { kind: 'rest', breakKind: finishedKind, autoStartedFocus, task, nextMinutes: next.prefs.minutes };
   }
   const session = next.session;
   if (session?.mode === 'pomodoro' && session.planned && session.pausedAt === undefined && elapsed(session, now) >= session.planned * 1000) {
-    next = { ...seal(next, session, now), session: undefined, rest: { startedAt: now, seconds: next.prefs.rest } };
+    const target = clampInterval(next.prefs.longBreakInterval);
+    const completedInCycle = (next.cycleCount ?? 0) + 1;
+    const isLong = completedInCycle >= target;
+    const breakKind: BreakKind = isLong ? 'long' : 'short';
+    const breakSeconds = isLong ? next.prefs.longBreak : next.prefs.rest;
+    const nextCycleCount = isLong ? 0 : completedInCycle;
+    const minutes = Math.max(1, Math.round(session.planned / 60));
+    const history = recordPomodoro(next, session, now);
+    const sealed = seal(next, session, now);
+    next = {
+      ...sealed,
+      session: undefined,
+      lastTask: session.task,
+      cycleCount: nextCycleCount,
+      history,
+      rest: next.prefs.autoStartBreak ? { startedAt: now, seconds: breakSeconds, kind: breakKind } : undefined,
+      pendingBreak: next.prefs.autoStartBreak
+        ? undefined
+        : { kind: breakKind, seconds: breakSeconds, completedAt: now, task: session.task, minutes, cycleCompleted: completedInCycle, cycleTarget: target },
+    };
     chime = 'focus';
+    event = {
+      kind: 'focus',
+      breakKind,
+      breakSeconds,
+      autoStarted: next.prefs.autoStartBreak,
+      task: session.task,
+      minutes,
+      cycleCompleted: completedInCycle,
+      cycleTarget: target,
+    };
   } else if (session && session.pausedAt === undefined && now - session.heartbeat >= HEARTBEAT_SECONDS * 1000) {
     next = heartbeat(next, now);
   }
-  return { state: next, chime };
+  return { state: next, chime, event };
 }
 
-export const startRest = (state: TimerState, now: number, seconds = state.prefs.rest): TimerState =>
-  state.session ? state : { ...state, rest: { startedAt: now, seconds: clampRest(seconds) }, prefs: { ...state.prefs, rest: clampRest(seconds) } };
+export function startRest(state: TimerState, now: number, seconds?: number, kind?: BreakKind): TimerState {
+  if (state.session) return state;
+  const resolvedKind: BreakKind = kind ?? state.pendingBreak?.kind ?? 'short';
+  const defaultSeconds = resolvedKind === 'long' ? state.prefs.longBreak : state.prefs.rest;
+  const resolvedSeconds = clampRest(seconds ?? state.pendingBreak?.seconds ?? defaultSeconds);
+  const nextPrefs =
+    seconds !== undefined && resolvedKind === 'short'
+      ? { ...state.prefs, rest: resolvedSeconds }
+      : seconds !== undefined && resolvedKind === 'long'
+        ? { ...state.prefs, longBreak: clampLongBreak(resolvedSeconds) }
+        : state.prefs;
+  return { ...state, rest: { startedAt: now, seconds: resolvedSeconds, kind: resolvedKind }, pendingBreak: undefined, prefs: nextPrefs };
+}
 
 export const endRest = (state: TimerState): TimerState => (state.rest ? { ...state, rest: undefined } : state);
 
-/** Chooses the rest's length; a rest under way takes it at once. */
-export function setRest(state: TimerState, seconds: number): TimerState {
-  const rest = clampRest(seconds);
-  return { ...state, prefs: { ...state.prefs, rest }, rest: state.rest ? { ...state.rest, seconds: rest } : undefined };
+export const dismissPendingBreak = (state: TimerState): TimerState => (state.pendingBreak ? { ...state, pendingBreak: undefined } : state);
+
+/**
+ * Skips the waiting (or active) break and jumps straight into the next Pomodoro round on the
+ * same task when it still belongs to today; otherwise clears the break prompt cleanly.
+ */
+export function skipBreakToFocus(state: TimerState, now: number, id: string): TimerState {
+  const task = state.pendingBreak?.task ?? state.lastTask;
+  const cleared: TimerState = { ...state, rest: undefined, pendingBreak: undefined };
+  if (!task || state.session) return cleared;
+  const todayIso = calendarMoment(now, task.timeZone ?? systemCalendarZone()).toPlainDate().toString();
+  if (task.day !== todayIso) return cleared;
+  return start(cleared, now, { id, task, mode: 'pomodoro', minutes: cleared.prefs.minutes });
 }
 
-export const setPrefs = (state: TimerState, prefs: Partial<Pick<TimerPrefs, 'mode' | 'minutes'>>): TimerState => ({
-  ...state,
-  prefs: { ...state.prefs, ...prefs, minutes: clampMinutes(prefs.minutes ?? state.prefs.minutes) },
-});
+export const resetCycle = (state: TimerState): TimerState => (state.cycleCount || state.pendingBreak ? { ...state, cycleCount: 0, pendingBreak: undefined } : state);
+
+/** Chooses the active rest's length; updates short/long break preference accordingly. */
+export function setRest(state: TimerState, seconds: number, kind?: BreakKind): TimerState {
+  const resolvedKind: BreakKind = kind ?? state.rest?.kind ?? 'short';
+  const rest = resolvedKind === 'long' ? clampLongBreak(seconds) : clampRest(seconds);
+  return {
+    ...state,
+    prefs: resolvedKind === 'long' ? { ...state.prefs, longBreak: rest } : { ...state.prefs, rest },
+    rest: state.rest ? { ...state.rest, seconds: rest, kind: resolvedKind } : undefined,
+  };
+}
+
+export function setPrefs(state: TimerState, patch: Partial<TimerPrefs>): TimerState {
+  const nextInterval = patch.longBreakInterval !== undefined ? clampInterval(patch.longBreakInterval) : state.prefs.longBreakInterval;
+  const nextRest = patch.rest !== undefined ? clampRest(patch.rest) : state.prefs.rest;
+  const nextLong = patch.longBreak !== undefined ? clampLongBreak(patch.longBreak) : state.prefs.longBreak;
+  const prefs: TimerPrefs = {
+    mode: patch.mode === 'stopwatch' || patch.mode === 'pomodoro' ? patch.mode : state.prefs.mode,
+    minutes: patch.minutes !== undefined ? clampMinutes(patch.minutes) : state.prefs.minutes,
+    rest: nextRest,
+    longBreak: nextLong,
+    longBreakInterval: nextInterval,
+    autoStartBreak: patch.autoStartBreak ?? state.prefs.autoStartBreak,
+    autoStartPomodoro: patch.autoStartPomodoro ?? state.prefs.autoStartPomodoro,
+    melody: patch.melody !== undefined ? readMelody(patch.melody) : state.prefs.melody,
+    breakNotifications: patch.breakNotifications ?? state.prefs.breakNotifications,
+  };
+  const cycleCount = state.cycleCount >= nextInterval ? 0 : state.cycleCount;
+  const pendingBreak = state.pendingBreak
+    ? { ...state.pendingBreak, seconds: state.pendingBreak.kind === 'long' ? nextLong : nextRest, cycleTarget: nextInterval }
+    : undefined;
+  return { ...state, prefs, cycleCount, pendingBreak };
+}
 
 /** Marks a running session as alive now, for the next save. */
 export function heartbeat(state: TimerState, now: number): TimerState {
@@ -281,7 +523,7 @@ export function heartbeat(state: TimerState, now: number): TimerState {
 /**
  * The state as the app finds it on its next start. A session that was running when the app
  * went away is paused at its last heartbeat, so the time the app was closed never counts; a
- * rest that ran out is over. Pending blocks stay, to be written again.
+ * rest that ran out is over. Pending blocks and Pomodoro history stay.
  */
 export function restore(state: TimerState, now: number): TimerState {
   let next = state;
@@ -302,6 +544,7 @@ export const settle = (state: TimerState, id: string): TimerState => ({ ...state
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 const str = (value: unknown) => (typeof value === 'string' ? value : undefined);
+const bool = (value: unknown) => (typeof value === 'boolean' ? value : undefined);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function readTask(value: unknown): TimerTask | undefined {
@@ -339,6 +582,54 @@ function readPending(value: unknown): PendingBlock[] {
   });
 }
 
+function readPendingBreak(value: unknown, fallbackTarget: number): PendingBreak | undefined {
+  if (!isRecord(value)) return undefined;
+  const task = readTask(value.task);
+  const kind: BreakKind | undefined = value.kind === 'long' ? 'long' : value.kind === 'short' ? 'short' : undefined;
+  const seconds = num(value.seconds);
+  const completedAt = num(value.completedAt);
+  const minutes = num(value.minutes);
+  if (!task || !kind || seconds === undefined || completedAt === undefined || minutes === undefined) return undefined;
+  return {
+    kind,
+    seconds: clampRest(seconds),
+    completedAt,
+    task,
+    minutes: clampMinutes(minutes),
+    cycleCompleted: Math.max(1, Math.round(num(value.cycleCompleted) ?? 1)),
+    cycleTarget: clampInterval(num(value.cycleTarget) ?? fallbackTarget),
+  };
+}
+
+function readHistory(value: unknown): PomodoroRecord[] {
+  if (!Array.isArray(value)) return [];
+  const records = value.flatMap((item): PomodoroRecord[] => {
+    if (!isRecord(item)) return [];
+    const id = str(item.id);
+    const day = str(item.day);
+    const start = num(item.start);
+    const end = num(item.end);
+    const minutes = num(item.minutes);
+    const completedAt = num(item.completedAt);
+    const taskLabel = str(item.taskLabel);
+    if (!id || !day || !DAY.test(day) || start === undefined || end === undefined || minutes === undefined || completedAt === undefined || taskLabel === undefined) return [];
+    const category = str(item.category);
+    const vault = str(item.vault);
+    return [{
+      id,
+      day,
+      start: Math.max(0, Math.min(LAST_MINUTE, Math.round(start))),
+      end: Math.max(0, Math.min(24 * 60, Math.round(end))),
+      minutes: clampMinutes(minutes),
+      completedAt,
+      ...(category ? { category } : {}),
+      taskLabel,
+      ...(vault ? { vault } : {}),
+    }];
+  });
+  return records.length > MAX_HISTORY_RECORDS ? records.slice(records.length - MAX_HISTORY_RECORDS) : records;
+}
+
 /** The timer as the settings hold it; anything unreadable is left out. */
 export function readTimer(value: unknown): TimerState {
   const initial = initialTimer();
@@ -347,14 +638,28 @@ export function readTimer(value: unknown): TimerState {
   const restValue = isRecord(value.rest) ? value.rest : undefined;
   const restStart = num(restValue?.startedAt);
   const restSeconds = num(restValue?.seconds);
+  const restKind: BreakKind | undefined = restValue?.kind === 'long' ? 'long' : restValue?.kind === 'short' ? 'short' : undefined;
+  const longBreakInterval = clampInterval(num(prefs.longBreakInterval) ?? initial.prefs.longBreakInterval);
+  const rawCycle = num(value.cycleCount);
+  const cycleCount = rawCycle !== undefined && rawCycle >= 0 ? Math.floor(rawCycle) % longBreakInterval : 0;
   return {
     session: readSession(value.session),
-    rest: restStart !== undefined && restSeconds !== undefined ? { startedAt: restStart, seconds: restSeconds } : undefined,
+    rest: restStart !== undefined && restSeconds !== undefined ? { startedAt: restStart, seconds: restSeconds, ...(restKind ? { kind: restKind } : {}) } : undefined,
+    pendingBreak: readPendingBreak(value.pendingBreak, longBreakInterval),
+    lastTask: readTask(value.lastTask),
+    cycleCount,
+    history: readHistory(value.history),
     pending: readPending(value.pending),
     prefs: {
       mode: prefs.mode === 'stopwatch' ? 'stopwatch' : 'pomodoro',
       minutes: clampMinutes(num(prefs.minutes) ?? initial.prefs.minutes),
       rest: clampRest(num(prefs.rest) ?? initial.prefs.rest),
+      longBreak: clampLongBreak(num(prefs.longBreak) ?? initial.prefs.longBreak),
+      longBreakInterval,
+      autoStartBreak: bool(prefs.autoStartBreak) ?? initial.prefs.autoStartBreak,
+      autoStartPomodoro: bool(prefs.autoStartPomodoro) ?? initial.prefs.autoStartPomodoro,
+      melody: readMelody(prefs.melody),
+      breakNotifications: bool(prefs.breakNotifications) ?? initial.prefs.breakNotifications,
     },
   };
 }

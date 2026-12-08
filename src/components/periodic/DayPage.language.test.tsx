@@ -3,7 +3,13 @@ import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { sameDay } from '../../lib/dates';
 import { parseDay } from '../../lib/day';
-import { createManualProfile, serializeProfile } from '../../lib/language';
+import {
+  buildExerciseDraft,
+  createManualProfile,
+  evaluateOfflineSubmission,
+  serializeLesson,
+  serializeProfile,
+} from '../../lib/language';
 import { DEFAULT_LANGUAGE_SETTINGS } from '../../lib/plugins';
 import type { DayEntry } from '../../lib/rollup';
 import { PeriodicPage } from './PeriodicPage';
@@ -185,5 +191,71 @@ describe('DayPage Language tab integration', () => {
     expect(screen.getByRole('tab', { name: 'Language' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('practice-studio')).toHaveAttribute('data-mode', 'speaking');
     expect(screen.getByTestId('practice-studio')).toHaveTextContent('Remote Work');
+  });
+
+  it('shows today’s reviewed essay with clickable red/green marked copy and ADHD-friendly inline fixes right on the Daily Note Overview tab', async () => {
+    const user = userEvent.setup();
+    const profileMd = serializeProfile(createManualProfile('B1', '2026-08-14', 20), 'English');
+    const draft = buildExerciseDraft({
+      folder: 'English',
+      date: '2026-08-14',
+      mode: 'writing',
+      topic: 'Explain GLP-1 drugs to a 12-year-old',
+      cefrTarget: 'B1',
+    });
+    draft.response =
+      'In USA people often do a mistake when thinking weight stays off forever, and there is a more sad side for the society.';
+    draft.status = 'reviewed';
+    draft.feedback = evaluateOfflineSubmission(draft, []);
+    const lessonMd = serializeLesson(draft, 'English');
+
+    const texts = new Map<string, string>([
+      ['English/Profile.md', profileMd],
+      [draft.path, lessonMd],
+    ]);
+    const actions = makeActions();
+
+    render(
+      <PeriodicPage
+        spec={makeSpec({
+          features: { habits: true, thoughtRecords: true, language: true },
+          language: {
+            settings: DEFAULT_LANGUAGE_SETTINGS,
+            vaultRoot: '/vault',
+            filePaths: [...texts.keys()],
+            texts,
+            aiConfig: { enabled: false, provider: 'codex', model: 'gpt-6.1-sol', effort: 'default' },
+          },
+        })}
+        path="2026-08-14.md"
+        text={DAY}
+        actions={actions}
+      />,
+    );
+
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+    const card = screen.getByTestId('daily-essay-card');
+    expect(card).toBeVisible();
+    expect(card).toHaveTextContent(/Explain GLP-1 Drugs to a 12-year-old/i);
+    expect(screen.getByTestId('daily-essay-stats')).toHaveTextContent('focus: articles');
+    expect(screen.getByTestId('daily-essay-stats')).toHaveTextContent(/words/i);
+    expect(screen.getByTestId('daily-essay-stats')).toHaveTextContent(/errors/i);
+    expect(screen.getByTestId('daily-essay-stats')).toHaveTextContent(/\/ 100w/i);
+
+    // Click a red highlighted error directly inside the daily note overview to view its quick fix.
+    const spans = screen.getAllByTestId('lang-span');
+    const usaSpan = spans.find((el) => el.textContent === 'in USA' || el.textContent === 'In USA');
+    expect(usaSpan).toBeDefined();
+    await user.click(usaSpan!);
+    expect(screen.getByTestId('lang-inline-inspector')).toBeVisible();
+    expect(screen.getByTestId('lang-inline-inspector')).toHaveTextContent(/in the USA/i);
+
+    // Expand full error list inside the daily note.
+    await user.click(screen.getByTestId('daily-essay-toggle-all'));
+    expect(screen.getByTestId('daily-essay-issues-list')).toBeVisible();
+
+    // Open full rendered lesson + feedback note.
+    await user.click(screen.getByTestId('daily-essay-open-note'));
+    expect(actions.onOpenNote).toHaveBeenCalledWith(draft.path);
   });
 });

@@ -3,6 +3,14 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.26.0 — 2026-12-08
+
+Focus timer settings add configurable Pomodoro, short break and long break cycles, five break
+melodies, break notifications, a menu-bar Relax/Skip/Exit completion screen and visual Pomodoro
+statistics by period and category. Daily tasks gain a full-width redesigned Tasks tab with
+indented Markdown subtasks, and the Language plugin adds a daily essay card, mistakes board,
+drills and dedicated lesson/study note views. [Full release notes](releases/0.26.0.md).
+
 ## 0.25.1 — 2026-12-07
 
 The sidebar opens the correct daily note after English practice, and Calendar refreshes as

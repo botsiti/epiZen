@@ -2,7 +2,7 @@ import { calendarMoment, systemCalendarZone } from './calendarZone';
 import { day, formatDate } from './dates';
 import { clock, formatMinutes, type Day } from './day';
 import { focusIdOf } from './timeblocks';
-import { CUSTOM_MINUTES, dayKey, elapsed, formatSeconds, restLeft, shownSeconds, type Rest, type SessionTime, type TimerMode, type TimerPrefs, type TimerState, type TimerTask } from './timer';
+import { CUSTOM_MINUTES, dayKey, elapsed, formatSeconds, restLeft, shownSeconds, type PendingBreak, type Rest, type SessionTime, type TimerMode, type TimerPrefs, type TimerState, type TimerTask } from './timer';
 
 // The menu bar item and its panel (src-tauri/src/tray.rs), as the main window shapes them. The
 // timer is the main window's: it publishes what the item and the panel show, and the panel's
@@ -13,24 +13,30 @@ export type TrayClock =
   | { kind: 'idle' }
   /** Focus counted is `accumulated`, plus the time since `since` unless paused; a pomodoro counts down from `planned` seconds. */
   | { kind: 'focus'; accumulated: number; since: number; paused: boolean; planned?: number; category?: string }
-  | { kind: 'rest'; endsAt: number };
+  | { kind: 'rest'; endsAt: number }
+  /** A Pomodoro finished and is waiting for the user to start or skip its break. */
+  | { kind: 'ready'; seconds: number };
 
-export function trayClock({ session, rest }: TimerState): TrayClock {
+export function trayClock({ session, rest, pendingBreak }: TimerState): TrayClock {
   if (session) {
     const { accumulated, segmentStartedAt: since, planned } = session;
     const category = session.task.category?.trim();
     return { kind: 'focus', accumulated, since, paused: session.pausedAt !== undefined, ...(planned ? { planned } : {}), ...(category ? { category } : {}) };
   }
-  return rest ? { kind: 'rest', endsAt: rest.startedAt + rest.seconds * 1000 } : { kind: 'idle' };
+  if (rest) return { kind: 'rest', endsAt: rest.startedAt + rest.seconds * 1000 };
+  if (pendingBreak) return { kind: 'ready', seconds: pendingBreak.seconds };
+  return { kind: 'idle' };
 }
 
 /** What the item says when pointed at. It doesn't tick, so it holds no time. */
-export function trayTooltip({ session, rest }: TimerState): string {
+export function trayTooltip({ session, rest, pendingBreak }: TimerState): string {
   if (session) {
     const kind = session.planned ? `Pomodoro · ${Math.round(session.planned / 60)} min` : 'Stopwatch';
     return `${kind}${session.pausedAt === undefined ? '' : ', paused'} · ${session.task.label || 'untitled'}`;
   }
-  return rest ? 'Resting' : 'Epizen';
+  if (rest) return rest.kind === 'long' ? 'Long break' : 'Resting';
+  if (pendingBreak) return pendingBreak.kind === 'long' ? 'Cycle complete · Time for a long break' : 'Pomodoro complete · Time to relax';
+  return 'Epizen';
 }
 
 /** One of today's tasks, as the panel lists it. `line` and `text` are its line as the main window read it. */
@@ -84,6 +90,8 @@ export interface PanelView {
   logged: number;
   session?: PanelSession;
   rest?: Rest;
+  pendingBreak?: PendingBreak;
+  cycle?: { completed: number; target: number };
   prefs: TimerPrefs;
   /** Something to say: why the timer didn't start, or time that isn't in its note. */
   warning?: string;
@@ -119,7 +127,7 @@ export interface PanelInput {
 
 export function panelView({ planColors, taskColor, scope, options, navigation, vault, today, calendarTimeZone, path, text, day, timer, unwritten, problem }: PanelInput): PanelView {
   const lines = text?.split('\n').map((line) => line.replace(/\r$/, '')) ?? [];
-  const { session, rest, prefs } = timer;
+  const { session, rest, pendingBreak, cycleCount, prefs } = timer;
   const tasks = day && path !== undefined && vault
     ? day.tasks.map((task): PanelTask => {
         const line = lines[task.line] ?? '';
@@ -162,6 +170,8 @@ export function panelView({ planColors, taskColor, scope, options, navigation, v
       },
     } : {}),
     ...(rest ? { rest } : {}),
+    ...(pendingBreak ? { pendingBreak } : {}),
+    cycle: { completed: cycleCount, target: prefs.longBreakInterval },
     prefs,
     ...(warning ? { warning } : {}),
   };
@@ -221,7 +231,7 @@ export function panelNow(view: PanelView, now: number): PanelNow {
  */
 export type TrayCommand =
   | { kind: 'start'; day: string; task: { line: number; text: string; label: string; category?: string }; mode: TimerMode; minutes?: number }
-  | { kind: 'pause' | 'resume' | 'stop' | 'rest' | 'skip-rest' }
+  | { kind: 'pause' | 'resume' | 'stop' | 'rest' | 'skip-rest' | 'start-break' | 'skip-break' | 'dismiss-break' }
   | { kind: 'open'; destination: TrayDestination };
 
 /** How a round runs: 25 or 42 minutes, Custom, or Live (the stopwatch). */
@@ -241,7 +251,7 @@ export function customMinutes(text: string): number | undefined {
   return minutes >= CUSTOM_MINUTES.min && minutes <= CUSTOM_MINUTES.max ? minutes : undefined;
 }
 
-const SIMPLE = new Set(['pause', 'resume', 'stop', 'rest', 'skip-rest']);
+const SIMPLE = new Set(['pause', 'resume', 'stop', 'rest', 'skip-rest', 'start-break', 'skip-break', 'dismiss-break']);
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** A command as it arrives from the panel, checked; anything else is left alone. */
@@ -251,7 +261,7 @@ export function readCommand(value: unknown): TrayCommand | undefined {
     const { destination } = value;
     return destination === 'daily-note' || destination === 'calendar' ? { kind: 'open', destination } : undefined;
   }
-  if (SIMPLE.has(value.kind)) return { kind: value.kind as 'pause' | 'resume' | 'stop' | 'rest' | 'skip-rest' };
+  if (SIMPLE.has(value.kind)) return { kind: value.kind as 'pause' | 'resume' | 'stop' | 'rest' | 'skip-rest' | 'start-break' | 'skip-break' | 'dismiss-break' };
   if (value.kind !== 'start' || !isRecord(value.task) || typeof value.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.day)) return undefined;
   const { day } = value;
   const { line, text, label, category } = value.task;
