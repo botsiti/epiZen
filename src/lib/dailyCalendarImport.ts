@@ -5,6 +5,7 @@ import { parseDay, taskLabel } from './day';
 import { addTask, syncPlanDone } from './edits';
 import { parseTaskUrl } from './plans';
 import { validCategoryTag } from './rewardRules';
+import { findTask, focusIdOf, withFocusId } from './timeblocks';
 import { textIdentity } from './text';
 
 export interface ImportCalendar { id: string; category: string | null; name?: string; recurringOnly?: boolean }
@@ -54,6 +55,35 @@ function words(value: string) {
   return taskLabel('— ' + value.replace(/[\r\n]+/g, ' ')).replace(/<!--/g, '‹!--').trim();
 }
 
+/** A reversible, Markdown-safe ID for one occurrence, including repeated events with the same title. */
+export function occurrenceFocusId(event: Pick<CalendarEvent, 'calendar' | 'id' | 'start'>) {
+  const bytes = new TextEncoder().encode(JSON.stringify([event.calendar, event.id, event.start]));
+  return 'cal-' + btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join('')).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+export function occurrenceTask(event: CalendarEvent, category: string) {
+  const title = textIdentity(event.title).replace(/^#daily\//, '');
+  const description = title === textIdentity(category) && event.notes?.trim().split(/[\r\n]/, 1)[0];
+  return { category, label: (description && words(description)) || words(event.title) || category, focusId: occurrenceFocusId(event) };
+}
+
+type ImportedTask = ReturnType<typeof occurrenceTask>;
+
+/** Explicitly tracking an older import can bind a single matching, unlinked daily task. */
+export function trackOccurrence(text: string, task: ImportedTask, date: Date, reuseLegacy: boolean) {
+  const tasks = parseDay(text).tasks;
+  if (tasks.some(item => focusIdOf(item.text) === task.focusId)) {
+    findTask(text, task); // Reject duplicate IDs before offering an editable target.
+    return text;
+  }
+  const matches = reuseLegacy ? tasks.filter(item => !focusIdOf(item.text) && item.category?.name === task.category && item.label === task.label) : [];
+  if (matches.length === 1) {
+    const ref = { line: matches[0]!.line, text: text.split(/\r?\n/)[matches[0]!.line]! };
+    return withFocusId(text, ref, date, task.focusId).text;
+  }
+  return syncPlanDone(addTask(text, task.category, `${task.label} <!-- focus-id: ${task.focusId} -->`));
+}
+
 export function dailyCalendarTasks(events: readonly CalendarEvent[], date: Date, zone: string, rules: DailyCalendarImport, categories: readonly string[]) {
   const from = calendarDayStart(date, zone), to = calendarDayStart(addDays(date, 1), zone);
   const localFrom = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
@@ -61,7 +91,7 @@ export function dailyCalendarTasks(events: readonly CalendarEvent[], date: Date,
   const sources = new Map(importSources(rules).map((item) => [item.id, item]));
   const known = new Set(categories.map(textIdentity)), excluded = new Set([...rules.excluded, ...(rules.calendarOnlyCategories ?? [])]);
   const seen = new Set<string>();
-  const tasks: { category: string; label: string }[] = [];
+  const tasks: ImportedTask[] = [];
   for (const event of [...events].sort((a, b) => a.start - b.start || a.title.localeCompare(b.title) || a.id.localeCompare(b.id))) {
     const source = sources.get(event.calendar);
     if (!source || (source.recurringOnly && !event.recurring) || parseTaskUrl(event.url)) continue;
@@ -73,10 +103,7 @@ export function dailyCalendarTasks(events: readonly CalendarEvent[], date: Date,
     const matched = known.has(title);
     const category = matched ? title : source.category;
     if (!category || !known.has(category) || excluded.has(title) || excluded.has(category) || !validCategoryTag(category)) continue;
-    // Epizen-style events use the category as title and the first description line for the task.
-    const description = matched && event.notes?.trim().split(/[\r\n]/, 1)[0];
-    const label = (description && words(description)) || words(event.title) || category;
-    tasks.push({ category, label });
+    tasks.push(occurrenceTask(event, category));
   }
   return tasks;
 }
@@ -84,18 +111,23 @@ export function dailyCalendarTasks(events: readonly CalendarEvent[], date: Date,
 /** Preserve task multiplicity. A retry recognises tasks already present, including completed ones. */
 export function addCalendarTasks(text: string, tasks: ReturnType<typeof dailyCalendarTasks>) {
   if (!tasks.length) return text;
+  const ids = new Set<string>();
   const existing = new Map<string, number>();
   const key = (category: string, label: string) => JSON.stringify([textIdentity(category), label]);
   for (const task of parseDay(text).tasks) {
+    const focusId = focusIdOf(task.text);
+    if (focusId?.startsWith('cal-')) { ids.add(focusId); continue; }
     if (!task.category) continue;
     const id = key(task.category.name, task.label);
     existing.set(id, (existing.get(id) ?? 0) + 1);
   }
   let next = text;
   for (const task of tasks) {
+    if (ids.has(task.focusId)) continue;
+    ids.add(task.focusId);
     const id = key(task.category, task.label), count = existing.get(id) ?? 0;
     if (count) existing.set(id, count - 1);
-    else next = addTask(next, task.category, task.label);
+    else next = addTask(next, task.category, `${task.label} <!-- focus-id: ${task.focusId} -->`);
   }
   return next === text ? text : syncPlanDone(next);
 }

@@ -26,6 +26,15 @@ it('imports selected occurrences, skips excluded and linked tasks, and keeps dis
   expect(addCalendarTasks(text.replace('[ ]', '[x]'), tasks)).toBe(text.replace('[ ]', '[x]'));
 });
 
+it('recognizes a renamed, completed occurrence on import retry without merging another occurrence', () => {
+  const tasks = pick([sport, { ...sport, start: start + 3600000, end: start + 7200000 }]);
+  const imported = addCalendarTasks(builtInPeriodicText('day', day), tasks);
+  const edited = imported.replace('- [ ] #daily/sport — Training', '- [x] #daily/sport — Swam laps [minutes::30]');
+  expect(tasks[0]!.focusId).not.toBe(tasks[1]!.focusId);
+  expect(addCalendarTasks(edited, tasks)).toBe(edited);
+  expect(parseDay(edited).totals.logged).toBe(30);
+});
+
 it('uses the start date in the chosen zone across DST, and the Mac civil date for all-day events', () => {
   const times = ['2026-03-08T07:59:00Z', '2026-03-08T08:00:00Z', '2026-03-09T06:59:00Z', '2026-03-09T07:00:00Z'];
   const events = times.map((time, i) => ({ ...sport, start: Date.parse(time), end: Date.parse(time) + 3600000, notes: String(i) }));
@@ -62,5 +71,5 @@ it('restores per-calendar overrides and skips calendar-only sources and categori
     { ...sport, calendar: 'r2', title: 'Lunch' },
     { ...sport, calendar: 'other', title: 'Morning walk' },
     { ...sport, calendar: 'r2', id: 'e2', title: 'routine' },
-  ], day, 'America/Los_Angeles', rules, ['routine', 'sport'])).toEqual([{ category: 'sport', label: 'Lunch' }]);
+  ], day, 'America/Los_Angeles', rules, ['routine', 'sport'])).toMatchObject([{ category: 'sport', label: 'Lunch' }]);
 });

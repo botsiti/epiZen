@@ -313,13 +313,13 @@ export function nextFocusId(text: string, day: Date): string {
  * The task's focus-id, as Senioro writes it: `<!-- focus-id: … -->` at the end of its line
  * (before a block id). A task without one gets one; the calendar finds a planned task by it.
  */
-export function withFocusId(text: string, task: LineRef, day: Date): { text: string; focusId: string } {
+export function withFocusId(text: string, task: LineRef, day: Date, occurrenceId?: string): { text: string; focusId: string } {
   const { lines, eol } = split(text);
   const at = taskAtRef(text, lines, task).line;
   const line = lines[at] ?? '';
   const own = focusIdOf(line);
   if (own) return { text, focusId: own };
-  const focusId = nextFocusId(text, day);
+  const focusId = occurrenceId ?? nextFocusId(text, day);
   const blockId = /[ \t]+\^[\w-]+[ \t]*$/.exec(line);
   const end = blockId ? blockId.index : line.trimEnd().length;
   lines[at] = `${line.slice(0, end)} <!-- focus-id: ${focusId} -->${line.slice(end)}`;

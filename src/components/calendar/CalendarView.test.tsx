@@ -403,6 +403,49 @@ describe('the calendar', () => {
     expect(onStartTimer).not.toHaveBeenCalled();
   });
 
+  it('tracks a single read-only recurring occurrence, edits its note and leaves the series intact', async () => {
+    const first = { id: 'series', calendar: 'sport', title: 'sport', notes: 'Swim', start: at(DAY, 600), end: at(DAY, 660), allDay: false, recurring: true, writable: false };
+    const later = { ...first, start: at(DAY, 900), end: at(DAY, 960) };
+    calendar.events = [{ ...first }, { ...later }];
+    const original = TEXT + '- [ ] #daily/sport — Swim [minutes::10]\n';
+    const { column, onWrite, onWriteTask, source } = setup(original, { calendars: [{ id: 'sport', category: 'sport' }], excluded: [] });
+    onWrite.mockImplementation(async (date, edit) => {
+      expect(date).toEqual(DAY);
+      await onWriteTask('day.md', edit);
+      return 'day.md';
+    });
+    const blocks = await within(column).findAllByTestId('cal-plan');
+    await userEvent.dblClick(blocks[0]!);
+    await userEvent.click(screen.getByRole('button', { name: 'Track this occurrence' }));
+    const editor = await screen.findByRole('dialog', { name: 'Edit task' });
+    await userEvent.click(within(editor).getByRole('checkbox', { name: 'Completed' }));
+    await userEvent.click(within(editor).getByRole('button', { name: '+15' }));
+    await userEvent.click(within(editor).getByTestId('edit-task-close'));
+    await waitFor(() => expect(source()).toContain('- [x] #daily/sport — Swim [minutes::25]'));
+    expect(parseDay(source()).tasks.filter(task => task.label === 'Swim')).toHaveLength(1);
+    expect(blocks[0]).toHaveTextContent('✓');
+    expect(blocks[1]).not.toHaveTextContent('✓');
+    await userEvent.dblClick(blocks[0]!);
+    expect(screen.getByRole('checkbox', { name: 'Completed' })).toBeChecked();
+    await userEvent.click(screen.getByTestId('edit-task-delete'));
+    await userEvent.click(screen.getByTestId('edit-task-delete-confirm'));
+    await waitFor(() => expect(parseDay(source()).tasks.some(task => task.label === 'Swim')).toBe(false));
+    expect(calendar.events).toEqual([first, later]);
+  });
+
+  it('offers opt-in tracking on a repeating all-day calendar-only event without a write on open', async () => {
+    const event = { id: 'series', calendar: 'r1', title: 'routine', start: at(DAY, 0), end: at(addDays(DAY, 1), 0),
+      allDay: true, recurring: true, writable: true };
+    calendar.events = [{ ...event }];
+    const { onWrite } = setup(TEXT, { ...NO_CALENDAR_IMPORT, calendarOnly: { r1: true } });
+    await userEvent.click(await screen.findByRole('button', { name: 'routine' }));
+    expect(screen.getByRole('button', { name: 'Track this occurrence' })).toBeVisible();
+    expect(screen.getByLabelText('Title')).toHaveAttribute('readonly');
+    expect(screen.queryByTestId('edit-event-delete')).toBeNull();
+    expect(onWrite).not.toHaveBeenCalled();
+    expect(calendar.events).toEqual([event]);
+  });
+
   it('removes only the scheduled block when Delete from Calendar is chosen for a linked task', async () => {
     calendar.events = [{
       id: 'linked', calendar: 'home', title: 'code', start: at(DAY, 780), end: at(DAY, 840),

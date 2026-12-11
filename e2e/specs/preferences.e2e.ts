@@ -354,6 +354,22 @@ describe('focused preferences and file creation', () => {
     await $(cell).click();
     expect(readFileSync(join(root, path), 'utf8')).toBe(contents);
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([`added: ${path}`]);
+    await $('[data-testid="open-calendar"]').click();
+    const block = `[data-testid="cal-col"][data-date="${date}"] [data-testid="cal-plan"][title*="Weekly swim"]`;
+    await $('[data-testid="cal-mode-week"]').click();
+    for (let i = 0; i < 110 && !await $(`[data-testid="cal-col"][data-date="${date}"]`).isExisting(); i++) {
+      const shown = await $('[data-testid="cal-view"]').getAttribute('data-start');
+      await $(`[data-testid="cal-${shown && shown > date ? 'prev' : 'next'}"]`).click();
+    }
+    await $(block).waitForDisplayed();
+    await $(block).doubleClick();
+    await $('[data-testid="edit-task"] input[type="checkbox"]').click();
+    await $('[data-testid="edit-task"]').$('button=+15').click();
+    await screenshot('calendar-imported-occurrence-task');
+    await $('[data-testid="edit-task-close"]').click();
+    await expect($(block)).toHaveText(expect.stringContaining('✓'));
+    expect(readFileSync(join(root, path), 'utf8')).toContain('- [x] #daily/sport — Weekly swim [minutes::15]');
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([`added: ${path}`]);
   });
 
 });
