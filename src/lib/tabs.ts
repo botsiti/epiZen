@@ -39,6 +39,7 @@ export function rememberFrontFile(ws: Workspace): Workspace {
 
 /** The open tabs, pinned ones first, and the one in front. Never empty. */
 export interface Workspace {
+  readonly recentSearches?: readonly string[];
   readonly recentFiles?: readonly string[];
   readonly tabs: readonly Tab[];
   /** The id of the tab in front. */
@@ -251,6 +252,7 @@ export interface StoredTab {
 }
 
 export interface StoredWorkspace {
+  recentSearches?: readonly string[];
   recentFiles?: readonly string[];
   /** The vault's folder: tabs only ever reopen in the vault they were open in. */
   vault: string;
@@ -290,7 +292,7 @@ export function toStored(ws: Workspace, vault: string): StoredWorkspace {
     for (let i = tab.index; i >= 0 && !view; i -= 1) view = storable(tab.history[i] ?? HOME);
     return { view: view ?? HOME, pinned: tab.pinned };
   });
-  return { vault, tabs, ...(ws.recentFiles?.length ? { recentFiles: ws.recentFiles } : {}), active: Math.max(0, ws.tabs.findIndex((tab) => tab.id === ws.active)) };
+  return { vault, tabs, ...(ws.recentSearches?.length ? { recentSearches: ws.recentSearches } : {}), ...(ws.recentFiles?.length ? { recentFiles: ws.recentFiles } : {}), active: Math.max(0, ws.tabs.findIndex((tab) => tab.id === ws.active)) };
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -333,7 +335,10 @@ export function fromStored(value: unknown, context: { vault: string; notes: Read
   const recentFiles = Array.isArray(value.recentFiles)
     ? [...new Set(value.recentFiles.filter((path): path is string => typeof path === 'string' && context.notes.has(path)))].slice(0, 50)
     : [];
-  const recent = recentFiles.length ? { recentFiles } : {};
+  const recentSearches = Array.isArray(value.recentSearches)
+    ? [...new Set(value.recentSearches.filter((q): q is string => typeof q === 'string' && !!q.trim() && q.length <= 2048))].slice(0, 10)
+    : [];
+  const recent = { ...(recentFiles.length ? { recentFiles } : {}), ...(recentSearches.length ? { recentSearches } : {}) };
   if (!kept.length) return { ...newWorkspace(), ...recent };
   // The tab that was in front, or the nearest one left of it that is still here.
   const front = [...kept].reverse().find((k) => k.from <= wanted) ?? kept[0];

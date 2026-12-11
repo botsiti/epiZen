@@ -3,14 +3,14 @@ import { ALL_PLUGINS, NO_PLUGINS, DEFAULT_HOME_SECTIONS, DEFAULT_LANGUAGE_SETTIN
 
 describe('built-in plugins', () => {
   it('starts new vaults with the Markdown core and preserves existing configured vaults', () => {
-    expect(pluginSettings({}, '/new')).toEqual(NO_PLUGINS);
+    expect(pluginSettings({}, '/new')).toEqual({ ...NO_PLUGINS, search: true });
     expect(pluginSettings({ vaults: { '/old': { complete: true } } }, '/old')).toEqual({ ...ALL_PLUGINS, spike: false, language: false });
     expect(pluginSettings({ legacyPeriodicVault: '/old', periodicFeatures: { habits: false, thoughtRecords: false } }, '/old')).toEqual({ ...ALL_PLUGINS, spike: false, language: false, habits: false, cbt: false });
-    expect(pluginSettings({ legacyPeriodicVault: '/old' }, '/new')).toEqual(NO_PLUGINS);
+    expect(pluginSettings({ legacyPeriodicVault: '/old' }, '/new')).toEqual({ ...NO_PLUGINS, search: true });
   });
   it('retains child preferences while a parent is disabled and enables the required parent explicitly', () => {
     const configured = { ...ALL_PLUGINS, periodic: false };
-    expect(effectivePlugins(configured)).toEqual({ ...NO_PLUGINS, editingToolbar: true, home: true, library: true, bases: true, graph: true, spike: true, menubar: true });
+    expect(effectivePlugins(configured)).toEqual({ ...NO_PLUGINS, editingToolbar: true, home: true, library: true, bases: true, graph: true, spike: true, menubar: true, search: true });
     expect(configured.habits).toBe(true);
     expect(setPlugin(NO_PLUGINS, 'cbt', true)).toEqual({ ...NO_PLUGINS, cbt: true, periodic: true });
     expect(effectivePlugins({ ...configured, periodic: true })).toEqual(ALL_PLUGINS);
@@ -86,4 +86,12 @@ it('keeps Language opt-in on existing vaults, enforces its Periodic notes depend
     autoCheckOnFinish: false,
   });
   expect(savedLanguageSettings(patch, 'two')).toEqual(DEFAULT_LANGUAGE_SETTINGS);
+});
+
+it('keeps vault search available on upgrade and remembers an explicit disable', () => {
+  const prior = { vaults: { one: { complete: true, plugins: { language: true } } } };
+  expect(pluginSettings(prior, 'one').search).toBe(true);
+  const saved = pluginPreferencesPatch(prior, 'one', setPlugin(pluginSettings(prior, 'one'), 'search', false), DEFAULT_HOME_SECTIONS);
+  expect(pluginSettings(saved, 'one').search).toBe(false);
+  expect(pluginSettings(saved, 'two').search).toBe(true);
 });

@@ -36,6 +36,7 @@ export const listFolders = () => invoke<string[]>('list_folders');
 export const createFolder = (path: string, root: string) => invoke<void>('create_folder', { path, root });
 export const readNote = (path: string, root?: string) => invoke<string>('read_note', { path, root });
 export const readBase = (root: string, path: string) => invoke<string>('read_base', { root, path });
+export const readCanvasText = (root: string, path: string) => invoke<string>('read_canvas_text', { root, path });
 export const createBase = (root: string, path: string, text: string) => invoke<void>('create_base', { root, path, text });
 export const writeBase = (root: string, path: string, text: string, expected: string) => invoke<void>('write_base', { root, path, text, expected });
 export const writeNoteScoped = (root: string, path: string, text: string, expected: string) => invoke<void>('write_note_scoped', { root, path, text, expected });

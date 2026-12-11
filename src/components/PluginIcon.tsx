@@ -4,6 +4,7 @@ import type { PluginId } from '../lib/pluginCatalog';
 // Single-colour symbols keep their silhouettes in both the sidebar and the smaller settings rows.
 const tint = { fill: 'currentColor', fillOpacity: 0.16 };
 const symbols = {
+  search: <><circle cx="10.5" cy="10.5" r="6.5" {...tint} /><path d="m15.5 15.5 5 5" /></>,
   calendar: <>
     <rect x="3" y="4.5" width="18" height="16" rx="3" {...tint} />
     <path d="M7.5 3v4m9-4v4M3 9.5h18" />

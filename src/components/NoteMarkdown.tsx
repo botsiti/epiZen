@@ -1,3 +1,5 @@
+import { SearchVaultContext } from './workspace/searchContext';
+import { EmbeddedSearch } from './workspace/EmbeddedSearch';
 import { createContext, useContext, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -40,7 +42,12 @@ const components: Components = {
     const { path, body, onOpenLink, onChangeBase, onRecoverBase } = useNote();
     const bases = useBases();
     const enabled = bases?.enabled !== false;
+    const searchVault = useContext(SearchVaultContext);
     const code = node?.children[0], languages = code?.type === 'element' ? code.properties.className : undefined;
+    if (searchVault && Array.isArray(languages) && languages.includes('language-query') && code?.type === 'element') {
+      const query = code.children.filter((child) => child.type === 'text').map((child) => child.value).join('').trim();
+      return <ErrorBoundary label="Embedded search"><EmbeddedSearch vault={searchVault} query={query} onOpen={(target, newTab) => onOpenLink('/' + target, path, newTab)} /></ErrorBoundary>;
+    }
     const language = Array.isArray(languages) && languages.includes('language-base') ? 'base' : Array.isArray(languages) && languages.includes('language-dataview') ? 'dataview' : undefined;
     if (language && (enabled || language === 'base') && code?.type === 'element') {
       const source = code.children.filter((child) => child.type === 'text').map((child) => child.value).join('').replace(/\n$/, '');

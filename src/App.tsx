@@ -77,6 +77,7 @@ import { useGraphProjection } from './components/graph/useGraphProjection';
 import { useGraphPreferences } from './components/graph/useGraphPreferences';
 import { useScrollMemory } from './components/workspace/useScrollMemory';
 import { flushSync } from 'react-dom';
+import { SearchVaultContext } from './components/workspace/searchContext';
 import { FileFinder } from './components/workspace/FileFinder';
 import { readFileKeys } from './components/workspace/fileShortcuts';
 import type { SidebarCommands } from './components/Sidebar';
@@ -185,7 +186,7 @@ export function App() {
   const languageFocusTokenRef = useRef(0);
   const [requestedSettingsSection, setRequestedSettingsSection] = useState<Section>();
   const sidebar = useRef<SidebarCommands>(null);
-  const [finder, setFinder] = useState<'recent' | 'search'>();
+  const [finder, setFinder] = useState<{ mode: 'recent' | 'search'; initialQuery?: string; folder?: string }>();
   const [revealedPath, setRevealedPath] = useState<string>();
   const [leftOpen, setLeftOpen] = useState(true);
   const [loads, setLoads] = useState(0);
@@ -370,6 +371,7 @@ export function App() {
   const center = view.kind === 'graph' ? view.center : undefined;
   const graphMode = center ? 'local' : 'global';
   const inheritedExclusions = status?.state === 'open' ? status.graphExclusions : undefined;
+  const searchVault = useMemo(() => vault && plugins.search ? { root: vault, files, texts, exclusions: inheritedExclusions } : undefined, [vault, plugins.search, files, texts, inheritedExclusions]);
   const shownGraph = useGraphProjection(showGraph ? graph : undefined, graphPrefs.views[graphMode], center, inheritedExclusions);
   const local = useGraphProjection(showLocal ? graph : undefined, graphPrefs.views.local, frontNote, inheritedExclusions);
   const openNote = useCallback((path: string, newTab?: boolean) => go({ kind: 'note', path }, newTab), [go]);
@@ -757,8 +759,8 @@ export function App() {
     newFolder: () => showFiles('folder'),
     revealCurrent: () => showFiles('reveal'),
     showExplorer: () => showFiles('show'),
-    recentFiles: () => setFinder('recent'),
-    searchFiles: () => setFinder('search'),
+    recentFiles: () => setFinder({ mode: 'recent' }),
+    searchFiles: () => { if (plugins.search) setFinder({ mode: 'search', initialQuery: window.getSelection()?.toString() }); },
     collapseFolders: explorer.collapseAll,
     newNote,
     settings: () => { if (view.kind !== 'settings') go({ kind: 'settings' }); },
@@ -1172,7 +1174,9 @@ export function App() {
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
       {vaultPanel}
       {wallpaper && <LiveWallpaper item={wallpaper} still={appearance.wallpaperStill} />}
-      {finder && <FileFinder key={status.root} mode={finder} root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} />}
+      {finder && (finder.mode === 'recent' || plugins.search) && <ErrorBoundary label="File search"><FileFinder key={status.root} {...finder} history={ws.recentSearches}
+        onRemember={(query) => { if (query.length <= 2048) update((old) => ({ ...old, recentSearches: [query, ...(old.recentSearches ?? []).filter((item) => item !== query)].slice(0, 10) })); }}
+        exclusions={inheritedExclusions} root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} /></ErrorBoundary>}
       {leftOpen && <Sidebar ref={sidebar} revealedFile={revealedFile}
         currentView={view.kind}
         onManagePlugins={(newTab) => go({ kind: 'settings', section: 'plugins' }, newTab)}
@@ -1183,6 +1187,7 @@ export function App() {
         isFolderOpen={explorer.isOpen}
         onToggleFolder={explorer.toggle}
         onCollapseFolders={explorer.collapseAll}
+        onSearchFiles={plugins.search ? (folder) => setFinder({ mode: 'search', folder }) : undefined}
         onOpenNote={openNote}
         onHome={(newTab) => go(HOME, newTab)}
         onNewNote={newNote}
@@ -1306,7 +1311,7 @@ export function App() {
               </p>
             )}
             {view.kind === 'note' && (
-              <BasesProvider key={status.root} onOpenSettings={() => go({ kind: 'settings', section: 'plugins' })} enabled={plugins.bases} root={status.root} files={files} texts={texts} onRefresh={refresh} onNoteSaved={noteSaved} onNewNote={(folder) => go({ kind: 'new', folder })} onRecover={(path, draft, problem) => showUnsaved(tab.id, path, draft, problem)}>
+              <SearchVaultContext value={searchVault}><BasesProvider key={status.root} onOpenSettings={() => go({ kind: 'settings', section: 'plugins' })} enabled={plugins.bases} root={status.root} files={files} texts={texts} onRefresh={refresh} onNoteSaved={noteSaved} onNewNote={(folder) => go({ kind: 'new', folder })} onRecover={(path, draft, problem) => showUnsaved(tab.id, path, draft, problem)}>
               {files.some((file) => file.path === view.path && (file.kind === 'image' || file.kind === 'attachment')) ? <AttachmentView file={files.find((file) => file.path === view.path)!} root={status.root} /> : /\.base$/i.test(view.path) ? <BaseDocument path={view.path} defaultView={view.baseView} onOpenLink={openLink} /> : <NoteView
                 key={`${view.path}:${noteVersion}`}
                 path={view.path}
@@ -1347,7 +1352,7 @@ export function App() {
                 onDeleteDailyTask={deleteDailyTask}
                 known={texts.get(view.path)}
               />}
-              </BasesProvider>
+              </BasesProvider></SearchVaultContext>
             )}
             {view.kind === 'calendar' && (
               <CalendarView onOpenLinkedNote={openNote} dayHours={dayHours} onSaveDayHours={saveDayHours} weekNote={(date) => weekOf(date).path} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone} focusDate={assistantCalendar} onFocusDate={() => setAssistantCalendar(undefined)}

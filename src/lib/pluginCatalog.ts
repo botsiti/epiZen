@@ -1,4 +1,5 @@
 import { editingToolbarPlugin } from './builtins/editingToolbar';
+import { searchPlugin } from './builtins/search';
 import { homePlugin } from './builtins/home';
 import { basesPlugin } from './builtins/bases';
 import { libraryPlugin } from './builtins/library';
@@ -19,6 +20,7 @@ import type { View } from './tabs';
 const modules = {
   editingToolbar: editingToolbarPlugin,
   home: homePlugin,
+  search: searchPlugin,
   bases: basesPlugin,
   library: libraryPlugin,
   graph: graphPlugin,

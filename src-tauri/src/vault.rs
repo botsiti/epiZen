@@ -238,6 +238,37 @@ impl Vault {
         Ok(fs::read_to_string(self.resolve(path, FileKind::Base)?)?)
     }
 
+    /// Search only the labels and text stored in a JSON Canvas. Never follow embedded file or URL references.
+    pub fn read_canvas_text(&self, path: &str) -> Result<String, VaultError> {
+        use std::io::Read;
+        let relative = plain_path(path, FileKind::Attachment)?;
+        if !relative.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("canvas")) {
+            return Err(VaultError::WrongKind(path.to_owned()));
+        }
+        let real = self.resolve(path, FileKind::Attachment)?;
+        if real != self.root.join(relative) {
+            return Err(VaultError::InvalidPath(path.to_owned()));
+        }
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK);
+        }
+        let file = options.open(real)?;
+        let mut bytes = Vec::new();
+        const LIMIT: u64 = 16 * 1024 * 1024;
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT { return Err(io::Error::other("Canvas exceeds the search size limit").into()); }
+        #[derive(Deserialize)]
+        struct Element { text: Option<String>, label: Option<String> }
+        #[derive(Deserialize)]
+        struct Canvas { nodes: Vec<Element>, #[serde(default)] edges: Vec<Element> }
+        let canvas: Canvas = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        Ok(canvas.nodes.into_iter().chain(canvas.edges).flat_map(|node| [node.text, node.label]).flatten().collect::<Vec<_>>().join("\n"))
+    }
+
     pub fn file_path(&self, path: &str) -> Result<PathBuf, VaultError> {
         let kind = kind_of(Path::new(path)).ok_or_else(|| VaultError::WrongKind(path.to_owned()))?;
         self.resolve(path, kind)
@@ -926,6 +957,24 @@ mod tests {
         }
         let vault = Vault::open(dir.path()).unwrap();
         (dir, vault)
+    }
+
+    #[test]
+    fn canvas_search_reads_text_and_labels_and_rejects_other_files() {
+        let (_dir, vault) = vault_with(&[
+            ("Plans/Board.CANVAS", r#"{"nodes":[{"text":"First"},{"file":"private.md"},{"label":"Group"}],"edges":[{"label":"Next"}]}"#),
+            ("bad.canvas", "broken json"),
+            ("Other.pdf", "{}"),
+        ]);
+        assert_eq!(vault.read_canvas_text("Plans/Board.CANVAS").unwrap(), "First\nGroup\nNext");
+        for path in ["../Other.canvas", "Other.pdf", "bad.canvas", ".hidden/Board.canvas"] {
+            assert!(vault.read_canvas_text(path).is_err());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(vault.root.join("Plans/Board.CANVAS"), vault.root.join("Alias.canvas")).unwrap();
+            assert!(vault.read_canvas_text("Alias.canvas").is_err());
+        }
     }
 
     #[test]

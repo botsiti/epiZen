@@ -1,20 +1,15 @@
+import { excludedFromVault } from './vaultExclusions';
 import type { VaultFile } from './api';
 import { parseNote } from './frontmatter';
 import { buildGraph, endOf, type Graph, type GraphNode } from './graph';
 import type { GraphOptions } from './graphOptions';
 import { compileGraphQuery } from './graphQueries';
-import { validTag, type LinkIndex } from './linkIndex';
+import { noteTags, type LinkIndex } from './linkIndex';
 import { noteTitle } from './links';
 
 const normalized = (value: string) => value.normalize('NFC').toLowerCase();
 const radius = (degree: number) => Math.min(3 + Math.sqrt(degree) * 1.6, 14);
 type Metadata = Pick<GraphNode, 'title' | 'kind' | 'path' | 'created' | 'search'>;
-
-function noteTags(properties: Record<string, unknown>, inline: string[]) {
-  const raw = properties.tags ?? properties.tag;
-  const tags = Array.isArray(raw) ? raw as unknown[] : typeof raw === 'string' ? raw.split(/[,\s]+/) : [];
-  return [...new Set([...tags.filter((tag): tag is string => typeof tag === 'string').map((tag) => tag.trim().replace(/^#/, '')).filter(validTag), ...inline])];
-}
 
 /** Files retain their vault IDs. A leading slash namespaces virtual IDs away from any real vault path. */
 export function buildVaultGraph(files: VaultFile[], texts: ReadonlyMap<string, string>, index: LinkIndex): Graph {
@@ -51,23 +46,6 @@ export function buildVaultGraph(files: VaultFile[], texts: ReadonlyMap<string, s
   const graph = buildGraph([...metadata.keys()], outgoing);
   for (const node of graph.nodes) Object.assign(node, metadata.get(node.id));
   return graph;
-}
-
-/** Exclusions are rooted vault paths, folders (all descendants), or shell-style globs. */
-function excludedPath(pattern: string): (path: string) => boolean {
-  const raw = normalized(pattern.trim().replace(/^\/+|\/+$/g, ''));
-  if (!raw) return () => false;
-  if (!/[?*]/.test(raw)) return (path) => path === raw || path.startsWith(raw + '/');
-  let source = '^';
-  for (let i = 0; i < raw.length; i++) {
-    if (raw.startsWith('**/', i)) { source += '(?:.*/)?'; i += 2; }
-    else if (raw.startsWith('**', i)) { source += '.*'; i++; }
-    else if (raw[i] === '*') source += '[^/]*';
-    else if (raw[i] === '?') source += '[^/]';
-    else source += raw[i]!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-  const compiled = new RegExp(source + '(?:/.*)?$');
-  return (path) => compiled.test(path);
 }
 
 type Edge = { source: string; target: string; reverse?: boolean };
@@ -107,18 +85,11 @@ function localEdges(edges: Edge[], center: string, options: GraphOptions): { vis
 /** Filter before calculating visible degree and local reach. Layout mutations stay in this view. */
 export function filterGraph(graph: Graph, options: GraphOptions, center?: string, inheritedExclusions: readonly string[] = []): Graph {
   const matches = compileGraphQuery(options.query);
-  const excluded = options.excludedPaths.map(excludedPath);
-  for (const path of inheritedExclusions) {
-    if (path.length > 2 && path.startsWith('/') && path.endsWith('/')) {
-      try { const expression = new RegExp(path.slice(1, -1), 'i'); excluded.push((name) => expression.test(name)); }
-      catch { /* Obsidian can leave an unfinished expression in its saved settings. */ }
-    } else excluded.push(excludedPath(path));
-  }
+  const excluded = excludedFromVault(inheritedExclusions, options.excludedPaths);
   const groups = options.groups.filter((group) => group.query.trim()).map((group) => ({ color: group.color, matches: compileGraphQuery(group.query) }));
   const candidates = graph.nodes.filter((node) => {
     if (node.kind === 'attachment' && !options.attachments || node.kind === 'tag' && !options.tags || node.kind === 'missing' && options.existingOnly) return false;
-    const path = normalized(node.path ?? node.id);
-    if (excluded.some((test) => test(path))) return false;
+    if (excluded(node.path ?? node.id)) return false;
     return node.id === center || matches(node);
   });
   let visible = new Set(candidates.map(({ id }) => id));

@@ -173,6 +173,12 @@ async fn read_base(state: Shared<'_>, root: String, path: String) -> Result<Stri
 }
 
 #[tauri::command]
+async fn read_canvas_text(state: Shared<'_>, root: String, path: String) -> Result<String, String> {
+    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.vault_for_note(Some(&root))?.read_canvas_text(&path).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn create_base(state: Shared<'_>, root: String, path: String, text: String) -> Result<(), String> {
     let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
     let vault = guard.vault()?;
@@ -583,6 +589,7 @@ pub fn run() {
             list_files,
             read_note,
             read_base,
+            read_canvas_text,
             create_base,
             write_base,
             write_note_scoped,
