@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { snapshotVault, diffSnapshots } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
-import { clickAs, prepareWindow, pressCommand, screenshot, scrollIntoView } from '../support';
+import { clickAs, clickInPage, prepareWindow, pressCommand, screenshot, scrollIntoView } from '../support';
 
 const root = join(dirname(vaultCopy()), 'preferences-vault');
 async function select(css: string, value: string) {
@@ -362,7 +362,9 @@ describe('focused preferences and file creation', () => {
       await $(`[data-testid="cal-${shown && shown > date ? 'prev' : 'next'}"]`).click();
     }
     await $(block).waitForDisplayed();
-    await $(block).doubleClick();
+    // Overlapping fixtures have narrow lanes. Activate the named block’s own title.
+    await clickInPage(`${block} .cal-block-title`);
+    await expect($('[data-testid="edit-task-text"]')).toHaveValue('Weekly swim');
     await $('[data-testid="edit-task"] input[type="checkbox"]').click();
     await $('[data-testid="edit-task"]').$('button=+15').click();
     await screenshot('calendar-imported-occurrence-task');
