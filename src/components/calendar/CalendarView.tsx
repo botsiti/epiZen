@@ -4,6 +4,8 @@ import { usePluginDisplay } from '../workspace/PluginDisplay';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { addDays, formatDate, isoWeek, parseDate, sameDay, startOfWeek } from '../../lib/dates';
 import { parseTasks, toggleTask } from '../../lib/dashboard';
+import { calendarOnlySource, NO_CALENDAR_IMPORT, type DailyCalendarImport } from '../../lib/dailyCalendarImport';
+import { textIdentity } from '../../lib/text';
 import { formatMinutes, parseDay, type DaySubtask } from '../../lib/day';
 import type { CalendarEvent } from '../../lib/api';
 import { allDayOn, calendarFor, planText, planTimes, plansOn, taskUrl, type PlanBlock, type TaskLink } from '../../lib/plans';
@@ -32,6 +34,7 @@ import '../periodic/periodic.css';
 import './calendar.css';
 
 interface Props {
+  calendarImport?: DailyCalendarImport;
   /** A newly saved assistant block reveals its date once; ordinary navigation remains local. */
   focusDate?: { time: number; token: number };
   onFocusDate?: () => void;
@@ -101,7 +104,7 @@ function column(entry: DayEntry, textOf: Props['textOf'], events: CalendarEvent[
  * Calendar, never minutes in the note. The note's time blocks aren't drawn: they are the timer's
  * record, and the minutes are what counts.
  */
-export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, planCalendars, onChooseCalendar, warning }: Props) {
+export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, planCalendars, onChooseCalendar, warning }: Props) {
   const toneOf = useTaskColor();
   const display = usePluginDisplay('calendar');
   const [mode, setMode] = useState<Mode>(display.defaultView === 'Week' ? 'week' : display.defaultView === 'Day' ? 'day' : remembered.mode);
@@ -181,6 +184,14 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
   const weekPath = mode === 'week' ? weekNote?.(monday) : undefined;
   const step = (by: number) => show(mode, addDays(mode === 'week' ? monday : date, by * (mode === 'week' ? 7 : 1)));
 
+  const dailyCategories = categories.filter((category) => !calendarImport.calendarOnlyCategories?.includes(textIdentity(category)));
+  const canAddDailyTask = (dailyCategories.length > 0 || !calendarImport.calendarOnlyCategories?.length);
+  const calendarOnly = (category: string | undefined, calendar: string) => {
+    const source = plans.calendars.find((item) => item.id === calendar);
+    return Boolean(source && calendarOnlySource(calendarImport, source))
+      || Boolean(category && calendarImport.calendarOnlyCategories?.includes(textIdentity(category)));
+  };
+
   // A plan: the task, given a focus-id (and added, when new), then its event in Calendar,
   // linked to it. The note gets no time: minutes come from the timer or the task's card.
   const plan = async (day: Date, start: number, finish: number, choice: TaskChoice, calendar: string) => {
@@ -188,6 +199,13 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
     let times;
     try { times = planTimes(day, start, finish, zone); }
     catch (error) { setTimeError(error instanceof Error ? error.message : String(error)); return; }
+    const label = choice.kind === 'task' ? choice.label : choice.words.trim();
+    if (calendarOnly(choice.category, calendar)) {
+      const fields = choice.category ? planText(choice.category, label) : { title: label };
+      const saved = await plans.create({ calendar, ...fields, ...times, timeZone });
+      if (saved && choice.category) onChooseCalendar(choice.category.toLowerCase(), calendar);
+      return;
+    }
     const made: { focusId?: string } = {};
     const path = await onWrite(
       day,
@@ -199,8 +217,8 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
       'The task wasn’t planned',
     );
     if (!path || !made.focusId) return;
-    const text = planText(choice.category, choice.kind === 'task' ? choice.label : newTaskLabel(choice.words));
-    const saved = await plans.create({ calendar, ...text, ...times, timeZone, url: taskUrl({ vault, note: path, id: made.focusId }) });
+    const fields = planText(choice.category, choice.kind === 'new' ? newTaskLabel(label) : label);
+    const saved = await plans.create({ calendar, ...fields, ...times, timeZone, url: taskUrl({ vault, note: path, id: made.focusId }) });
     if (saved && choice.category) onChooseCalendar(choice.category.toLowerCase(), calendar);
   };
   const focus = (date: Date, ref: DayTaskRef['ref'], task: DayTaskRef['task'], how: FocusHow) =>
@@ -340,9 +358,9 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
                   </button>
                 ))}
               </div>
-              <button type="button" className="nav-chip cal-add-task" onClick={() => setAdding(true)} data-testid="cal-new-task">
+              {canAddDailyTask && <button type="button" className="nav-chip cal-add-task" onClick={() => setAdding(true)} data-testid="cal-new-task">
                 <CalendarGlyph name="plus" /> New task
-              </button>
+              </button>}
               {single && (
                 <button type="button" className="nav-chip is-action" onClick={() => onOpenDay(single.date)} data-testid="cal-open-day">
                   Open daily note
@@ -395,6 +413,7 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
           plans={plans}
           onManageCalendars={setSources}
           calendarFor={(category) => calendarFor(category, plans.calendars, planCalendars)}
+          calendarOnly={calendarOnly}
           onPlan={plan}
           onMovePlan={async (day, item, start, finish, edge) => {
             setTimeError(undefined);
@@ -537,7 +556,7 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
         <NewTask
           days={columns.map((col) => col.date)}
           initial={columns.find((col) => sameDay(col.date, now))?.date ?? columns[0]?.date ?? now}
-          categories={categories}
+          categories={dailyCategories}
           onCancel={() => setAdding(false)}
           onSave={(day, category, words) => {
             setAdding(false);

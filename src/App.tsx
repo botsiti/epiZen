@@ -462,6 +462,7 @@ export function App() {
   }, [periodicNotes, texts, files, plugins.quests, rewards]);
   const images = useMemo(() => new Set(files.filter((file) => file.kind === 'image').map((file) => file.path)), [files]);
   const art = useCallback((quest: Quest) => artPaths(quest).find((path) => images.has(path)), [images]);
+  const importRules = useMemo(() => savedCalendarImport(settings, vault ?? ''), [settings, vault]);
   const periodicPage = useMemo((): PeriodicSpec | undefined => {
     if (view.kind !== 'note') return undefined;
     const found = catalog.byPath.get(view.path);
@@ -482,8 +483,8 @@ export function App() {
       voiceSettings: assistantSettings.voice,
       spokenReplies: assistantSettings.speakReplies,
     } : undefined;
-    return { period: found.period, date: found.date, dayOf, weekOf, exists, scales: dailyFacts.scales, media: mediaByTitle, scoredDay, questPresets, questAreas, categories, quests, art, features, habits: habitCatalog.habits, habitStats: habitSummaries, language };
-  }, [view, catalog, dayOf, weekOf, exists, dailyFacts, texts, categories, questPresets, questAreas, mediaByTitle, quests, art, features, habitCatalog.habits, habitDefinitions, recordedDays, now, vault, languageSettings, filePaths, languageAiConfig, assistantSettings.voice, assistantSettings.speakReplies]);
+    return { period: found.period, date: found.date, dayOf, weekOf, exists, scales: dailyFacts.scales, media: mediaByTitle, scoredDay, questPresets, questAreas, categories, calendarOnlyCategories: importRules.calendarOnlyCategories, quests, art, features, habits: habitCatalog.habits, habitStats: habitSummaries, language };
+  }, [view, catalog, dayOf, weekOf, exists, dailyFacts, texts, categories, importRules, questPresets, questAreas, mediaByTitle, quests, art, features, habitCatalog.habits, habitDefinitions, recordedDays, now, vault, languageSettings, filePaths, languageAiConfig, assistantSettings.voice, assistantSettings.speakReplies]);
   const currentNote = notePath(view);
   const linkTargets = useMemo(() => noteLinkTargets(notes, currentNote ?? '', preferences.fileDefaults, plugins.periodic
     ? ([[0, 'today'], [-1, 'yesterday'], [1, 'tomorrow']] as const).map(([offset, detail]) => ({
@@ -705,7 +706,6 @@ export function App() {
   const changeNote = useNoteWriter(vault, texts, noteSaved);
   const calendarTimeZone = useMemo(() => calendarZonePreference(settings.calendarTimeZone), [settings.calendarTimeZone]);
   const focusToday = useToday(calendarTimeZone);
-  const importRules = useMemo(() => savedCalendarImport(settings, vault ?? ''), [settings, vault]);
   const { create: createPeriodFile, newDayText, pending: missedImport, retry: retryImport, dismiss: dismissImport, retrying: retryingImport } =
     useDailyCalendarImport(vault, plugins.calendar, importRules, categories, calendarTimeZone, changeNote, periodic, recognition);
   const ensurePeriodic = useCallback(
@@ -1355,7 +1355,7 @@ export function App() {
               </BasesProvider></SearchVaultContext>
             )}
             {view.kind === 'calendar' && (
-              <CalendarView onOpenLinkedNote={openNote} dayHours={dayHours} onSaveDayHours={saveDayHours} weekNote={(date) => weekOf(date).path} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone} focusDate={assistantCalendar} onFocusDate={() => setAssistantCalendar(undefined)}
+              <CalendarView calendarImport={importRules} onOpenLinkedNote={openNote} dayHours={dayHours} onSaveDayHours={saveDayHours} weekNote={(date) => weekOf(date).path} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone} focusDate={assistantCalendar} onFocusDate={() => setAssistantCalendar(undefined)}
                 timerEnabled={plugins.timer}
                 dayOf={dayOf}
                 textOf={textOf}

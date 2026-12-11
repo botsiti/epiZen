@@ -10,7 +10,7 @@ const keywords: Partial<Record<PluginId, string>> = {
   library: 'books podcasts movies films music albums library sources artwork',
   quests: 'task categories life spheres rewards points productivity focus timer',
   spike: 'assistant voice connection api companion desktop microphone',
-  calendar: 'time zone timezone daily note import recurring events tasks categories',
+  calendar: 'time zone timezone daily note import recurring events tasks categories routine calendar-only iCloud',
   checkins: 'mood energy focus social sleep',
   language: 'english cefr placement grammar vocabulary speaking writing essay study notes folder daily practice goal feedback',
 };

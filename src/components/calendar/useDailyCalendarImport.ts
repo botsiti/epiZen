@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { calendarImportEvents, createNote } from '../../lib/api';
 import { calendarQueryRange, systemCalendarZone } from '../../lib/calendarZone';
-import { addCalendarTasks, dailyCalendarTasks, type DailyCalendarImport } from '../../lib/dailyCalendarImport';
+import { addCalendarTasks, dailyCalendarTasks, importSources, type DailyCalendarImport } from '../../lib/dailyCalendarImport';
 import { assertPeriodicNote, builtInPeriodicText, type Period, type PeriodicRecognition, type PeriodicSettings } from '../../lib/periodic';
 import { reason, type NoteChange } from './useNoteWriter';
 
@@ -12,10 +12,12 @@ export function useDailyCalendarImport(root: string | undefined, enabled: boolea
   const [missed, setMissed] = useState<MissedImport[]>([]);
   const [retrying, setRetrying] = useState(false);
   const readTasks = useCallback(async (date: Date) => {
-    if (!enabled || !rules.calendars.length) return [];
+    if (!enabled) return [];
+    const sources = importSources(rules);
+    if (!sources.length) return [];
     const zone = zonePreference ?? systemCalendarZone();
     const { from, to } = calendarQueryRange(date, 1, zone);
-    const events = await calendarImportEvents(from, to, rules.calendars.map((c) => c.id));
+    const events = await calendarImportEvents(from, to, sources.map((c) => c.id));
     return dailyCalendarTasks(events, date, zone, rules, categories);
   }, [enabled, rules, categories, zonePreference]);
   const newDayText = useCallback(async (date: Date) =>

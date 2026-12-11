@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import type { CalendarEvent } from './api';
 import { builtInPeriodicText } from './periodic';
 import { parseDay } from './day';
-import { dailyCalendarImport, dailyCalendarTasks, addCalendarTasks } from './dailyCalendarImport';
+import { dailyCalendarImport, dailyCalendarTasks, addCalendarTasks, calendarOnlySource, importSources } from './dailyCalendarImport';
 import { taskUrl } from './plans';
 
 const day = new Date(2026, 2, 8);
@@ -44,4 +44,23 @@ it('can copy only repeating events from one source while including single events
   const tasks = dailyCalendarTasks([sport, { ...sport, id: 'weekly', recurring: true, notes: 'Weekly swim' }, { ...sport, calendar: 'other', notes: 'Climb', start: start + 3600000, end: start + 7200000 }],
     day, 'America/Los_Angeles', select, ['sport']);
   expect(tasks.map((t) => t.label)).toEqual(['Weekly swim', 'Climb']);
+});
+
+it('restores per-calendar overrides and skips calendar-only sources and categories on import', () => {
+  const rules = dailyCalendarImport({ calendars: [
+    { id: 'r1', category: 'sport' }, { id: 'r2', category: 'sport' }, { id: 'other', category: 'routine' },
+  ], calendarOnly: { r1: true, r2: false, malformed: 'true' }, calendarOnlyCategories: ['ROUTINE', 'routine', '#bad'] });
+  expect(rules.calendarOnlyCategories).toEqual(['routine']);
+  expect(rules.calendarOnly).toEqual({ r1: true, r2: false });
+  expect(importSources(rules).map((source) => source.id)).toEqual(['r2', 'other']);
+  for (const [id, only] of [['r1', true], ['r2', false], ['new', true]] as const) {
+    expect(calendarOnlySource(rules, { id, title: 'Routine' })).toBe(only);
+  }
+  expect(calendarOnlySource(rules, { id: 'other', title: 'Routine' })).toBe(false);
+  expect(dailyCalendarTasks([
+    { ...sport, calendar: 'r1', title: 'Morning swim' },
+    { ...sport, calendar: 'r2', title: 'Lunch' },
+    { ...sport, calendar: 'other', title: 'Morning walk' },
+    { ...sport, calendar: 'r2', id: 'e2', title: 'routine' },
+  ], day, 'America/Los_Angeles', rules, ['routine', 'sport'])).toEqual([{ category: 'sport', label: 'Lunch' }]);
 });

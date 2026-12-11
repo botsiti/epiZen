@@ -290,6 +290,35 @@ describe('focused preferences and file creation', () => {
     await pressCommand('o', { control: true, shift: true });
     expect(await $$('[role="tab"][data-pinned="false"]').length).toBe(1);
   });
+  it('keeps an iCloud block out of the vault when its destination is Calendar only', async () => {
+    const before = snapshotVault(root);
+    await $('[data-testid="open-settings"]').click();
+    await section('calendar');
+    const only = $('[aria-label="Calendar only for iCloud · Home"]');
+    await only.click();
+    await save();
+    await $('[data-testid="open-calendar"]').click();
+    await $('[data-testid="cal-col"]').waitForExist();
+    await browser.execute(() => {
+      const col = document.querySelector('[data-testid="cal-col"]')!;
+      const { top, height } = col.getBoundingClientRect();
+      const position = { bubbles: true, cancelable: true, button: 0, pointerId: 1, isPrimary: true, clientY: top + height / 2 };
+      col.dispatchEvent(new PointerEvent('pointerdown', position));
+      window.dispatchEvent(new PointerEvent('pointerup', position));
+    });
+    const pop = $('[data-testid="block-popover"]');
+    await pop.$('[data-testid="pick-new"]').setValue('Evening stretch');
+    await select('[data-testid="plan-calendar"]', 'home');
+    await expect(pop).toHaveText(expect.stringContaining('Saves in Calendar only.'));
+    await pop.$('[data-testid="block-save"]').click();
+    await expect($('[data-testid="cal-plan"][title*="Evening stretch"]')).toBeDisplayed();
+    await screenshot('calendar-only-icloud-block');
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
+    await $('[data-testid="open-settings"]').click(); await section('calendar');
+    await expect(only).toBeSelected();
+    await only.click(); await save();
+  });
+
   it('copies selected calendar occurrences only when a daily note is created', async () => {
     const before = snapshotVault(root);
     await $('[data-testid="open-settings"]').click();
@@ -297,7 +326,7 @@ describe('focused preferences and file creation', () => {
     const source = '[aria-label="Import from Google · Work"]';
     await $(source).click();
     await select('[aria-label="Other event titles in Google · Work"]', 'sport');
-    await $('.import-exclusions summary').click();
+    await $('.import-exclusions:not(.calendar-only-categories) summary').click();
     await $('[aria-label="Exclude routine"]').click();
     await save();
     await screenshot('calendar-daily-note-import');

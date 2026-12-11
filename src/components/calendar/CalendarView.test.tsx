@@ -12,6 +12,7 @@ import type { DayEntry } from '../../lib/rollup';
 import { DEFAULT_HOURS, type Hours } from '../../lib/schedule';
 import { dayKey, initialTimer, pause, start } from '../../lib/timer';
 import { TimerCard } from './Timer';
+import { NO_CALENDAR_IMPORT, type DailyCalendarImport } from '../../lib/dailyCalendarImport';
 import { CalendarView } from './CalendarView';
 import { useTaskPlans } from './useTaskPlans';
 import type { NoteChange } from './useNoteWriter';
@@ -26,6 +27,7 @@ const calendar = vi.hoisted(() => {
     calendars: [
       { id: 'home', title: 'Home', color: '#5b8def', writable: true, default: true },
       { id: 'sport', title: 'Sport', color: '#86d8ac', writable: true, default: false },
+      { id: 'r1', title: 'Routine', source: 'iCloud', color: '#09cf55', writable: true, default: false },
       { id: 'holidays', title: 'Holidays', color: '#e0707f', writable: false, default: false },
     ],
     events: [],
@@ -120,7 +122,7 @@ const dayHead = (date: Date) => {
   return head;
 };
 
-function setup(source = TEXT) {
+function setup(source = TEXT, calendarImport: DailyCalendarImport = NO_CALENDAR_IMPORT) {
   // Runs the edit on the day's text, as the app's writer does, and answers with the note's path.
   const onWrite = vi.fn<(date: Date, edit: (text: string) => string, failed: string) => Promise<string | undefined>>((_, edit) => {
     edit(TEXT);
@@ -134,6 +136,7 @@ function setup(source = TEXT) {
   function View() {
     const { remove } = useTaskPlans(onWriteTask, '/demo-vault', 'demo-vault');
     return <CalendarView
+      calendarImport={calendarImport}
       dayOf={(date) => sameDay(date, DAY) ? { date, path: 'day.md', day: parseDay(source) } : { date }}
       textOf={(path) => path === 'day.md' ? source : undefined}
       categories={['code', 'sport', 'book']}
@@ -263,6 +266,26 @@ describe('the calendar', () => {
     await waitFor(() => expect(calendar.events).toHaveLength(1));
     expect(calendar.events[0]).toMatchObject({ calendar: 'sport', title: 'sport', notes: 'evening run', start: at(DAY, 18 * 60), end: at(DAY, 18 * 60 + 30) });
     expect(onChooseCalendar).toHaveBeenCalledWith('sport', 'sport');
+  });
+
+  it.each([
+    { target: 'r1', rules: NO_CALENDAR_IMPORT },
+    { target: 'sport', rules: { ...NO_CALENDAR_IMPORT, calendarOnlyCategories: ['code'] } },
+    { target: 'sport', rules: { ...NO_CALENDAR_IMPORT, calendarOnly: { sport: true } } },
+  ])('keeps a scheduled task in Calendar only for $target under $rules', async ({ target, rules }) => {
+    const { column, onWrite, onChooseCalendar } = setup(TEXT, rules);
+    draw(column, 18 * 60, 18 * 60);
+    const form = within(screen.getByTestId('block-popover'));
+    await userEvent.type(form.getByTestId('pick-new'), 'evening walk');
+    await userEvent.selectOptions(form.getByTestId('plan-calendar'), target);
+    expect(form.getByText('Saves in Calendar only.')).toBeVisible();
+    await userEvent.click(form.getByTestId('block-save'));
+    expect(await within(column).findByTestId('cal-plan')).toHaveAttribute('title', expect.stringContaining('evening walk'));
+    expect(calendar.events).toHaveLength(1);
+    expect(calendar.events[0]).toMatchObject({ title: 'code', notes: 'evening walk', calendar: target });
+    expect(calendar.events[0]?.url).toBeUndefined();
+    expect(onWrite).not.toHaveBeenCalled();
+    expect(onChooseCalendar).toHaveBeenCalledWith('code', target);
   });
 
   it('moves a plan in Calendar by dragging it, and deletes it after asking', async () => {

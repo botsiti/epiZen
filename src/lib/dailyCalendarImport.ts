@@ -1,4 +1,4 @@
-import type { CalendarEvent } from './api';
+import type { CalendarEvent, CalendarInfo } from './api';
 import { addDays } from './dates';
 import { calendarDayStart } from './calendarZone';
 import { parseDay, taskLabel } from './day';
@@ -8,7 +8,14 @@ import { validCategoryTag } from './rewardRules';
 import { textIdentity } from './text';
 
 export interface ImportCalendar { id: string; category: string | null; name?: string; recurringOnly?: boolean }
-export interface DailyCalendarImport { calendars: ImportCalendar[]; excluded: string[] }
+export interface DailyCalendarImport {
+  calendars: ImportCalendar[];
+  /** Categories excluded specifically from automatic imports. */
+  excluded: string[];
+  /** Explicit overrides by EventKit calendar ID, including an opt-in to tasks for Routine. */
+  calendarOnly?: Record<string, boolean>;
+  calendarOnlyCategories?: string[];
+}
 export const NO_CALENDAR_IMPORT: DailyCalendarImport = { calendars: [], excluded: [] };
 
 export function dailyCalendarImport(raw: unknown): DailyCalendarImport {
@@ -22,7 +29,24 @@ export function dailyCalendarImport(raw: unknown): DailyCalendarImport {
     }
   }
   const excluded = 'excluded' in raw && Array.isArray(raw.excluded) ? raw.excluded.filter(validCategoryTag).map(textIdentity) : [];
-  return { calendars: [...calendars.values()], excluded: [...new Set(excluded)] };
+  const overrides = 'calendarOnly' in raw ? raw.calendarOnly : undefined;
+  const calendarOnly = overrides && typeof overrides === 'object' && !Array.isArray(overrides)
+    ? Object.fromEntries(Object.entries(overrides).filter(([id, value]) => id && typeof value === 'boolean')) as Record<string, boolean>
+    : {};
+  const calendarOnlyCategories = 'calendarOnlyCategories' in raw && Array.isArray(raw.calendarOnlyCategories)
+    ? [...new Set(raw.calendarOnlyCategories.filter(validCategoryTag).map(textIdentity))] : [];
+  return { calendars: [...calendars.values()], excluded: [...new Set(excluded)], calendarOnly, calendarOnlyCategories };
+}
+
+/** A previous explicit import choice takes precedence over the Routine calendar default. */
+export function calendarOnlySource(rules: DailyCalendarImport, calendar: Pick<CalendarInfo, 'id' | 'title'>) {
+  const override = rules.calendarOnly?.[calendar.id];
+  if (typeof override === 'boolean') return override;
+  return textIdentity(calendar.title) === 'routine' && !rules.calendars.some((rule) => rule.id === calendar.id);
+}
+
+export function importSources(rules: DailyCalendarImport) {
+  return rules.calendars.filter((rule) => rules.calendarOnly?.[rule.id] !== true);
 }
 
 /** Calendar text becomes one line of prose. A source cannot add a task field, time block, or focus ID. */
@@ -34,8 +58,8 @@ export function dailyCalendarTasks(events: readonly CalendarEvent[], date: Date,
   const from = calendarDayStart(date, zone), to = calendarDayStart(addDays(date, 1), zone);
   const localFrom = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   const localTo = addDays(new Date(localFrom), 1).getTime();
-  const sources = new Map(rules.calendars.map((item) => [item.id, item]));
-  const known = new Set(categories.map(textIdentity)), excluded = new Set(rules.excluded);
+  const sources = new Map(importSources(rules).map((item) => [item.id, item]));
+  const known = new Set(categories.map(textIdentity)), excluded = new Set([...rules.excluded, ...(rules.calendarOnlyCategories ?? [])]);
   const seen = new Set<string>();
   const tasks: { category: string; label: string }[] = [];
   for (const event of [...events].sort((a, b) => a.start - b.start || a.title.localeCompare(b.title) || a.id.localeCompare(b.id))) {

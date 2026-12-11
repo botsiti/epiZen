@@ -100,6 +100,23 @@ describe('the day page', () => {
     expect(screen.getByTestId('hero')).toHaveTextContent('Busy but calm.');
   });
 
+  it('hides calendar-only categories on both daily task lists and restores the original tasks when unchecked', async () => {
+    const user = userEvent.setup(), act = actions(), base = spec('day');
+    const page = (hidden: string[]) => <PeriodicPage spec={{ ...base, calendarOnlyCategories: hidden }}
+      path="d.md" text={DAY} actions={act} />;
+    const view = render(page(['sport']));
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+    expect(screen.queryByText('gym: upper body')).toBeNull();
+    expect(screen.getByText('refactor the settings screen')).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: 'Tasks' }));
+    expect(screen.queryByText('gym: upper body')).toBeNull();
+    view.rerender(page([]));
+    expect(screen.getByText('gym: upper body')).toBeVisible();
+    expect(act.onEditTask).not.toHaveBeenCalled();
+    expect(act.onDeleteTask).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+  });
+
   it('sets a number from a tap, a typed number, and refuses one out of range', async () => {
     const user = userEvent.setup();
     const act = actions();

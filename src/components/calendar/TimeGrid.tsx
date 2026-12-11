@@ -59,6 +59,7 @@ interface Props {
   plans: Pick<PlansApi, 'calendars'> & { loading?: boolean };
   /** The calendar a plan of that category goes to, unless another is picked. */
   calendarFor: (category?: string) => CalendarInfo | undefined;
+  calendarOnly: (category: string | undefined, calendar: string) => boolean;
   /** Plans a task (new or the day's) from `start` to `end`, in that calendar. */
   onPlan: (date: Date, start: number, end: number, choice: TaskChoice, calendar: string) => Promise<unknown>;
   onMovePlan: (date: Date, plan: GridPlan, start: number, end: number, edge: DragEdge) => Promise<unknown>;
@@ -495,6 +496,7 @@ export function TimeGrid(props: Props) {
             categories={categories}
             plans={plans}
             calendarFor={calendarFor}
+            calendarOnly={props.calendarOnly}
             onCancel={close}
             onManageCalendars={props.onManageCalendars}
             onSave={save}
@@ -583,6 +585,7 @@ function NewPlan({
   categories,
   plans,
   calendarFor,
+  calendarOnly,
   onManageCalendars,
   onCancel,
   onSave,
@@ -593,6 +596,7 @@ function NewPlan({
   categories: string[];
   plans: Pick<PlansApi, 'calendars'> & { loading?: boolean };
   calendarFor: (category?: string) => CalendarInfo | undefined;
+  calendarOnly: (category: string | undefined, calendar: string) => boolean;
   onCancel: () => void;
   onManageCalendars: (trigger: HTMLElement) => void;
   onSave: (choice: TaskChoice, calendar: string) => void;
@@ -622,6 +626,7 @@ function NewPlan({
         <button className="plan-manage" type="button" aria-label="Manage calendars" title="Manage calendars" aria-haspopup="dialog"
           onClick={(event) => onManageCalendars(event.currentTarget)}>…</button>
       </div>
+      {calendar && calendarOnly(choice?.category, calendar.id) && <p className="field-hint">Saves in Calendar only.</p>}
       <div className="popover-actions">
         <button type="button" className="quiet-chip" onClick={onCancel}>
           Cancel
