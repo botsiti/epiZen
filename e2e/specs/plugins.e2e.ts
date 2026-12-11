@@ -1,4 +1,5 @@
 import { $, browser, expect } from '@wdio/globals';
+import type { StoredWorkspace } from '../../src/lib/tabs';
 import { dirname, join } from 'node:path';
 import { snapshotVault, diffSnapshots } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
@@ -138,6 +139,11 @@ describe('a Markdown core with optional workflows', () => {
     await expect($('[data-testid="cal-new-task"]')).not.toBeExisting();
     await expect($('[data-testid="cal-day-tasks"]')).not.toBeExisting();
     await screenshot('calendar-without-periodic-notes');
+    await browser.waitUntil(() => browser.execute(async () => {
+      const { core } = (window as unknown as { __TAURI__: { core: { invoke: (cmd: string) => Promise<{ workspace?: StoredWorkspace }> } } }).__TAURI__;
+      const { workspace } = await core.invoke('get_settings');
+      return workspace?.tabs[workspace.active]?.view.kind === 'calendar';
+    }), { timeoutMsg: 'Calendar was not persisted as the active tab before reloading' });
     await browser.refresh(); await prepareWindow();
     await expect($('[data-testid="cal-view"]')).toBeDisplayed();
     await openFolders('Journal'); await openNote(DAY);
