@@ -1,0 +1,5 @@
+{
+  "build": {
+    "beforeBundleCommand": "lipo -create src-tauri/target/speech-helper/epizen-local-speech-aarch64-apple-darwin src-tauri/target/speech-helper/epizen-local-speech-x86_64-apple-darwin -output src-tauri/target/speech-helper/epizen-local-speech-universal-apple-darwin"
+  }
+}

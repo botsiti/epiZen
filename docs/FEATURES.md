@@ -15,10 +15,25 @@ The core stays available with every optional plugin disabled:
 - Conditional atomic saves detect external edits. Conflicts and failed saves retain recovery text.
 - New vaults start with the core; optional workflows are enabled per vault in Settings → Plugins.
 
+### Vault search
+
+Press **⌘⇧F** or choose Search in the sidebar. To search a folder and its descendants, right-click its name in Files and choose **Search in folder…**. Select text in a note before pressing the vault search shortcut to start with that selection. Opening a result or closing the dialog saves the query in the current vault’s recent searches.
+
+- `path:"Meeting notes/" file:review` finds filenames containing “review” under a matching path. Search covers all visible file paths, including attachments.
+- `content:"weekly review" OR tag:#project` matches a phrase or a tag. Use spaces for AND, parentheses to group terms, and a leading minus to exclude a term.
+- `task-todo:(call OR email)` finds an incomplete task. Use `task-done:` for completed tasks, `task:` for either, or `line:`, `block:` and `section:` to match terms within the same part of a note.
+- `[status:Draft OR Published] [duration:>5]` filters frontmatter. `[aliases]` checks for the property and `[aliases:null]` checks for an empty YAML value.
+- `file:/^Meeting [0-9]+/`, `match-case:ABC` and `ignore-case:abc` support patterns and case overrides. Search options also control case, result order, context and query explanations. **Copy results** copies a list of wikilinks.
+- A fenced `query` block in a note shows live, clickable results in reading view. Disable Search in Settings → Plugins to display its Markdown source.
+
+Search reads Markdown, Base YAML and text or labels from Canvas files up to 16 MiB. It honors the vault’s Obsidian excluded-file patterns. Other attachments can be found by path or filename. Long-running patterns time out so search stays responsive. [Obsidian search syntax](https://obsidian.md/help/plugins/search)
+
 ## Built-in plugins
 
 | Plugin | What it adds | Where to configure |
 | --- | --- | --- |
+| Editing toolbar | Formatting actions for selected text in the Markdown editor | Plugins → Editing toolbar |
+| Search | Vault-wide queries over file paths and Markdown | Plugins → Search |
 | Homepage | Profile and XP, memento mori, check-ins, focus, tasks, spheres, quests and recent library | Plugins → Homepage; Homepage settings |
 | epiBase | Obsidian `.base` files and embedded table, card and list views | Plugins → epiBase; each base’s toolbar |
 | Library | Books, albums, films, podcast episodes and videos with covers, ratings, filters and calendar views | Plugins → Library; Homepage settings for lookup sources/artwork |
@@ -27,15 +42,22 @@ The core stays available with every optional plugin disabled:
 | Periodic notes | Daily, weekly and monthly pages with calendar navigation | Plugins → Periodic notes; Periodic notes settings |
 | Check-ins | Selectable mood, energy, focus, social and sleep fields | Plugins → Check-ins |
 | Habits | Daily check-ins, targets and measurements, streaks, charts and Markdown export | Plugins → Habits; Habits screen |
+| Language | English placement, daily practice, feedback and study notes | Plugins → Language and the daily Language tab |
 | CBT | Thought-record wizard and saved reflection sessions | Plugins → CBT; daily CBT tab |
 | Quests | Weekly/monthly/custom goals, progress, XP, deadlines and adventure logs | Plugins → Quests; quest details |
 | Statistics | Recorded focus, check-in and habit analysis, plus year summaries | Plugins → Statistics; Statistics and Summaries |
 | Calendar | On-device planning, selected iCloud and Google calendars, and daily-note imports | Plugins → Calendar and the Calendars picker |
 | Focus timer | Focus/rest sessions, daily-note logging and menu-bar controls | Plugins → Focus timer; Calendar and menu bar |
+| Menu bar | Status item with optional daily tasks, timer controls and ambient sound | Plugins → Menu bar |
 
-Daily-life and planning plugins that depend on Periodic notes pause when it is disabled, retaining
-choices and historical Markdown. Disabling a plugin leaves notes untouched. Display preferences
+Calendar and Periodic notes each have their own switch. With Calendar alone, draw a time block,
+enter an event name and choose its calendar. With both enabled, blocks can link to daily tasks.
+With Periodic notes alone, daily tasks can be added, edited and completed in Markdown.
+
+Check-ins, Habits, CBT, Language, Quests, Statistics and Focus timer each require Periodic notes.
+Turning it off pauses those workflows and preserves their saved settings and Markdown. Disabling a plugin leaves notes untouched. Display preferences
 include compact layouts and module-specific starting views or summary sections where available.
+Contributors can follow the [built-in plugin guide](module-design.md#add-or-change-a-built-in-plugin).
 
 ## Spike companion, prompts and voice
 
@@ -94,7 +116,7 @@ are not executed. Unsupported views retain source, remote covers remain offline,
 retain drafts for recovery.
 
 The Personal calendar works offline. EventKit provides the calendars you select from macOS accounts.
-Calendar plugin settings can copy matching occurrences into a new daily note as unchecked tasks. Focus sessions log time into daily Markdown; failed logs remain recoverable.
+Settings → Calendar → Daily note tasks controls which events become unchecked tasks in new daily notes. Turn on **Calendar only** for a calendar to keep its scheduled blocks in Calendar. A calendar named **Routine** starts with this option on unless you previously selected it for import. Under **Calendar-only categories**, choose the categories to keep in Calendar across all sources. Existing Markdown tasks in those categories remain in the file and are hidden from the daily note’s Overview and Tasks lists. Focus sessions log time into daily Markdown; failed logs remain recoverable.
 Calendar denial, a provider failure or a failed optional screen does not prevent ordinary note editing.
 
 ## Keyboard reference
@@ -120,7 +142,7 @@ reported locally and clicking the companion remains available.
 
 ## Compatibility and limits
 
-- macOS on Apple Silicon; current archives are ad-hoc signed, not Developer ID notarized.
+- The 0.27.0 universal macOS archive contains Apple Silicon and Intel executables. Each release states the signing status of its download.
 - Notes remain ordinary Markdown. No app-managed account, sync, database or Obsidian plugin execution.
 - Optional API features require the user’s account/model access and may incur provider charges.
 - Microphone, local Speech Recognition and Calendar features depend on macOS permissions and support.
