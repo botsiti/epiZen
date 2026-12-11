@@ -104,7 +104,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   small glass pill in the cover's corner, the maker faint below, and "See all" to the library.
   Quests start with eight cards and lead to a dedicated month-by-month quest page. Statistics has
   a selectable daily focus grid, a category donut for a chosen period, and habit bars filled by
-  completed days out of the calendar days in each month. Only tasks within an explicit `[!habits]`
+  completed days out of days elapsed through today for the current month and all calendar days for completed months. Only tasks within an explicit `[!habits]`
   callout count as habits. The focus detail panel stays 240px high, with long days scrolling inside;
   changing days never moves the grid. When the grid overflows, it starts at the most recent days.
   Its hovered or selected dot enlarges within a stationary hit

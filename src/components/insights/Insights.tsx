@@ -109,10 +109,17 @@ export function StatisticsPage({
       {showQuestXp && <TaskSphereCredits days={summary.days} rewards={rewards} />}
     </>}
     </section>
-    {showHabits && display.sections.habits && <section className="card glass insight-card"><h2>Habits</h2><p className="insight-subtitle">Completed days out of calendar days · last 12 months</p>{habitNames.length === 0 ? <p className="empty-line">No habits recorded yet.</p> : <div className="habits-scroll"><div className="habit-months"><span />{months.map((month) => <span key={month.getTime()} title={formatDate(month, 'MMMM YYYY')}>{formatDate(month, 'MMM')}</span>)}{habitNames.map((name, i) => <HabitRow key={name} name={name} color={habitColor(i)} months={months} days={days} />)}</div></div>}</section>}
+    {showHabits && display.sections.habits && <section className="card glass insight-card"><h2>Habits</h2><p className="insight-subtitle">Completed days out of days elapsed · last 12 months</p>{habitNames.length === 0 ? <p className="empty-line">No habits recorded yet.</p> : <div className="habits-scroll"><div className="habit-months"><span />{months.map((month) => <span key={month.getTime()} title={formatDate(month, 'MMMM YYYY')}>{formatDate(month, 'MMM')}</span>)}{habitNames.map((name, i) => <HabitRow key={name} name={name} color={habitColor(i)} months={months} days={days} today={today} />)}</div></div>}</section>}
   </div>;
 }
 
-function HabitRow({ name, color, months, days }: { name: string; color: string; months: Date[]; days: DayEntry[] }) {
-  return <><span className="habit-name">{name}</span>{months.map((month) => { const end = addMonths(month, 1); const total = Math.round((Date.UTC(end.getFullYear(), end.getMonth(), 1) - Date.UTC(month.getFullYear(), month.getMonth(), 1)) / 86400000); const count = days.filter(({ date, day: value }) => date >= month && date < end && value?.habits.some((habit) => habit.label === name && habit.done)).length; const label = `${name} · ${formatDate(month, 'MMMM YYYY')}: ${count}/${total} days (${Math.round(count / total * 100)}%)`; return <span key={month.getTime()} className="habit-fill" role="img" aria-label={label} title={label}><i style={{ width: `${Math.min(100, count / total * 100)}%`, background: color }} /></span>; })}</>;
+function HabitRow({ name, color, months, days, today }: { name: string; color: string; months: Date[]; days: DayEntry[]; today: Date }) {
+  return <><span className="habit-name">{name}</span>{months.map((month) => {
+    const end = addMonths(month, 1);
+    const total = end > today ? today.getDate() : addDays(end, -1).getDate();
+    const count = days.filter(({ date, day: value }) => date >= month && date < end && date <= today && value?.habits.some((habit) => habit.label === name && habit.done)).length;
+    const percent = count / total * 100;
+    const label = `${name} · ${formatDate(month, 'MMMM YYYY')}: ${count}/${total} days (${Math.round(percent)}%)`;
+    return <span key={month.getTime()} className="habit-fill" role="img" aria-label={label} title={label}><i style={{ width: `${percent}%`, background: color }} /></span>;
+  })}</>;
 }

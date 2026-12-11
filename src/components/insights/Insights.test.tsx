@@ -24,8 +24,8 @@ describe('statistics', () => {
     expect(screen.getByTestId('activity-detail')).toHaveTextContent('Review');
     expect(screen.getByTestId('activity-detail')).toHaveTextContent('code');
     expect(screen.getByText('1h 30m')).toBeInTheDocument();
-    const habit = screen.getByRole('img', { name: 'Exercise · October 2026: 1/31 days (3%)' });
-    expect(habit.firstElementChild).toHaveStyle({ width: `${100 / 31}%` });
+    const habit = screen.getByRole('img', { name: 'Exercise · October 2026: 1/30 days (3%)' });
+    expect(habit.firstElementChild).toHaveStyle({ width: `${1 / 30 * 100}%` });
     expect(screen.queryByRole('img', { name: /Build.*days/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('img', { name: /Review.*days/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Previous focus period' }));
@@ -40,6 +40,13 @@ describe('statistics', () => {
     expect(screen.getByRole('button', { name: 'Yearly' })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('counts completed days through today and uses the full length of a past leap month', () => {
+    const habit = parseDay('> [!habits]\n> - [x] Exercise');
+    const days = [day(2024, 1, 29), ...[1, 4, 9, 20].map(date => day(2024, 2, date))].map(date => ({ date, day: habit }));
+    render(<StatisticsPage days={days} dayOf={date => ({ date })} today={day(2024, 2, 9)} showHabits />);
+    expect(screen.getByRole('img', { name: 'Exercise · March 2024: 3/9 days (33%)' })).toBeVisible();
+    expect(screen.getByRole('img', { name: 'Exercise · February 2024: 1/29 days (3%)' })).toBeVisible();
+  });
 
   it('keeps the selected day marked through hover, keyboard focus and click, including empty days', async () => {
     const user = userEvent.setup();
