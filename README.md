@@ -2,12 +2,15 @@
 
 # Epizen
 
-A calm, macOS-first Markdown workspace for knowledge work and agentic workflows. Open an
-Obsidian-compatible vault, write and connect ideas, then enable only the workflows you want.
-Built with Tauri 2, Rust, React and TypeScript.
+Epizen is a macOS-first second brain built with Tauri 2, Rust, React and TypeScript. Open an
+Obsidian-compatible vault to keep notes, journals, tasks and media records as Markdown. Create or
+edit notes in the workspace, bring in an existing folder, or capture through the optional Spike
+text and voice prompt. Find things again through the file tree, vault search, wikilinks and
+backlinks. Optional plugins add views for journals, habits, media and more.
 
 [Download the latest release](https://github.com/botsiti/epiZen/releases/latest) ·
-[All features & shortcuts](docs/FEATURES.md) · [Changelog](CHANGELOG.md) · [Release process](RELEASING.md)
+[All features & shortcuts](docs/FEATURES.md) · [Changelog](CHANGELOG.md) · [Release process](RELEASING.md) ·
+[Develop and verify](#develop-and-verify)
 
 Ordinary notes open in Live Preview by default. Switch between reading and editing with the book or pencil button. Settings → Editor controls the default view and editing mode.
 
@@ -129,17 +132,38 @@ start with this choice unless they already have an explicit import preference.
 
 ## Develop and verify
 
-Use the Node version in `.nvmrc` and the Rust toolchain in `rust-toolchain.toml`.
-Try it on a temporary copy of the demo vault:
+Start in [src/main.tsx](src/main.tsx) and [src/App.tsx](src/App.tsx) for the React workspace, or
+[src/lib/fileSearch.ts](src/lib/fileSearch.ts) for search rules. The typed
+[src/lib/api.ts](src/lib/api.ts) bridge calls commands in [src-tauri/src/lib.rs](src-tauri/src/lib.rs).
+The Rust [Vault](src-tauri/src/vault.rs) owns filesystem access to vault files. App settings and
+conversation history live in a separate [configuration directory](src-tauri/src/settings.rs).
+The [module guide](docs/module-design.md) describes plugin and testing seams, and
+[decision records](docs/decisions/README.md) explain the boundaries to preserve.
 
-```sh
-npm ci
-EPIZEN_DEMO=$(mktemp -d /tmp/epizen-demo.XXXXXX)
-cp -R demo-vault "$EPIZEN_DEMO/vault"
-EPIZEN_VAULT="$EPIZEN_DEMO/vault" npm run tauri dev
-```
+Use the Node version in `.nvmrc` and the Rust toolchain in `rust-toolchain.toml`. On the Mac, install
+dependencies with `npm ci`. Start with the tests closest to the change, without opening the app:
 
-`npm run check:fast` runs the daytime checks; `npm run check` also runs desktop E2E.
-[AGENTS.md](AGENTS.md) describes the working agreement, [DESIGN.md](DESIGN.md) the interface,
-and [REVIEW.md](REVIEW.md) the review priorities. The [built-in plugin guide](docs/module-design.md#add-or-change-a-built-in-plugin) describes how to add a module, style it and test its dependencies. See [RELEASING.md](RELEASING.md) for versioning,
-production builds and GitHub Releases.
+    npm test -- src/lib/fileSearch.test.ts src/lib/linkIndex.test.ts src/lib/saving.test.ts
+    npm run test:rust -- vault::tests
+
+The first command exercises search, backlinks and save coordination. The Rust tests use disposable
+files to cover note creation, byte-preserving reads, conflicts and path checks. Run `npm run check:fast`
+for the broad headless pass and the PR gate. It also checks versions, lint, types, all Vitest and Rust
+tests, and the demo fixture's integrity.
+
+For a change that needs desktop coverage, verify the built-in display and Desktop 2 before launching
+anything. Build once with `npm run build:e2e` and run the relevant WebdriverIO suite, for example
+`EPIZEN_TEST_DISPLAY=builtin npm exec -- wdio run e2e/wdio.base-files.conf.ts`. The harness creates
+its own disposable vault and configuration. For manual development, use a temporary demo-vault copy
+and separate configuration:
+
+    EPIZEN_DEMO=$(mktemp -d /tmp/epizen-demo.XXXXXX)
+    cp -R demo-vault "$EPIZEN_DEMO/vault"
+    EPIZEN_VAULT="$EPIZEN_DEMO/vault" EPIZEN_CONFIG_DIR="$EPIZEN_DEMO/config" \
+      EPIZEN_PREVIEW_DESKTOP_ONLY=1 npm run tauri dev
+
+The overnight entry point is `EPIZEN_TEST_DISPLAY=builtin npm run check` on the Mac, or
+`gh workflow run full-check.yml --ref main` for the pushed default branch. It adds a debug Tauri build
+and all native journeys, with screenshots in `evidence/`. The GitHub workflow is manual. Use the
+[working agreement](AGENTS.md) for display rules and validation details, [DESIGN.md](DESIGN.md)
+for visual review, and [RELEASING.md](RELEASING.md) for production packaging and publishing.

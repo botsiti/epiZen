@@ -51,6 +51,8 @@ normally extend one module through a small public interface. Modules share found
 foundations must not depend on feature UI. Keep this a modular application in one repository;
 separate services, packages, plugin registries and frameworks need a demonstrated benefit.
 
+The [decision log](docs/decisions/README.md) records consequential architecture choices.
+
 These are the current homes, not a request to move the whole codebase:
 
 | Area | UI / entry | Logic / foundation |
