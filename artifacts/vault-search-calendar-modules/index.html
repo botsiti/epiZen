@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vault search, calendar routines and module validation · Epizen</title>
+<style>
+:root { color-scheme: light dark; font: 16px/1.58 system-ui, sans-serif; }
+body { margin: 0 auto; max-width: 57rem; padding: 3rem 1.25rem 5rem; }
+h1, h2 { line-height: 1.15; text-wrap: balance; }
+h1 { font-size: clamp(2rem, 5vw, 3.2rem); margin: 0 0 1.2rem; }
+h2 { font-size: 1.45rem; margin: 2.4rem 0 .65rem; }
+p { max-width: 77ch; } a { color: light-dark(#24654f, #a4d6be); }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; } th, td { padding: .6rem .4rem; border-bottom: 1px solid #8886; text-align: left; }
+th:first-child, td:first-child { padding-left: 0; } code { overflow-wrap: anywhere; }
+figure { margin: 0; } img { display: block; width: 100%; height: auto; border: 1px solid #8885; border-radius: .4rem; box-sizing: border-box; }
+figcaption { margin-top: .35rem; font-size: .9rem; } .screens { display:grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,21rem),1fr)); gap: 1.4rem; }
+li { margin-block: .35rem; }
+</style></head>
+<body><main>
+<h1>Vault search, calendar routines and module validation</h1>
+<p>Epizen 0.27.0 local candidate, based on the public 0.26.0 release (<code>e0aabd7</code>). Candidate source <code>de7609a</code>. Tested with generated data, isolated settings and copies of the demo vault. The original working checkout and the installed app were preserved.</p>
+
+<h2>Use the new features</h2>
+<p>Press <strong>⌘⇧F</strong> to search the vault. Try <code>path:"Projects/" file:review</code> to find a filename in a folder, or <code>task-todo:(call OR email)</code> to find open tasks. Search includes regular expressions, tags, frontmatter properties, and line, block and section queries. Right-click a folder and choose <strong>Search in folder</strong> to keep every filter inside that folder and its descendants. Each matching file can show an excerpt. Search results can also appear inside a Markdown <code>query</code> block in reading view. See the <a href="../../docs/FEATURES.md">feature guide</a>.</p>
+<p>In <strong>Settings → Calendar → Daily note tasks</strong>, choose <strong>Calendar only</strong> for an iCloud calendar. A calendar named Routine gets that setting by default unless you previously selected it for import. Choose a calendar-only category to apply the rule across calendars. A new calendar-only block creates an event directly. Hiding an existing task category preserves the original Markdown.</p>
+
+<h2>Independent modules</h2>
+<p>Calendar can create and edit events with Periodic notes disabled. With Calendar disabled, the daily note and its Tasks tab remain usable. Settings explains optional integrations and required parents. Disabling a required parent pauses its dependent workflows and retains their saved choices. Markdown editing, navigation and vault access stay available as core services.</p>
+<p>All 17 switches were exercised individually through the built interface. The tests cover all 289 ordered pairs of switches, persisted settings, and re-enabling dependencies. The offscreen browser opened each standalone module route or its configuration and detected no unexpected vault writes. A contributor can add or restyle a built-in module using the <a href="../../docs/module-design.md#add-or-change-a-built-in-plugin">module guide</a>. These modules ship in the app binary.</p>
+
+<h2>Performance on a 10,000-note vault</h2>
+<p>The comparison used the 0.26.0 and candidate production frontends in headless Chromium 151 on this Mac. Both used the same 1,000 folders, the same 100 distinct wikilinks and epiBase enabled. The timer ran from clicking the Home note until the links had been laid out and the browser had a paint opportunity. All 30 opens resolved the expected targets in order and requested the note once.</p>
+<table><thead><tr><th>Note opening</th><th>0.26.0 median</th><th>Candidate median</th></tr></thead>
+<tbody><tr><td>First open after vault load</td><td>328.3 ms</td><td>27.9 ms · 11.8×</td></tr>
+<tr><td>Reopen using Back</td><td>298.2 ms</td><td>20.0 ms · 14.9×</td></tr></tbody></table>
+<p>Each version ran in five fresh browser contexts, with two repeat opens per context. Revision order alternated. The file bridge was simulated. Native app launch, disk throughput and live iCloud sync fall outside these timings.</p>
+<p>In separate focused measurements, building the file explorer fell from 26.4 to 4.3 ms. Resolving 140 linked calendar events in seven daily notes fell from 141.7 to 8.5 ms, with identical task labels. An on-disk fixture with 10,000 notes took <strong>415 ms → 190 ms</strong> for guarded inventory and Markdown reads, a 2.18× improvement across nine paired warm-cache runs on this Mac’s SSD. All paths, metadata and note contents matched. Workspace loading now uses one vault traversal and up to eight readers. Small vaults stay on one thread. The reading view builds its epiBase index on first table access, and disabled or removed periodic notes release their cached data. The <a href="../../scripts/benchmark-workspace.mjs">workspace benchmark</a> runs on generated data.</p>
+
+<h2>Verification</h2>
+<ul id="checks">
+<li><code>npm run check:fast</code> passed version consistency, 139 Rust unit tests, 11 Rust fixture integration tests, Clippy, ESLint, both TypeScript projects and 1,248 Vitest tests in 183 files. The demo vault stayed byte-identical.</li>
+<li>Autosave regressions cover a daily task being replaced by another editor, retry and subsequent subtask edits, and undo while a Calendar save is in flight.</li>
+<li>An offscreen Chromium journey combined a folder and task query, opened the result, created a calendar-only event with Periodic notes disabled, switched modules, reloaded, and opened daily tasks with zero Calendar calls.</li>
+<li>The folder context action kept an OR query inside the chosen folder, excluded a matching sibling note and opened its result. On the Calendar settings screen, iCloud Routine and Work retained independent task settings after reload.</li>
+<li>A compiled search worker searched 654 files. A regular expression returned all 10 expected matches, a second query reused the worker, and closing the search dialog terminated it.</li>
+<li>The production frontend rendered a 2,000-note graph and sustained 63 frames per second during a two-second pointer-hover pass in headless Chromium.</li>
+<li>The full gate passed seven of eight steps, including the complete frontend and Rust suites. Desktop 2 belongs to the external monitor. The local native WebDriver guard stopped before opening any windows. The headless screenshots below cover the frontend using a simulated calendar and file bridge.</li>
+</ul>
+<div class="screens">
+<figure><a href="search-results.png"><img alt="Two open seed tasks found in Projects" src="search-results.png"></a><figcaption>Folder and incomplete-task query</figcaption></figure>
+<figure><a href="calendar-alone.png"><img alt="Calendar with a scheduled greenhouse watering event" src="calendar-alone.png"></a><figcaption>Calendar working with Periodic notes disabled</figcaption></figure>
+<figure><a href="routine-settings.png"><img alt="The Routine iCloud calendar has Calendar only selected and Work does not" src="routine-settings.png"></a><figcaption>Routine and Work can use independent task-list settings</figcaption></figure>
+<figure><a href="calendar-plugin-settings.png"><img alt="Calendar settings with optional periodic notes integration" src="calendar-plugin-settings.png"></a><figcaption>Optional Calendar integration settings</figcaption></figure>
+<figure><a href="daily-tasks-without-calendar.png"><img alt="The daily Tasks tab with Calendar disabled" src="daily-tasks-without-calendar.png"></a><figcaption>Daily tasks after disabling Calendar and reloading</figcaption></figure>
+</div>
+
+<h2>macOS package</h2>
+<p>The 31 MB universal ZIP passed its SHA-256 check. After extraction, the app and speech helper each contained both Apple Silicon and Intel slices, passed strict code-signature checks and reported the intended bundle version. The bundled English skill and its installer were present. The packaging check rejected an attempt to replace an archive and rejected the ad-hoc build when a notarization ticket was required. The local candidate is ad-hoc signed. The release workflow can sign with Developer ID, notarize with Apple and verify the stapled ticket when the release credentials are configured. The public download remains at 0.26.0. Candidate ZIP SHA-256 <code>2fcb4c0489625fb2b46c3919f4aec7b5f9c00f343444cf0b46734b399851dc3e</code>. See the <a href="../../RELEASING.md">packaging and signing instructions</a>.</p>
+<p>Physical Intel launch, Apple notarization and live iCloud access remain unverified. For rollback, use the previous released app. The new settings use app preferences. The features require no vault migration.</p>
+</main></body></html>
