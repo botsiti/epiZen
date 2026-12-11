@@ -35,6 +35,7 @@ export interface Column {
 }
 
 interface Props {
+  periodicEnabled?: boolean;
   /** Identifies the displayed range/mode/zone so transient gestures clear without remounting. */
   rangeKey: string;
   /** Incremented by explicit "Today" navigation to recenter the current time when off-screen. */
@@ -349,7 +350,7 @@ export function TimeGrid(props: Props) {
                 type="button"
                 className={`cal-day-head${col.key === todayKey ? ' is-today' : ''}${weekend ? ' is-weekend' : ''}`}
                 onClick={() => onHead(col.date)}
-                title={wide ? 'Open the day’s page' : 'Show this day'}
+                title={!wide ? 'Show this day' : props.periodicEnabled === false ? 'Show this week' : 'Open the day’s page'}
                 data-testid="cal-day-head"
                 data-date={col.key}
               >
@@ -489,6 +490,7 @@ export function TimeGrid(props: Props) {
         </div>
         {popover?.kind === 'new' && (
           <NewPlan
+            eventOnly={props.periodicEnabled === false}
             key={`${popover.col}-${popover.start}-${popover.end}`}
             at={popover}
             date={columns[popover.col]?.date ?? new Date()}
@@ -579,6 +581,7 @@ function Fold({ edge, open, from, to, hidden, onToggle, onConfigure }: { edge: '
  * A plan for the time drawn uses an existing or new task and a writable destination.
  */
 function NewPlan({
+  eventOnly,
   at,
   date,
   tasks,
@@ -590,6 +593,7 @@ function NewPlan({
   onCancel,
   onSave,
 }: {
+  eventOnly: boolean;
   at: { x: number; y: number; start: number; end: number };
   date: Date;
   tasks: DayTaskRef[];
@@ -615,7 +619,11 @@ function NewPlan({
       <p className="kicker">
         {formatDate(date, 'ddd D MMM')} · {clock(at.start)}–{clock(at.end)} · {formatMinutes(at.end - at.start)}
       </p>
-      <TaskPicker tasks={tasks} categories={categories} value={choice} onChange={setChoice} onSubmit={() => submit()} autoFocus />
+      {eventOnly ? <input className="pick-new" aria-label="Event name" placeholder="Event name" autoFocus maxLength={300}
+        onChange={(event) => {
+          const words = event.target.value.trim();
+          setChoice(words ? { kind: 'new', words, category: '' } : undefined);
+        }} /> : <TaskPicker tasks={tasks} categories={categories} value={choice} onChange={setChoice} onSubmit={() => submit()} autoFocus />}
       <div className="plan-calendar">
         <label htmlFor="new-plan-calendar">Calendar</label>
         <i aria-hidden="true" style={{ background: calendar?.color }} />

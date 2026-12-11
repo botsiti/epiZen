@@ -81,7 +81,12 @@ export function Sidebar({ ref, ...props }: Props) {
     const timer = setTimeout(() => reveal(folder), 650);
     return () => clearTimeout(timer);
   }, [drag.over, reveal]);
-  const visibleTree = tree.filter((node) => node.kind !== 'folder' || props.revealedFile?.startsWith(`${node.path}/`) || (node.path !== 'Habits' && node.path !== 'Templates'));
+  const visibleTree = tree.filter((node) => {
+    if (node.kind !== 'folder' || props.revealedFile?.startsWith(`${node.path}/`)) return true;
+    if (node.path === 'Habits') return props.plugins?.habits === false;
+    if (node.path === 'Templates') return props.plugins?.periodic === false;
+    return true;
+  });
   const parentVisible = (nodes: TreeNode[], path: string): boolean => nodes.some((node) => node.kind === 'folder' && (node.path === path || (path.startsWith(`${node.path}/`) && parentVisible(node.children, path))));
   const closeFolder = () => { setCreating(undefined); newFolder.current?.focus(); };
   const folderDraft = (depth: number) => creating !== undefined && props.onCreateFolder && <InlineFolder key={creating} parent={creating} depth={depth} onCreate={props.onCreateFolder} onClose={closeFolder} />;

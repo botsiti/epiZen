@@ -105,6 +105,10 @@ it('distinguishes plugin destinations from notes and keeps modified clicks and t
   expect(open.mock.calls).toEqual([[true], [false]]);
   fireEvent.click(launcher.getByRole('button', { name: 'Manage plugins' }), { metaKey: true });
   expect(manage).toHaveBeenCalledWith(true);
+  rerender(<Sidebar {...props} plugins={{ ...ALL_PLUGINS, habits: false, periodic: false }} />);
+  expect(screen.getByTestId('tree-root-drop')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Habits' }).closest('li')).toHaveAttribute('role', 'treeitem');
+  expect(screen.getByRole('button', { name: 'Templates' })).toBeVisible();
   rerender(<Sidebar {...props} currentView="summaries" />);
   expect(launcher.getByRole('button', { name: 'Statistics', current: 'page' })).toBeVisible();
   rerender(<Sidebar {...props} currentView="settings" />);

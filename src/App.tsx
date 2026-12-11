@@ -707,7 +707,7 @@ export function App() {
   const calendarTimeZone = useMemo(() => calendarZonePreference(settings.calendarTimeZone), [settings.calendarTimeZone]);
   const focusToday = useToday(calendarTimeZone);
   const { create: createPeriodFile, newDayText, pending: missedImport, retry: retryImport, dismiss: dismissImport, retrying: retryingImport } =
-    useDailyCalendarImport(vault, plugins.calendar, importRules, categories, calendarTimeZone, changeNote, periodic, recognition);
+    useDailyCalendarImport(vault, plugins.periodic && plugins.calendar, importRules, categories, calendarTimeZone, changeNote, periodic, recognition);
   const ensurePeriodic = useCallback(
     async (period: Period, date: Date): Promise<string> => {
       if (!vault || !plugins.periodic) throw new Error('Enable Periodic notes in Settings → Plugins first.');
@@ -837,6 +837,7 @@ export function App() {
   const changeDay = useCallback(
     async (date: Date, edit: (text: string) => string | undefined, shownPath?: string): Promise<{ path: string; text: string }> => {
       if (!vault) throw new Error('No vault is open.');
+      if (!plugins.periodic) throw new Error('Enable Periodic notes to change a daily note.');
       if (shownPath) {
         const text = await changeNote(shownPath, (current) => {
           assertPeriodicNote(shownPath, current, 'day', date, periodic, recognition);
@@ -863,7 +864,7 @@ export function App() {
       await refresh();
       return { path, text };
     },
-    [vault, changeNote, periodic, periodicNotes, catalog, recognition, refresh, createPeriodFile],
+    [vault, plugins.periodic, changeNote, periodic, periodicNotes, catalog, recognition, refresh, createPeriodFile],
   );
   const writeDay = useCallback(
     async (date: Date, edit: (text: string) => string, failed: string) => {
@@ -1014,7 +1015,7 @@ export function App() {
   };
   const vaultName = status?.state === 'open' ? status.name : undefined;
   const resolveTaskPath = useMemo(() => taskPathResolver(settings, vault ?? ''), [settings, vault]);
-  const { edit: followTaskPlans, remove: removeTask } = useTaskPlans(changeNote, plugins.calendar ? vault : undefined, vaultName, resolveTaskPath);
+  const { edit: followTaskPlans, remove: removeTask } = useTaskPlans(changeNote, plugins.periodic && plugins.calendar ? vault : undefined, vaultName, resolveTaskPath);
   const deleteDailyTask = useCallback<DeleteDailyTask>((request) => {
     const period = catalog.byPath.get(request.path);
     const date = period?.period === 'day' ? period.date : request.date;
@@ -1110,7 +1111,7 @@ export function App() {
   const hasLoggedToday = useMemo(() => dayOf(now).day?.tasks.some((task) => task.minutes || task.blocks.length), [dayOf, now]);
   const rewardDate = formatDate(hasLoggedToday ? addDays(now, 1) : now, 'YYYY-MM-DD');
   const unwritten = timer.state.pending.filter((block) => timer.failures.has(block.id)).length;
-  const trayColors = useTrayTaskColors(plugins.menubar && plugins.calendar ? vault : undefined, vaultName, todayEntry.path, focusToday, resolveTaskPath, taskColor, calendarTimeZone);
+  const trayColors = useTrayTaskColors(plugins.menubar && plugins.periodic && plugins.calendar ? vault : undefined, vaultName, todayEntry.path, focusToday, resolveTaskPath, taskColor, calendarTimeZone);
   const trayView = useMemo(
     () =>
       panelView({
@@ -1260,7 +1261,7 @@ export function App() {
           <Fragment key={tab.id}>
             {plugins.quests && ['home', 'quests', 'statistics', 'summaries', 'note'].includes(view.kind) && (rewardError || scoringIssue) && <p className="note-warning" role="status">{rewardError ? 'Custom XP settings are unavailable. Check Settings → Quests.' : `XP excluded for ${scoringIssue?.[0]} · ${scoringIssue?.[1].rewardProblem}`}</p>}
             {graphPrefs.error && !graphVisible && <p className="note-warning" role="alert">{graphPrefs.error} <button type="button" onClick={graphPrefs.retry}>Retry</button></p>}
-            {missedImport && <div className="note-warning" role="status">
+            {plugins.periodic && plugins.calendar && missedImport && <div className="note-warning" role="status">
               Calendar tasks couldn’t be imported into {formatDate(missedImport.date, 'D MMM YYYY')}. {missedImport.message}{' '}
               <button type="button" className="quiet-chip" disabled={retryingImport || !plugins.calendar || editingPath === missedImport.path} onClick={() => void retryImport()}>Retry import</button>{' '}
               <button type="button" className="quiet-chip" disabled={retryingImport} onClick={dismissImport}>Dismiss</button>
@@ -1355,7 +1356,7 @@ export function App() {
               </BasesProvider></SearchVaultContext>
             )}
             {view.kind === 'calendar' && (
-              <CalendarView calendarImport={importRules} onOpenLinkedNote={openNote} dayHours={dayHours} onSaveDayHours={saveDayHours} weekNote={(date) => weekOf(date).path} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone} focusDate={assistantCalendar} onFocusDate={() => setAssistantCalendar(undefined)}
+              <CalendarView key={String(plugins.periodic)} periodicEnabled={plugins.periodic} calendarImport={importRules} onOpenLinkedNote={openNote} dayHours={dayHours} onSaveDayHours={saveDayHours} weekNote={(date) => weekOf(date).path} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone} focusDate={assistantCalendar} onFocusDate={() => setAssistantCalendar(undefined)}
                 timerEnabled={plugins.timer}
                 dayOf={dayOf}
                 textOf={textOf}
@@ -1369,7 +1370,7 @@ export function App() {
                 onTaskChanged={taskChanged}
                 onDeleteDailyTask={deleteDailyTask}
                 vault={status.name}
-                onManageCategories={() => go({ kind: 'settings', section: 'periodic' })}
+                onManageCategories={plugins.periodic ? () => go({ kind: 'settings', section: 'periodic' }) : undefined}
                 planCalendars={planCalendars}
                 onChooseCalendar={chooseCalendar}
                 warning={calendarWarning}

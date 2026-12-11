@@ -865,3 +865,31 @@ it('keeps a paused countdown and an elapsed stopwatch distinct in the timer read
   expect(screen.getByRole('timer', { name: 'Time elapsed' })).toHaveTextContent('35:23');
   expect(screen.queryByRole('progressbar')).toBeNull();
 });
+
+it('creates and edits calendar events with Periodic notes off, leaving even existing linked tasks untouched', async () => {
+  const readDay = vi.fn(dayOf), readText = vi.fn(textOf), write = vi.fn(), open = vi.fn();
+  const linked = { id: 'existing', calendar: 'home', title: 'Linked event', start: at(DAY, 600), end: at(DAY, 630), allDay: false, writable: true,
+    url: taskUrl({ vault: 'copy', note: 'day.md', id: 'work' }) };
+  calendar.events = [linked];
+  render(<CalendarView periodicEnabled={false} focusDate={{ time: DAY.getTime(), token: 1 }} dayOf={readDay} textOf={readText}
+    categories={['code']} timer={timer()} onStartTimer={vi.fn()} onOpenDay={open} onWrite={write} onWriteTask={write}
+    onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} vault="copy" planCalendars={{}} onChooseCalendar={vi.fn()} />);
+  const user = userEvent.setup();
+  for (const id of ['cal-open-day', 'cal-new-task', 'cal-day-tasks', 'cal-activity', 'timer-start']) expect(screen.queryByTestId(id)).toBeNull();
+  await user.dblClick(await screen.findByTestId('cal-plan'));
+  const editor = screen.getByRole('dialog', { name: 'Edit event' });
+  expect(editor).toBeVisible();
+  await user.keyboard('{Escape}');
+  draw(screen.getByTestId('cal-col'), 13 * 60, 14 * 60, 52);
+  await user.type(screen.getByRole('textbox', { name: 'Event name' }), 'Library visit');
+  await user.click(screen.getByTestId('block-save'));
+  await waitFor(() => expect(calendar.events).toHaveLength(2));
+  expect(calendar.events[1]).toMatchObject({ title: 'Library visit', calendar: 'home' });
+  expect(calendar.events[1]?.url).toBeFalsy();
+  await user.click(screen.getByTestId('cal-day-head'));
+  expect(screen.getByTestId('cal-view')).toHaveAttribute('data-mode', 'week');
+  expect(open).not.toHaveBeenCalled();
+  expect(readDay).not.toHaveBeenCalled();
+  expect(readText).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+});

@@ -119,4 +119,39 @@ describe('a Markdown core with optional workflows', () => {
     await expect($('.habits-list')).toHaveText(expect.stringContaining('Take a midday walk'));
   });
 
+  it('uses Calendar and Periodic notes independently and restores their integration after reload', async () => {
+    const before = snapshotVault(root);
+    async function configure(calendar: boolean, periodic: boolean) {
+      await $('[data-testid="open-settings"]').click();
+      await $('[data-testid="settings-nav-plugins"]').click();
+      for (const [name, value] of [['Calendar', calendar], ['Periodic notes', periodic]] as const) {
+        const input = $(`[aria-label="Enable ${name}"]`);
+        if ((await input.isSelected()) !== value) await input.click();
+      }
+      await save();
+    }
+    await configure(true, false);
+    await $('[data-testid="open-calendar"]').click();
+    await $('[data-testid="cal-mode-day"]').click();
+    await expect($('[data-testid="cal-view"]')).toBeDisplayed();
+    await expect($('[data-testid="cal-open-day"]')).not.toBeExisting();
+    await expect($('[data-testid="cal-new-task"]')).not.toBeExisting();
+    await expect($('[data-testid="cal-day-tasks"]')).not.toBeExisting();
+    await screenshot('calendar-without-periodic-notes');
+    await browser.refresh(); await prepareWindow();
+    await expect($('[data-testid="cal-view"]')).toBeDisplayed();
+    await openFolders('Journal'); await openNote(DAY);
+    await expect($('[data-testid="periodic"]')).not.toBeExisting();
+
+    await configure(false, true);
+    await expect($('[data-testid="open-calendar"]')).not.toBeExisting();
+    await openFolders('Journal'); await openNote(DAY); await showTab('Tasks');
+    await expect($('[data-testid="periodic"]')).toBeDisplayed();
+    await configure(true, true);
+    await $('[data-testid="open-calendar"]').click();
+    await $('[data-testid="cal-mode-day"]').click();
+    await expect($('[data-testid="cal-open-day"]')).toBeDisplayed();
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
+  });
+
 });

@@ -2,7 +2,7 @@
 
 Epizen applies the [Codebase Design principles](https://github.com/mattpocock/skills/tree/main/skills/engineering/codebase-design)
 at its existing feature seams. A module owns behavior and its tests; its callers should not need
-to know its internal sequencing or dependencies. This is one application, not a plugin framework.
+to know its internal sequencing or dependencies. Feature modules ship as built-ins in the macOS application.
 
 ## Assistant
 
@@ -39,3 +39,14 @@ Native journeys prove changes against disposable vault copies and keep all unrel
 
 `App.tsx` continues to compose existing modules and shared navigation. Further extraction should
 move coherent behavior behind a smaller interface, not move its parameter list into another file.
+
+## Add or change a built-in plugin
+
+1. Give the feature a stable ID and a manifest under `src/lib/builtins/`. Register it in `src/lib/pluginCatalog.ts` and add a symbol in `src/components/PluginIcon.tsx`. Settings builds the switch and display controls from the catalog. Stored IDs belong to the vault, so keep the ID stable when renaming a feature.
+2. Declare standalone workspace views in `routes`. The workspace checks their owner on navigation, reload and Back. If the feature embeds content inside a core Markdown note, keep its plain-text representation available and check the effective plugin state at the embed and command entry points.
+3. Use `requires` for a feature that cannot run independently. For example, Language uses daily notes for its practice tab and lesson links. Enabling Language enables Periodic notes. Turning Periodic notes off pauses Language and retains its saved choices. Use `integrations` for extra capabilities shared with another module. Calendar can create events by itself. When Periodic notes is active too, it can also plan daily tasks. Gate both the control and the underlying I/O for that integration.
+4. Implement the view in its feature folder and keep parsing and update rules in its domain module. Use the existing typed bridge for vault, calendar or settings operations. Scope subscriptions to the active vault and unmount cleanup to the active view. Keep recoverable drafts outside any screen-level error boundary.
+5. Declare `views` and `sections` in the manifest for saved presentation choices. Read them with `usePluginDisplay(id)` and scope CSS to the feature surface. See the Calendar manifest for a starting view and the Habits manifest for configurable sections. The shared appearance tokens keep custom layouts consistent with the active theme.
+6. Cover the feature alone, with its integrations enabled, with each required parent paused, and after reload. Update the expected dependency behavior in `src/lib/plugins.test.ts` when adding a dependency. The pairwise test enables and removes every pair of switches. Add an interaction test that observes cleanup or absence of I/O, and run a disposable-vault journey when the integration can write a file.
+
+Search defaults on for both upgraded and fresh vaults. A saved off switch takes precedence. Navigation, Markdown editing and the recent-file picker remain workspace services when optional plugins are off.

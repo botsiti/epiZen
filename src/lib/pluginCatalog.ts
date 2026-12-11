@@ -46,6 +46,7 @@ interface PluginManifest {
   group: 'Workspace' | 'Daily life' | 'Planning';
   description: string;
   requires?: readonly PluginId[];
+  integrations?: readonly { plugin: PluginId; description: string }[];
   routes?: readonly PluginRouteKey[];
   setup?: { page: PluginSetupPage; label: string };
   viewLabel?: string;

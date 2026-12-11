@@ -205,7 +205,7 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
     value: pluginDraft,
     onChange: (next: PluginConfiguration) => { setPluginDraft(next); changed(); },
     onSetup: navigate,
-    calendarImportControl: taskCategories && <CalendarImportPreferences value={importsDraft ?? calendarImport ?? NO_CALENDAR_IMPORT} categories={taskCategories}
+    calendarImportControl: running.calendar && running.periodic && taskCategories && <CalendarImportPreferences value={importsDraft ?? calendarImport ?? NO_CALENDAR_IMPORT} categories={taskCategories}
       onChange={(next) => { setImportsDraft(next); changed(); }} />,
     calendarZoneControl: <CalendarZonePicker value={zoneDraft === undefined ? calendarTimeZone : zoneDraft ?? undefined} instant={today().getTime()}
       onSave={(zone) => { setZoneDraft(zone ?? null); changed(); return Promise.resolve(); }} />,

@@ -39,6 +39,7 @@ interface Props {
   focusDate?: { time: number; token: number };
   onFocusDate?: () => void;
   timerEnabled?: boolean;
+  periodicEnabled?: boolean;
   onManageCategories?: () => void;
   timeZone?: string;
   dayHours?: Hours;
@@ -104,7 +105,8 @@ function column(entry: DayEntry, textOf: Props['textOf'], events: CalendarEvent[
  * Calendar, never minutes in the note. The note's time blocks aren't drawn: they are the timer's
  * record, and the minutes are what counts.
  */
-export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, planCalendars, onChooseCalendar, warning }: Props) {
+export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled: configuredTimer = true, periodicEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, planCalendars, onChooseCalendar, warning }: Props) {
+  const timerEnabled = periodicEnabled && configuredTimer;
   const toneOf = useTaskColor();
   const display = usePluginDisplay('calendar');
   const [mode, setMode] = useState<Mode>(display.defaultView === 'Week' ? 'week' : display.defaultView === 'Day' ? 'day' : remembered.mode);
@@ -154,18 +156,19 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
   const entries = useMemo(() => {
     const day = new Date(time);
     const days = mode === 'week' ? Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(day), i)) : [day];
-    return days.map(dayOf);
-  }, [mode, time, dayOf]);
+    return periodicEnabled ? days.map(dayOf) : days.map((date): DayEntry => ({ date }));
+  }, [mode, time, dayOf, periodicEnabled]);
   const columns = useMemo(() => {
-    const taskOf = calendarTaskLookup(vault, textOf);
-    const follow = (link: TaskLink) => resolveTaskPath && link.vault === vault ? { ...link, note: resolveTaskPath(link.note, link.id) } : link;
+    const taskOf = calendarTaskLookup(periodicEnabled ? vault : undefined, textOf);
+    const follow = (link: TaskLink) => periodicEnabled && resolveTaskPath && link.vault === vault ? { ...link, note: resolveTaskPath(link.note, link.id) } : link;
     return entries.map((entry) => column(entry, textOf, planEvents, taskOf, zone, follow));
-  }, [entries, textOf, planEvents, zone, resolveTaskPath, vault]);
+  }, [entries, textOf, planEvents, zone, resolveTaskPath, vault, periodicEnabled]);
   const todayKey = now.getTime();
   const todayTasks = useMemo(() => {
+    if (!timerEnabled) return [];
     const entry = dayOf(new Date(todayKey));
     return taskRefs(entry, entry.path === undefined ? undefined : textOf(entry.path));
-  }, [dayOf, textOf, todayKey]);
+  }, [dayOf, textOf, todayKey, timerEnabled]);
   const summary = useMemo(() => rollup(entries), [entries]);
   const total = summary.totals.logged;
   // Each event once, though one that spans days is on each of them.
@@ -181,14 +184,14 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
       : monday.getMonth() === end.getMonth()
         ? `${monday.getDate()} – ${end.getDate()} ${formatDate(end, 'MMMM')}`
         : `${formatDate(monday, 'D MMM')} – ${formatDate(end, 'D MMM')}`;
-  const weekPath = mode === 'week' ? weekNote?.(monday) : undefined;
+  const weekPath = periodicEnabled && mode === 'week' ? weekNote?.(monday) : undefined;
   const step = (by: number) => show(mode, addDays(mode === 'week' ? monday : date, by * (mode === 'week' ? 7 : 1)));
 
   const dailyCategories = categories.filter((category) => !calendarImport.calendarOnlyCategories?.includes(textIdentity(category)));
-  const canAddDailyTask = (dailyCategories.length > 0 || !calendarImport.calendarOnlyCategories?.length);
+  const canAddDailyTask = periodicEnabled && (dailyCategories.length > 0 || !calendarImport.calendarOnlyCategories?.length);
   const calendarOnly = (category: string | undefined, calendar: string) => {
     const source = plans.calendars.find((item) => item.id === calendar);
-    return Boolean(source && calendarOnlySource(calendarImport, source))
+    return !periodicEnabled || Boolean(source && calendarOnlySource(calendarImport, source))
       || Boolean(category && calendarImport.calendarOnlyCategories?.includes(textIdentity(category)));
   };
 
@@ -361,18 +364,18 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
               {canAddDailyTask && <button type="button" className="nav-chip cal-add-task" onClick={() => setAdding(true)} data-testid="cal-new-task">
                 <CalendarGlyph name="plus" /> New task
               </button>}
-              {single && (
+              {periodicEnabled && single && (
                 <button type="button" className="nav-chip is-action" onClick={() => onOpenDay(single.date)} data-testid="cal-open-day">
                   Open daily note
                 </button>
               )}
             </nav>
             <div className="cal-heading-meta">
-              <button type="button" className="cal-activity-trigger" aria-haspopup="dialog" aria-label={`Show ${mode === 'week' ? 'weekly' : 'daily'} activity`}
+              {periodicEnabled && <button type="button" className="cal-activity-trigger" aria-haspopup="dialog" aria-label={`Show ${mode === 'week' ? 'weekly' : 'daily'} activity`}
                 onClick={(event) => setDetails({ panel: 'activity', trigger: event.currentTarget })} data-testid="cal-activity">
                 <span>{total ? <><strong>{formatMinutes(total)}</strong> logged</> : 'No time logged'}</span>
                 <span className="cal-activity-chevron" aria-hidden="true">›</span>
-              </button>
+              </button>}
               <span className="cal-period-label">{kicker}</span>
               {onSaveTimeZone && <CalendarZonePicker value={timeZone} instant={shown ? clock : calendarDayStart(first, zone)} onSave={async (next) => {
                 await onSaveTimeZone(next); setTimeError(undefined); setHighlight(undefined);
@@ -392,8 +395,9 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
           setEarly(false); setLate(false);
         }} />}
 
-      <div className={single ? 'cal-main is-day' : 'cal-main'}>
+      <div className={periodicEnabled && single ? 'cal-main is-day' : 'cal-main'}>
         <TimeGrid
+          periodicEnabled={periodicEnabled}
           focusEnabled={timerEnabled}
           rangeKey={`${mode}-${columns[0]?.key ?? ''}-${zone}`}
           scrollNowToken={scrollNowToken}
@@ -436,9 +440,13 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
           onEditPlan={(plan) => { activeTaskRef.current = plan.task; setDialog({ kind: 'plan', plan }); }}
           onOpenDay={onOpenDay}
           onOpenLinkedNote={onOpenLinkedNote}
-          onHead={(day) => (single ? onOpenDay(day) : show('day', day))}
+          onHead={(day) => {
+            if (!single) show('day', day);
+            else if (periodicEnabled) onOpenDay(day);
+            else show('week', day);
+          }}
         />
-        {single && (
+        {periodicEnabled && single && (
           <aside className="cal-side" data-testid="cal-day-tasks">
             <p className="tile-label">The day’s tasks</p>
             <p className="cal-side-total">
