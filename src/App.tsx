@@ -7,18 +7,19 @@ import { useWallpapers } from './components/settings/useWallpapers';
 import { appearanceSettings, type Appearance } from './lib/appearance';
 import { applyAppearanceTokens } from './components/settings/windowTheme';
 import { selectedTheme, themeRgb } from './lib/colorThemes';
-import { applyAppearance } from './lib/api';
+import { isTauri } from '@tauri-apps/api/core';
+import { applyAppearance, onBreakResponse, takeBreakResponse, type BreakResponse } from './lib/api';
 import { collectHabits, withHabits, habitActive, habitHistory, habitStats, discoveredHabits, habitNameKey, scoreHabitHistory } from './lib/habits';
 import { HabitsPage } from './components/habits/HabitsPage';
 import { useHabitActions } from './components/habits/useHabitActions';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 'react';
+import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type UIEvent } from 'react';
 import { Calendar } from './components/Calendar';
 import { calendarDay, calendarZonePreference, systemCalendarZone } from './lib/calendarZone';
 import { calendarHours, type Hours } from './lib/schedule';
 import { CalendarView } from './components/calendar/CalendarView';
 import { BreakToast } from './components/calendar/BreakToast';
 import { chime } from './components/calendar/chime';
-import { buildBreakAlert, deliverSystemNotification, testBreakAlert, type BreakAlert } from './components/calendar/notifications';
+import { applyBreakResponse, buildBreakAlert, deliverSystemNotification, testBreakAlert, type BreakAlert } from './components/calendar/notifications';
 import { FocusTimerSettings } from './components/settings/FocusTimerSettings';
 import { HabitPreferences } from './components/habits/HabitPreferences';
 import { taskRefs } from './components/calendar/taskRefs';
@@ -908,15 +909,35 @@ export function App() {
   );
   const [breakAlert, setBreakAlert] = useState<BreakAlert>();
   const breakAlertSeq = useRef(0);
-  const handleTimerEvent = useCallback<NonNullable<TimerDeps['onEvent']>>((event, prefs) => {
+  const showBreakAlert = useCallback((alert: BreakAlert, round?: number) => {
+    setBreakAlert(alert);
+    void deliverSystemNotification(alert, round).catch((error: unknown) => {
+      setBreakAlert(current => current?.id === alert.id ? { ...current, deliveryError: reason(error) } : current);
+    });
+  }, []);
+  const handleTimerEvent = useCallback<NonNullable<TimerDeps['onEvent']>>((event, prefs, round) => {
     if (!prefs.breakNotifications) return;
     breakAlertSeq.current += 1;
     const alert = buildBreakAlert(event, breakAlertSeq.current);
-    setBreakAlert(alert);
-    void deliverSystemNotification(alert);
-  }, []);
+    showBreakAlert(alert, round);
+  }, [showBreakAlert]);
   const timerDeps = useMemo((): TimerDeps => ({ save: (state) => updateSettings({ timer: state }), write: writeBlock, chime, onEvent: handleTimerEvent }), [writeBlock, handleTimerEvent]);
   const timer = useTimer(timerDeps, settings.timer, status?.state === 'open', plugins.timer);
+  const handleBreakResponse = useEffectEvent((response: BreakResponse) => {
+    if (plugins.timer && applyBreakResponse(response, timer, vault, dayKey(focusToday))) setBreakAlert(undefined);
+  });
+  useEffect(() => {
+    if (!isTauri() || !vault) return;
+    let active = true;
+    const receive = () => {
+      if (active) void takeBreakResponse().then(response => {
+        if (active && response) handleBreakResponse(response);
+      }).catch(() => undefined);
+    };
+    const stop = onBreakResponse(receive);
+    void stop.then(receive).catch(() => undefined);
+    return () => { active = false; void stop.then(unlisten => unlisten()).catch(() => undefined); };
+  }, [vault]);
   useEffect(() => { timerBusy.current = Boolean(timer.state.session || timer.state.rest || timer.state.pending.length || timer.saveError); }, [timer.state, timer.saveError]);
   const [noteMenu, setNoteMenu] = useState<{ path: string; x: number; y: number; node?: GraphNode }>();
   const [noteAction, setNoteAction] = useState<{ path: string; action: Exclude<NoteAction, 'reveal'> }>();
@@ -1427,8 +1448,7 @@ export function App() {
                   onTestNotification={() => {
                     breakAlertSeq.current += 1;
                     const alert = testBreakAlert(breakAlertSeq.current, timer.state.prefs.rest);
-                    setBreakAlert(alert);
-                    void deliverSystemNotification(alert);
+                    showBreakAlert(alert);
                   }}
                   onOpenStatistics={plugins.statistics ? () => go({ kind: 'statistics' }) : undefined}
                 />

@@ -1,4 +1,6 @@
-import { timerNotify } from '../../lib/api';
+import { isTauri } from '@tauri-apps/api/core';
+import type { TimerApi } from './useTimer';
+import { timerNotify, type BreakResponse } from '../../lib/api';
 import type { TimerEvent } from '../../lib/timer';
 
 export interface BreakAlert {
@@ -12,6 +14,8 @@ export interface BreakAlert {
   secondaryLabel?: string;
   breakKind?: 'short' | 'long';
   breakSeconds?: number;
+  preview?: boolean;
+  deliveryError?: string;
   autoDismissMs?: number;
 }
 
@@ -86,24 +90,27 @@ export function testBreakAlert(id: number, shortBreakSeconds: number): BreakAler
     tone: 'rest',
     kicker: `Short break · ${dur}`,
     title: 'You finished a Pomodoro. Time to relax.',
+    preview: true,
     body: 'Notifications and your selected break melody will appear here when a round finishes.',
     autoDismissMs: 8_000,
   };
 }
 
-/** Fires a native macOS notification (or Web Notification outside Tauri); never throws. */
-export async function deliverSystemNotification(alert: Pick<BreakAlert, 'title' | 'body' | 'kicker'>): Promise<void> {
-  try {
-    await timerNotify('Epizen', alert.title, alert.kicker);
-    return;
-  } catch {
-    // Non-Tauri web preview or test environment: fall back to browser Notification when granted.
+export async function deliverSystemNotification(alert: BreakAlert, round?: number): Promise<void> {
+  if (isTauri()) {
+    await timerNotify(alert.kicker, alert.title, alert.body, round, alert.preview);
+  } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    new Notification(alert.kicker, { body: `${alert.title}\n${alert.body}` });
   }
-  if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-    try {
-      new Notification(alert.title, { body: alert.body });
-    } catch {
-      // Ignore browser notification failure.
-    }
-  }
+}
+
+/** A banner can stay in Notification Center after its round is handled or its vault is closed. */
+export function applyBreakResponse(response: BreakResponse, timer: Pick<TimerApi, 'state' | 'startRest' | 'skipBreakToFocus'>, vault: string | undefined, today: string) {
+  const pending = timer.state.pendingBreak;
+  if (!timer.state.prefs.breakNotifications || !pending || pending.completedAt !== response.round ||
+    pending.task.vault !== vault || pending.task.day !== today) return false;
+  if (response.action === 'start-break') timer.startRest(pending.seconds, pending.kind);
+  else if (response.action === 'skip-break') timer.skipBreakToFocus();
+  else return false;
+  return true;
 }

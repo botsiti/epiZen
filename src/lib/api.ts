@@ -172,7 +172,11 @@ export const onTrayCommand = (handler: (command: unknown) => void) => listen<unk
 /** In the main window: the round or rest it published has run out, though its own timers may be held back. */
 export const onTimerDue = (handler: () => void) => listen('epizen://timer-due', handler);
 /** Posts a local macOS notification when a Pomodoro focus round or break ends. */
-export const timerNotify = (title: string, body: string, subtitle?: string) => invoke<void>('timer_notify', { title, body, subtitle });
+export const timerNotify = (title: string, subtitle: string, body: string, round?: number, preview = false) =>
+  invoke<void>('timer_notify', { title, subtitle, body, round, preview });
+export interface BreakResponse { action: 'start-break' | 'skip-break'; round: number }
+export const takeBreakResponse = () => invoke<BreakResponse | null>('take_break_response');
+export const onBreakResponse = (handle: () => void) => listen('epizen://break-response', handle);
 /** In the panel: what the main window last published; `null` before it has. */
 export const focusRecording = (sound: 'rain' | 'forest') => invoke<ArrayBuffer>('tray_recording', { sound });
 /** What the panel shows, as last published; `null` before the main window has published. */

@@ -2,6 +2,9 @@ use std::{env, fs, path::Path, process::Command};
 
 fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=native/TimerNotifications.m");
+        cc::Build::new().file("native/TimerNotifications.m").flag("-fobjc-arc").compile("epizen_notifications");
+        println!("cargo:rustc-link-lib=framework=UserNotifications");
         let source = "native/LocalSpeech.swift";
         println!("cargo:rerun-if-changed={source}");
         println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");

@@ -88,6 +88,7 @@ export function BreakToast({ alert, rest, onStartBreak, onSkipBreak, onStartNext
           <span className="break-toast-kicker">{alert.kicker}</span>
           <strong className="break-toast-title">{alert.title}</strong>
           <p className="break-toast-body">{alert.body}</p>
+          {alert.deliveryError && <p className="break-toast-body" role="alert">{alert.deliveryError}</p>}
         </div>
         <button type="button" className="break-toast-close" aria-label="Dismiss notification" onClick={onDismiss} data-testid="break-toast-dismiss">
           ×
