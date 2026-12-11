@@ -3,11 +3,11 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
-## 0.27.0 — in preparation
+## 0.27.0 — 2026-12-11
 
 Vault Search supports Obsidian query operators and embedded searches. Calendar can run on its
 own and keep routine events out of daily task lists. Reading notes and resolving calendar
-task links do less work in large vaults. The macOS package now supports Intel and Apple Silicon.
+task links do less work in large vaults. Pomodoro alerts use macOS Notification Center. Calendar occurrences can be tracked individually, Statistics combines focus views and current-month habits use elapsed days. The macOS package supports Intel and Apple Silicon.
 [Release notes](releases/0.27.0.md).
 
 ## 0.26.0 — 2026-12-08
