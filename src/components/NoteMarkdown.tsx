@@ -1,8 +1,10 @@
+import { SearchVaultContext } from './workspace/searchContext';
+import { EmbeddedSearch } from './workspace/EmbeddedSearch';
 import { createContext, useContext, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { VaultFile } from '../lib/api';
-import { markdownLinkTarget, resolveLink } from '../lib/links';
+import { markdownLinkTarget, linkResolver } from '../lib/links';
 import { highlightInk, remarkHighlights } from '../lib/highlights';
 import { parseVaultUrl, remarkCallouts, remarkWikilinks, urlTransform } from '../lib/markdown';
 import { VaultImage } from './VaultImage';
@@ -12,6 +14,18 @@ import { BaseDocument } from './bases/BaseDocument';
 import { ErrorBoundary } from './ErrorBoundary';
 import { useBases } from './bases/context';
 import { baseBlockOccurrence } from '../lib/bases/document';
+
+// All note fragments in a render share the same immutable vault listing. Only link-bearing
+// notes need the index, and switching vaults or refreshing the listing releases it.
+const resolvers = new WeakMap<VaultFile[], ReturnType<typeof linkResolver>>();
+function resolveLink(target: string, files: VaultFile[], from: string) {
+  let resolve = resolvers.get(files);
+  if (!resolve) {
+    resolve = linkResolver(files);
+    resolvers.set(files, resolve);
+  }
+  return resolve(target, from);
+}
 
 const remarkPlugins = [remarkGfm, remarkCallouts, remarkHighlights, remarkWikilinks];
 interface Props {
@@ -28,7 +42,12 @@ const components: Components = {
     const { path, body, onOpenLink, onChangeBase, onRecoverBase } = useNote();
     const bases = useBases();
     const enabled = bases?.enabled !== false;
+    const searchVault = useContext(SearchVaultContext);
     const code = node?.children[0], languages = code?.type === 'element' ? code.properties.className : undefined;
+    if (searchVault && Array.isArray(languages) && languages.includes('language-query') && code?.type === 'element') {
+      const query = code.children.filter((child) => child.type === 'text').map((child) => child.value).join('').trim();
+      return <ErrorBoundary label="Embedded search"><EmbeddedSearch vault={searchVault} query={query} onOpen={(target, newTab) => onOpenLink('/' + target, path, newTab)} /></ErrorBoundary>;
+    }
     const language = Array.isArray(languages) && languages.includes('language-base') ? 'base' : Array.isArray(languages) && languages.includes('language-dataview') ? 'dataview' : undefined;
     if (language && (enabled || language === 'base') && code?.type === 'element') {
       const source = code.children.filter((child) => child.type === 'text').map((child) => child.value).join('').replace(/\n$/, '');

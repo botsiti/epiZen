@@ -49,6 +49,8 @@ export function PluginOptions({ plugin, folders, calendarZoneControl, calendarIm
   const onLanguage = (language: LanguageSettings) => update({ ...configuration, language });
   return <>
     {plugin.id !== 'spike' && <div className="plugin-options plugin-display-options" aria-label={`${plugin.name} display settings`}>
+      {plugin.requires && <p className="preferences-footnote">Requires {plugin.requires.map((id) => manifests[id].name).join(', ')}.</p>}
+      {plugin.integrations?.map((integration) => <p key={integration.plugin} className="preferences-footnote"><strong>With {manifests[integration.plugin].name}</strong> · {integration.description}</p>)}
       <label>Layout<select aria-label={`${plugin.name} layout`} value={display[plugin.id].density} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], density: event.target.value as 'comfortable' | 'compact' } })}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
       {plugin.views && <label>{plugin.viewLabel}<select aria-label={`${plugin.name} default view`} value={display[plugin.id].defaultView} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], defaultView: event.target.value } })}>{plugin.views.map((view) => <option key={view}>{view}</option>)}</select></label>}
       {plugin.id === 'calendar' && calendarZoneControl && <div className="plugin-zone-setting"><span>Calendar time zone</span>{calendarZoneControl}</div>}

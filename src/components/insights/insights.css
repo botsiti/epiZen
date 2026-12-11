@@ -12,6 +12,7 @@
 .insight-card h2 { margin: 0; font-size: 16px; }
 .insight-subtitle { margin: 5px 0 16px; }
 .insight-card-head { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.insight-card-head { align-items: center; margin-bottom: 16px; }
 .insight-range { display: flex; gap: 4px; align-items: start; }
 .focus-activity { --day-step: 16px; --month-height: 22px; }
 .activity-heading, .activity-records-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }

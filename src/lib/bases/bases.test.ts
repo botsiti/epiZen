@@ -1,6 +1,5 @@
 // @vitest-environment node
 import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MUSIC_BASE, MUSIC_DATAVIEW, GENRE_DATAVIEW } from '../../../test/fixtures/music-base';
 import { appendBase, baseRows, lookupRow, parseBase, propertyValue, queryBase, tableSource, type BaseRow } from './bases';
@@ -40,7 +39,7 @@ describe('Obsidian-compatible vault tables', () => {
     expect(found.length).toBeGreaterThan(3);
     expect(found.every((r) => Number(propertyValue(r, 'rating')) >= 80)).toBe(true);
     expect(found.map((r) => propertyValue(r, 'file.name'))).toContain('Glasshouse Weather');
-    expect(readFileSync(join(folder.pathname, '00. Music 2026 MOC.md'), 'utf8')).toBe(texts.get('Rating/music/00. Music 2026 MOC.md'));
+    expect(readFileSync(new URL('00. Music 2026 MOC.md', folder), 'utf8')).toBe(texts.get('Rating/music/00. Music 2026 MOC.md'));
   });
   it('marks unreadable text and malformed properties instead of silently treating them as empty', () => {
     const indexed = baseRows([{ path: 'Missing.md', kind: 'note' }, { path: 'Broken.md', kind: 'note' }, { path: 'Blank.md', kind: 'note' }], new Map([['Broken.md', '---\nrating: [\n---\nStill here'], ['Blank.md', 'Hello']]));

@@ -23,11 +23,12 @@ interface Props {
   history?: readonly PomodoroRecord[];
   today: Date;
   vault?: string;
+  embedded?: boolean;
   onOpenStatistics?: () => void;
 }
 
 /** Visual Pomodoro statistics across Today, Week, Month and Year with category breakdown. */
-export function PomodoroStats({ days, history, today, vault, onOpenStatistics }: Props) {
+export function PomodoroStats({ days, history, today, vault, embedded, onOpenStatistics }: Props) {
   const taskColor = useTaskColor();
   const [period, setPeriod] = useState<PomodoroPeriod>('today');
   const [inspectedKey, setInspectedKey] = useState<string>();
@@ -83,15 +84,15 @@ export function PomodoroStats({ days, history, today, vault, onOpenStatistics }:
   const fallbackPeriod = PERIODS.find((item) => item.id !== period && stats.periods[item.id].sessions > 0);
 
   return (
-    <section className="card glass pomo-stats" aria-labelledby="pomo-stats-title" data-testid="pomodoro-stats">
-      <div className="pomo-stats-top">
+    <section className={embedded ? "pomo-stats is-embedded" : "card glass pomo-stats"} aria-label="Pomodoro statistics" data-testid="pomodoro-stats">
+      {!embedded && <div className="pomo-stats-top">
         <h2 id="pomo-stats-title">Pomodoro statistics</h2>
         {onOpenStatistics && (
           <button type="button" className="pomo-stats-link" onClick={onOpenStatistics}>
             Open Statistics
           </button>
         )}
-      </div>
+      </div>}
 
       <div className="pomo-stats-head">
         <div className="pomo-hero-metric" data-testid="pomo-hero-metric">

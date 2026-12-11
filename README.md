@@ -114,9 +114,18 @@ from the same panels. Disabling a plugin retains its choices and leaves Markdown
 
 ## Install
 
-Download the macOS Apple Silicon ZIP from [Releases](https://github.com/botsiti/epiZen/releases),
-unzip it and move `Epizen.app` to Applications. The current releases are ad-hoc signed, not Apple
-Developer ID notarized. Each release includes its compatibility and validation notes plus a SHA-256 checksum.
+For 0.27.0 and later, download the **macOS universal ZIP** from the release, unzip it and drag
+**Epizen.app** into Applications. The same app contains the Intel and Apple Silicon executables
+and its built-in plugins. The web interface targets the macOS WebKit shipped with Safari 16.4 or newer. Earlier releases offer an Apple Silicon ZIP. The release notes identify
+the signing status. An ad-hoc signed build may require approval in System Settings → Privacy &
+Security on first launch. Each archive has a SHA-256 checksum. [GitHub Releases](https://github.com/botsiti/epiZen/releases)
+
+Open a vault and choose **Settings → Plugins** to enable the workflows you want. Search is
+available immediately with **⌘⇧F**. For example, enter `path:"Meeting notes/" file:review`
+or `task-todo:(call OR email)`. To keep an iCloud calendar out of daily tasks, open **Settings →
+Calendar → Daily note tasks** and choose **Calendar only** for that calendar. Routine calendars
+start with this choice unless they already have an explicit import preference.
+
 
 ## Develop and verify
 
@@ -132,5 +141,5 @@ EPIZEN_VAULT="$EPIZEN_DEMO/vault" npm run tauri dev
 
 `npm run check:fast` runs the daytime checks; `npm run check` also runs desktop E2E.
 [AGENTS.md](AGENTS.md) describes the working agreement, [DESIGN.md](DESIGN.md) the interface,
-and [REVIEW.md](REVIEW.md) the review priorities. See [RELEASING.md](RELEASING.md) for versioning,
+and [REVIEW.md](REVIEW.md) the review priorities. The [built-in plugin guide](docs/module-design.md#add-or-change-a-built-in-plugin) describes how to add a module, style it and test its dependencies. See [RELEASING.md](RELEASING.md) for versioning,
 production builds and GitHub Releases.

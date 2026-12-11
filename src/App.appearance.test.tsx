@@ -25,6 +25,7 @@ it('keeps the live workspace when an appearance save returns older plugin settin
       case 'vault_status':
         vaultReads++;
         return { state: 'open', root, name: 'Demo' };
+      case 'read_vault_snapshot': return { files: [], notes: [], folders: [] };
       case 'list_files':
       case 'read_all_notes':
       case 'list_folders':

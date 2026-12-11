@@ -1,7 +1,7 @@
 {
   "name": "epizen",
   "private": true,
-  "version": "0.26.0",
+  "version": "0.27.0",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -22,7 +22,8 @@
     "check:fast": "node scripts/check.mjs --fast",
     "version:check": "node scripts/version.mjs --check",
     "version:bump": "node scripts/version.mjs",
-    "release:package": "node scripts/package-release.mjs"
+    "release:package": "node scripts/package-release.mjs",
+    "release:build": "tauri build --target universal-apple-darwin --bundles app --config src-tauri/tauri.universal.conf.json"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.4",

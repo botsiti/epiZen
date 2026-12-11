@@ -48,7 +48,8 @@ interface EditorAutosave {
   saved: boolean;
   error?: string;
   schedule: (job: PendingWrite, immediate?: boolean) => void;
-  cancelPending: () => void;
+  keepInvalid: (draft: () => string) => void;
+  isWriting: () => boolean;
   pauseTimer: () => void;
   clearError: () => void;
   discard: () => void;
@@ -74,6 +75,7 @@ function useEditorAutosave(recoveryName: string): EditorAutosave {
   const runningRef = useRef<Promise<string | undefined> | undefined>(undefined);
   const errorRef = useRef<string | undefined>(undefined);
   const draftRef = useRef<(() => string) | undefined>(undefined);
+  const invalidRef = useRef(false);
   const discardedRef = useRef(false);
   const mountedRef = useRef(true);
 
@@ -97,7 +99,6 @@ function useEditorAutosave(recoveryName: string): EditorAutosave {
       while (queuedRef.current) {
         const job = queuedRef.current;
         queuedRef.current = undefined;
-        draftRef.current = job.draft;
         try {
           await job.run();
           failedJobRef.current = undefined;
@@ -114,7 +115,7 @@ function useEditorAutosave(recoveryName: string): EditorAutosave {
           setSaved(false);
         } else {
           setError(undefined);
-          setSaved(true);
+          setSaved(!invalidRef.current);
         }
       }
       return errorRef.current;
@@ -133,10 +134,14 @@ function useEditorAutosave(recoveryName: string): EditorAutosave {
 
   useEffect(() => {
     mountedRef.current = true;
+    const finish = async () => {
+      const problem = await flush();
+      return problem || invalidRef.current ? recoveryName : undefined;
+    };
     const onAppClose = () =>
       discardedRef.current
         ? Promise.resolve(undefined)
-        : flush().then((problem) => (problem ? recoveryName : undefined));
+        : finish();
     const unregister = flushBeforeClose(onAppClose, 'note');
     return () => {
       mountedRef.current = false;
@@ -148,7 +153,7 @@ function useEditorAutosave(recoveryName: string): EditorAutosave {
       const getDraft = draftRef.current;
       const showRecovery = recoverRef.current;
       void trackSave(
-        flush().then((problem) => {
+        finish().then((problem) => {
           if (problem && getDraft && showRecovery) {
             showRecovery(recoveryName, getDraft(), 'The last edit could not be saved. You can copy it here.');
           }
@@ -162,6 +167,8 @@ function useEditorAutosave(recoveryName: string): EditorAutosave {
   const schedule = useCallback(
     (job: PendingWrite, immediate = false) => {
       discardedRef.current = false;
+      draftRef.current = job.draft;
+      invalidRef.current = false;
       queuedRef.current = job;
       failedJobRef.current = undefined;
       errorRef.current = undefined;
@@ -175,7 +182,13 @@ function useEditorAutosave(recoveryName: string): EditorAutosave {
     [flush],
   );
 
-  const cancelPending = useCallback(() => {
+  const keepInvalid = useCallback((draft: () => string) => {
+    invalidRef.current = true;
+    draftRef.current = draft;
+    failedJobRef.current = undefined;
+    errorRef.current = undefined;
+    setError(undefined);
+    setSaved(false);
     clearTimeout(timerRef.current);
     timerRef.current = undefined;
     queuedRef.current = undefined;
@@ -187,6 +200,8 @@ function useEditorAutosave(recoveryName: string): EditorAutosave {
   }, []);
 
   const clearError = useCallback(() => {
+    invalidRef.current = false;
+    draftRef.current = undefined;
     clearTimeout(timerRef.current);
     timerRef.current = undefined;
     queuedRef.current = undefined;
@@ -213,7 +228,7 @@ function useEditorAutosave(recoveryName: string): EditorAutosave {
 
   const hasPending = useCallback(() => Boolean(queuedRef.current || runningRef.current || errorRef.current), []);
 
-  return { saving, saved, error, schedule, cancelPending, pauseTimer, clearError, discard, retry, hasPending, flush };
+  return { saving, saved, error, schedule, keepInvalid, isWriting: () => Boolean(runningRef.current), pauseTimer, clearError, discard, retry, hasPending, flush };
 }
 
 interface DeleteAction {
@@ -548,7 +563,8 @@ export function EditTask({
   const [chosen, setChosen] = useState(task.category?.name);
   const [minutes, setMinutes] = useState(String(task.minutes ?? 0));
 
-  const autosave = useEditorAutosave(note ?? `task:${task.label || 'untitled'}`);
+  const [recoveryName] = useState(() => note ?? `task:${task.label || 'untitled'}`);
+  const autosave = useEditorAutosave(recoveryName);
 
   const commit = (next: TaskDraft, immediate: boolean) => {
     const base = baseRef.current;
@@ -556,17 +572,18 @@ export function EditTask({
     const doneChanged = Boolean(showCompletion) && next.done !== base.done;
     const fieldsChanged = next.words !== base.words || next.category !== base.category || parsedMinutes !== base.minutes;
 
+    const draft = () => `- [${next.done ? 'x' : ' '}] ${next.category ? `#daily/${next.category} — ` : ''}${next.words} [minutes::${next.minutesText}]`;
     if (parsedMinutes === undefined) {
-      autosave.cancelPending();
+      autosave.keepInvalid(draft);
       return;
     }
-    if (!doneChanged && !fieldsChanged) {
+    if (!doneChanged && !fieldsChanged && !autosave.isWriting()) {
       autosave.clearError();
       return;
     }
     const wordCheck = fieldsChanged ? validateTaskWords(next.words) : { label: base.label };
     if (wordCheck.error || wordCheck.label === undefined) {
-      autosave.cancelPending();
+      autosave.keepInvalid(draft);
       return;
     }
 
@@ -596,7 +613,7 @@ export function EditTask({
           baseRef.current = updated;
           setSavedBase(updated);
         },
-        draft: () => `${next.category ? `#daily/${next.category} — ` : ''}${next.words} [minutes::${parsedMinutes}]`,
+        draft,
       },
       immediate,
     );
@@ -627,7 +644,8 @@ export function EditTask({
         ? {
             title: `Delete “${savedBase.label || 'untitled'}”?`,
             note: `It goes from the note${along.length ? `, with ${along.join(' and ')}` : ''}, and so does anything written under it.`,
-            extra: focusIdOf(task.text) ? 'Linked events are also removed from connected calendars.' : undefined,
+            extra: focusIdOf(task.text)?.startsWith('cal-') ? 'The original calendar occurrence stays on your calendar.'
+              : focusIdOf(task.text) ? 'Linked events are also removed from connected calendars.' : undefined,
             actions: [{ label: 'Delete task', testId: 'edit-task-delete-confirm', run: onDeleteTask, discard: true, primary: true }],
           }
         : onRemoveFromCalendar
@@ -853,11 +871,13 @@ export function EditEvent({
   onCancel,
   onSave,
   onDelete,
+  onTrack,
 }: {
   event: CalendarEvent;
   when: string;
   onCancel: () => void;
   onSave: (fields: { title?: string; notes?: string }) => Promise<unknown>;
+  onTrack?: () => Promise<void>;
   onDelete?: () => Promise<void>;
 }) {
   const initialBase: EventBaseline = { title: event.title, notes: event.notes ?? '' };
@@ -867,18 +887,22 @@ export function EditEvent({
   const [title, setTitle] = useState(initialBase.title);
   const [notes, setNotes] = useState(initialBase.notes);
 
+  const [tracking, setTracking] = useState(false);
+  const [trackError, setTrackError] = useState('');
+  const readOnly = !event.writable || Boolean(onTrack && event.recurring);
   const autosave = useEditorAutosave(`event:${event.id}`);
 
   const commit = (next: EventBaseline) => {
     const base = baseRef.current;
+    const draft = () => next.notes ? `${next.title}\n\n${next.notes}` : next.title;
     const changedTitle = next.title !== base.title;
     const changedNotes = next.notes !== base.notes;
-    if (!changedTitle && !changedNotes) {
+    if (!changedTitle && !changedNotes && !autosave.isWriting()) {
       autosave.clearError();
       return;
     }
     if (changedTitle && !next.title.trim()) {
-      autosave.cancelPending();
+      autosave.keepInvalid(draft);
       return;
     }
     autosave.schedule({
@@ -895,8 +919,17 @@ export function EditEvent({
         baseRef.current = next;
         setSavedBase(next);
       },
-      draft: () => (next.notes ? `${next.title}\n\n${next.notes}` : next.title),
+      draft,
     });
+  };
+
+  const track = async () => {
+    if (!onTrack || tracking) return;
+    setTracking(true);
+    setTrackError('');
+    try { if (!await autosave.flush()) await onTrack(); }
+    catch (error) { setTrackError(reason(error)); }
+    finally { setTracking(false); }
   };
 
   const titleError = title !== savedBase.title && !title.trim() ? 'Enter a title to save.' : undefined;
@@ -914,6 +947,7 @@ export function EditEvent({
         Title
         <input
           autoFocus
+          readOnly={readOnly || tracking}
           value={title}
           aria-invalid={titleError ? true : undefined}
           aria-describedby={titleError ? 'edit-event-title-error' : undefined}
@@ -933,6 +967,7 @@ export function EditEvent({
       <label className="cal-editor-field">
         Description
         <textarea
+          readOnly={readOnly || tracking}
           rows={3}
           value={notes}
           onChange={(e) => {
@@ -943,6 +978,11 @@ export function EditEvent({
           data-testid="edit-event-notes"
         />
       </label>
+      {onTrack && <div>
+        <button type="button" className="quiet-chip" disabled={tracking || autosave.saving || Boolean(titleError)} onClick={() => void track()}>Track this occurrence</button>
+        <p className="cal-editor-meta">Record completion, minutes, and steps in this day’s note.</p>
+        {trackError && <p role="alert">{trackError}</p>}
+      </div>}
     </CalendarEditor>
   );
 }

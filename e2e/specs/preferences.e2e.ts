@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { snapshotVault, diffSnapshots } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
-import { clickAs, prepareWindow, pressCommand, screenshot, scrollIntoView } from '../support';
+import { clickAs, clickInPage, prepareWindow, pressCommand, screenshot, scrollIntoView } from '../support';
 
 const root = join(dirname(vaultCopy()), 'preferences-vault');
 async function select(css: string, value: string) {
@@ -35,6 +35,28 @@ async function saveColorTheme(name: string) {
 
 describe('focused preferences and file creation', () => {
   before(prepareWindow);
+  it('finds a file by folder and filename with the vault search shortcut', async () => {
+    await pressCommand('f', { shift: true });
+    const dialog = $('[role="dialog"][aria-label="Search in all files"]');
+    await dialog.$('input[type="search"]').setValue('path:Templates file:/^Weekly\\.md$/');
+    const result = dialog.$('button=Templates/Weekly.md');
+    await expect(result).toBeDisplayed();
+    await expect(dialog.$('.file-search-count')).toHaveText(expect.stringContaining('1 file'));
+    await screenshot('159-vault-file-search');
+    await result.click();
+    await expect($('[role="tab"][data-active="true"]')).toHaveAttribute('data-title', 'Weekly');
+  });
+
+  it('scopes an explorer folder search and applies an additional filename filter', async () => {
+    await clickAs('[data-testid="tree-folder"][data-path="Calendar"]', 'right');
+    await $('[role="menuitem"]=Search in folder…').click();
+    const dialog = $('[role="dialog"][aria-label="Search in “Calendar”"]');
+    await dialog.$('input[type="search"]').setValue('file:"Custom Quests.md" OR path:Templates/');
+    await expect(dialog.$('.file-search-count')).toHaveText(expect.stringContaining('1 file'));
+    await expect(dialog.$('button=Calendar/Custom Quests.md')).toBeDisplayed();
+    await dialog.$('button[aria-label="Close"]').click();
+  });
+
   it('connects existing daily notes and persists library sources without changing Markdown', async () => {
     const before = snapshotVault(root);
     await $('[data-testid="open-settings"]').click();
@@ -268,6 +290,35 @@ describe('focused preferences and file creation', () => {
     await pressCommand('o', { control: true, shift: true });
     expect(await $$('[role="tab"][data-pinned="false"]').length).toBe(1);
   });
+  it('keeps an iCloud block out of the vault when its destination is Calendar only', async () => {
+    const before = snapshotVault(root);
+    await $('[data-testid="open-settings"]').click();
+    await section('calendar');
+    const only = $('[aria-label="Calendar only for iCloud · Home"]');
+    await only.click();
+    await save();
+    await $('[data-testid="open-calendar"]').click();
+    await $('[data-testid="cal-col"]').waitForExist();
+    await browser.execute(() => {
+      const col = document.querySelector('[data-testid="cal-col"]')!;
+      const { top, height } = col.getBoundingClientRect();
+      const position = { bubbles: true, cancelable: true, button: 0, pointerId: 1, isPrimary: true, clientY: top + height / 2 };
+      col.dispatchEvent(new PointerEvent('pointerdown', position));
+      window.dispatchEvent(new PointerEvent('pointerup', position));
+    });
+    const pop = $('[data-testid="block-popover"]');
+    await pop.$('[data-testid="pick-new"]').setValue('Evening stretch');
+    await select('[data-testid="plan-calendar"]', 'home');
+    await expect(pop).toHaveText(expect.stringContaining('Saves in Calendar only.'));
+    await pop.$('[data-testid="block-save"]').click();
+    await expect($('[data-testid="cal-plan"][title*="Evening stretch"]')).toBeDisplayed();
+    await screenshot('calendar-only-icloud-block');
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
+    await $('[data-testid="open-settings"]').click(); await section('calendar');
+    await expect(only).toBeSelected();
+    await only.click(); await save();
+  });
+
   it('copies selected calendar occurrences only when a daily note is created', async () => {
     const before = snapshotVault(root);
     await $('[data-testid="open-settings"]').click();
@@ -275,7 +326,7 @@ describe('focused preferences and file creation', () => {
     const source = '[aria-label="Import from Google · Work"]';
     await $(source).click();
     await select('[aria-label="Other event titles in Google · Work"]', 'sport');
-    await $('.import-exclusions summary').click();
+    await $('.import-exclusions:not(.calendar-only-categories) summary').click();
     await $('[aria-label="Exclude routine"]').click();
     await save();
     await screenshot('calendar-daily-note-import');
@@ -302,6 +353,24 @@ describe('focused preferences and file creation', () => {
     expect(contents).not.toContain('#daily/routine');
     await $(cell).click();
     expect(readFileSync(join(root, path), 'utf8')).toBe(contents);
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([`added: ${path}`]);
+    await $('[data-testid="open-calendar"]').click();
+    const block = `[data-testid="cal-col"][data-date="${date}"] [data-testid="cal-plan"][title*="Weekly swim"]`;
+    await $('[data-testid="cal-mode-week"]').click();
+    for (let i = 0; i < 110 && !await $(`[data-testid="cal-col"][data-date="${date}"]`).isExisting(); i++) {
+      const shown = await $('[data-testid="cal-view"]').getAttribute('data-start');
+      await $(`[data-testid="cal-${shown && shown > date ? 'prev' : 'next'}"]`).click();
+    }
+    await $(block).waitForDisplayed();
+    // Overlapping fixtures have narrow lanes. Activate the named block’s own title.
+    await clickInPage(`${block} .cal-block-title`);
+    await expect($('[data-testid="edit-task-text"]')).toHaveValue('Weekly swim');
+    await $('[data-testid="edit-task"] input[type="checkbox"]').click();
+    await $('[data-testid="edit-task"]').$('button=+15').click();
+    await screenshot('calendar-imported-occurrence-task');
+    await $('[data-testid="edit-task-close"]').click();
+    await expect($(block)).toHaveText(expect.stringContaining('✓'));
+    expect(readFileSync(join(root, path), 'utf8')).toContain('- [x] #daily/sport — Weekly swim [minutes::15]');
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([`added: ${path}`]);
   });
 

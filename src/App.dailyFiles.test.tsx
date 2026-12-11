@@ -12,7 +12,7 @@ const previous = '2026-11-25.md';
 const target = 'Calendar/2026/days 2026/26.11.2026.md';
 const command = (key: string, shiftKey = false) => fireEvent.keyDown(window, { key, metaKey: true, shiftKey });
 
-function workspace(extraNotes: [string, string][] = [], focus = false, calendar?: { events: () => CalendarEvent[] }, calendarTimeZone?: string) {
+function workspace(extraNotes: [string, string][] = [], focus = false, calendar?: { events: () => CalendarEvent[] }, calendarTimeZone?: string, language = false) {
   const notes = new Map([
     [previous, builtInPeriodicText('day', new Date(2026, 10, 25)) + 'Searchable journal passage.\n'],
     ['Notes/Projects/Idea.md', 'A distinct line from the notebook.'],
@@ -22,7 +22,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
     const habit = newHabit(name!, '2026-01-01', id!);
     notes.set(habit.path, habit.text);
   }
-  const settings: Settings = { calendarTimeZone, leftSidebarOpen: false, vaults: { [root]: { complete: true, periodic: DEFAULT_PERIODIC, recognition: { preferred: { 'day:2026-11-25': previous } }, plugins: { periodic: true, habits: true, cbt: true, timer: focus || !!calendarTimeZone, calendar: !!calendar } } } };
+  const settings: Settings = { calendarTimeZone, leftSidebarOpen: false, vaults: { [root]: { complete: true, periodic: DEFAULT_PERIODIC, recognition: { preferred: { 'day:2026-11-25': previous } }, plugins: { language, periodic: true, habits: true, cbt: true, timer: focus || !!calendarTimeZone, calendar: !!calendar } } } };
   if (focus) {
     const now = Date.now();
     settings.timer = { prefs: { mode: 'stopwatch', minutes: 25, rest: 367 }, pending: [], session: {
@@ -34,6 +34,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
     const { path, text, expected, patch } = args as { path: string; text: string; expected: string; patch: Settings };
     switch (command) {
       case 'vault_status': return { state: 'open', root, name: 'Test', dailyNaming: { folder: 'Calendar', format: 'YYYY/[days ]YYYY/DD.MM.YYYY' } };
+      case 'read_vault_snapshot': return { files: [...notes.keys()].map((path) => ({ path, kind: 'note' })), folders: ['Notes', 'Notes/Projects'], notes: [...notes].map(([path, text]) => ({ path, text })) };
       case 'list_files': return [...notes.keys()].map((path) => ({ path, kind: 'note' }));
       case 'read_all_notes': return [...notes].map(([path, text]) => ({ path, text }));
       case 'list_folders': return ['Notes', 'Notes/Projects'];
@@ -259,4 +260,18 @@ it('opens ordinary notes in the chosen view and uses the saved editor mode behin
   await user.click(screen.getByRole('button', { name: 'Switch to reading mode' }));
   expect((await screen.findByTestId('note')).querySelector('u')).toHaveTextContent('A distinct line');
   expect(notes.get(path)).toBe('<u>A distinct line</u>');
+});
+
+it('opens a language study note as a rule card and still allows explicit Markdown editing', async () => {
+  const path = 'English/Study Notes/Make vs Do.md';
+  const text = '---\ntype: language-study-note\nlanguage: en\nconcept: Make vs Do\n---\n# Make vs Do\n';
+  const { notes, user } = workspace([[path, text]], false, undefined, undefined, true);
+  await screen.findByTestId('markdown-home');
+  command('f', true);
+  const search = await screen.findByRole('searchbox', { name: 'Search in all files' });
+  await user.type(search, 'file:"Make vs Do.md"{Enter}');
+  expect(await screen.findByTestId('study-note-page')).toBeVisible();
+  command('e');
+  expect(await screen.findByTestId('note-editor')).toBeVisible();
+  expect(notes.get(path)).toBe(text);
 });

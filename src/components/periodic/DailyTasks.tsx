@@ -9,6 +9,7 @@ import {
   type MouseEvent,
 } from 'react';
 import { formatMinutes, type Day, type DaySubtask, type DayTask } from '../../lib/day';
+import { textIdentity } from '../../lib/text';
 import { useTaskColor } from '../CategoryColors';
 import { primeChime } from '../calendar/chime';
 import type { PeriodicActions, PeriodicSpec } from './types';
@@ -30,6 +31,8 @@ interface TasksTabProps {
 /** Redesigned Daily Note Tasks tab: full-width progressive-disclosure composer + editorial task sheets with inline subtasks. */
 export function DailyTasksView({ day, spec, actions, isToday, onOpenMenu }: TasksTabProps) {
   const [completedOpen, setCompletedOpen] = useState(true);
+  const categories = spec.categories.filter((cat) => !spec.calendarOnlyCategories?.includes(textIdentity(cat)));
+  const canCompose = categories.length > 0 || !spec.calendarOnlyCategories?.length;
   const openTasks = useMemo(() => day.tasks.filter((task) => !task.done), [day.tasks]);
   const completedTasks = useMemo(() => day.tasks.filter((task) => task.done), [day.tasks]);
 
@@ -43,12 +46,12 @@ export function DailyTasksView({ day, spec, actions, isToday, onOpenMenu }: Task
 
   return (
     <div className="tasks-tab" data-testid="tasks-tab">
-      <TaskComposer categories={spec.categories} onAdd={actions.onAddTask} />
+      {canCompose && <TaskComposer categories={categories} onAdd={actions.onAddTask} />}
 
       {day.tasks.length === 0 ? (
         <div className="tasks-empty glass" data-testid="tasks-empty">
           <p className="kicker">No tasks yet</p>
-          <p className="tasks-empty-copy">Add a task above. It saves directly under the note’s Tasks heading.</p>
+          <p className="tasks-empty-copy">{canCompose ? 'Add a task above. It saves directly under the note’s Tasks heading.' : 'All configured categories are calendar only.'}</p>
         </div>
       ) : (
         <>

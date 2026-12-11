@@ -49,6 +49,7 @@ export interface PeriodicSpec {
   media: ReadonlyMap<string, MediaItem>;
   /** The task categories the vault uses, most used first. */
   categories: string[];
+  calendarOnlyCategories?: string[];
   questPresets?: Record<import('../../lib/quests').Tier, number>;
   questAreas?: readonly { name: string; color: string }[];
   scoredDay?: { text: string; day: import('../../lib/day').Day };
@@ -82,7 +83,7 @@ export interface PeriodicActions {
   /** The minutes spent on a task already on the day's list. */
   onSetMinutes: (task: { line: number }, minutes: number) => void;
   /** A task's words, category and minutes, rewritten on its line. */
-  onEditTask: (task: { line: number; label: string; category?: { name: string } }, edit: TaskEdit) => void;
+  onEditTask: (task: DayTask, edit: TaskEdit) => Promise<DayTask>;
   /** A task taken out of the note, with what is written under it. */
   onDeleteTask: (task: Pick<DayTask, 'line' | 'text' | 'done'>) => Promise<void>;
   /** A focus round on one of today's tasks (the timer logs into today's note). */

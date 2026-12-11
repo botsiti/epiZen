@@ -125,7 +125,7 @@ export function usePlans(from: number, to: number): PlansApi {
       change(async () => {
         const made = await createEvent(event);
         return (list) => [...list.filter((event) => !same(made)(event)), made];
-      }, 'The task is saved in its note. Calendar could not confirm the plan'),
+      }, event.url ? 'The task is saved in its note. Calendar could not confirm the plan' : 'Calendar could not confirm the event'),
     move: (at, start, end) =>
       change(async () => {
         const moved = await updateEvent(at, { start, end });

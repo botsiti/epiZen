@@ -24,6 +24,7 @@ mod wallpapers;
 mod rewards;
 mod settings;
 mod tray;
+mod timer_notifications;
 mod vault;
 mod vault_management;
 
@@ -173,6 +174,12 @@ async fn read_base(state: Shared<'_>, root: String, path: String) -> Result<Stri
 }
 
 #[tauri::command]
+async fn read_canvas_text(state: Shared<'_>, root: String, path: String) -> Result<String, String> {
+    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.vault_for_note(Some(&root))?.read_canvas_text(&path).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn create_base(state: Shared<'_>, root: String, path: String, text: String) -> Result<(), String> {
     let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
     let vault = guard.vault()?;
@@ -193,6 +200,12 @@ async fn write_note_scoped(state: Shared<'_>, root: String, path: String, text: 
     let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
     let vault = guard.vault_for_note(Some(&root))?;
     vault.write_note(&path, &text, &expected).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn read_vault_snapshot(state: Shared<'_>, root: String) -> Result<vault::VaultSnapshot, String> {
+    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.vault_for_note(Some(&root))?.snapshot().map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -437,23 +450,6 @@ fn calendar_open_settings(accounts: Option<bool>) -> Result<(), String> {
     Ok(())
 }
 
-/// Posts a local macOS notification when a Pomodoro round or break ends.
-/// Arguments travel via `argv` so task labels are never interpolated into AppleScript source.
-#[tauri::command]
-fn timer_notify(title: String, body: String, subtitle: Option<String>) -> Result<(), String> {
-    #[cfg(all(target_os = "macos", not(feature = "e2e")))]
-    {
-        const SCRIPT: &str = "on run argv\nset nBody to item 1 of argv\nset nTitle to item 2 of argv\nset nSub to item 3 of argv\nif nSub is not \"\" then\ndisplay notification nBody with title nTitle subtitle nSub\nelse\ndisplay notification nBody with title nTitle\nend if\nend run";
-        std::process::Command::new("/usr/bin/osascript")
-            .args(["-e", SCRIPT, "--", &body, &title, subtitle.as_deref().unwrap_or("")])
-            .spawn()
-            .map_err(|err| err.to_string())?;
-    }
-    #[cfg(not(all(target_os = "macos", not(feature = "e2e"))))]
-    let _ = (title, body, subtitle);
-    Ok(())
-}
-
 /// Closing waits for the editor's last save. Once the frontend can listen (`guarded`), a close or
 /// quit is held and the frontend is asked to save; it lets go with `close_now` (`done`).
 #[derive(Default)]
@@ -526,6 +522,7 @@ pub fn run() {
             _ => {}
         })
         .setup(|app| {
+            timer_notifications::install(app.handle());
             // Tests point this at a temporary folder, so they never read or change real settings.
             let dir = match std::env::var_os("EPIZEN_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
                 Some(dir) => PathBuf::from(dir),
@@ -577,10 +574,12 @@ pub fn run() {
             list_files,
             read_note,
             read_base,
+            read_canvas_text,
             create_base,
             write_base,
             write_note_scoped,
             read_all_notes,
+            read_vault_snapshot,
             read_image,
             reveal_file,
             save_expense_photo,
@@ -616,7 +615,7 @@ pub fn run() {
             calendar_update,
             calendar_delete,
             calendar_open_settings,
-            timer_notify,
+            timer_notifications::timer_notify, timer_notifications::take_break_response,
             tray::tray_publish,
             tray::tray_state,
             tray::tray_recording,

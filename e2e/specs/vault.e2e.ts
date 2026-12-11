@@ -185,6 +185,11 @@ describe('the demo vault', () => {
       expect(widths.dot).toBeLessThan(widths.target);
     }
     await screenshot('101-statistics');
+    await $('button=Pomodoro').click();
+    await expect($('[data-testid="pomodoro-stats"]')).toBeDisplayed();
+    await screenshot('101-statistics-pomodoro');
+    await $('button=Focus time').click();
+    await expect($('[data-testid="pomodoro-stats"]')).not.toBeExisting();
     await browser.setWindowSize(1280, 820);
   });
 
@@ -1269,6 +1274,9 @@ describe('the demo vault', () => {
     expect(Math.abs((menu?.top ?? -999) - clicked.y)).toBeLessThan(2);
     await $('[data-testid="focus-menu-edit"]').click();
     await $('[data-testid="edit-task-text"]').waitForDisplayed();
+    // A concurrent Markdown editor replaces the task in the disposable vault.
+    const outside = added.replace('evening run [minutes::30]', 'outside revision [minutes::30]');
+    writeFileSync(file, outside);
     await browser.execute((value) => {
       const field = document.querySelector<HTMLInputElement>('[data-testid="edit-task-text"]');
       field?.focus();
@@ -1276,6 +1284,13 @@ describe('the demo vault', () => {
       document.execCommand('insertText', false, value);
     }, 'evening run by the river');
     await screenshot('54-edit-task');
+    await $('[data-testid="edit-task-close"]').click();
+    await expect($('[data-testid="edit-task"] [role="alert"]')).toHaveText(expect.stringContaining('This task changed'));
+    await expect($('[data-testid="edit-task-text"]')).toHaveValue('evening run by the river');
+    expect(read()).toBe(outside);
+    writeFileSync(file, added);
+    await $('[data-testid="edit-task-retry"]').click();
+    await expect($('[data-testid="edit-task-status"]')).toHaveText('Saved');
     await $('[data-testid="edit-task-close"]').click();
     await expect($('[data-testid="edit-task"]')).not.toBeExisting();
     const edited = added.replace('evening run [minutes::30]', 'evening run by the river [minutes::30]');

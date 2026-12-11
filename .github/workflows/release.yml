@@ -29,7 +29,7 @@ jobs:
       - name: Install Rust
         run: |
           rustup toolchain install
-          rustup target add aarch64-apple-darwin
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
@@ -44,16 +44,63 @@ jobs:
           test -s "releases/$VERSION.md"
           git merge-base --is-ancestor HEAD origin/main
       - run: npm run check:fast
-      - name: Build production app
-        run: npm run tauri -- build --target aarch64-apple-darwin --bundles app
-      - name: Sign locally and package
-        run: npm run release:package -- src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Epizen.app
-      - name: Smoke-check the signed production app on a vault copy
-        run: python3 scripts/smoke-release.py src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Epizen.app
+      - name: Prepare Developer ID signing
+        env:
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [[ -z "$IDENTITY$CERTIFICATE$APPLE_ID$APPLE_PASSWORD$APPLE_TEAM_ID$CERTIFICATE_PASSWORD" ]]; then exit 0; fi
+          : "${IDENTITY:?}" "${CERTIFICATE:?}" "${APPLE_ID:?}" "${APPLE_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
+          keychain="$RUNNER_TEMP/epizen-signing.keychain-db"
+          pass="$(openssl rand -hex 32)"
+          cert="$RUNNER_TEMP/epizen-signing.p12"
+          trap 'rm -f "$cert"' EXIT
+          umask 077
+          printf '%s' "$CERTIFICATE" | base64 -D > "$cert"
+          security create-keychain -p "$pass" "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security import "$cert" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain"
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          echo "EPIZEN_NOTARIZED=1" >> "$GITHUB_ENV"
+      - name: Build universal production app
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [[ "$EPIZEN_NOTARIZED" == 1 ]]; then
+            config=$(jq -nc --arg id "$APPLE_SIGNING_IDENTITY" '{bundle:{macOS:{signingIdentity:$id}}}')
+            npm run release:build -- --config "$config"
+          else
+            unset APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            npm run release:build
+          fi
+      - name: Package and smoke-check the distributable archive
+        run: |
+          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/Epizen.app
+          args=()
+          if [[ "$EPIZEN_NOTARIZED" == 1 ]]; then args+=(--require-notarized); fi
+          npm run release:package -- "$app" "${args[@]}"
+          (cd release-artifacts && shasum -a 256 -c SHA256SUMS)
+          ditto -x -k release-artifacts/*_universal.zip "$RUNNER_TEMP/epizen-install"
+          python3 scripts/smoke-release.py "$RUNNER_TEMP/epizen-install/Epizen.app"
       - name: Publish versioned release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          gh release create "$TAG" "release-artifacts/Epizen_${VERSION}_macOS_arm64.zip" release-artifacts/SHA256SUMS --verify-tag --title "Epizen $VERSION" --notes-file "releases/$VERSION.md" --latest
+          cp "releases/$VERSION.md" "$RUNNER_TEMP/epizen-notes.md"
+          if [[ "$EPIZEN_NOTARIZED" == 1 ]]; then
+            echo "This universal macOS download is Developer ID signed and Apple notarized." >> "$RUNNER_TEMP/epizen-notes.md"
+          else
+            echo "This universal macOS download is ad-hoc signed. Gatekeeper may require approval on first launch." >> "$RUNNER_TEMP/epizen-notes.md"
+          fi
+          gh release create "$TAG" "release-artifacts/Epizen_${VERSION}_macOS_universal.zip" release-artifacts/SHA256SUMS --verify-tag --title "Epizen $VERSION" --notes-file "$RUNNER_TEMP/epizen-notes.md" --latest

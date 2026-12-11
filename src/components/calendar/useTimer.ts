@@ -35,7 +35,7 @@ export interface TimerDeps {
   write: (block: PendingBlock) => Promise<void>;
   chime: (kind: 'focus' | 'rest' | 'long-break', melody?: TimerPrefs['melody']) => void;
   /** Called whenever a Pomodoro round or break completes, for desktop & in-app notifications. */
-  onEvent?: (event: TimerEvent, prefs: TimerPrefs) => void;
+  onEvent?: (event: TimerEvent, prefs: TimerPrefs, pendingRound?: number) => void;
 }
 
 export interface TimerView {
@@ -141,7 +141,7 @@ class TimerRuntime {
       this.deps.chime(cue, state.prefs.melody);
     }
     this.set(state);
-    if (event) this.deps.onEvent?.(event, state.prefs);
+    if (event) this.deps.onEvent?.(event, state.prefs, state.pendingBreak?.completedAt);
   }
 
   private set(next: TimerState) {

@@ -104,7 +104,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   small glass pill in the cover's corner, the maker faint below, and "See all" to the library.
   Quests start with eight cards and lead to a dedicated month-by-month quest page. Statistics has
   a selectable daily focus grid, a category donut for a chosen period, and habit bars filled by
-  completed days out of the calendar days in each month. Only tasks within an explicit `[!habits]`
+  completed days out of days elapsed through today for the current month and all calendar days for completed months. Only tasks within an explicit `[!habits]`
   callout count as habits. The focus detail panel stays 240px high, with long days scrolling inside;
   changing days never moves the grid. When the grid overflows, it starts at the most recent days.
   Its hovered or selected dot enlarges within a stationary hit
@@ -290,7 +290,7 @@ Each plan has one destination. The picker shows the account, calendar name and c
   occurrence's scheduled date and time. Linked tasks show their current description, category and
   logged minutes and completion checkbox. Saving completion updates the source note and its plan
   percentage, even after the event moves to another day. Completed blocks show a check beside the title. Writable
-  events without a linked task save their title and description to Apple Calendar.
+  single events without a linked task can save their title and description to Apple Calendar. Track this occurrence gives an event its own task in the daily note. Repeating events and read-only subscriptions support local completion, steps and minutes. Newly imported tasks carry an occurrence-specific focus ID.
 - **Not drawn**: the time blocks under the notes' tasks. They are the timer's record; the minutes
   are what counts, and the calendar is Calendar.
 - **Day**: one wide column and, beside it, the day's tasks with their minutes; pointing at one
@@ -303,7 +303,7 @@ Each plan has one destination. The picker shows the account, calendar name and c
   rounds per long break, auto-start break / next Pomodoro toggles, break notifications (native macOS banner
   plus a zero-blur in-app `.break-toast`) and synthesized Web Audio break melodies with live preview. Both
   Focus timer settings and Statistics include visual Pomodoro statistics across Today, Week, Month and Year
-  with category-stacked bar charts and category breakdowns. The sidebar pill carries the task and time while
+  with category-stacked bar charts and category breakdowns. Statistics switches between Focus time and Pomodoro in one card. The macOS break-ready banner offers Start break and Skip for the pending round. The sidebar pill carries the task and time while
   the session is active.
 - **Writes**: drawing on empty time (a drag, or a click for half an hour, on 15-minute marks) plans
   a task: an event in Calendar written as Senioro writes one (the category as its title, the task's

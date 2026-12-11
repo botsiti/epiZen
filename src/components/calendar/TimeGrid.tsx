@@ -16,6 +16,7 @@ import type { PlansApi } from './usePlans';
 
 /** A plan on a day: its event in Calendar, and the task it is bound to, when Epizen finds it. */
 export interface GridPlan extends PlanBlock {
+  canTrack?: boolean;
   task?: DayTaskRef;
   /** The task's note is this day's, so the task can be timed from here. */
   here: boolean;
@@ -28,13 +29,14 @@ export interface Column {
   key: string;
   /** Apple Calendar's timed events, and its all-day ones. */
   plans: GridPlan[];
-  allDay: CalendarEvent[];
+  allDay: GridPlan[];
   tasks: DayTaskRef[];
   /** Minutes the day's note logs. */
   total: number;
 }
 
 interface Props {
+  periodicEnabled?: boolean;
   /** Identifies the displayed range/mode/zone so transient gestures clear without remounting. */
   rangeKey: string;
   /** Incremented by explicit "Today" navigation to recenter the current time when off-screen. */
@@ -59,6 +61,7 @@ interface Props {
   plans: Pick<PlansApi, 'calendars'> & { loading?: boolean };
   /** The calendar a plan of that category goes to, unless another is picked. */
   calendarFor: (category?: string) => CalendarInfo | undefined;
+  calendarOnly: (category: string | undefined, calendar: string) => boolean;
   /** Plans a task (new or the day's) from `start` to `end`, in that calendar. */
   onPlan: (date: Date, start: number, end: number, choice: TaskChoice, calendar: string) => Promise<unknown>;
   onMovePlan: (date: Date, plan: GridPlan, start: number, end: number, edge: DragEdge) => Promise<unknown>;
@@ -304,7 +307,7 @@ export function TimeGrid(props: Props) {
     else if (plan.here && columns[col]) onOpenDay(columns[col].date);
   };
   const openEditor = (plan: GridPlan) => {
-    if (clicked.current || held.has(plan.key) || (!plan.task && !plan.event.writable)) return;
+    if (clicked.current || held.has(plan.key) || (!plan.task && !plan.canTrack && !plan.event.writable)) return;
     close();
     onEditPlan(plan);
   };
@@ -348,7 +351,7 @@ export function TimeGrid(props: Props) {
                 type="button"
                 className={`cal-day-head${col.key === todayKey ? ' is-today' : ''}${weekend ? ' is-weekend' : ''}`}
                 onClick={() => onHead(col.date)}
-                title={wide ? 'Open the day’s page' : 'Show this day'}
+                title={!wide ? 'Show this day' : props.periodicEnabled === false ? 'Show this week' : 'Open the day’s page'}
                 data-testid="cal-day-head"
                 data-date={col.key}
               >
@@ -365,11 +368,14 @@ export function TimeGrid(props: Props) {
             <span className="cal-allday-label">all-day</span>
             {columns.map((col) => (
               <div key={col.key} className="cal-allday-day">
-                {col.allDay.map((event) => (
-                  <span key={`${event.id}@${event.start}`} className="cal-allday-event" style={{ '--tone': toneOf(event) } as CSSProperties} title={event.notes ? `${event.title} · ${event.notes}` : event.title}>
-                    {event.title}
-                  </span>
-                ))}
+                {col.allDay.map(plan => {
+                  const { event } = plan;
+                  const label = plan.task?.task.label ?? event.title;
+                  return <button type="button" key={plan.key} className="cal-allday-event" style={{ '--tone': toneOf(event) } as CSSProperties}
+                    disabled={!plan.canTrack && !plan.task && !event.writable} onClick={() => openEditor(plan)} title={event.notes ?? event.title}>
+                    {plan.task?.task.done && '✓ '}{label}
+                  </button>;
+                })}
               </div>
             ))}
           </div>
@@ -419,7 +425,8 @@ export function TimeGrid(props: Props) {
                   const top = item.start;
                   const tall = item.end - top;
                   const { start, end } = item.range;
-                  const fixed = plan.cut || !plan.event.writable;
+                  const sourceProtected = plan.canTrack && (plan.event.recurring || plan.task);
+                  const fixed = plan.cut || !plan.event.writable || Boolean(sourceProtected);
                   const words = wordsOf(plan);
                   const notes = words.notes?.split('\n')[0];
                   const calendar = plans.calendars.find((one) => one.id === plan.event.calendar)?.title;
@@ -465,7 +472,7 @@ export function TimeGrid(props: Props) {
                         </span>
                       </span>
                       {tall >= 28 && notes && <span className="cal-block-notes">{notes}</span>}
-                      {tall >= 22 && plan.event.writable && (
+                      {tall >= 22 && !sourceProtected && plan.event.writable && (
                         <button type="button" className="cal-block-x" aria-label={plan.task ? 'Delete this task' : 'Delete this event'} title={plan.task ? 'Delete this task' : 'Delete this event from Calendar'} onClick={() => askDeletePlan(c, plan)} data-testid="cal-plan-delete">
                           ×
                         </button>
@@ -488,6 +495,7 @@ export function TimeGrid(props: Props) {
         </div>
         {popover?.kind === 'new' && (
           <NewPlan
+            eventOnly={props.periodicEnabled === false}
             key={`${popover.col}-${popover.start}-${popover.end}`}
             at={popover}
             date={columns[popover.col]?.date ?? new Date()}
@@ -495,6 +503,7 @@ export function TimeGrid(props: Props) {
             categories={categories}
             plans={plans}
             calendarFor={calendarFor}
+            calendarOnly={props.calendarOnly}
             onCancel={close}
             onManageCalendars={props.onManageCalendars}
             onSave={save}
@@ -577,22 +586,26 @@ function Fold({ edge, open, from, to, hidden, onToggle, onConfigure }: { edge: '
  * A plan for the time drawn uses an existing or new task and a writable destination.
  */
 function NewPlan({
+  eventOnly,
   at,
   date,
   tasks,
   categories,
   plans,
   calendarFor,
+  calendarOnly,
   onManageCalendars,
   onCancel,
   onSave,
 }: {
+  eventOnly: boolean;
   at: { x: number; y: number; start: number; end: number };
   date: Date;
   tasks: DayTaskRef[];
   categories: string[];
   plans: Pick<PlansApi, 'calendars'> & { loading?: boolean };
   calendarFor: (category?: string) => CalendarInfo | undefined;
+  calendarOnly: (category: string | undefined, calendar: string) => boolean;
   onCancel: () => void;
   onManageCalendars: (trigger: HTMLElement) => void;
   onSave: (choice: TaskChoice, calendar: string) => void;
@@ -611,7 +624,11 @@ function NewPlan({
       <p className="kicker">
         {formatDate(date, 'ddd D MMM')} · {clock(at.start)}–{clock(at.end)} · {formatMinutes(at.end - at.start)}
       </p>
-      <TaskPicker tasks={tasks} categories={categories} value={choice} onChange={setChoice} onSubmit={() => submit()} autoFocus />
+      {eventOnly ? <input className="pick-new" aria-label="Event name" placeholder="Event name" autoFocus maxLength={300}
+        onChange={(event) => {
+          const words = event.target.value.trim();
+          setChoice(words ? { kind: 'new', words, category: '' } : undefined);
+        }} /> : <TaskPicker tasks={tasks} categories={categories} value={choice} onChange={setChoice} onSubmit={() => submit()} autoFocus />}
       <div className="plan-calendar">
         <label htmlFor="new-plan-calendar">Calendar</label>
         <i aria-hidden="true" style={{ background: calendar?.color }} />
@@ -622,6 +639,7 @@ function NewPlan({
         <button className="plan-manage" type="button" aria-label="Manage calendars" title="Manage calendars" aria-haspopup="dialog"
           onClick={(event) => onManageCalendars(event.currentTarget)}>…</button>
       </div>
+      {calendar && calendarOnly(choice?.category, calendar.id) && <p className="field-hint">Saves in Calendar only.</p>}
       <div className="popover-actions">
         <button type="button" className="quiet-chip" onClick={onCancel}>
           Cancel
@@ -670,11 +688,11 @@ function PlanMenu({
       running={running}
       onFocus={(how) => item && onFocus(item, how)}
       onOpenDay={onOpenDay}
-      onEdit={plan.task || plan.event.writable ? onEdit : undefined}
+      onEdit={plan.task || plan.canTrack || plan.event.writable ? onEdit : undefined}
       editLabel={plan.task ? undefined : 'Edit event…'}
-      onDelete={plan.event.writable ? onDelete : undefined}
+      onDelete={!(plan.canTrack && (plan.task || plan.event.recurring)) && plan.event.writable ? onDelete : undefined}
       deleteLabel="Delete from Calendar…"
-      onDeleteTask={plan.task && plan.event.writable ? onDeleteTask : undefined}
+      onDeleteTask={!plan.canTrack && plan.task && plan.event.writable ? onDeleteTask : undefined}
       onClose={onClose}
     />
   );

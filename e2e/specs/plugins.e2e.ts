@@ -1,4 +1,5 @@
 import { $, browser, expect } from '@wdio/globals';
+import type { StoredWorkspace } from '../../src/lib/tabs';
 import { dirname, join } from 'node:path';
 import { snapshotVault, diffSnapshots } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
@@ -117,6 +118,46 @@ describe('a Markdown core with optional workflows', () => {
     await $('[data-testid="open-habits"]').click();
     await $('[aria-label="Habit collection"]').$('button*=Active').click();
     await expect($('.habits-list')).toHaveText(expect.stringContaining('Take a midday walk'));
+  });
+
+  it('uses Calendar and Periodic notes independently and restores their integration after reload', async () => {
+    const before = snapshotVault(root);
+    async function configure(calendar: boolean, periodic: boolean) {
+      await $('[data-testid="open-settings"]').click();
+      await $('[data-testid="settings-nav-plugins"]').click();
+      for (const [name, value] of [['Calendar', calendar], ['Periodic notes', periodic]] as const) {
+        const input = $(`[aria-label="Enable ${name}"]`);
+        if ((await input.isSelected()) !== value) await input.click();
+      }
+      await save();
+    }
+    await configure(true, false);
+    await $('[data-testid="open-calendar"]').click();
+    await $('[data-testid="cal-mode-day"]').click();
+    await expect($('[data-testid="cal-view"]')).toBeDisplayed();
+    await expect($('[data-testid="cal-open-day"]')).not.toBeExisting();
+    await expect($('[data-testid="cal-new-task"]')).not.toBeExisting();
+    await expect($('[data-testid="cal-day-tasks"]')).not.toBeExisting();
+    await screenshot('calendar-without-periodic-notes');
+    await browser.waitUntil(() => browser.execute(async () => {
+      const { core } = (window as unknown as { __TAURI__: { core: { invoke: (cmd: string) => Promise<{ workspace?: StoredWorkspace }> } } }).__TAURI__;
+      const { workspace } = await core.invoke('get_settings');
+      return workspace?.tabs[workspace.active]?.view.kind === 'calendar';
+    }), { timeoutMsg: 'Calendar was not persisted as the active tab before reloading' });
+    await browser.refresh(); await prepareWindow();
+    await expect($('[data-testid="cal-view"]')).toBeDisplayed();
+    await openFolders('Journal'); await openNote(DAY);
+    await expect($('[data-testid="periodic"]')).not.toBeExisting();
+
+    await configure(false, true);
+    await expect($('[data-testid="open-calendar"]')).not.toBeExisting();
+    await openFolders('Journal'); await openNote(DAY); await showTab('Tasks');
+    await expect($('[data-testid="periodic"]')).toBeDisplayed();
+    await configure(true, true);
+    await $('[data-testid="open-calendar"]').click();
+    await $('[data-testid="cal-mode-day"]').click();
+    await expect($('[data-testid="cal-open-day"]')).toBeDisplayed();
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
   });
 
 });

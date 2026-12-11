@@ -24,8 +24,8 @@ export function SettingsNameList({ title, noun, description, items, onAdd, onRen
     const emptyAddition = item.discardable && !item.name.trim();
     const action = emptyAddition ? 'Discard' : item.archived ? 'Restore' : 'Archive';
     return <li key={item.id} className="catalog-row" style={{ '--item-color': item.color } as CSSProperties}>
-      {onColor && <input className="catalog-color" type="color" aria-label={`Color for ${label}`} title={`Color for ${label}`}
-        value={item.color} onChange={(event) => onColor(item.id, event.target.value)} />}
+      {onColor && <label className="catalog-swatch" title={`Color for ${label}`}><input className="catalog-color" type="color" aria-label={`Color for ${label}`} title={`Color for ${label}`}
+        value={item.color} onChange={(event) => onColor(item.id, event.target.value)} /></label>}
       <label className="catalog-name">
         {!onColor && <span className="settings-color-dot" aria-hidden="true" />}
         <input aria-label={`${noun === 'sphere' ? 'Sphere' : 'Category'} name · ${label}`} placeholder={`New ${noun}`} maxLength={80}

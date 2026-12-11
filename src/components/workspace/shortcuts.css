@@ -18,3 +18,14 @@
 .file-finder-results button:hover, .file-finder-results button:focus-visible { background: var(--surface); }
 .file-finder-results span, .file-finder-results small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .file-finder-results small { color: var(--text-muted); }
+.file-search-options, .file-search-count { color: var(--text-muted); font-size: 13px; }
+.file-search-options > label { display: inline-flex; align-items: center; gap: 5px; margin: 8px 12px 0 0; }
+.file-search-options input { width: auto; }
+.file-search-options summary { cursor: pointer; }
+.file-search-count { display: flex; justify-content: space-between; align-items: center; }
+.file-search-history { display: grid; gap: 4px; }
+.file-search-history button { text-align: left; }
+.file-finder-expanded small { white-space: pre-wrap; overflow-wrap: anywhere; }
+.file-finder[data-density="compact"] .file-finder-results button { padding-block: 4px; gap: 2px; }
+.embedded-search { border-inline-start: 2px solid var(--border); padding-inline-start: var(--space-4); }
+.embedded-search > code { color: var(--text-muted); }

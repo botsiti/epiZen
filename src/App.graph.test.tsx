@@ -19,6 +19,7 @@ it('filters the graph, retries a preference save, opens an unresolved-note draft
     const args = payload as { path: string; patch: Settings };
     switch (command) {
       case 'vault_status': return { state: 'open', root, name: 'Test', graphExclusions: ['Hidden.md'] };
+      case 'read_vault_snapshot': return { files, folders: [], notes: [...texts].map(([path, text]) => ({ path, text })) };
       case 'list_files': return files;
       case 'list_folders': case 'list_wallpapers': return [];
       case 'read_all_notes': return [...texts].map(([path,text]) => ({path,text}));

@@ -11,11 +11,11 @@ import { useShortcuts } from './workspace/useShortcuts';
 vi.mock('../lib/api', () => ({ onMenu: () => Promise.resolve(() => {}) }));
 const tree = buildTree(['Notes/Projects/Selected.md', 'Notes/Elsewhere.md', 'Reading/Book.md', 'Habits/Walk.md', 'Templates/Daily.md', 'Notes/Templates/Example.md'].map((path) => ({ kind: 'note', path })));
 const noop = () => {};
-function Explorer({ onCreateFolder, onMoveNote }: Pick<Parameters<typeof Sidebar>[0], 'onCreateFolder' | 'onMoveNote'> = {}) {
+function Explorer({ onCreateFolder, onMoveNote, onSearchFiles, plugins }: Pick<Parameters<typeof Sidebar>[0], 'onCreateFolder' | 'onMoveNote' | 'onSearchFiles' | 'plugins'> = {}) {
   const [visible, setVisible] = useState(true);
   const explorer = useExplorer(tree, 'Notes/Projects/Selected.md');
   useShortcuts({ newFolder: noop, revealCurrent: noop, showExplorer: noop, recentFiles: noop, searchFiles: noop, newTab: noop, closeTab: noop, closeOthers: noop, editNote: noop, toggleLeftSidebar: () => setVisible((shown) => !shown), toggleRightSidebar: noop, toggleAssistant: noop, collapseFolders: explorer.collapseAll, newNote: noop, settings: noop, home: noop, library: noop, today: noop, back: noop, forward: noop, cycle: noop, showTab: noop });
-  return <>{visible && <Sidebar onCreateFolder={onCreateFolder} onMoveNote={onMoveNote} folderParent="Notes" vaultName="Test" tree={tree} selected="Notes/Projects/Selected.md" isFolderOpen={explorer.isOpen} onToggleFolder={explorer.toggle} onCollapseFolders={explorer.collapseAll} onOpenNote={noop} onHome={noop} onNewNote={noop} onOpenFolder={noop} onSettings={noop} onGraph={noop} onCalendar={noop} onLibrary={noop} onQuests={noop} onStatistics={noop} onNoteMenu={noop} />}</>;
+  return <>{visible && <Sidebar plugins={plugins} onSearchFiles={onSearchFiles} onCreateFolder={onCreateFolder} onMoveNote={onMoveNote} folderParent="Notes" vaultName="Test" tree={tree} selected="Notes/Projects/Selected.md" isFolderOpen={explorer.isOpen} onToggleFolder={explorer.toggle} onCollapseFolders={explorer.collapseAll} onOpenNote={noop} onHome={noop} onNewNote={noop} onOpenFolder={noop} onSettings={noop} onGraph={noop} onCalendar={noop} onLibrary={noop} onQuests={noop} onStatistics={noop} onNoteMenu={noop} />}</>;
 }
 
 it('collapses selected-note ancestors and nested folders, and retains state across hiding the explorer', () => {
@@ -105,9 +105,29 @@ it('distinguishes plugin destinations from notes and keeps modified clicks and t
   expect(open.mock.calls).toEqual([[true], [false]]);
   fireEvent.click(launcher.getByRole('button', { name: 'Manage plugins' }), { metaKey: true });
   expect(manage).toHaveBeenCalledWith(true);
+  rerender(<Sidebar {...props} plugins={{ ...ALL_PLUGINS, habits: false, periodic: false }} />);
+  expect(screen.getByTestId('tree-root-drop')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Habits' }).closest('li')).toHaveAttribute('role', 'treeitem');
+  expect(screen.getByRole('button', { name: 'Templates' })).toBeVisible();
   rerender(<Sidebar {...props} currentView="summaries" />);
   expect(launcher.getByRole('button', { name: 'Statistics', current: 'page' })).toBeVisible();
   rerender(<Sidebar {...props} currentView="settings" />);
   expect(launcher.queryByRole('button', { current: 'page' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Settings', current: 'page' })).toBeVisible();
+});
+
+it('offers scoped search for the selected folder and removes the command when Search is disabled', () => {
+  const search = vi.fn();
+  const { rerender } = render(<Explorer onSearchFiles={search} />);
+  const folder = screen.getByRole('button', { name: 'Projects' });
+  fireEvent.contextMenu(folder);
+  const item = screen.getByRole('menuitem', { name: 'Search in folder…' });
+  expect(item).toHaveFocus();
+  fireEvent.click(item);
+  expect(search).toHaveBeenCalledExactlyOnceWith('Notes/Projects');
+  expect(screen.queryByRole('menu')).toBeNull();
+  rerender(<Explorer onSearchFiles={search} plugins={{ ...ALL_PLUGINS, search: false }} />);
+  fireEvent.contextMenu(folder);
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Search vault' })).toBeNull();
 });

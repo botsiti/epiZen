@@ -62,6 +62,14 @@ pub struct NoteText {
     pub text: String,
 }
 
+/// Workspace indexes built from one traversal of the visible vault.
+#[derive(Debug, Serialize)]
+pub struct VaultSnapshot {
+    pub files: Vec<VaultFile>,
+    pub folders: Vec<String>,
+    pub notes: Vec<NoteText>,
+}
+
 /// One note edit, conditional on the text the frontend parsed.
 #[derive(Debug, Deserialize)]
 pub struct NoteEdit {
@@ -217,7 +225,7 @@ impl Vault {
     /// `.trash`, `.git`) and symlinks are skipped.
     pub fn list_files(&self) -> Result<Vec<VaultFile>, VaultError> {
         let mut files = Vec::new();
-        self.walk(&self.root, &mut files)?;
+        self.walk(&self.root, &mut files, None)?;
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(files)
     }
@@ -228,6 +236,37 @@ impl Vault {
 
     pub fn read_base(&self, path: &str) -> Result<String, VaultError> {
         Ok(fs::read_to_string(self.resolve(path, FileKind::Base)?)?)
+    }
+
+    /// Search only the labels and text stored in a JSON Canvas. Never follow embedded file or URL references.
+    pub fn read_canvas_text(&self, path: &str) -> Result<String, VaultError> {
+        use std::io::Read;
+        let relative = plain_path(path, FileKind::Attachment)?;
+        if !relative.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("canvas")) {
+            return Err(VaultError::WrongKind(path.to_owned()));
+        }
+        let real = self.resolve(path, FileKind::Attachment)?;
+        if real != self.root.join(relative) {
+            return Err(VaultError::InvalidPath(path.to_owned()));
+        }
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK);
+        }
+        let file = options.open(real)?;
+        let mut bytes = Vec::new();
+        const LIMIT: u64 = 16 * 1024 * 1024;
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT { return Err(io::Error::other("Canvas exceeds the search size limit").into()); }
+        #[derive(Deserialize)]
+        struct Element { text: Option<String>, label: Option<String> }
+        #[derive(Deserialize)]
+        struct Canvas { nodes: Vec<Element>, #[serde(default)] edges: Vec<Element> }
+        let canvas: Canvas = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        Ok(canvas.nodes.into_iter().chain(canvas.edges).flat_map(|node| [node.text, node.label]).flatten().collect::<Vec<_>>().join("\n"))
     }
 
     pub fn file_path(&self, path: &str) -> Result<PathBuf, VaultError> {
@@ -246,18 +285,49 @@ impl Vault {
     /// Every note's text, for links, backlinks and the graph. A note that can't be read as
     /// UTF-8 text is left out rather than failing the rest.
     pub fn read_all_notes(&self) -> Result<Vec<NoteText>, VaultError> {
-        Ok(self
-            .list_files()?
-            .into_iter()
+        Ok(self.read_listed_notes(&self.list_files()?))
+    }
+
+    fn read_listed_notes(&self, files: &[VaultFile]) -> Vec<NoteText> {
+        let paths: Vec<&str> = files.iter()
             .filter(|file| file.kind == FileKind::Note)
-            .filter_map(|file| {
-                let text = self.read_note(&file.path).ok()?;
-                Some(NoteText {
-                    path: file.path,
-                    text,
-                })
-            })
-            .collect())
+            .map(|file| file.path.as_str())
+            .collect();
+        let read = |chunk: &[&str]| -> Vec<NoteText> {
+            chunk.iter().filter_map(|&path| {
+                let text = self.read_note(path).ok()?;
+                Some(NoteText { path: path.to_owned(), text })
+            }).collect()
+        };
+
+        // Small vaults stay on the calling thread. Larger vaults share disk reads across
+        // a bounded number of workers, with at least 128 notes per worker on average.
+        let budget = (paths.len() / 128).min(8);
+        let workers = if budget < 2 { 1 } else {
+            std::thread::available_parallelism().map_or(1, usize::from).min(budget)
+        };
+        if workers == 1 { return read(&paths); }
+
+        std::thread::scope(|scope| {
+            let jobs: Vec<_> = paths.chunks(paths.len().div_ceil(workers)).map(|chunk| {
+                (chunk, std::thread::Builder::new().spawn_scoped(scope, move || read(chunk)))
+            }).collect();
+            // Join in path order, reading locally if the OS couldn't start a worker.
+            jobs.into_iter().flat_map(|(chunk, job)| match job {
+                Ok(worker) => worker.join().expect("vault reader panicked"),
+                Err(_) => read(chunk),
+            }).collect()
+        })
+    }
+
+    pub fn snapshot(&self) -> Result<VaultSnapshot, VaultError> {
+        let mut files = Vec::new();
+        let mut folders = Vec::new();
+        self.walk(&self.root, &mut files, Some(&mut folders))?;
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        folders.sort();
+        let notes = self.read_listed_notes(&files);
+        Ok(VaultSnapshot { files, folders, notes })
     }
 
     pub fn read_image(&self, path: &str) -> Result<Vec<u8>, VaultError> {
@@ -642,7 +712,7 @@ impl Vault {
         Err(kept(String::new()))
     }
 
-    fn walk(&self, dir: &Path, files: &mut Vec<VaultFile>) -> Result<(), VaultError> {
+    fn walk(&self, dir: &Path, files: &mut Vec<VaultFile>, mut folders: Option<&mut Vec<String>>) -> Result<(), VaultError> {
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
@@ -655,8 +725,13 @@ impl Vault {
             let file_type = entry.file_type()?;
             let path = entry.path();
             if file_type.is_dir() {
+                if let Some(list) = folders.as_deref_mut()
+                    && let Some(relative) = self.relative(&path)
+                {
+                    list.push(relative);
+                }
                 // One unreadable folder shouldn't hide the rest of the vault.
-                if self.walk(&path, files).is_err() {
+                if self.walk(&path, files, folders.as_deref_mut()).is_err() {
                     continue;
                 }
             } else if file_type.is_file()
@@ -882,6 +957,24 @@ mod tests {
         }
         let vault = Vault::open(dir.path()).unwrap();
         (dir, vault)
+    }
+
+    #[test]
+    fn canvas_search_reads_text_and_labels_and_rejects_other_files() {
+        let (_dir, vault) = vault_with(&[
+            ("Plans/Board.CANVAS", r#"{"nodes":[{"text":"First"},{"file":"private.md"},{"label":"Group"}],"edges":[{"label":"Next"}]}"#),
+            ("bad.canvas", "broken json"),
+            ("Other.pdf", "{}"),
+        ]);
+        assert_eq!(vault.read_canvas_text("Plans/Board.CANVAS").unwrap(), "First\nGroup\nNext");
+        for path in ["../Other.canvas", "Other.pdf", "bad.canvas", ".hidden/Board.canvas"] {
+            assert!(vault.read_canvas_text(path).is_err());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(vault.root.join("Plans/Board.CANVAS"), vault.root.join("Alias.canvas")).unwrap();
+            assert!(vault.read_canvas_text("Alias.canvas").is_err());
+        }
     }
 
     #[test]
@@ -1279,6 +1372,25 @@ mod tests {
             .map(|n| (n.path.as_str(), n.text.as_str()))
             .collect();
         assert_eq!(read, vec![("a.md", "[[b]]"), ("x/b.md", "День")]);
+    }
+
+    #[test]
+    fn large_snapshot_keeps_path_order_and_skips_unreadable_notes() {
+        let (dir, vault) = vault_with(&[("cover.png", "attachment")]);
+        let mut expected = Vec::new();
+        for index in 0..400 {
+            let path = format!("Note {index:03}.md");
+            if index % 57 == 0 {
+                fs::write(dir.path().join(path), [0xff]).unwrap();
+            } else {
+                let text = format!("Заметка {index}\r\n");
+                fs::write(dir.path().join(&path), &text).unwrap();
+                expected.push(NoteText { path, text });
+            }
+        }
+        let snapshot = vault.snapshot().unwrap();
+        assert_eq!(snapshot.files.len(), 401);
+        assert_eq!(snapshot.notes, expected);
     }
 
     #[test]

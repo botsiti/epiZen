@@ -48,6 +48,8 @@ export function pluginSettings(settings: Settings, root: string): PluginSettings
   const assistant = record(vault.assistant);
   return Object.fromEntries(PLUGINS.map(({ id }) => {
     if (typeof saved[id] === 'boolean') return [id, saved[id]];
+    // Vault search was a core command before it had its own switch.
+    if (id === 'search') return [id, true];
     if (id === 'editingToolbar') return [id, existing];
     if (id === 'spike') return [id, assistant.enabled === true || assistant.desktopPet === true];
     if (id === 'language') return [id, false];

@@ -12,6 +12,7 @@ import type { DayEntry } from '../../lib/rollup';
 import { DEFAULT_HOURS, type Hours } from '../../lib/schedule';
 import { dayKey, initialTimer, pause, start } from '../../lib/timer';
 import { TimerCard } from './Timer';
+import { NO_CALENDAR_IMPORT, type DailyCalendarImport } from '../../lib/dailyCalendarImport';
 import { CalendarView } from './CalendarView';
 import { useTaskPlans } from './useTaskPlans';
 import type { NoteChange } from './useNoteWriter';
@@ -26,6 +27,7 @@ const calendar = vi.hoisted(() => {
     calendars: [
       { id: 'home', title: 'Home', color: '#5b8def', writable: true, default: true },
       { id: 'sport', title: 'Sport', color: '#86d8ac', writable: true, default: false },
+      { id: 'r1', title: 'Routine', source: 'iCloud', color: '#09cf55', writable: true, default: false },
       { id: 'holidays', title: 'Holidays', color: '#e0707f', writable: false, default: false },
     ],
     events: [],
@@ -120,7 +122,7 @@ const dayHead = (date: Date) => {
   return head;
 };
 
-function setup(source = TEXT) {
+function setup(source = TEXT, calendarImport: DailyCalendarImport = NO_CALENDAR_IMPORT) {
   // Runs the edit on the day's text, as the app's writer does, and answers with the note's path.
   const onWrite = vi.fn<(date: Date, edit: (text: string) => string, failed: string) => Promise<string | undefined>>((_, edit) => {
     edit(TEXT);
@@ -134,6 +136,7 @@ function setup(source = TEXT) {
   function View() {
     const { remove } = useTaskPlans(onWriteTask, '/demo-vault', 'demo-vault');
     return <CalendarView
+      calendarImport={calendarImport}
       dayOf={(date) => sameDay(date, DAY) ? { date, path: 'day.md', day: parseDay(source) } : { date }}
       textOf={(path) => path === 'day.md' ? source : undefined}
       categories={['code', 'sport', 'book']}
@@ -265,6 +268,26 @@ describe('the calendar', () => {
     expect(onChooseCalendar).toHaveBeenCalledWith('sport', 'sport');
   });
 
+  it.each([
+    { target: 'r1', rules: NO_CALENDAR_IMPORT },
+    { target: 'sport', rules: { ...NO_CALENDAR_IMPORT, calendarOnlyCategories: ['code'] } },
+    { target: 'sport', rules: { ...NO_CALENDAR_IMPORT, calendarOnly: { sport: true } } },
+  ])('keeps a scheduled task in Calendar only for $target under $rules', async ({ target, rules }) => {
+    const { column, onWrite, onChooseCalendar } = setup(TEXT, rules);
+    draw(column, 18 * 60, 18 * 60);
+    const form = within(screen.getByTestId('block-popover'));
+    await userEvent.type(form.getByTestId('pick-new'), 'evening walk');
+    await userEvent.selectOptions(form.getByTestId('plan-calendar'), target);
+    expect(form.getByText('Saves in Calendar only.')).toBeVisible();
+    await userEvent.click(form.getByTestId('block-save'));
+    expect(await within(column).findByTestId('cal-plan')).toHaveAttribute('title', expect.stringContaining('evening walk'));
+    expect(calendar.events).toHaveLength(1);
+    expect(calendar.events[0]).toMatchObject({ title: 'code', notes: 'evening walk', calendar: target });
+    expect(calendar.events[0]?.url).toBeUndefined();
+    expect(onWrite).not.toHaveBeenCalled();
+    expect(onChooseCalendar).toHaveBeenCalledWith('code', target);
+  });
+
   it('moves a plan in Calendar by dragging it, and deletes it after asking', async () => {
     calendar.events = [{ id: 'dentist', calendar: 'home', title: 'Dentist', start: at(DAY, 15 * 60), end: at(DAY, 15 * 60 + 45), allDay: false, writable: true }];
     const { column, onWrite } = setup();
@@ -378,6 +401,49 @@ describe('the calendar', () => {
     await user.click(within(menu).getByTestId('focus-menu-delete'));
     expect(screen.getByTestId('plan-delete-popover')).toHaveTextContent('Delete 15:00–16:00 “Dentist”, check-up, from Calendar?');
     expect(onStartTimer).not.toHaveBeenCalled();
+  });
+
+  it('tracks a single read-only recurring occurrence, edits its note and leaves the series intact', async () => {
+    const first = { id: 'series', calendar: 'sport', title: 'sport', notes: 'Swim', start: at(DAY, 600), end: at(DAY, 660), allDay: false, recurring: true, writable: false };
+    const later = { ...first, start: at(DAY, 900), end: at(DAY, 960) };
+    calendar.events = [{ ...first }, { ...later }];
+    const original = TEXT + '- [ ] #daily/sport — Swim [minutes::10]\n';
+    const { column, onWrite, onWriteTask, source } = setup(original, { calendars: [{ id: 'sport', category: 'sport' }], excluded: [] });
+    onWrite.mockImplementation(async (date, edit) => {
+      expect(date).toEqual(DAY);
+      await onWriteTask('day.md', edit);
+      return 'day.md';
+    });
+    const blocks = await within(column).findAllByTestId('cal-plan');
+    await userEvent.dblClick(blocks[0]!);
+    await userEvent.click(screen.getByRole('button', { name: 'Track this occurrence' }));
+    const editor = await screen.findByRole('dialog', { name: 'Edit task' });
+    await userEvent.click(within(editor).getByRole('checkbox', { name: 'Completed' }));
+    await userEvent.click(within(editor).getByRole('button', { name: '+15' }));
+    await userEvent.click(within(editor).getByTestId('edit-task-close'));
+    await waitFor(() => expect(source()).toContain('- [x] #daily/sport — Swim [minutes::25]'));
+    expect(parseDay(source()).tasks.filter(task => task.label === 'Swim')).toHaveLength(1);
+    expect(blocks[0]).toHaveTextContent('✓');
+    expect(blocks[1]).not.toHaveTextContent('✓');
+    await userEvent.dblClick(blocks[0]!);
+    expect(screen.getByRole('checkbox', { name: 'Completed' })).toBeChecked();
+    await userEvent.click(screen.getByTestId('edit-task-delete'));
+    await userEvent.click(screen.getByTestId('edit-task-delete-confirm'));
+    await waitFor(() => expect(parseDay(source()).tasks.some(task => task.label === 'Swim')).toBe(false));
+    expect(calendar.events).toEqual([first, later]);
+  });
+
+  it('offers opt-in tracking on a repeating all-day calendar-only event without a write on open', async () => {
+    const event = { id: 'series', calendar: 'r1', title: 'routine', start: at(DAY, 0), end: at(addDays(DAY, 1), 0),
+      allDay: true, recurring: true, writable: true };
+    calendar.events = [{ ...event }];
+    const { onWrite } = setup(TEXT, { ...NO_CALENDAR_IMPORT, calendarOnly: { r1: true } });
+    await userEvent.click(await screen.findByRole('button', { name: 'routine' }));
+    expect(screen.getByRole('button', { name: 'Track this occurrence' })).toBeVisible();
+    expect(screen.getByLabelText('Title')).toHaveAttribute('readonly');
+    expect(screen.queryByTestId('edit-event-delete')).toBeNull();
+    expect(onWrite).not.toHaveBeenCalled();
+    expect(calendar.events).toEqual([event]);
   });
 
   it('removes only the scheduled block when Delete from Calendar is chosen for a linked task', async () => {
@@ -841,4 +907,32 @@ it('keeps a paused countdown and an elapsed stopwatch distinct in the timer read
   rerender(<TimerCard {...props} />);
   expect(screen.getByRole('timer', { name: 'Time elapsed' })).toHaveTextContent('35:23');
   expect(screen.queryByRole('progressbar')).toBeNull();
+});
+
+it('creates and edits calendar events with Periodic notes off, leaving even existing linked tasks untouched', async () => {
+  const readDay = vi.fn(dayOf), readText = vi.fn(textOf), write = vi.fn(), open = vi.fn();
+  const linked = { id: 'existing', calendar: 'home', title: 'Linked event', start: at(DAY, 600), end: at(DAY, 630), allDay: false, writable: true,
+    url: taskUrl({ vault: 'copy', note: 'day.md', id: 'work' }) };
+  calendar.events = [linked];
+  render(<CalendarView periodicEnabled={false} focusDate={{ time: DAY.getTime(), token: 1 }} dayOf={readDay} textOf={readText}
+    categories={['code']} timer={timer()} onStartTimer={vi.fn()} onOpenDay={open} onWrite={write} onWriteTask={write}
+    onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} vault="copy" planCalendars={{}} onChooseCalendar={vi.fn()} />);
+  const user = userEvent.setup();
+  for (const id of ['cal-open-day', 'cal-new-task', 'cal-day-tasks', 'cal-activity', 'timer-start']) expect(screen.queryByTestId(id)).toBeNull();
+  await user.dblClick(await screen.findByTestId('cal-plan'));
+  const editor = screen.getByRole('dialog', { name: 'Edit event' });
+  expect(editor).toBeVisible();
+  await user.keyboard('{Escape}');
+  draw(screen.getByTestId('cal-col'), 13 * 60, 14 * 60, 52);
+  await user.type(screen.getByRole('textbox', { name: 'Event name' }), 'Library visit');
+  await user.click(screen.getByTestId('block-save'));
+  await waitFor(() => expect(calendar.events).toHaveLength(2));
+  expect(calendar.events[1]).toMatchObject({ title: 'Library visit', calendar: 'home' });
+  expect(calendar.events[1]?.url).toBeFalsy();
+  await user.click(screen.getByTestId('cal-day-head'));
+  expect(screen.getByTestId('cal-view')).toHaveAttribute('data-mode', 'week');
+  expect(open).not.toHaveBeenCalled();
+  expect(readDay).not.toHaveBeenCalled();
+  expect(readText).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
 });

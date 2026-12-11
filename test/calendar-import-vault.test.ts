@@ -16,7 +16,7 @@ it('creates just the new daily note on a vault copy and preserves it on a concur
     cpSync(new URL('../demo-vault', import.meta.url), root, { recursive: true });
     const before = snapshot();
     const path = 'Calendar/2026/days 2026/13.12.2026.md';
-    const text = addCalendarTasks(builtInPeriodicText('day', new Date(2026, 11, 13)), [{ category: 'sport', label: 'Weekly swim' }]);
+    const text = addCalendarTasks(builtInPeriodicText('day', new Date(2026, 11, 13)), [{ category: 'sport', label: 'Weekly swim', focusId: 'cal-swim' }]);
     writeFileSync(join(root, path), text, { flag: 'wx' });
     expect(() => writeFileSync(join(root, path), 'stale', { flag: 'wx' })).toThrow();
     const after = snapshot();

@@ -47,6 +47,12 @@ function missingPath(target: string, from: string): string | undefined {
 const inlineTag = /(?:^|[\s([>{,;:])#([\p{L}\p{M}\p{N}_/-]+)/gu;
 export const validTag = (value: string) => /^[\p{L}\p{M}\p{N}_-]+(?:\/[\p{L}\p{M}\p{N}_-]+)*$/u.test(value) && !/^\d+$/.test(value);
 
+export function noteTags(properties: Record<string, unknown>, inline: string[]) {
+  const raw = properties.tags ?? properties.tag;
+  const tags = Array.isArray(raw) ? raw as unknown[] : typeof raw === 'string' ? raw.split(/[,\s]+/) : [];
+  return [...new Set([...tags.filter((tag): tag is string => typeof tag === 'string').map((tag) => tag.trim().replace(/^#/, '')).filter(validTag), ...inline])];
+}
+
 /** A line as it reads: links by their label, without Markdown's marks. */
 export function plainLine(line: string): string {
   return line

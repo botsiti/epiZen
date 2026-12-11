@@ -103,3 +103,14 @@ it('preserves an intervening note edit if Calendar deletion fails', async () => 
   await expect(remove(deletion)).rejects.toThrow('The note changed after the task was removed.');
   expect(source()).toBe(header.replace('50', '100') + duplicateName + '\r\n\r\nA later reflection.\r\n');
 });
+
+it('can delete a linked task from its daily note while Calendar is switched off', async () => {
+  let source = original;
+  const write: NoteChange = (_, edit) => Promise.resolve(source = edit(source) ?? source);
+  const { result } = renderHook(() => useTaskPlans(write, undefined, 'Demo'));
+  await result.current.remove(deletion);
+  expect(source).toBe(header.replace('50', '100') + duplicateName + '\r\n');
+  expect(calendarAccess).not.toHaveBeenCalled();
+  expect(calendarEvents).not.toHaveBeenCalled();
+  expect(deleteEvent).not.toHaveBeenCalled();
+});

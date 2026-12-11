@@ -33,20 +33,43 @@ git tag -a "v$VERSION" -m "Epizen $VERSION"
 git push origin "v$VERSION"
 ```
 
-The `release` workflow verifies the tag/version and that the commit is on `main`, runs the fast
-gate, builds the production Apple Silicon app, signs it ad hoc, opens a temporary demo-vault copy with that app on the hosted runner, verifies the workspace loaded and the vault files stayed byte-identical, and publishes its ZIP and
-`SHA256SUMS` using the notes in `releases/VERSION.md`. Watch the workflow until it finishes and
-verify the release assets. A queued workflow is not a published release.
+The release workflow verifies the tag, version and merged commit, then runs the fast gate.
+It builds both macOS architectures with normal production features and combines the Swift
+speech helpers into the universal app. Packaging verifies the bundle version, architectures,
+entitlements and signatures. The hosted runner checks the checksum, extracts the actual ZIP
+and opens a temporary demo-vault copy using the extracted app before publishing.
 
-The current package is **macOS Apple Silicon only**, ad-hoc signed and **not Apple Developer ID
-notarized**. State this in release notes. Developer ID signing and notarization require their
-own configured credentials; do not claim them for these builds.
+### Build a universal archive
 
-For a local package after a production build, use `npm run release:package`. It verifies the
-bundle's identifier, version and architecture and refuses to overwrite an existing archive.
-Signing applies the microphone and calendar declarations from `src-tauri/Entitlements.plist`
-with the hardened runtime, then verifies the signed entitlements before packaging. For a local
-packaging check, pass the app path followed by `--output` and a fresh project-local folder.
+Install both Rust targets on the build Mac and use the macOS SDK and Swift version listed above.
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+npm run release:build
+npm run release:package -- src-tauri/target/universal-apple-darwin/release/bundle/macos/Epizen.app
+(cd release-artifacts && shasum -a 256 -c SHA256SUMS)
+```
+
+For a single-architecture local build, pass its app path to the same packaging command.
+Use `--output` with a fresh project-local folder for repeated packaging checks.
+
+### Developer ID and notarization
+
+The release job accepts these GitHub Actions secrets for Apple notarization outside the
+Mac App Store. Keep the signing identity and certificate dedicated to an authorized release.
+[Tauri macOS signing](https://v2.tauri.app/distribute/sign/macos/)
+
+- `APPLE_SIGNING_IDENTITY` holds the full Developer ID Application identity.
+- `APPLE_CERTIFICATE` holds its base64-encoded PKCS#12 certificate and private key.
+  `APPLE_CERTIFICATE_PASSWORD` unlocks the export.
+- `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` supply the Apple account,
+  app-specific password and developer team for notarization.
+
+When credentials are configured, Tauri signs and notarizes the app. Packaging verifies the
+stapled ticket and runs Gatekeeper assessment. It preserves the signature on the bundled app.
+With all credentials absent the job produces the existing ad-hoc build and labels the download
+accordingly. A partially configured signing job fails before publication. Watch the release
+workflow and verify the published ZIP and checksum.
 
 ## Branding and rollback
 

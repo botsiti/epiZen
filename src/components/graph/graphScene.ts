@@ -33,6 +33,8 @@ export class GraphScene {
   private priority: ProjectedNode[] = [];
   private byId = new Map<string, ProjectedNode>();
   private edges: Edge[] = [];
+  private readonly incidentEdges = new Map<ProjectedNode, Edge[]>();
+  private onscreen: ProjectedNode[] = [];
   private options?: GraphOptions;
   private center?: string;
   private focus?: string;
@@ -115,6 +117,12 @@ export class GraphScene {
           const source = this.byId.get(endId(link.source)), target = this.byId.get(endId(link.target));
           return source && target ? [{ source, target, reverse: link.reverse }] : [];
         });
+        this.incidentEdges.clear();
+        for (const node of this.nodes) this.incidentEdges.set(node, []);
+        for (const edge of this.edges) {
+          this.incidentEdges.get(edge.source)!.push(edge);
+          if (edge.target !== edge.source) this.incidentEdges.get(edge.target)!.push(edge);
+        }
       } else {
         // A new group colour or timestamp should reach the canvas without moving any note.
         graph.nodes.forEach((node, i) => {
@@ -270,7 +278,7 @@ export class GraphScene {
       }
     }
     if (this.dirty || !this.worker && (!reduced || !this.physics || this.gesture?.dragged)) {
-      if (this.fitting) this.fitBounds();
+      if (this.fitting && this.edgesDirty) this.fitBounds();
       this.draw(); this.dirty = false;
     }
     if (this.physics && !this.worker) this.queue();
@@ -305,7 +313,6 @@ export class GraphScene {
     }
     const layer = dense ? this.overview : undefined;
     if (this.overview) this.overview.canvas.hidden = !dense;
-    const onscreen: ProjectedNode[] = [];
     const dots = new Map<string, ProjectedNode[]>();
     const quiet: ProjectedNode[] = [];
     const scale = camera.k ** .72 * .57 * options.nodeSize;
@@ -317,19 +324,24 @@ export class GraphScene {
       }
       layer.canvas.style.opacity = active ? '.27' : '1';
     }
-    for (const node of this.priority) {
-      if (!layer || refresh) {
+    // Reuse the projected viewport for hover-only paints. Geometry, replay, resize
+    // and camera changes already invalidate the cached overview together.
+    const project = !layer || refresh;
+    if (project) this.onscreen = [];
+    const onscreen = this.onscreen;
+    if (project) {
+      for (const node of this.priority) {
         node.sx = (node.x ?? 0) * camera.k + camera.x;
         node.sy = (node.y ?? 0) * camera.k + camera.y;
         node.sr = clamp(node.radius * scale, .8, 13 * options.nodeSize);
+        if (node.order >= this.visible || node.sx + node.sr < 0 || node.sy + node.sr < 0 || node.sx - node.sr > this.width || node.sy - node.sr > this.height) continue;
+        onscreen.push(node);
+        if (!layer && node === active) continue;
+        if (!layer && active && !adjacent?.has(node.id)) { quiet.push(node); continue; }
+        const color = node.color ?? colors.dot;
+        const group = dots.get(color);
+        if (group) group.push(node); else dots.set(color, [node]);
       }
-      if (node.order >= this.visible || node.sx + node.sr < 0 || node.sy + node.sr < 0 || node.sx - node.sr > this.width || node.sy - node.sr > this.height) continue;
-      onscreen.push(node);
-      if (layer ? !refresh : node === active) continue;
-      if (!layer && active && !adjacent?.has(node.id)) { quiet.push(node); continue; }
-      const color = node.color ?? colors.dot;
-      const group = dots.get(color);
-      if (group) group.push(node); else dots.set(color, [node]);
     }
     const density = Math.min(1, Math.sqrt(600 / Math.max(1, this.edges.length)));
     if (layer) {
@@ -438,9 +450,10 @@ export class GraphScene {
     // During relaxation the overview conveys density. Paint every incident edge on
     // focus and restore all of the background links on the final, cached frame.
     const stride = this.physics && !active ? Math.max(1, Math.ceil(this.edges.length / 1200)) : 1;
-    for (let i = 0; i < this.edges.length; i += stride) {
-      const { source, target, reverse } = this.edges[i]!;
-      if (source.order >= this.visible || target.order >= this.visible || (active && source !== active && target !== active)) continue;
+    const edges = active ? this.incidentEdges.get(active) ?? [] : this.edges;
+    for (let i = 0; i < edges.length; i += stride) {
+      const { source, target, reverse } = edges[i]!;
+      if (source.order >= this.visible || target.order >= this.visible) continue;
       const x = source.sx, y = source.sy, x2 = target.sx, y2 = target.sy;
       if (Math.max(x, x2) < 0 || Math.min(x, x2) > this.width || Math.max(y, y2) < 0 || Math.min(y, y2) > this.height) continue;
       if (segments === 64) { ctx.stroke(); ctx.beginPath(); segments = 0; }

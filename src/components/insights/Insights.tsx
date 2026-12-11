@@ -83,6 +83,7 @@ export function StatisticsPage({
 }) {
   const display = usePluginDisplay('statistics');
   const taskColor = useTaskColor();
+  const [focusView, setFocusView] = useState<'Focus time' | 'Pomodoro'>('Focus time');
   const [period, setPeriod] = useState(today);
   const [range, setRange] = useState<Range>(display.defaultView as Range);
   const start = range === 'Weekly' ? startOfWeek(period) : range === 'Monthly' ? startOfMonth(period) : day(period.getFullYear(), 0, 1);
@@ -95,17 +96,30 @@ export function StatisticsPage({
   return <div className="periodic-frame insights" data-testid="statistics-page">
     <header className="insights-header"><h1>Statistics</h1></header>
     {display.sections.activity && <FocusActivity dayOf={dayOf} today={today} />}
-    <PomodoroStats days={days} history={pomodoroHistory} today={today} vault={vault} />
-    <section className="card glass insight-card"><div className="insight-card-head"><h2>Focus time by category</h2><div className="insight-range" role="group" aria-label="Focus period">{(['Weekly', 'Monthly', 'Yearly'] as const).map((item) => <button key={item} className={range === item ? 'chip-filter is-on' : 'chip-filter'} aria-pressed={range === item} onClick={() => setRange(item)}>{item}</button>)}</div></div>
+    <section className="card glass insight-card"><div className="insight-card-head"><h2>Focus time by category</h2>
+      <div className="insight-range" role="group" aria-label="Statistics view">
+        {(['Focus time', 'Pomodoro'] as const).map((view) => <button key={view} className={focusView === view ? 'chip-filter is-on' : 'chip-filter'} aria-pressed={focusView === view} onClick={() => setFocusView(view)}>{view}</button>)}
+      </div>
+    </div>
+    {focusView === 'Pomodoro' ? <PomodoroStats embedded days={days} history={pomodoroHistory} today={today} vault={vault} /> : <>
+      <div className="insight-range" role="group" aria-label="Focus period">{(['Weekly', 'Monthly', 'Yearly'] as const).map((item) => <button key={item} className={range === item ? 'chip-filter is-on' : 'chip-filter'} aria-pressed={range === item} onClick={() => setRange(item)}>{item}</button>)}</div>
       <div className="insight-period"><button className="shelf-all" onClick={() => changePeriod(-1)} aria-label="Previous focus period">←</button><strong>{periodLabel}</strong><button className="shelf-all" onClick={() => changePeriod(1)} aria-label="Next focus period">→</button></div>
       <div className="focus-analysis"><Donut parts={summary.byCategory.map(([meta, value]) => ({ color: taskColor(meta.name), value, label: `${meta.name}: ${formatMinutes(value)}` }))} center={<><strong>{formatMinutes(summary.totals.logged)}</strong><span>Focus time</span></>} /><div className="focus-breakdown">{summary.byCategory.length === 0 ? <p className="empty-line">No time logged in this period.</p> : summary.byCategory.map(([meta, value]) => <div className="focus-category" key={meta.name}><span style={{ color: taskColor(meta.name) }}>{meta.name}</span><span className="focus-track"><i style={{ width: `${summary.totals.logged ? value / summary.totals.logged * 100 : 0}%`, background: taskColor(meta.name) }} /></span><small>{Math.round(value / summary.totals.logged * 100)}% · {formatMinutes(value)}</small></div>)}</div></div>
       <div className="insight-totals"><div><span>Hours</span><strong>{(summary.totals.logged / 60).toFixed(1)}</strong></div><div><span>Tasks</span><strong>{summary.totals.tasks}</strong></div><div><span>Top category</span><strong>{summary.byCategory[0]?.[0].name ?? '—'}</strong></div></div>
       {showQuestXp && <TaskSphereCredits days={summary.days} rewards={rewards} />}
+    </>}
     </section>
-    {showHabits && display.sections.habits && <section className="card glass insight-card"><h2>Habits</h2><p className="insight-subtitle">Completed days out of calendar days · last 12 months</p>{habitNames.length === 0 ? <p className="empty-line">No habits recorded yet.</p> : <div className="habits-scroll"><div className="habit-months"><span />{months.map((month) => <span key={month.getTime()} title={formatDate(month, 'MMMM YYYY')}>{formatDate(month, 'MMM')}</span>)}{habitNames.map((name, i) => <HabitRow key={name} name={name} color={habitColor(i)} months={months} days={days} />)}</div></div>}</section>}
+    {showHabits && display.sections.habits && <section className="card glass insight-card"><h2>Habits</h2><p className="insight-subtitle">Completed days out of days elapsed · last 12 months</p>{habitNames.length === 0 ? <p className="empty-line">No habits recorded yet.</p> : <div className="habits-scroll"><div className="habit-months"><span />{months.map((month) => <span key={month.getTime()} title={formatDate(month, 'MMMM YYYY')}>{formatDate(month, 'MMM')}</span>)}{habitNames.map((name, i) => <HabitRow key={name} name={name} color={habitColor(i)} months={months} days={days} today={today} />)}</div></div>}</section>}
   </div>;
 }
 
-function HabitRow({ name, color, months, days }: { name: string; color: string; months: Date[]; days: DayEntry[] }) {
-  return <><span className="habit-name">{name}</span>{months.map((month) => { const end = addMonths(month, 1); const total = Math.round((Date.UTC(end.getFullYear(), end.getMonth(), 1) - Date.UTC(month.getFullYear(), month.getMonth(), 1)) / 86400000); const count = days.filter(({ date, day: value }) => date >= month && date < end && value?.habits.some((habit) => habit.label === name && habit.done)).length; const label = `${name} · ${formatDate(month, 'MMMM YYYY')}: ${count}/${total} days (${Math.round(count / total * 100)}%)`; return <span key={month.getTime()} className="habit-fill" role="img" aria-label={label} title={label}><i style={{ width: `${Math.min(100, count / total * 100)}%`, background: color }} /></span>; })}</>;
+function HabitRow({ name, color, months, days, today }: { name: string; color: string; months: Date[]; days: DayEntry[]; today: Date }) {
+  return <><span className="habit-name">{name}</span>{months.map((month) => {
+    const end = addMonths(month, 1);
+    const total = end > today ? today.getDate() : addDays(end, -1).getDate();
+    const count = days.filter(({ date, day: value }) => date >= month && date < end && date <= today && value?.habits.some((habit) => habit.label === name && habit.done)).length;
+    const percent = count / total * 100;
+    const label = `${name} · ${formatDate(month, 'MMMM YYYY')}: ${count}/${total} days (${Math.round(percent)}%)`;
+    return <span key={month.getTime()} className="habit-fill" role="img" aria-label={label} title={label}><i style={{ width: `${percent}%`, background: color }} /></span>;
+  })}</>;
 }

@@ -24,7 +24,7 @@ export interface BaseBlockProps {
 /** The draft lives outside the rendering boundary; a broken view never discards unsaved YAML. */
 export function BaseBlock({ source, language = 'base', path, defaultView, onOpenLink, onSaveSource, onRefreshSource, onRecover }: BaseBlockProps) {
   const data = useBases();
-  const rows = data?.rows, enabled = data?.enabled;
+  const rows = data?.getRows(), enabled = data?.enabled;
   const [revision, setRevision] = useState({ expected: source, draft: source });
   const [seen, setSeen] = useState(source);
   if (seen !== source) {
@@ -60,7 +60,7 @@ export function BaseBlock({ source, language = 'base', path, defaultView, onOpen
     if (!onSaveSource || busy) return;
     setBusy(true); setError(undefined);
     const job = (async () => {
-      try { parseBase(draft, { rows: data?.rows, path }); await onSaveSource(revision.expected, draft); recovery.current.revision = { expected: draft, draft }; setRevision({ expected: draft, draft }); }
+      try { parseBase(draft, { rows, path }); await onSaveSource(revision.expected, draft); recovery.current.revision = { expected: draft, draft }; setRevision({ expected: draft, draft }); }
       catch (error) { recovery.current.error = String(error); setError(String(error)); }
       finally { setBusy(false); }
     })();
@@ -94,7 +94,7 @@ export function BaseBlock({ source, language = 'base', path, defaultView, onOpen
   }, [path]);
   const apply = (patch: BasePatch) => {
     try {
-      const draft = patchBase(revision.draft, patch); parseBase(draft, { rows: data?.rows, path });
+      const draft = patchBase(revision.draft, patch); parseBase(draft, { rows, path });
       setRevision({ ...revision, draft }); setSortOverride(undefined); setPage(0); setError(undefined);
       if (patch.addView) { setSelected(parsed.definition!.views.length); setInitialView(undefined); }
       if (patch.deleteView) setSelected(0);
@@ -107,12 +107,12 @@ export function BaseBlock({ source, language = 'base', path, defaultView, onOpen
     try { await data?.onRefresh(); await onRefreshSource?.(); } catch (error) { setError(`Couldn’t refresh. ${String(error)}`); } finally { setBusy(false); }
   };
   const changeView = (index: number) => { setSelected(index); setInitialView(undefined); setSortOverride(undefined); setPage(0); };
-  const unavailable = data?.rows.filter((row) => row.error).length ?? 0;
+  const unavailable = rows?.filter((row) => row.error).length ?? 0;
   return <PluginAppearance id="bases"><section className="base-block" aria-label="Vault base" data-testid="base-block">
     {view && data && <div className="base-toolbar">
       <select aria-label="Table view" className="base-view-picker" value={selectedIndex} onChange={(event) => changeView(Number(event.target.value))}>{parsed.definition!.views.map((item, index) => <option key={index} value={index}>{item.name}</option>)}</select>
       <span className="base-count" role="status">{result.rows.length} {result.rows.length === 1 ? 'note' : 'notes'}</span>
-      {language === 'base' && <BaseControls definition={parsed.definition!} selected={selectedIndex} rows={data.rows} disabled={busy || !writable} apply={apply} onSelected={changeView} />}
+      {language === 'base' && <BaseControls definition={parsed.definition!} selected={selectedIndex} rows={rows ?? []} disabled={busy || !writable} apply={apply} onSelected={changeView} />}
       <input type="search" aria-label="Search table" placeholder="Search…" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} />
       <button type="button" className="base-tool" disabled={busy} onClick={() => void refresh()}>{busy ? 'Saving…' : 'Refresh'}</button>
       {data.onNewNote && <button type="button" className="base-tool" onClick={() => data.onNewNote?.(filterFolder(view.filters) ?? filterFolder(parsed.definition?.filters) ?? noteFolder(path))}>+ New</button>}

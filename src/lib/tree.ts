@@ -24,22 +24,29 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'bas
  */
 export function buildTree(files: VaultFile[], folders: string[] = [], revealFile?: string): TreeNode[] {
   const root: FolderNode = { kind: 'folder', name: '', path: '', children: [] };
-  // Preserve image-only folder hiding, while making newly created empty folders visible.
-  const empty = folders.filter((path) => !files.some((file) => file.path.startsWith(`${path}/`)));
-  for (const file of [...empty.map((path) => ({ path: `${path}/`, kind: 'folder' })), ...files]) {
-    if ((file.kind === 'image' || file.kind === 'attachment') && file.path !== revealFile) continue;
-    const parts = file.path.split('/');
-    let folder = root;
-    for (const part of parts.slice(0, -1)) {
-      const path = folder.path ? `${folder.path}/${part}` : part;
-      let next = folder.children.find((child): child is FolderNode => child.kind === 'folder' && child.path === path);
-      if (!next) {
-        next = { kind: 'folder', name: part, path, children: [] };
-        folder.children.push(next);
-      }
-      folder = next;
+  const byPath = new Map<string, FolderNode>([['', root]]);
+  const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+  function ensureFolder(path: string): FolderNode {
+    const found = byPath.get(path);
+    if (found) return found;
+    const parent = ensureFolder(parentOf(path));
+    const folder: FolderNode = { kind: 'folder', name: path.slice(path.lastIndexOf('/') + 1), path, children: [] };
+    parent.children.push(folder);
+    byPath.set(path, folder);
+    return folder;
+  }
+
+  // Empty directories are visible. A directory containing only attachments is hidden.
+  const occupied = new Set<string>();
+  for (const { path } of files) {
+    for (let parent = parentOf(path); parent && !occupied.has(parent); parent = parentOf(parent)) {
+      occupied.add(parent);
     }
-    if (file.kind !== 'folder') folder.children.push({ kind: 'note', name: noteTitle(file.path), path: file.path });
+  }
+  for (const folder of folders) if (!occupied.has(folder)) ensureFolder(folder);
+  for (const file of files) {
+    if ((file.kind === 'image' || file.kind === 'attachment') && file.path !== revealFile) continue;
+    ensureFolder(parentOf(file.path)).children.push({ kind: 'note', name: noteTitle(file.path), path: file.path });
   }
   sortTree(root);
   return root.children;
