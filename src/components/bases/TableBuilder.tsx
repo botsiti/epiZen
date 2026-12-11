@@ -6,12 +6,12 @@ import { useBases } from './context';
 
 interface Props { path: string; onSave: (source: string) => Promise<void>; onCancel: () => void; onOpenLink: (target: string, from: string, newTab?: boolean) => void }
 export function TableBuilder({ path, onSave, onCancel, onOpenLink }: Props) {
-  const data = useBases();
+  const rows = useBases()?.getRows();
   const [draft, setDraft] = useState<TableDraft>({ name: 'Table', folder: noteFolder(path), columns: ['file.name'], filters: [], sort: { property: 'file.name', direction: 'ASC' } });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const folders = useMemo(() => [...new Set([noteFolder(path), ...(data?.rows.map((row) => noteFolder(row.path)) ?? [])])].filter(Boolean).sort(), [data, path]);
-  const properties = useMemo(() => ['file.name', 'file.folder', 'file.ctime', 'file.mtime', ...[...new Set((data?.rows ?? []).filter((row) => !draft.folder || noteFolder(row.path) === draft.folder || row.path.startsWith(`${draft.folder}/`)).flatMap((row) => Object.keys(row.properties).map((name) => `note.${name}`)))].sort()], [data, draft.folder]);
+  const folders = useMemo(() => [...new Set([noteFolder(path), ...(rows?.map((row) => noteFolder(row.path)) ?? [])])].filter(Boolean).sort(), [rows, path]);
+  const properties = useMemo(() => ['file.name', 'file.folder', 'file.ctime', 'file.mtime', ...[...new Set((rows ?? []).filter((row) => !draft.folder || noteFolder(row.path) === draft.folder || row.path.startsWith(`${draft.folder}/`)).flatMap((row) => Object.keys(row.properties).map((name) => `note.${name}`)))].sort()], [rows, draft.folder]);
   const preview = useMemo(() => {
     try { return { source: tableSource(draft) }; } catch (error) { return { error: error instanceof Error ? error.message : String(error) }; }
   }, [draft]);

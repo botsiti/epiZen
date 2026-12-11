@@ -53,7 +53,13 @@ fn reading_every_note_and_image_changes_nothing() {
     let before = snapshot(&copy);
 
     let vault = Vault::open(&copy).unwrap();
-    for file in vault.list_files().unwrap() {
+    fs::create_dir(copy.join("Empty folder")).unwrap();
+    let loaded = vault.snapshot().unwrap();
+    assert_eq!(loaded.files, vault.list_files().unwrap());
+    assert_eq!(loaded.folders, vault.list_folders().unwrap());
+    assert!(loaded.folders.contains(&"Empty folder".to_owned()));
+    assert_eq!(loaded.notes, vault.read_all_notes().unwrap());
+    for file in loaded.files {
         match file.kind {
             FileKind::Note => assert!(!vault.read_note(&file.path).unwrap().is_empty()),
             FileKind::Image => assert!(!vault.read_image(&file.path).unwrap().is_empty()),

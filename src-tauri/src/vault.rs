@@ -62,6 +62,14 @@ pub struct NoteText {
     pub text: String,
 }
 
+/// Workspace indexes built from one traversal of the visible vault.
+#[derive(Debug, Serialize)]
+pub struct VaultSnapshot {
+    pub files: Vec<VaultFile>,
+    pub folders: Vec<String>,
+    pub notes: Vec<NoteText>,
+}
+
 /// One note edit, conditional on the text the frontend parsed.
 #[derive(Debug, Deserialize)]
 pub struct NoteEdit {
@@ -217,7 +225,7 @@ impl Vault {
     /// `.trash`, `.git`) and symlinks are skipped.
     pub fn list_files(&self) -> Result<Vec<VaultFile>, VaultError> {
         let mut files = Vec::new();
-        self.walk(&self.root, &mut files)?;
+        self.walk(&self.root, &mut files, None)?;
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(files)
     }
@@ -246,18 +254,49 @@ impl Vault {
     /// Every note's text, for links, backlinks and the graph. A note that can't be read as
     /// UTF-8 text is left out rather than failing the rest.
     pub fn read_all_notes(&self) -> Result<Vec<NoteText>, VaultError> {
-        Ok(self
-            .list_files()?
-            .into_iter()
+        Ok(self.read_listed_notes(&self.list_files()?))
+    }
+
+    fn read_listed_notes(&self, files: &[VaultFile]) -> Vec<NoteText> {
+        let paths: Vec<&str> = files.iter()
             .filter(|file| file.kind == FileKind::Note)
-            .filter_map(|file| {
-                let text = self.read_note(&file.path).ok()?;
-                Some(NoteText {
-                    path: file.path,
-                    text,
-                })
-            })
-            .collect())
+            .map(|file| file.path.as_str())
+            .collect();
+        let read = |chunk: &[&str]| -> Vec<NoteText> {
+            chunk.iter().filter_map(|&path| {
+                let text = self.read_note(path).ok()?;
+                Some(NoteText { path: path.to_owned(), text })
+            }).collect()
+        };
+
+        // Small vaults stay on the calling thread. Larger vaults share disk reads across
+        // a bounded number of workers, with at least 128 notes per worker on average.
+        let budget = (paths.len() / 128).min(8);
+        let workers = if budget < 2 { 1 } else {
+            std::thread::available_parallelism().map_or(1, usize::from).min(budget)
+        };
+        if workers == 1 { return read(&paths); }
+
+        std::thread::scope(|scope| {
+            let jobs: Vec<_> = paths.chunks(paths.len().div_ceil(workers)).map(|chunk| {
+                (chunk, std::thread::Builder::new().spawn_scoped(scope, move || read(chunk)))
+            }).collect();
+            // Join in path order, reading locally if the OS couldn't start a worker.
+            jobs.into_iter().flat_map(|(chunk, job)| match job {
+                Ok(worker) => worker.join().expect("vault reader panicked"),
+                Err(_) => read(chunk),
+            }).collect()
+        })
+    }
+
+    pub fn snapshot(&self) -> Result<VaultSnapshot, VaultError> {
+        let mut files = Vec::new();
+        let mut folders = Vec::new();
+        self.walk(&self.root, &mut files, Some(&mut folders))?;
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        folders.sort();
+        let notes = self.read_listed_notes(&files);
+        Ok(VaultSnapshot { files, folders, notes })
     }
 
     pub fn read_image(&self, path: &str) -> Result<Vec<u8>, VaultError> {
@@ -642,7 +681,7 @@ impl Vault {
         Err(kept(String::new()))
     }
 
-    fn walk(&self, dir: &Path, files: &mut Vec<VaultFile>) -> Result<(), VaultError> {
+    fn walk(&self, dir: &Path, files: &mut Vec<VaultFile>, mut folders: Option<&mut Vec<String>>) -> Result<(), VaultError> {
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
@@ -655,8 +694,13 @@ impl Vault {
             let file_type = entry.file_type()?;
             let path = entry.path();
             if file_type.is_dir() {
+                if let Some(list) = folders.as_deref_mut()
+                    && let Some(relative) = self.relative(&path)
+                {
+                    list.push(relative);
+                }
                 // One unreadable folder shouldn't hide the rest of the vault.
-                if self.walk(&path, files).is_err() {
+                if self.walk(&path, files, folders.as_deref_mut()).is_err() {
                     continue;
                 }
             } else if file_type.is_file()
@@ -1279,6 +1323,25 @@ mod tests {
             .map(|n| (n.path.as_str(), n.text.as_str()))
             .collect();
         assert_eq!(read, vec![("a.md", "[[b]]"), ("x/b.md", "День")]);
+    }
+
+    #[test]
+    fn large_snapshot_keeps_path_order_and_skips_unreadable_notes() {
+        let (dir, vault) = vault_with(&[("cover.png", "attachment")]);
+        let mut expected = Vec::new();
+        for index in 0..400 {
+            let path = format!("Note {index:03}.md");
+            if index % 57 == 0 {
+                fs::write(dir.path().join(path), [0xff]).unwrap();
+            } else {
+                let text = format!("Заметка {index}\r\n");
+                fs::write(dir.path().join(&path), &text).unwrap();
+                expected.push(NoteText { path, text });
+            }
+        }
+        let snapshot = vault.snapshot().unwrap();
+        assert_eq!(snapshot.files.len(), 401);
+        assert_eq!(snapshot.notes, expected);
     }
 
     #[test]

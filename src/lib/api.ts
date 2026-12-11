@@ -50,6 +50,9 @@ export interface NoteText {
   path: string;
   text: string;
 }
+export interface VaultSnapshot { files: VaultFile[]; folders: string[]; notes: NoteText[] }
+export const readVaultSnapshot = (root: string) => invoke<VaultSnapshot>('read_vault_snapshot', { root });
+
 /** Every note's text in one call. A note that isn't UTF-8 text is left out. */
 export const readAllNotes = () => invoke<NoteText[]>('read_all_notes');
 

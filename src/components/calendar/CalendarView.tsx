@@ -1,7 +1,7 @@
 import { CalendarGlyph } from './CalendarGlyph';
 import { useTaskColor } from '../CategoryColors';
 import { usePluginDisplay } from '../workspace/PluginDisplay';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { addDays, formatDate, isoWeek, parseDate, sameDay, startOfWeek } from '../../lib/dates';
 import { parseTasks, toggleTask } from '../../lib/dashboard';
 import { formatMinutes, parseDay, type DaySubtask } from '../../lib/day';
@@ -23,7 +23,7 @@ import { TimeGrid, type Column, type GridPlan } from './TimeGrid';
 import { FocusMenu, type FocusHow } from './FocusMenu';
 import { NewTask } from './NewTask';
 import { DeleteTask, EditEvent, EditTask } from './TaskDialogs';
-import { taskRefs } from './taskRefs';
+import { calendarTaskLookup, taskRefs } from './taskRefs';
 import { TimerCard } from './Timer';
 import type { DayTaskRef, DeleteDailyTask, TaskChange, TaskChoice, TaskDeletion } from './types';
 import { usePlans } from './usePlans';
@@ -148,28 +148,16 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
   const range = useMemo(() => calendarQueryRange(mode === 'week' ? startOfWeek(new Date(time)) : new Date(time), mode === 'week' ? 7 : 1, zone, local), [time, mode, zone, local]);
   const plans = usePlans(range.from, range.to);
   const planEvents = plans.events;
-  // The task a plan is bound to, read from its note as the app knows it, wherever the plan is now.
-  const taskOf = useCallback(
-    (link?: TaskLink): DayTaskRef | undefined => {
-      const text = link && link.vault === vault ? textOf(link.note) : undefined;
-      if (!link || text === undefined) return undefined;
-      const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
-      const matches = parseDay(text).tasks.filter((t) => focusIdOf(lines[t.line] ?? '') === link.id);
-      const [task] = matches;
-      if (!task || matches.length !== 1) return undefined;
-      return { task, ref: { line: task.line, text: lines[task.line] ?? '' } };
-    },
-    [textOf, vault],
-  );
   const entries = useMemo(() => {
     const day = new Date(time);
     const days = mode === 'week' ? Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(day), i)) : [day];
     return days.map(dayOf);
   }, [mode, time, dayOf]);
   const columns = useMemo(() => {
+    const taskOf = calendarTaskLookup(vault, textOf);
     const follow = (link: TaskLink) => resolveTaskPath && link.vault === vault ? { ...link, note: resolveTaskPath(link.note, link.id) } : link;
     return entries.map((entry) => column(entry, textOf, planEvents, taskOf, zone, follow));
-  }, [entries, textOf, planEvents, taskOf, zone, resolveTaskPath, vault]);
+  }, [entries, textOf, planEvents, zone, resolveTaskPath, vault]);
   const todayKey = now.getTime();
   const todayTasks = useMemo(() => {
     const entry = dayOf(new Date(todayKey));

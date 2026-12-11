@@ -196,6 +196,12 @@ async fn write_note_scoped(state: Shared<'_>, root: String, path: String, text: 
 }
 
 #[tauri::command]
+async fn read_vault_snapshot(state: Shared<'_>, root: String) -> Result<vault::VaultSnapshot, String> {
+    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.vault_for_note(Some(&root))?.snapshot().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn read_all_notes(state: Shared<'_>) -> Result<Vec<NoteText>, String> {
     with_vault(state, Vault::read_all_notes)
 }
@@ -581,6 +587,7 @@ pub fn run() {
             write_base,
             write_note_scoped,
             read_all_notes,
+            read_vault_snapshot,
             read_image,
             reveal_file,
             save_expense_photo,

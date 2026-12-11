@@ -34,6 +34,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
     const { path, text, expected, patch } = args as { path: string; text: string; expected: string; patch: Settings };
     switch (command) {
       case 'vault_status': return { state: 'open', root, name: 'Test', dailyNaming: { folder: 'Calendar', format: 'YYYY/[days ]YYYY/DD.MM.YYYY' } };
+      case 'read_vault_snapshot': return { files: [...notes.keys()].map((path) => ({ path, kind: 'note' })), folders: ['Notes', 'Notes/Projects'], notes: [...notes].map(([path, text]) => ({ path, text })) };
       case 'list_files': return [...notes.keys()].map((path) => ({ path, kind: 'note' }));
       case 'read_all_notes': return [...notes].map(([path, text]) => ({ path, text }));
       case 'list_folders': return ['Notes', 'Notes/Projects'];

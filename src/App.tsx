@@ -87,7 +87,7 @@ import {
   closeNow,
   createNote,
   createFolder,
-  listFolders,
+  readVaultSnapshot,
   trashNote,
   type NoteEdit,
   renameNote,
@@ -109,9 +109,10 @@ import {
   type VaultFile,
   type VaultStatus,
 } from './lib/api';
-import { defaultTaskColor, METRICS } from './lib/categories';
+import { defaultTaskColor } from './lib/categories';
 import { addDays, addMonths, formatDate, parseDate, startOfMonth, today } from './lib/dates';
-import { parseDay, type Day } from './lib/day';
+import { parseDay } from './lib/day';
+import { createDailyNoteReader } from './lib/dailyNoteIndex';
 import { addTask } from './lib/edits';
 import { addBlock, addTaskWithBlock, findTask, focusIdOf, hasTask, newTaskLabel } from './lib/timeblocks';
 import { dayKey, dayOfKey, type PendingBlock } from './lib/timer';
@@ -139,7 +140,7 @@ import {
   type PeriodicSettings,
 } from './lib/periodic';
 import { artPaths, changeQuest, parseQuests, setQuestProgress, toggleQuest, type Quest, type QuestChange, type QuestEntry } from './lib/quests';
-import { metricScale, type DayEntry } from './lib/rollup';
+import type { DayEntry } from './lib/rollup';
 import { flushAll, trackSave, whenSaved } from './lib/saving';
 import {
   activate,
@@ -167,16 +168,6 @@ import {
 import { useToday } from './lib/useToday';
 import { panelView, type TrayDestination } from './lib/tray';
 import { buildTree, countFolders } from './lib/tree';
-
-// Each daily note parsed once per text it has had: saves and new notes bring new text.
-const parsedDays = new Map<string, { text: string; day: Day }>();
-function dayFrom(path: string, text: string): Day {
-  const cached = parsedDays.get(path);
-  if (cached?.text === text) return cached.day;
-  const day = parseDay(text);
-  parsedDays.set(path, { text, day });
-  return day;
-}
 
 export function App() {
   const [setup, setSetup] = useState<'existing' | 'create'>();
@@ -238,10 +229,13 @@ export function App() {
     let cancelled = false;
     const load = async () => {
       const next = await vaultStatus();
-      const found = next.state === 'open' ? await listFiles() : [];
-      const directories = next.state === 'open' ? await listFolders() : [];
-      const read = next.state === 'open' ? await readAllNotes() : [];
-      let stored = await getSettings();
+      const [snapshot, saved] = await Promise.all([
+        next.state === 'open' ? readVaultSnapshot(next.root) : { files: [], folders: [], notes: [] },
+        getSettings(),
+      ]);
+      if (cancelled) return;
+      const { files: found, folders: directories, notes: read } = snapshot;
+      let stored = saved;
       if (next.state === 'open' && stored.periodic && !stored.legacyPeriodicVault && periodicCatalog(found, periodicSettings(stored)).byPath.size > 0) {
         stored = await updateSettings({ legacyPeriodicVault: next.root });
       }
@@ -404,11 +398,9 @@ export function App() {
     [now, periodic, periodicNotes],
   );
   const habitCatalog = useMemo(() => collectHabits(plugins.habits ? texts : new Map()), [texts, plugins.habits]);
-  const recordedDays = useMemo(() => [...periodicNotes].flatMap(([key, path]) => {
-    const date = key.startsWith('day:') ? parseDate(key.slice(4), 'YYYY-MM-DD') : undefined;
-    const text = texts.get(path);
-    return date && text !== undefined ? [{ date, path, day: dayFrom(path, text) }] : [];
-  }), [periodicNotes, texts]);
+  const readDailyNotes = useMemo(() => createDailyNoteReader(), []);
+  const dailyFacts = useMemo(() => readDailyNotes(plugins.periodic ? vault : undefined, catalog, texts), [readDailyNotes, plugins.periodic, vault, catalog, texts]);
+  const { recordedDays } = dailyFacts;
   const scoredDays = useMemo(() => plugins.quests && rewards ? questActivity(recordedDays.map(({ date, path, day }) => ({ date: formatDate(date, 'YYYY-MM-DD'), path, day })), rewards) : undefined, [recordedDays, rewards, plugins.quests]);
   const habitRewards = useMemo(() => scoreHabitHistory(habitCatalog.habits, recordedDays, now), [habitCatalog.habits, recordedDays, now]);
   const scoringIssue = useMemo(() => scoredDays && [...scoredDays].find(([, day]) => day.rewardProblem), [scoredDays]);
@@ -416,39 +408,17 @@ export function App() {
   const dayOf = useCallback(
     (date: Date): DayEntry => {
       const path = periodicNotes.get(periodKey('day', date));
-      const text = path === undefined ? undefined : texts.get(path);
-      const recorded = path === undefined || text === undefined ? undefined : scoredDays?.get(path) ?? dayFrom(path, text);
+      const recorded = path === undefined ? undefined : scoredDays?.get(path) ?? dailyFacts.byPath.get(path)?.day;
       const scheduled = date <= now && habitCatalog.habits.some((h) => habitActive(h, date));
       return { date, path, scheduledOnly: !recorded && scheduled, day: recorded || scheduled ? withHabits(applyHabitRewards(recorded ?? parseDay(''), habitRewards.get(formatDate(date, 'YYYY-MM-DD'))), habitCatalog.habits, date, now) : undefined };
     },
-    [periodicNotes, texts, habitCatalog.habits, now, scoredDays, habitRewards],
+    [periodicNotes, dailyFacts, habitCatalog.habits, now, scoredDays, habitRewards],
   );
   // Every daily note, for the homepage's life XP, streak and spheres.
-  const dailyNotes = useMemo(
-    () =>
-      [...periodicNotes.keys()].flatMap((key) => {
-        const date = key.startsWith('day:') ? parseDate(key.slice('day:'.length), 'YYYY-MM-DD') : undefined;
-        return date ? [dayOf(date)] : [];
-      }),
-    [periodicNotes, dayOf],
-  );
+  const dailyNotes = useMemo(() => Array.from(dailyFacts.byPath.values(), ({ date }) => dayOf(date)), [dailyFacts, dayOf]);
   const habitDefinitions = useMemo(() => [...habitCatalog.habits, ...discoveredHabits(recordedDays, habitCatalog.habits)], [habitCatalog.habits, recordedDays]);
   const lifetimeYears = validLifetimeYears(settings.lifetimeYears) ? settings.lifetimeYears : DEFAULT_LIFETIME_YEARS;
   const birthDate = useMemo(() => parseBirthDate(settings.birthDate), [settings]);
-  const dailyFacts = useMemo(() => {
-    const values = new Map<string, number[]>();
-    const categories = new Map<string, number>();
-    for (const [key, path] of periodicNotes) {
-      const text = key.startsWith('day:') ? texts.get(path) : undefined;
-      if (text === undefined) continue;
-      const day = dayFrom(path, text);
-      for (const [name, value] of Object.entries(day.numbers)) values.set(name, [...(values.get(name) ?? []), value]);
-      for (const task of day.tasks) if (task.category) categories.set(task.category.name, (categories.get(task.category.name) ?? 0) + 1);
-    }
-    const scales: Record<string, number> = {};
-    for (const key of ['done', 'sleep', ...METRICS.map((metric) => metric.key)]) scales[key] = metricScale(key, values.get(key) ?? []);
-    return { scales, categories: [...categories].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => name) };
-  }, [periodicNotes, texts]);
   const categories = useMemo(() => taskTags(dailyFacts.categories, rewards), [dailyFacts, rewards]);
   const mediaByTitle = useMemo(() => new Map(shelves.flatMap((shelf) => shelf.items.map((item) => [item.title, item] as const))), [shelves]);
   const weekOf = useCallback(
@@ -501,7 +471,7 @@ export function App() {
     const habitSummaries = found.period === 'day' && features.habits ? Object.fromEntries(habitDefinitions.map((habit) => [
       habit.path ? habit.id : habitNameKey(habit.name), habitStats(habitHistory(habit, recordedDays, asOf), asOf),
     ])) : undefined;
-    const language = found.period === 'day' && vault ? {
+    const language = features.language && found.period === 'day' && vault ? {
       settings: languageSettings,
       vaultRoot: vault,
       filePaths,
@@ -520,7 +490,7 @@ export function App() {
   // Reads the vault's files and texts again after the app created a note.
   const refresh = useCallback(async () => {
     if (status?.state !== 'open') return;
-    const [found, read, directories] = await Promise.all([listFiles(), readAllNotes(), listFolders()]);
+    const { files: found, notes: read, folders: directories } = await readVaultSnapshot(status.root);
     const current = await vaultStatus();
     if (current.state !== 'open' || current.root !== status.root) return;
     setFolders(directories);

@@ -2,7 +2,7 @@ import { createContext, useContext, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { VaultFile } from '../lib/api';
-import { markdownLinkTarget, resolveLink } from '../lib/links';
+import { markdownLinkTarget, linkResolver } from '../lib/links';
 import { highlightInk, remarkHighlights } from '../lib/highlights';
 import { parseVaultUrl, remarkCallouts, remarkWikilinks, urlTransform } from '../lib/markdown';
 import { VaultImage } from './VaultImage';
@@ -12,6 +12,18 @@ import { BaseDocument } from './bases/BaseDocument';
 import { ErrorBoundary } from './ErrorBoundary';
 import { useBases } from './bases/context';
 import { baseBlockOccurrence } from '../lib/bases/document';
+
+// All note fragments in a render share the same immutable vault listing. Only link-bearing
+// notes need the index, and switching vaults or refreshing the listing releases it.
+const resolvers = new WeakMap<VaultFile[], ReturnType<typeof linkResolver>>();
+function resolveLink(target: string, files: VaultFile[], from: string) {
+  let resolve = resolvers.get(files);
+  if (!resolve) {
+    resolve = linkResolver(files);
+    resolvers.set(files, resolve);
+  }
+  return resolve(target, from);
+}
 
 const remarkPlugins = [remarkGfm, remarkCallouts, remarkHighlights, remarkWikilinks];
 interface Props {
