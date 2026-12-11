@@ -15,7 +15,7 @@ import { useNow } from './useNow';
 import { DEFAULT_HOURS, shownHours, type Hours } from '../../lib/schedule';
 import { CalendarActivity, CalendarDayHours } from './CalendarDetails';
 import { addTask, syncPlanDone } from '../../lib/edits';
-import { addSubtask, addTaskWithFocusId, deleteSubtask, editSubtask, editTask, focusIdOf, newTaskLabel, withFocusId, type TaskEdit } from '../../lib/timeblocks';
+import { addSubtask, addTaskWithFocusId, confirmedStepLine, deleteSubtask, editSubtask, editTask, focusIdOf, newTaskLabel, withFocusId, type TaskEdit } from '../../lib/timeblocks';
 import { dayKey } from '../../lib/timer';
 import { CountUp } from '../periodic/motion';
 import { primeChime } from './chime';
@@ -269,38 +269,30 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
       ?? tasks.find((item) => item.line === dialog.item.task.line)
       ?? dialog.item.task;
   }, [dialog, textOf]);
-  const subtaskHandlers = (path: string | undefined, fallback: DayTaskRef) => {
+  const writeStep = async (path: string, edit: (text: string) => string): Promise<string | undefined> => {
+    try {
+      await onWriteTask(path, edit);
+      return undefined;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  };
+  const addStepTo = (path: string, initial: DayTaskRef, words: string) => {
+    const parent = (activeTaskRef.current ?? initial).ref;
+    return writeStep(path, (text) => addSubtask(text, parent, words));
+  };
+  const subtaskHandlers = (path?: string) => {
     if (!path) return {};
-    const lineOf = (line: number) => (textOf(path) ?? '').split('\n')[line]?.replace(/\r$/, '') ?? '';
-    const run = async (edit: (text: string) => string): Promise<string | undefined> => {
-      try {
-        await onWriteTask(path, edit);
-        return undefined;
-      } catch (err) {
-        return err instanceof Error ? err.message : String(err);
-      }
-    };
     return {
       onToggleSubtask: (step: DaySubtask) => {
-        void run((text) => {
+        void writeStep(path, (text) => {
           const target = parseTasks(text).find((t) => !t.habit && t.line === step.line && t.done === step.done && t.text === step.text);
           if (!target) throw new Error('That step changed in the note.');
           return toggleTask(text, target);
         });
       },
-      onAddSubtask: (words: string) =>
-        run((text) => {
-          const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
-          const id = focusIdOf(fallback.ref.text);
-          const tasks = parseDay(text).tasks;
-          const live =
-            (id ? tasks.find((item) => focusIdOf(lines[item.line] ?? '') === id) : undefined) ??
-            tasks.find((item) => item.line === fallback.task.line) ??
-            fallback.task;
-          return addSubtask(text, { line: live.line, text: lines[live.line] ?? fallback.ref.text }, words);
-        }),
-      onEditSubtask: (step: DaySubtask, words: string) => run((text) => editSubtask(text, { line: step.line, text: lineOf(step.line) }, words)),
-      onDeleteSubtask: (step: DaySubtask) => run((text) => deleteSubtask(text, { line: step.line, text: lineOf(step.line) })),
+      onEditSubtask: (step: DaySubtask, words: string) => writeStep(path, (text) => editSubtask(text, confirmedStepLine(text, step), words)),
+      onDeleteSubtask: (step: DaySubtask) => writeStep(path, (text) => deleteSubtask(text, confirmedStepLine(text, step))),
     };
   };
   const planRange = editingPlan && new Intl.DateTimeFormat('en-GB', {
@@ -504,7 +496,8 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
           categories={categories}
           onCancel={closeDialog}
           onSave={(edit, done) => editOn(dialog.date, dialog.item, edit, done)}
-          {...subtaskHandlers(editPath, dialog.item)}
+          {...subtaskHandlers(editPath)}
+          onAddSubtask={editPath ? (words) => addStepTo(editPath, dialog.item, words) : undefined}
           onDeleteTask={editPath ? () => deleteTaskNow({ path: editPath, date: dialog.date, ref: (activeTaskRef.current ?? dialog.item).ref }) : undefined}
         />
       )}
@@ -518,7 +511,8 @@ export function CalendarView({ onManageCategories, dayHours = DEFAULT_HOURS, onS
           note={taskLink.note}
           onCancel={closeDialog}
           onSave={(edit, done) => editOn(calendarDay(editingPlan.event.start, zone), linkedTask, edit, done, taskLink)}
-          {...subtaskHandlers(taskLink.note, linkedTask)}
+          {...subtaskHandlers(taskLink.note)}
+          onAddSubtask={(words) => addStepTo(taskLink.note, linkedTask, words)}
           onRemoveFromCalendar={editingPlan.event.writable ? () => removeEventNow(editingPlan.event) : undefined}
           onDeleteTask={editingPlan.event.writable ? () => deleteTaskNow({ path: taskLink.note, date: calendarDay(editingPlan.event.start, zone), ref: (activeTaskRef.current ?? linkedTask).ref, event: editingPlan.event }) : undefined}
         />

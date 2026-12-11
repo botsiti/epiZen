@@ -329,7 +329,7 @@ function Overview({
           )}
         </Section>
       )}
-      {open && <TaskActions open={open} tasks={day.tasks} isToday={isToday} categories={spec.categories} actions={actions} onOpen={setOpen} />}
+      {open && <TaskActions key={`${open.kind}-${open.task.line}`} open={open} tasks={day.tasks} isToday={isToday} categories={spec.categories} actions={actions} onOpen={setOpen} />}
     </>
   );
 }
@@ -494,23 +494,29 @@ const menuOn = (task: DayTask, open: (open: Open) => void) => (event: MouseEvent
  * today's note), edit its words, category and minutes, or delete it.
  */
 function TaskActions({ open, tasks, isToday, categories, actions, onOpen }: { open: Open; tasks: DayTask[]; isToday: boolean; categories: string[]; actions: PeriodicActions; onOpen: (open?: Open) => void }) {
-  const task = tasks.find((item) => item.line === open.task.line) ?? open.task;
+  const task = open.task;
+  // Pending writes always compare against the last confirmed edit, even when a conflict has
+  // refreshed the page with another task at the same line. Steps still follow confirmed updates.
+  const confirmed = useRef(task);
+  const [savedTask, setSavedTask] = useState(task);
+  const live = tasks.find((item) => item.line === savedTask.line && item.text === savedTask.text && item.done === savedTask.done);
   const close = () => onOpen(undefined);
   if (open.kind === 'edit') {
     return (
       <EditTask
         key={`day-edit-${open.task.line}`}
-        task={task}
+        task={{ ...task, subtasks: live?.subtasks ?? [] }}
         categories={categories}
         onCancel={close}
-        onSave={(edit) => {
-          actions.onEditTask(task, edit);
+        onSave={async (edit) => {
+          confirmed.current = await actions.onEditTask(confirmed.current, edit);
+          setSavedTask(confirmed.current);
         }}
         onToggleSubtask={actions.onToggleSubtask}
-        onAddSubtask={actions.onAddSubtask ? (words) => actions.onAddSubtask!(task, words) : undefined}
+        onAddSubtask={live && actions.onAddSubtask ? (words) => actions.onAddSubtask!(confirmed.current, words) : undefined}
         onEditSubtask={actions.onEditSubtask}
         onDeleteSubtask={actions.onDeleteSubtask}
-        onDeleteTask={() => actions.onDeleteTask(task)}
+        onDeleteTask={() => actions.onDeleteTask(confirmed.current)}
       />
     );
   }
@@ -570,7 +576,7 @@ function TasksTab({ day, spec, actions, isToday }: { day: Day; spec: PeriodicSpe
   return (
     <>
       <DailyTasksView day={day} spec={spec} actions={actions} isToday={isToday} onOpenMenu={setOpen} />
-      {open && <TaskActions open={open} tasks={day.tasks} isToday={isToday} categories={spec.categories} actions={actions} onOpen={setOpen} />}
+      {open && <TaskActions key={`${open.kind}-${open.task.line}`} open={open} tasks={day.tasks} isToday={isToday} categories={spec.categories} actions={actions} onOpen={setOpen} />}
     </>
   );
 }

@@ -1,5 +1,5 @@
 import { parseTasks, toggleTask, type Task } from './dashboard';
-import { blocksUnder, clock, parseDay, taskLabel, type TimeBlock } from './day';
+import { blocksUnder, clock, parseDay, taskLabel, type DayTask, type TimeBlock } from './day';
 import { addTask, syncPlanDone } from './edits';
 import { lineEnding, textIdentity } from './text';
 
@@ -19,6 +19,21 @@ import { lineEnding, textIdentity } from './text';
 export interface LineRef {
   line: number;
   text: string;
+}
+
+export function confirmedTaskLine(text: string, expected: DayTask) {
+  const matches = parseDay(text).tasks.filter((item) => item.text === expected.text && item.done === expected.done);
+  const task = matches.find((item) => item.line === expected.line) ?? (matches.length === 1 ? matches[0] : undefined);
+  if (!task) throw new Error('This task changed. Reopen it before saving.');
+  return { line: task.line, text: text.split(/\r?\n/)[task.line]! };
+}
+
+export function confirmedStepLine(text: string, expected: DayTask['subtasks'][number]) {
+  const found = parseDay(text).tasks.some((task) => task.subtasks.some(
+    (step) => step.line === expected.line && step.text === expected.text && step.done === expected.done,
+  ));
+  if (!found) throw new Error('This step changed. Reopen it before saving.');
+  return { line: expected.line, text: text.split(/\r?\n/)[expected.line]! };
 }
 
 /** The last minute of a day. A block that would run past midnight stops here, as in Senioro. */

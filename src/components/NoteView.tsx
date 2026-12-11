@@ -3,7 +3,7 @@ import { setMediaLists } from '../lib/mediaProperties';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { readNote, saveExpensePhoto, writeNote, type VaultFile } from '../lib/api';
 import type { LinkTarget } from '../lib/completion';
-import { parseDay } from '../lib/day';
+import { parseDay, type DayTask } from '../lib/day';
 import { parseTasks, toggleTask } from '../lib/dashboard';
 import { addRecord, deleteRecord, updateRecord } from '../lib/cbt';
 import { addTask, setProperty, setSummary, syncPlanDone } from '../lib/edits';
@@ -12,7 +12,7 @@ import { readSection, writeSection } from '../lib/sections';
 import { recoveryText, writeMonthlySection } from '../lib/monthlyReview';
 import type { MonthlyField } from '../lib/monthlyReview';
 import { replaceThoughts, splitThoughts } from '../lib/thoughts';
-import { addSubtask, deleteSubtask, editSubtask, editTask, focusIdOf, newTaskLabel, setMinutes } from '../lib/timeblocks';
+import { addSubtask, confirmedTaskLine, confirmedStepLine, deleteSubtask, editSubtask, editTask, focusIdOf, setMinutes } from '../lib/timeblocks';
 import type { FocusHow } from './calendar/FocusMenu';
 import type { DeleteDailyTask, TaskChange, TaskChoice } from './calendar/types';
 import { formatValue, parseNote, type Properties } from '../lib/frontmatter';
@@ -189,21 +189,15 @@ export function NoteView(props: ViewProps) {
           return toggleTask(text, target);
         }, 'Nothing was ticked');
       },
-      onAddSubtask: (task, words) =>
-        new Promise((settled) => {
-          const seen = seenLine(task.line);
-          change((text) => addSubtask(text, { line: task.line, text: seen }, words), undefined, undefined, settled);
-        }),
-      onEditSubtask: (subtask, words) =>
-        new Promise((settled) => {
-          const seen = seenLine(subtask.line);
-          change((text) => editSubtask(text, { line: subtask.line, text: seen }, words), undefined, undefined, settled);
-        }),
-      onDeleteSubtask: (subtask) =>
-        new Promise((settled) => {
-          const seen = seenLine(subtask.line);
-          change((text) => deleteSubtask(text, { line: subtask.line, text: seen }), undefined, undefined, settled);
-        }),
+      onAddSubtask: (task, words) => new Promise((settled) => {
+        change((text) => addSubtask(text, confirmedTaskLine(text, task), words), undefined, undefined, settled);
+      }),
+      onEditSubtask: (step, words) => new Promise((settled) => {
+        change((text) => editSubtask(text, confirmedStepLine(text, step), words), undefined, undefined, settled);
+      }),
+      onDeleteSubtask: (step) => new Promise((settled) => {
+        change((text) => deleteSubtask(text, confirmedStepLine(text, step)), undefined, undefined, settled);
+      }),
       onSetSummary: (summary, expected) => new Promise((settle) => change((text) => {
         if ((parseDay(text).summary ?? '') !== expected) throw new Error('The daily summary changed on disk.');
         return setSummary(text, summary);
@@ -213,22 +207,23 @@ export function NoteView(props: ViewProps) {
         const seen = seenLine(task.line);
         change((text) => setMinutes(text, { line: task.line, text: seen }, minutes), "The minutes weren't saved");
       },
-      onEditTask: (task, edit) => {
-        const after = { label: newTaskLabel(edit.words), category: edit.category?.toLowerCase() };
-        let focusId: string | undefined;
-        let before = { label: task.label, category: task.category?.name };
-        change(
-          (text) => {
-            const seen = seenLine(task.line);
-            const live = parseDay(latest.current ?? '').tasks.find((item) => item.line === task.line);
-            focusId = focusIdOf(seen);
-            if (live) before = { label: live.label, category: live.category?.name };
-            return editTask(text, { line: task.line, text: seen }, edit);
-          },
-          "The task wasn't changed",
-          () => periodic && onTaskChanged({ path, date: periodic.date, focusId, before, after }),
-        );
-      },
+      onEditTask: (task, edit) => new Promise<DayTask>((resolve, reject) => {
+        let updated = task;
+        change((text) => {
+          const ref = confirmedTaskLine(text, task);
+          const next = editTask(text, ref, edit);
+          const saved = parseDay(next).tasks.find((item) => item.line === ref.line);
+          if (!saved) throw new Error('The edited task could not be read back.');
+          updated = saved;
+          return next;
+        }, undefined, () => {
+          if (periodic) onTaskChanged({
+            path, date: periodic.date, focusId: focusIdOf(task.text),
+            before: { label: task.label, category: task.category?.name },
+            after: { label: updated.label, category: updated.category?.name },
+          });
+        }, (problem) => problem ? reject(new Error(problem)) : resolve(updated));
+      }),
       onDeleteTask: async (task) => {
         const current = parseTasks(latest.current ?? '').find(({ line }) => line === task.line);
         if (!periodic || current?.text !== task.text || current.done !== task.done) {

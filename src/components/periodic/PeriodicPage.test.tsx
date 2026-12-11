@@ -71,7 +71,7 @@ const actions = (): PeriodicActions => ({
   onDeleteSubtask: vi.fn(() => Promise.resolve(undefined)),
   onSetSummary: vi.fn().mockResolvedValue(undefined),
   onSetMinutes: vi.fn(),
-  onEditTask: vi.fn(),
+  onEditTask: vi.fn<PeriodicActions['onEditTask']>((task) => Promise.resolve(task)),
   onDeleteTask: vi.fn(),
   onFocus: vi.fn(),
   onAddRecord: vi.fn(),

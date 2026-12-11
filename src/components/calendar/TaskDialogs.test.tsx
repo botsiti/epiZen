@@ -1,0 +1,38 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { flushAll, whenSaved } from '../../lib/saving';
+import { AutosaveRecovery } from '../useAutosave';
+import { EditEvent } from './TaskDialogs';
+
+const event = { id: 'meeting', calendar: 'demo', title: 'Review', start: 0, end: 3600000, allDay: false, writable: true };
+
+it('persists an undo typed while the previous event title is still saving', async () => {
+  let finishWrite!: () => void;
+  const pending = new Promise<void>((resolve) => { finishWrite = resolve; });
+  const save = vi.fn().mockImplementationOnce(() => pending).mockResolvedValue(undefined);
+  render(<EditEvent event={event} when="Today" onSave={save} onCancel={vi.fn()} />);
+  const title = screen.getByLabelText('Title');
+  fireEvent.change(title, { target: { value: 'Renamed' } });
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ title: 'Renamed' }));
+  fireEvent.change(title, { target: { value: 'Review' } });
+  await act(async () => { finishWrite(); await whenSaved(); });
+  expect(save).toHaveBeenLastCalledWith({ title: 'Review' });
+  expect(screen.getByRole('status')).toHaveTextContent('Saved');
+});
+
+it.each([true, false])('recovers the latest draft after leaving the editor (invalid title: %s)', async (invalid) => {
+  const recover = vi.fn();
+  const save = vi.fn().mockRejectedValue(new Error('Calendar offline'));
+  const view = render(<AutosaveRecovery value={recover}>
+    <EditEvent event={event} when="Today" onSave={save} onCancel={vi.fn()} />
+  </AutosaveRecovery>);
+  fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Keep these words' } });
+  if (invalid) {
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: '' } });
+    expect(await flushAll()).toEqual(['event:meeting']);
+  }
+  view.unmount();
+  await whenSaved();
+  expect(recover).toHaveBeenCalledWith('event:meeting', invalid ? '\n\nKeep these words' : 'Review\n\nKeep these words', expect.any(String));
+  expect(save).toHaveBeenCalledTimes(invalid ? 0 : 1);
+});
