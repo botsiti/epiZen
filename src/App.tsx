@@ -1,3 +1,5 @@
+import { parseNote } from './lib/frontmatter';
+import { isLanguageLessonNote, isLanguageStudyNote } from './lib/language/markdown';
 import { editorPreferences } from './lib/editorPreferences';
 import { AutosaveRecovery } from './components/useAutosave';
 import { applyHabitRewards } from './lib/habitRewards';
@@ -518,7 +520,13 @@ export function App() {
     const spec = plugins.library && view.kind === 'note' ? kindOfPath(view.path) : undefined;
     return spec && { spec, onOpenLibrary: () => openLibrary(spec.kind), onCoverSaved: refresh };
   }, [view, openLibrary, refresh, plugins.library]);
-  const editingNote = view.kind === 'note' && /\.md$/i.test(view.path) && (view.editing ?? (!periodicPage && !mediaPage));
+  const languageText = plugins.language && view.kind === 'note' ? texts.get(view.path) : undefined;
+  const languagePage = useMemo(() => {
+    if (!languageText) return false;
+    const { properties } = parseNote(languageText);
+    return isLanguageStudyNote(properties) || isLanguageLessonNote(properties);
+  }, [languageText]);
+  const editingNote = view.kind === 'note' && /\.md$/i.test(view.path) && (view.editing ?? (!periodicPage && !mediaPage && !languagePage));
   const noteSaved = useCallback((path: string, text: string) => {
     setTexts((prev) => new Map(prev).set(path, text));
     setFiles((prev) => prev.map((file) => file.path === path ? { ...file, modified: Date.now(), size: new TextEncoder().encode(text).length } : file));
