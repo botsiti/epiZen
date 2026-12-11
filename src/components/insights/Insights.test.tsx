@@ -32,7 +32,14 @@ describe('statistics', () => {
     expect(screen.getByText('2h 0m')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Yearly' }));
     expect(screen.getByText('3h 30m')).toBeInTheDocument();
+    expect(screen.queryByTestId('pomodoro-stats')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Pomodoro' }));
+    expect(screen.getByTestId('pomodoro-stats')).toBeVisible();
+    expect(screen.queryByRole('group', { name: 'Focus period' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Focus time' }));
+    expect(screen.getByRole('button', { name: 'Yearly' })).toHaveAttribute('aria-pressed', 'true');
   });
+
 
   it('keeps the selected day marked through hover, keyboard focus and click, including empty days', async () => {
     const user = userEvent.setup();

@@ -303,7 +303,7 @@ Each plan has one destination. The picker shows the account, calendar name and c
   rounds per long break, auto-start break / next Pomodoro toggles, break notifications (native macOS banner
   plus a zero-blur in-app `.break-toast`) and synthesized Web Audio break melodies with live preview. Both
   Focus timer settings and Statistics include visual Pomodoro statistics across Today, Week, Month and Year
-  with category-stacked bar charts and category breakdowns. The macOS break-ready banner offers Start break and Skip for the pending round. The sidebar pill carries the task and time while
+  with category-stacked bar charts and category breakdowns. Statistics switches between Focus time and Pomodoro in one card. The macOS break-ready banner offers Start break and Skip for the pending round. The sidebar pill carries the task and time while
   the session is active.
 - **Writes**: drawing on empty time (a drag, or a click for half an hour, on 15-minute marks) plans
   a task: an event in Calendar written as Senioro writes one (the category as its title, the task's

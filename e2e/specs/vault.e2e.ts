@@ -185,6 +185,11 @@ describe('the demo vault', () => {
       expect(widths.dot).toBeLessThan(widths.target);
     }
     await screenshot('101-statistics');
+    await $('button=Pomodoro').click();
+    await expect($('[data-testid="pomodoro-stats"]')).toBeDisplayed();
+    await screenshot('101-statistics-pomodoro');
+    await $('button=Focus time').click();
+    await expect($('[data-testid="pomodoro-stats"]')).not.toBeExisting();
     await browser.setWindowSize(1280, 820);
   });
 

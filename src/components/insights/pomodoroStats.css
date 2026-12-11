@@ -6,6 +6,8 @@
   font-variant-numeric: tabular-nums;
 }
 
+.pomo-stats.is-embedded { padding: 0; }
+
 .pomo-stats-top {
   display: flex;
   align-items: baseline;
