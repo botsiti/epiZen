@@ -194,6 +194,13 @@ describe('focused preferences and file creation', () => {
       await expect($('.settings-directory [aria-label="Application"]')).toBeDisplayed();
       await expect($('.settings-directory [aria-label="Built-in plugins"]')).toBeDisplayed();
       await screenshot('176-settings-section-browser');
+      await $('[aria-label="Search settings"]').setValue('sidebar shortcut');
+      await section('plugins');
+      await expect($('[data-testid="settings-nav-plugins"]')).toHaveAttribute('aria-current', 'page');
+      await expect($('[aria-label="Browse settings sections"]')).toHaveAttribute('aria-expanded', 'false');
+      await expect($('[aria-label="Graph sidebar shortcut"]')).toHaveValue('left');
+      await scrollIntoView('[aria-label="Graph sidebar shortcut"]');
+      await screenshot('176-settings-shortcut-placement');
       await section('home');
       await $('[data-testid="settings-lifetime-years"]').setValue('95');
       await $('[aria-label="Search settings"]').setValue('music');

@@ -28,6 +28,19 @@ Press **⌘⇧F** or choose Search in the sidebar. To search a folder and its de
 
 Search reads Markdown, Base YAML and text or labels from Canvas files up to 16 MiB. It honors the vault’s Obsidian excluded-file patterns. Other attachments can be found by path or filename. Long-running patterns time out so search stays responsive. [Obsidian search syntax](https://obsidian.md/help/plugins/search)
 
+### Find and change settings
+
+Open Settings from the sidebar or press **⌘,**. With both sidebars open, use **Sections** to
+browse the directory in a narrow pane. Search for words like `hide routine` or `sidebar shortcut`.
+Use ↓ and ↑ to move through results, Enter to open a section and Tab to reach its controls.
+Escape clears a search. If a save fails, check the message and use **Retry**.
+
+Under **Periodic notes → Daily → Hide from daily tasks**, check Routine to hide its tasks from
+Overview and Tasks and stop automatic imports across calendars. Uncheck it to reverse the choice.
+Calendar events, notes and completion history stay intact. Use **Edit task categories** below
+to change a name or color. In **Plugins**, choose Left sidebar, Right sidebar or Hidden in the
+plugin row. Enabled tools remain available in Commands (**⇧⌘P**) even with a hidden shortcut.
+
 ## Built-in plugins
 
 | Plugin | What it adds | Where to configure |

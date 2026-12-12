@@ -595,7 +595,11 @@ all past months. Archive, resume and create forms retain failed drafts and repor
 
 Settings uses a searchable sidebar. Application groups Appearance, Hotkeys and Files & links.
 Built-in plugins groups the plugin manager and module preferences. In narrow panes, Sections opens
-the same grouped directory above the current page. Workspace and appearance preferences apply automatically. Assistant connection and voice credentials have explicit setup actions.
+the same grouped directory beside Search settings, with an accent bar marking the current page.
+The directory uses the available pane width, including when both sidebars are open. The section title
+shares a row with save feedback and enablement. A failed save keeps Retry beside the error.
+Daily exclusions and editable category names have separate headings and controls. Shortcut placement
+is visible in plugin rows alongside the enable switch, independent of Configure. Workspace and appearance preferences apply automatically. Assistant connection and voice credentials have explicit setup actions.
 Plugins supports search, on/off filtering and inline configuration. Calendar configuration also
 offers the application-wide time zone. Periodic notes uses a Daily / Weekly / Monthly selector.
 Homepage shows lifetime progress while editing. Library owns catalogue sources and podcast

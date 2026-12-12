@@ -95,8 +95,8 @@ function CategoryVisibility({ value, categories, onChange, daily }: VisibilityPr
 
 export function DailyTaskVisibility(props: VisibilityProps) {
   return <section className="daily-calendar-import import-exclusions daily-task-visibility" aria-label="Daily task visibility">
-    <h3>Tasks</h3>
-    <p>Hide selected categories from Overview and Tasks, across all calendars. Your events, notes and completions stay intact. Uncheck a category to show it again.</p>
+    <h3>Hide from daily tasks <span>{props.value.calendarOnlyCategories?.length ?? 0} hidden</span></h3>
+    <p>Check a category to hide its tasks in Overview and Tasks and stop automatic imports from every calendar. Uncheck to restore visibility and imports. Events, notes and completions stay intact.</p>
     <CategoryVisibility {...props} daily />
   </section>;
 }

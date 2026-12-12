@@ -4,7 +4,7 @@ export type Section = 'editor' | 'appearance' | 'files' | 'hotkeys' | 'plugins' 
 
 const keywords: Partial<Record<PluginId, string>> = {
   home: 'birth birthday memento lifetime years sections dashboard',
-  periodic: 'daily task categories tags rewards weekly monthly import dates calendar habits thought records format folder',
+  periodic: 'daily tasks hide routine visibility exclude automatic imports category categories tags rewards weekly monthly import dates calendar habits thought records format folder',
   habits: 'routine track archive reactivate continue history schedule',
   timer: 'pomodoro stopwatch minutes rest short long break cycle auto start melody sound notification statistics',
   library: 'books podcasts movies films music albums library sources artwork',
@@ -20,7 +20,7 @@ export const SECTIONS: { id: Section; title: string; group: string; words: strin
   { id: 'editor', title: 'Editor', group: 'Application', words: 'notes reading editing source mode live preview default view' },
   { id: 'hotkeys', title: 'Hotkeys', group: 'Application', words: 'keyboard shortcuts commands' },
   { id: 'files', title: 'Files & links', group: 'Application', words: 'new note create folder location attachments wikilinks markdown move rename' },
-  { id: 'plugins', title: 'Plugins', group: 'Built-in plugins', words: 'manage enable disable' },
+  { id: 'plugins', title: 'Plugins', group: 'Built-in plugins', words: 'manage enable disable sidebar shortcuts location placement left right hidden' },
   ...PLUGINS.map(({ id, name, description }) => ({
     id, title: name, group: 'Built-in plugins', words: description + ' ' + (keywords[id] ?? ''),
   })).sort((a, b) => a.title.localeCompare(b.title)),

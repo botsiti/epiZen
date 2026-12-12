@@ -183,8 +183,20 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
     if (revision) schedule(() => saveLatest.current(), () => recoveryText.current());
   }, [revision, schedule]);
   const active = SECTIONS.find((item) => item.id === section)!;
-  useLayoutEffect(() => { heading.current?.closest('.main')?.scrollTo?.(0, 0); }, [section]);
+  const focusAfterNavigation = useRef(false);
+  const showHeading = () => {
+    heading.current?.closest('.main')?.scrollTo?.(0, 0);
+    if (focusAfterNavigation.current) heading.current?.focus({ preventScroll: true });
+    focusAfterNavigation.current = false;
+  };
+  useLayoutEffect(showHeading, [section]);
   const navigate = (next: Section) => { setSection(next); setQuery(''); };
+  const chooseSection = (next: Section) => {
+    // Focus during layout so a later frame cannot interrupt typing in the new section.
+    focusAfterNavigation.current = true;
+    if (next === section) showHeading();
+    navigate(next);
+  };
   const owner = Object.hasOwn(manifests, section) ? section as PluginId : undefined;
   const running = effectivePlugins(pluginDraft.enabled);
   const liveSettings = section === 'habits' || section === 'timer';
@@ -216,15 +228,14 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
   };
   return <section className="preferences" data-testid="settings" data-section={section} data-save-state={saving ? 'saving' : state.error ? 'failed' : state.saved ? 'saved' : 'idle'}>
     <div className="settings-layout">
-    <SettingsToolbar section={section} query={query} onQuery={setQuery} onNavigate={navigate} error={state.error} />
+    <SettingsToolbar section={section} query={query} onQuery={setQuery} onNavigate={chooseSection} error={state.error} onRetry={changed} />
     <div className="preferences-main">
-      <header className="preferences-heading" ref={heading}>
-        <div className="preferences-heading-copy"><h2>{active.title}</h2></div>
+      <header className="preferences-heading" ref={heading} tabIndex={-1} aria-label={active.title}>
+        <h2>{active.title}</h2>
         <div className="preferences-heading-end">
           <span role="status" aria-live="polite" className={`save-state${state.saved && !saving && !state.error ? ' is-saved' : ''}`} data-testid="settings-save-status">
             {saving ? 'Saving…' : state.saved ? 'Saved' : ''}
           </span>
-          {state.error && <button type="button" className="preferences-commit" disabled={saving} onClick={changed}>Retry</button>}
           {section === 'plugins' && <div className="preferences-plugin-count"><strong>{Object.values(pluginDraft.enabled).filter(Boolean).length}</strong>
             <span>of {Object.keys(pluginDraft.enabled).length} enabled</span></div>}
           {owner && plugins && <label className="preferences-plugin-toggle">

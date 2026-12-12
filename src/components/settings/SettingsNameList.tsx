@@ -43,7 +43,7 @@ export function SettingsNameList({ title, noun, description, items, onAdd, onRen
     <header className="rules-heading"><h3 id={heading}>{title}</h3>
       <button type="button" className="catalog-add" aria-label={`Add ${noun}`} title={`Add ${noun}`} onClick={() => {
         const id = crypto.randomUUID(); setAdded(id); onAdd(id);
-      }}><PreferenceIcon name="plus" /></button>
+      }}><PreferenceIcon name="plus" />Add {noun}</button>
     </header>
     {description && <p className="rules-note">{description}</p>}
     <ul className="catalog-grid">{items.filter((item) => !item.archived).map(row)}</ul>

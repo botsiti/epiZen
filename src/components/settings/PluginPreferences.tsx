@@ -6,6 +6,18 @@ import { hasPluginShortcut, type PluginDisplays, type PluginPlacement } from '..
 import { manifests, pluginDependencies, type PluginSetupPage } from '../../lib/pluginCatalog';
 
 interface Props { folders?: string[]; calendarImportControl?: ReactNode; calendarZoneControl?: ReactNode; value: PluginConfiguration; onChange: (next: PluginConfiguration) => void; onSetup?: (section: PluginSetupPage) => void }
+function SidebarShortcut({ plugin, value, onChange }: Pick<Props, 'value' | 'onChange'> & { plugin: (typeof PLUGINS)[number] }) {
+  const { display } = value;
+  const current = display[plugin.id];
+  if (!hasPluginShortcut(plugin.id)) return null;
+  return <label className="plugin-placement">Sidebar shortcut
+    <select aria-label={plugin.name + ' sidebar shortcut'} value={current.placement}
+      onChange={(event) => onChange({ ...value, display: { ...display, [plugin.id]: { ...current, placement: event.target.value as PluginPlacement } } })}>
+      <option value="left">Left sidebar</option><option value="right">Right sidebar</option><option value="hidden">Hidden</option>
+    </select>
+  </label>;
+}
+
 export function PluginPreferences({ folders, calendarZoneControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props) {
   const value = configuration.enabled;
   const onChange = (enabled: PluginSettings) => update({ ...configuration, enabled });
@@ -24,9 +36,10 @@ export function PluginPreferences({ folders, calendarZoneControl, calendarImport
             <span className="plugin-copy"><strong>{plugin.name}</strong><span>{plugin.description}</span>{value[plugin.id] && !active[plugin.id] && <small>Paused · enable {pluginDependencies[plugin.id].filter((id) => !active[id]).map((id) => manifests[id].name).join(', ')} to use this plugin.</small>}</span>
             <PreferenceIcon name="configure" />
           </button>
+          <SidebarShortcut plugin={plugin} value={configuration} onChange={update} />
           <input className="preference-switch" type="checkbox" role="switch" aria-label={`Enable ${plugin.name}`} checked={value[plugin.id]} onChange={(event) => onChange(setPlugin(value, plugin.id, event.target.checked))} />
         </div>
-        {expanded === plugin.id && <PluginOptions plugin={plugin} folders={folders} value={configuration} onChange={update} onSetup={onSetup} calendarZoneControl={calendarZoneControl} calendarImportControl={calendarImportControl} />}
+        {expanded === plugin.id && <PluginOptions inCatalog plugin={plugin} folders={folders} value={configuration} onChange={update} onSetup={onSetup} calendarZoneControl={calendarZoneControl} calendarImportControl={calendarImportControl} />}
       </div>)}</div></section>;
   };
   return <div className="plugin-preferences" data-testid="plugin-settings">
@@ -35,13 +48,14 @@ export function PluginPreferences({ folders, calendarZoneControl, calendarImport
         <button type="button" key={item} aria-pressed={filter === item} onClick={() => setFilter(item)}>{item}</button>)}</div>
       <label className="settings-finder"><PreferenceIcon name="search" /><input type="search" aria-label="Find a plugin" placeholder="Find a plugin…" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
     </div>
+    <p className="plugin-hint">Hide a shortcut to keep the sidebar clear. Enabled tools still open from Commands <kbd>⇧⌘P</kbd>.</p>
     <div className="plugin-columns">{[['Workspace', 'Planning'], ['Daily life']].map((groups) =>
       groups.some((group) => shown.some((item) => item.group === group)) && <div className="plugin-column" key={groups[0]}>{groups.map(groupList)}</div>)}</div>
     {!shown.length && <p className="muted" role="status">No matching plugins.</p>}
   </div>;
 }
 
-export function PluginOptions({ plugin, folders, calendarZoneControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props & { plugin: (typeof PLUGINS)[number] }) {
+export function PluginOptions({ inCatalog, plugin, folders, calendarZoneControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props & { inCatalog?: boolean; plugin: (typeof PLUGINS)[number] }) {
   const { checks, home, display, language } = configuration;
   const onChecks = (checks: CheckInSettings) => update({ ...configuration, checks });
   const onHome = (home: HomeSections) => update({ ...configuration, home });
@@ -51,10 +65,7 @@ export function PluginOptions({ plugin, folders, calendarZoneControl, calendarIm
     {plugin.id !== 'spike' && <div className="plugin-options plugin-display-options" aria-label={`${plugin.name} display settings`}>
       {plugin.requires && <p className="preferences-footnote">Requires {plugin.requires.map((id) => manifests[id].name).join(', ')}.</p>}
       {plugin.integrations?.map((integration) => <p key={integration.plugin} className="preferences-footnote"><strong>With {manifests[integration.plugin].name}</strong> · {integration.description}</p>)}
-      {hasPluginShortcut(plugin.id) && <label>Sidebar shortcut<select aria-label={plugin.name + ' sidebar shortcut'} value={display[plugin.id].placement}
-        onChange={(e) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], placement: e.target.value as PluginPlacement } })}>
-        <option value="left">Left sidebar</option><option value="right">Right sidebar</option><option value="hidden">Hidden</option>
-      </select></label>}
+      {!inCatalog && <SidebarShortcut plugin={plugin} value={configuration} onChange={update} />}
       <label>Layout<select aria-label={`${plugin.name} layout`} value={display[plugin.id].density} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], density: event.target.value as 'comfortable' | 'compact' } })}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
       {plugin.views && <label>{plugin.viewLabel}<select aria-label={`${plugin.name} default view`} value={display[plugin.id].defaultView} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], defaultView: event.target.value } })}>{plugin.views.map((view) => <option key={view}>{view}</option>)}</select></label>}
       {plugin.id === 'calendar' && calendarZoneControl && <div className="plugin-zone-setting"><span>Calendar time zone</span>{calendarZoneControl}</div>}
