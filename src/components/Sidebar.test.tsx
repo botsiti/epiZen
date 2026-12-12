@@ -92,19 +92,18 @@ it('accepts a drag from this explorer and ignores foreign and same-folder drops'
 });
 
 it('distinguishes plugin destinations from notes and keeps modified clicks and tab selection', () => {
-  const open = vi.fn(), manage = vi.fn();
+  const open = vi.fn();
   const props = { vaultName: 'Test', tree, isFolderOpen: () => false, onToggleFolder: noop, onCollapseFolders: noop,
     onOpenNote: noop, onHome: noop, onNewNote: noop, onOpenFolder: noop, onSettings: noop, onGraph: noop, onCalendar: open,
-    onLibrary: noop, onQuests: noop, onStatistics: noop, onHabits: noop, onNoteMenu: noop, onManagePlugins: manage };
+    onLibrary: noop, onQuests: noop, onStatistics: noop, onHabits: noop, onNoteMenu: noop };
   const { rerender } = render(<Sidebar {...props} plugins={{ ...ALL_PLUGINS, library: false }} currentView="calendar" />);
-  const launcher = within(screen.getByRole('region', { name: 'Plugins' }));
+  const launcher = within(screen.getByRole('region', { name: 'Pinned tools' }));
   const calendar = launcher.getByRole('button', { name: 'Calendar', current: 'page' });
   expect(launcher.queryByRole('button', { name: 'Library' })).toBeNull();
   fireEvent.click(calendar, { metaKey: true });
   fireEvent.click(calendar);
   expect(open.mock.calls).toEqual([[true], [false]]);
-  fireEvent.click(launcher.getByRole('button', { name: 'Manage plugins' }), { metaKey: true });
-  expect(manage).toHaveBeenCalledWith(true);
+  expect(screen.queryByRole('region', { name: 'Plugins' })).toBeNull();
   rerender(<Sidebar {...props} plugins={{ ...ALL_PLUGINS, habits: false, periodic: false }} />);
   expect(screen.getByTestId('tree-root-drop')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Habits' }).closest('li')).toHaveAttribute('role', 'treeitem');

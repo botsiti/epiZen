@@ -119,6 +119,8 @@ The Personal calendar works offline. EventKit provides the calendars you select 
 Settings → Calendar → Daily note tasks controls which events become unchecked tasks in new daily notes. Turn on **Calendar only** for a calendar to keep its scheduled blocks in Calendar. A calendar named **Routine** starts with this option on unless you previously selected it for import. In **Settings → Periodic notes → Daily → Tasks**, select Routine or another category to hide it across sources. This also updates **Calendar-only categories** in Calendar settings. Uncheck it to restore existing tasks. Open an event to edit its dates and text or record completion, minutes and a step. Choose **Save tracking** to write the first check-in. Dragging and deletion target the selected occurrence by default. Supported recurring events offer a separate future scope. Epizen saves that occurrence’s completion, steps and minutes in its daily note. Repeating events and read-only subscriptions support the same controls. Existing Markdown tasks in those categories remain in the file and are hidden from the daily note’s Overview and Tasks lists. Focus sessions log time into daily Markdown; failed logs remain recoverable.
 Calendar denial, a provider failure or a failed optional screen does not prevent ordinary note editing.
 
+Open **Commands** with ⇧⌘P or the ⌘ button beside the vault name. The command picker includes enabled tools, Settings and plugin management. A saved file shortcut takes precedence. In plugin settings, use **Sidebar shortcut** to put a pinned tool on the left, on the right or hide its icon. A hidden tool stays enabled.
+
 ## Keyboard reference
 
 | Shortcut | Action |

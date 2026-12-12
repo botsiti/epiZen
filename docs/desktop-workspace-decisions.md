@@ -31,3 +31,10 @@ Expose the same per-vault calendar-only category selection under Daily → Tasks
 supersedes making people look under Calendar to hide Routine. The shared setting filters
 daily lists and automatic imports by category, so another task from the same source can
 stay visible. Selecting a category leaves calendar visibility and existing Markdown intact.
+
+## Plugin shortcuts
+
+Replace the lower Plugins grid with a compact strip at the top of each sidebar. Existing
+destinations default to the left strip so they remain discoverable, with right and hidden
+placement saved in per-vault display preferences. Placement leaves plugin enablement intact.
+The command picker opens enabled destinations independently of their placement.

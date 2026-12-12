@@ -1,5 +1,6 @@
 import { PluginIcon } from './PluginIcon';
-import { manifests } from '../lib/pluginCatalog';
+import { PluginShortcuts, type PluginDestination } from './workspace/PluginShortcuts';
+import type { PluginDisplays } from '../lib/pluginDisplay';
 import type { View } from '../lib/tabs';
 import { PreferenceIcon } from './settings/icons';
 import './workspace/creation.css';
@@ -28,7 +29,8 @@ interface Props {
   tree: TreeNode[];
   selected?: string;
   currentView?: View['kind'];
-  onManagePlugins?: Open;
+  onCommands?: () => void;
+  pluginDisplay?: PluginDisplays;
   isFolderOpen: (path: string) => boolean;
   onToggleFolder: (path: string) => void;
   onCollapseFolders: () => void;
@@ -92,11 +94,11 @@ export function Sidebar({ ref, ...props }: Props) {
   const closeFolder = () => { setCreating(undefined); newFolder.current?.focus(); };
   const folderDraft = (depth: number) => creating !== undefined && props.onCreateFolder && <InlineFolder key={creating} parent={creating} depth={depth} onCreate={props.onCreateFolder} onClose={closeFolder} />;
 
-  const destinations = [
+  const destinations: PluginDestination[] = [
     ['calendar', onCalendar], ['library', onLibrary], ['quests', onQuests],
     ...(onHabits ? [['habits', onHabits] as const] : []), ['statistics', onStatistics], ['graph', onGraph],
-  ] as const;
-  const visibleDestinations = destinations.filter(([id]) => props.plugins?.[id] !== false);
+  ];
+  const visibleDestinations = destinations.filter(([id]) => props.plugins?.[id] !== false && (props.pluginDisplay?.[id].placement ?? 'left') === 'left');
 
   return (
     <nav className="sidebar" aria-label="Notes" onDragEnd={drag.cancel}>
@@ -106,7 +108,9 @@ export function Sidebar({ ref, ...props }: Props) {
             <img className="app-mark" src="/brand/epizen.png" alt="" />
             {vaultName}
           </button>
+          {props.onCommands && <button type="button" className="icon-button" title="Commands (⇧⌘P)" aria-label="Commands" onClick={props.onCommands}>⌘</button>}
         </div>
+        <PluginShortcuts destinations={visibleDestinations} current={props.currentView} />
         {props.searchPanel || <>
         {timer}
         {calendar}
@@ -135,19 +139,6 @@ export function Sidebar({ ref, ...props }: Props) {
       {folderMenu && search && <FileMenu label={folderMenu.path} x={folderMenu.x} y={folderMenu.y} onClose={closeMenu}
         items={[{ label: 'Search in folder…', run: () => { closeMenu(); search(folderMenu.path); } }]} />}
       <div className="sidebar-foot">
-        {visibleDestinations.length > 0 && <section className="sidebar-plugins" aria-label="Plugins">
-          <header>
-            <h2>Plugins</h2>
-            {props.onManagePlugins && <button type="button" className="sidebar-manage" aria-label="Manage plugins" {...openClicks(props.onManagePlugins)}>Manage</button>}
-          </header>
-          <div className="sidebar-launcher">
-            {visibleDestinations.map(([id, open]) => <button type="button" key={id} className="sidebar-plugin"
-              aria-current={props.currentView === id || (id === 'statistics' && props.currentView === 'summaries') ? 'page' : undefined}
-              {...openClicks(open)} data-testid={`open-${id}`}>
-              <PluginIcon name={id} /><span>{manifests[id].name}</span>
-            </button>)}
-          </div>
-        </section>}
         <div className="sidebar-utilities">
           <button type="button" className="sidebar-action" aria-current={props.currentView === 'settings' ? 'page' : undefined}
             {...openClicks(onSettings)} data-testid="open-settings"><PreferenceIcon name="settings" />Settings</button>

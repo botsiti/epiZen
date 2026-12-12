@@ -75,9 +75,8 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 
 - **Sidebar**: notes only, with image-only folders hidden. Folders first, numbers in natural
   order. A note indents one step past its folder's name. Long names end in "…". The selected
-  note gets an accent bar and a soft accent background. Below the scrolling explorer, enabled
-  plugin destinations have labelled two-tone symbols in a compact grid. The current destination
-  has an accent outline. Manage opens the plugin catalog, which uses the same symbols.
+  note gets an accent bar and a soft accent background. Enabled pinned tools use a compact icon strip at the top of either sidebar, with the current
+  destination in accent. The command picker opens enabled tools and the plugin catalog.
 - **File actions**: a note or media title opens a filename editor. A right-click on a note in the
   sidebar offers Duplicate, Reveal in Finder, Rename, Move to folder and Delete. Move to folder opens a searchable list. Click a destination or use the arrow keys and Enter to move it. A running focus session follows the note and keeps its elapsed time. Drag a note to a
   folder or to the Files header to move it to the vault root. Folder targets highlight and expand

@@ -8,6 +8,7 @@ import { GraphView, type GraphActions, type GraphSettingsProps } from '../GraphV
 import './workspace.css';
 
 interface Props {
+  shortcuts?: ReactNode;
   graphEnabled?: boolean;
   graphControls: GraphSettingsProps & GraphActions;
   /** The note the tab in front shows, if it shows one. */
@@ -22,7 +23,7 @@ interface Props {
 }
 
 /** Beside the main pane, for the note in front: what links to it, and its local graph. */
-export function RightSidebar({ note, backlinks, graph, graphControls, graphEnabled = true, closed, onTogglePanel, onOpen }: Props) {
+export function RightSidebar({ note, backlinks, graph, graphControls, graphEnabled = true, closed, onTogglePanel, onOpen, shortcuts }: Props) {
   const neighbours = graph ? Math.max(0, graph.nodes.length - 1) : 0;
   return (
     <aside className="right-sidebar" aria-label="About the note in front" data-testid="right-sidebar" data-note={note ?? ''}>
@@ -31,6 +32,7 @@ export function RightSidebar({ note, backlinks, graph, graphControls, graphEnabl
           {note ? noteTitle(note) : 'No note in front'}
         </p>
       </div>
+      {shortcuts}
       <Panel id="backlinks" title="Backlinks" count={note ? backlinks.length : undefined} open={!closed.includes('backlinks')} onToggle={onTogglePanel}>
         {note ? <Backlinks links={backlinks} onOpen={onOpen} /> : <p className="panel-quiet">Open a note to see what links to it.</p>}
       </Panel>

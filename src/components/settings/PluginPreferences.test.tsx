@@ -40,7 +40,7 @@ it('opens configuration for every plugin and preserves appearance drafts when vi
   expect(screen.getByRole('heading', { name: 'Periodic notes' })).toBeVisible();
   await act(async () => { await flushAll(); });
   const saved = save.mock.lastCall![0] as SettingsDraft;
-  expect(saved.pluginDisplay?.habits).toEqual({ density: 'compact', defaultView: 'History', sections: { today: false } });
+  expect(saved.pluginDisplay?.habits).toEqual({ placement: 'left', density: 'compact', defaultView: 'History', sections: { today: false } });
 });
 it('keeps independent homepage sections and exposes paused dependencies without deleting preferences', async () => {
   const user = userEvent.setup(), save = vi.fn().mockResolvedValue(undefined);

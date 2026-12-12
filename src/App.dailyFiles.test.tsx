@@ -298,3 +298,13 @@ it('shares reversible daily Routine visibility with Calendar without changing so
   expect(screen.getByLabelText('Hide routine from daily tasks')).not.toBeChecked();
   expect(notes).toEqual(before);
 });
+
+it('includes enabled Language and Search in Commands with the explorer closed', async () => {
+  const { user } = workspace([], false, undefined, undefined, true);
+  await screen.findByTestId('markdown-home');
+  command('p', true);
+  const picker = await screen.findByRole('dialog', { name: 'Commands' });
+  expect(within(picker).getByRole('button', { name: 'Language' })).toBeVisible();
+  await user.click(within(picker).getByRole('button', { name: 'Search' }));
+  expect(await screen.findByRole('searchbox', { name: 'Search in all files' })).toHaveFocus();
+});

@@ -707,24 +707,14 @@ code {
   border-top: 1px solid var(--hairline-subtle);
 }
 
-.sidebar-plugins header, .sidebar-utilities {
+.sidebar-utilities {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
 }
 
-.sidebar-plugins header { padding: 8px 6px 5px; }
-.sidebar-plugins h2 {
-  margin: 0;
-  color: var(--text-faint);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: var(--track-ui);
-  text-transform: uppercase;
-}
-
-.sidebar-manage, .sidebar-action {
+.sidebar-action {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -737,50 +727,12 @@ code {
   transition: background-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press), box-shadow var(--dur-fast) var(--ease-press), transform var(--dur-instant) var(--ease-press);
 }
 
-.sidebar-launcher {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 66px), 1fr));
-  gap: 2px;
-}
 
-.sidebar-plugin {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 48px;
-  min-width: 0;
-  padding: 6px 2px;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 11.5px;
-  line-height: 1.25;
-  font-weight: 500;
-  transition: background-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press), border-color var(--dur-fast) var(--ease-press), box-shadow var(--dur-fast) var(--ease-press), transform var(--dur-instant) var(--ease-press);
-}
-.sidebar-plugin svg { flex: none; color: color-mix(in srgb, var(--accent) 36%, var(--text-muted)); transition: color var(--dur-fast) var(--ease-press); }
-.sidebar-plugin:hover, .sidebar-foot .sidebar-manage:hover, .sidebar-foot .sidebar-action:hover {
-  color: var(--text);
-  background: var(--surface-interactive-hover);
-  box-shadow: var(--rim-specular-soft);
-}
-.sidebar-plugin:active, .sidebar-foot .sidebar-action:active { transform: scale(0.97); }
-.sidebar-plugin:hover svg { color: var(--text); }
-.sidebar-plugin[aria-current="page"], .sidebar-action[aria-current="page"] {
-  color: var(--text);
-  background: var(--glass-sheen-capsule), var(--accent-soft);
-  border-color: var(--hairline-accent);
-  box-shadow: var(--rim-specular-soft), var(--shadow-control);
-  font-weight: 600;
-}
-.sidebar-plugin[aria-current="page"] svg, .sidebar-action[aria-current="page"] svg { color: var(--accent); }
+.sidebar-foot .sidebar-action:hover { color: var(--text); background: var(--accent-soft); }
+.sidebar-action[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
 .sidebar-foot button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .sidebar-utilities { gap: 4px; padding: 8px 0 0; }
 .sidebar-action svg { width: 15px; height: 15px; }
-.sidebar-plugins + .sidebar-utilities { margin-top: 8px; border-top: 1px solid var(--hairline-subtle); }
 
 .sidebar-error {
   margin: var(--space-2) 0 0;

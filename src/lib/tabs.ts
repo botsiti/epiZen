@@ -1,4 +1,4 @@
-import type { PluginSetupPage } from './pluginCatalog';
+import type { PluginId } from './pluginCatalog';
 import { isLibraryTab, type LibraryTab } from './library';
 import { noteTitle } from './links';
 
@@ -9,7 +9,7 @@ export type View =
   | { kind: 'missing'; target: string }
   | { kind: 'new'; folder: string; name?: string; item?: 'base' }
   | { kind: 'unsaved'; path: string; text: string; message: string }
-  | { kind: 'settings'; section?: PluginSetupPage | 'plugins' | 'files' | 'hotkeys' | 'appearance' }
+  | { kind: 'settings'; section?: PluginId | 'editor' | 'plugins' | 'files' | 'hotkeys' | 'appearance' }
   | { kind: 'graph'; center?: string }
   | { kind: 'calendar' }
   | { kind: 'quests' }

@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { CHECK_INS, HOME_SECTIONS, PLUGINS, effectivePlugins, setPlugin, type CheckInSettings, type HomeSections, type LanguageSettings, type PluginConfiguration, type PluginId, type PluginSettings } from '../../lib/plugins';
 import { PreferenceIcon } from './icons';
 import './plugins.css';
-import type { PluginDisplays } from '../../lib/pluginDisplay';
+import { hasPluginShortcut, type PluginDisplays, type PluginPlacement } from '../../lib/pluginDisplay';
 import { manifests, pluginDependencies, type PluginSetupPage } from '../../lib/pluginCatalog';
 
 interface Props { folders?: string[]; calendarImportControl?: ReactNode; calendarZoneControl?: ReactNode; value: PluginConfiguration; onChange: (next: PluginConfiguration) => void; onSetup?: (section: PluginSetupPage) => void }
@@ -51,6 +51,10 @@ export function PluginOptions({ plugin, folders, calendarZoneControl, calendarIm
     {plugin.id !== 'spike' && <div className="plugin-options plugin-display-options" aria-label={`${plugin.name} display settings`}>
       {plugin.requires && <p className="preferences-footnote">Requires {plugin.requires.map((id) => manifests[id].name).join(', ')}.</p>}
       {plugin.integrations?.map((integration) => <p key={integration.plugin} className="preferences-footnote"><strong>With {manifests[integration.plugin].name}</strong> · {integration.description}</p>)}
+      {hasPluginShortcut(plugin.id) && <label>Sidebar shortcut<select aria-label={plugin.name + ' sidebar shortcut'} value={display[plugin.id].placement}
+        onChange={(e) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], placement: e.target.value as PluginPlacement } })}>
+        <option value="left">Left sidebar</option><option value="right">Right sidebar</option><option value="hidden">Hidden</option>
+      </select></label>}
       <label>Layout<select aria-label={`${plugin.name} layout`} value={display[plugin.id].density} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], density: event.target.value as 'comfortable' | 'compact' } })}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
       {plugin.views && <label>{plugin.viewLabel}<select aria-label={`${plugin.name} default view`} value={display[plugin.id].defaultView} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], defaultView: event.target.value } })}>{plugin.views.map((view) => <option key={view}>{view}</option>)}</select></label>}
       {plugin.id === 'calendar' && calendarZoneControl && <div className="plugin-zone-setting"><span>Calendar time zone</span>{calendarZoneControl}</div>}
