@@ -46,3 +46,11 @@ definition. Type is an Epizen presentation hint in the existing Base YAML. It su
 per-cell type switching and leaves existing row values alone. Cell editors commit a single
 conditional frontmatter write. Ordinary string lists use tags and suggestions, while mixed
 or nested values retain their YAML editor.
+
+## Habit check-ins
+
+The Habits page gives the selected date and check-in list the first visual priority, then
+shows history and administration for the selected habit. Daily notes use the periodic
+note’s Section component for habit check-ins and present streaks beside the rows. This
+supersedes the repeated dashboard cards and hover-only daily streaks. Both views continue
+to read and write the same habit entries in Markdown.

@@ -183,3 +183,16 @@ it('confirms a specific habit, preserves it on cancellation and handles conflict
   await user.click(screen.getByRole('button', { name: 'Archived1' }));
   expect(screen.queryByRole('button', { name: 'Delete No sweets' })).toBeNull();
 });
+
+it('updates the selected day progress from the week without writing a check-in', async () => {
+  const p = props();
+  render(<HabitsPage {...p} />);
+  const progress = () => screen.getByRole('progressbar', { name: 'Selected day progress' });
+  expect(progress()).toHaveAttribute('value', '0');
+  await userEvent.click(screen.getByRole('button', { name: '1 Nov 2026, 1 of 1 complete' }));
+  expect(progress()).toHaveAttribute('value', '1');
+  expect(progress()).toHaveAttribute('max', '1');
+  await userEvent.click(within(screen.getByRole('region', { name: 'Habit check-in dates' })).getByRole('button', { name: 'Today' }));
+  expect(progress()).toHaveAttribute('value', '0');
+  expect(p.onComplete).not.toHaveBeenCalled();
+});
