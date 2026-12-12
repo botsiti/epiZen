@@ -290,7 +290,7 @@ Each plan has one destination. The picker shows the account, calendar name and c
   occurrence's scheduled date and time. Linked tasks show their current description, category and
   logged minutes and completion checkbox. Saving completion updates the source note and its plan
   percentage, even after the event moves to another day. Completed blocks show a check beside the title. Writable
-  single events without a linked task can save their title and description to Apple Calendar. Track this occurrence gives an event its own task in the daily note. Repeating events and read-only subscriptions support local completion, steps and minutes. Newly imported tasks carry an occurrence-specific focus ID.
+  events can save dates, title and description to the original calendar. A first check-in gives an occurrence its own task in the daily note. Repeating events and read-only subscriptions support local completion, steps and minutes. Newly imported tasks carry an occurrence-specific focus ID.
 - **Not drawn**: the time blocks under the notes' tasks. They are the timer's record; the minutes
   are what counts, and the calendar is Calendar.
 - **Day**: one wide column and, beside it, the day's tasks with their minutes; pointing at one

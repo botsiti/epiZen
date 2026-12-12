@@ -7,7 +7,7 @@ import { parseTasks, toggleTask } from '../../lib/dashboard';
 import { calendarOnlySource, occurrenceFocusId, occurrenceTask, dailyCalendarTasks, trackOccurrence, NO_CALENDAR_IMPORT, type DailyCalendarImport } from '../../lib/dailyCalendarImport';
 import { textIdentity } from '../../lib/text';
 import { formatMinutes, parseDay, type DaySubtask } from '../../lib/day';
-import type { CalendarEvent } from '../../lib/api';
+import type { CalendarEvent, CalendarEventChange } from '../../lib/api';
 import { allDayOn, calendarFor, parseTaskUrl, planText, planTimes, plansOn, taskUrl, type PlanBlock, type TaskLink } from '../../lib/plans';
 import { rollup, type DayEntry } from '../../lib/rollup';
 import { calendarDay, calendarDayStart, calendarQueryRange, systemCalendarZone } from '../../lib/calendarZone';
@@ -24,6 +24,7 @@ import { primeChime } from './chime';
 import { TimeGrid, type Column, type GridPlan } from './TimeGrid';
 import { FocusMenu, type FocusHow } from './FocusMenu';
 import { NewTask } from './NewTask';
+import { EventTimingFields, FirstCheckInFields, type FirstCheckIn } from './EventFields';
 import { DeleteTask, EditEvent, EditTask } from './TaskDialogs';
 import { calendarTaskLookup, taskRefs } from './taskRefs';
 import { TimerCard } from './Timer';
@@ -35,6 +36,7 @@ import './calendar.css';
 
 interface Props {
   calendarImport?: DailyCalendarImport;
+  occurrenceNotes?: ReadonlyMap<string, string>;
   /** A newly saved assistant block reveals its date once; ordinary navigation remains local. */
   focusDate?: { time: number; token: number };
   onFocusDate?: () => void;
@@ -84,7 +86,7 @@ function column(entry: DayEntry, textOf: Props['textOf'], events: CalendarEvent[
   return {
     date, path: entry.path, key: dayKey(date),
     allDay: allDayOn(events, date).map(event => resolve({
-      event, key: `${event.id}@${event.start}`, start: 0, end: 1440, cut: true, link: parseTaskUrl(event.url),
+      event, key: JSON.stringify([event.calendar, event.id, event.originalStart, event.start]), start: 0, end: 1440, cut: true, link: parseTaskUrl(event.url),
     }, entry)),
     plans: plansOn(events, date, zone).map(plan => resolve(plan, entry)),
     tasks: taskRefs(entry, text),
@@ -102,7 +104,7 @@ function occurrenceDay(event: CalendarEvent, zone: string) {
  * Calendar, never minutes in the note. The note's time blocks aren't drawn: they are the timer's
  * record, and the minutes are what counts.
  */
-export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled: configuredTimer = true, periodicEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, planCalendars, onChooseCalendar, warning }: Props) {
+export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled: configuredTimer = true, periodicEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, planCalendars, onChooseCalendar, warning }: Props) {
   const timerEnabled = periodicEnabled && configuredTimer;
   const toneOf = useTaskColor();
   const display = usePluginDisplay('calendar');
@@ -131,10 +133,11 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
   const [adding, setAdding] = useState(false);
   const [scrollNowToken, setScrollNowToken] = useState(0);
   const activeTaskRef = useRef<DayTaskRef | undefined>(undefined);
+  const eventSession = useRef<{ event: CalendarEvent; pending: Promise<void> }>(undefined);
   const [dialog, setDialog] = useState<
     | { kind: 'edit'; date: Date; path?: string; item: DayTaskRef }
     | { kind: 'delete'; task: DayTaskRef['task']; request: TaskDeletion }
-    | { kind: 'plan'; plan: GridPlan }
+    | { kind: 'plan'; plan: GridPlan; source?: boolean }
   >();
   const closeDialog = () => { activeTaskRef.current = undefined; setDialog(undefined); };
   const show = (nextMode: Mode, nextDate: Date) => {
@@ -167,13 +170,15 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
       if (canTrack) {
         const ownerDate = occurrenceDay(event, zone);
         const owner = sameDay(entry.date, ownerDate) ? entry : dayOf(ownerDate);
-        link = owner.path ? { vault, note: owner.path, id: occurrenceFocusId(event) } : undefined;
+        const id = occurrenceFocusId(event);
+        const note = occurrenceNotes?.get(id) ?? owner.path;
+        link = note ? { vault, note, id } : undefined;
       }
       const task = taskOf(link);
       return { ...plan, link, task, canTrack, here: Boolean(task && link?.note === entry.path) };
     };
     return entries.map(entry => column(entry, textOf, planEvents, zone, resolve));
-  }, [entries, textOf, planEvents, zone, resolveTaskPath, vault, periodicEnabled, dayOf]);
+  }, [entries, textOf, planEvents, zone, resolveTaskPath, vault, periodicEnabled, dayOf, occurrenceNotes]);
   const todayKey = now.getTime();
   const todayTasks = useMemo(() => {
     if (!timerEnabled) return [];
@@ -183,7 +188,7 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
   const summary = useMemo(() => rollup(entries), [entries]);
   const total = summary.totals.logged;
   // Each event once, though one that spans days is on each of them.
-  const events = new Set(columns.flatMap((col) => [...col.plans.map(({ event }) => `${event.id}@${event.start}`), ...col.allDay.map(({ event }) => `${event.id}@${event.start}`)])).size;
+  const events = new Set(columns.flatMap((col) => [...col.plans, ...col.allDay].map(plan => plan.key))).size;
   const hours = shownHours(early, late, dayHours);
   const shown = columns.some((col) => sameDay(col.date, now));
 
@@ -241,7 +246,7 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
   const addTo = (day: Date, category: string, words: string) =>
     onWrite(day, (text) => syncPlanDone(addTask(text, category, words)), 'The task wasn’t added');
   // An edited task takes the timer and its plans with it.
-  const editOn = async (day: Date, initial: DayTaskRef, edit: TaskEdit, done?: boolean, link?: TaskLink) => {
+  const editOn = async (day: Date, initial: DayTaskRef, edit: TaskEdit, done?: boolean, link?: TaskLink, occurrence?: CalendarEvent) => {
     const { task, ref } = activeTaskRef.current ?? initial;
     const renamed = edit.words !== task.label || edit.category !== task.category?.name;
     const fieldsChanged = renamed || edit.minutes !== (task.minutes ?? 0);
@@ -272,7 +277,7 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
     if (!renamed) return;
     const after = { label: newTaskLabel(edit.words), category: edit.category?.toLowerCase() };
     try {
-      await onTaskChanged({ path, date: day, focusId: focusIdOf(ref.text), before: { label: task.label, category: task.category?.name }, after });
+      await onTaskChanged({ path, date: day, occurrence, focusId: focusIdOf(ref.text), before: { label: task.label, category: task.category?.name }, after });
     } finally {
       plans.refresh();
     }
@@ -280,9 +285,27 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
   const deleteTaskNow = async (request: TaskDeletion) => {
     try { await onDeleteDailyTask(request); } finally { plans.refresh(); }
   };
-  const removeEventNow = async (event: CalendarEvent) => {
-    const ok = await plans.remove(event);
-    if (!ok) throw new Error('The plan wasn’t deleted from Calendar.');
+  // Date and text controls may save together. Use the provider's latest returned
+  // identity for every queued write, even when EventKit detaches a recurrence.
+  const writeEvent = <T,>(action: (current: CalendarEvent) => Promise<T>) => {
+    const session = eventSession.current;
+    if (!session) return Promise.reject<T>(new Error('Reopen the event and try again.'));
+    const work = session.pending.then(() => action(session.event));
+    session.pending = work.then(() => undefined, () => undefined);
+    return work;
+  };
+  const removeEventNow = (future?: boolean) => writeEvent(async (current) => {
+    if (!await plans.remove(current, future)) throw new Error('The plan wasn’t deleted from Calendar.');
+  });
+  const editEventNow = (fields: CalendarEventChange, future?: boolean) => {
+    const session = eventSession.current;
+    return writeEvent(async (current) => {
+      const saved = await plans.edit(current, fields, future);
+      if (session) session.event = saved;
+      if (eventSession.current === session) setDialog(state => state?.kind === 'plan'
+        ? { ...state, plan: { ...state.plan, event: saved } } : state);
+      return saved;
+    });
   };
   const single = mode === 'day' ? columns[0] : undefined;
   const editPath = dialog?.kind === 'edit' ? dialog.path : undefined;
@@ -290,22 +313,30 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
   const editingPlan = selectedPlan && (columns.flatMap(col => [...col.plans, ...col.allDay]).find(plan => plan.key === selectedPlan.key && plan.event.calendar === selectedPlan.event.calendar) ?? selectedPlan);
   const linkedTask = editingPlan?.task;
   const taskLink = editingPlan?.link;
-  const trackPlan = async (plan: GridPlan) => {
-    const { event } = plan;
+  const timing = editingPlan?.event.writable && <EventTimingFields event={editingPlan.event} zone={zone} onSave={editEventNow} />;
+  const trackPlan = async (plan: GridPlan, check: FirstCheckIn) => {
+    const event = eventSession.current?.event ?? plan.event;
     const date = occurrenceDay(event, zone);
     const [imported] = dailyCalendarTasks([event], date, zone, calendarImport, categories);
     const matched = categories.find(category => textIdentity(category) === textIdentity(event.title).replace(/^#daily\//, ''));
-    const task = imported ?? occurrenceTask(event, matched ?? 'other');
+    const configured = calendarImport.calendars.find(rule => rule.id === event.calendar)?.category;
+    const task = imported ?? occurrenceTask(event, matched ?? configured ?? 'other');
     let saved: DayTaskRef | undefined;
+    if (occurrenceNotes?.get(task.focusId) === '') throw new Error('This occurrence has duplicate tracking IDs in daily notes.');
     const path = await onWrite(date, text => {
-      const next = trackOccurrence(text, task, date, Boolean(imported));
+      let next = trackOccurrence(text, task, date, Boolean(imported || matched || configured));
+      const initial = findTask(next, task);
+      next = editTask(next, initial, check.minutes === undefined ? undefined : { words: task.label, category: task.category, minutes: check.minutes }, check.done);
+      if (check.step) next = addSubtask(next, findTask(next, task), check.step);
       const ref = findTask(next, task);
       saved = { ref, task: parseDay(next).tasks.find(item => item.line === ref.line)! };
       return next;
     }, 'The occurrence couldn’t be tracked');
     if (!path || !saved) throw new Error('Couldn’t save this occurrence to its daily note.');
     const item = saved;
-    setDialog(current => current?.kind === 'plan' && current.plan === selectedPlan
+    if (eventSession.current?.event !== event) return;
+    activeTaskRef.current = item;
+    setDialog(current => current?.kind === 'plan' && current.plan.key === selectedPlan?.key
       ? { kind: 'plan', plan: { ...plan, link: { vault, note: path, id: task.focusId }, task: item } } : current);
   };
   const liveEditTask = useMemo(() => {
@@ -467,7 +498,7 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
             }
           }}
           onFocus={(day, item, how) => focus(day, item.ref, item.task, how)}
-          onEditPlan={(plan) => { activeTaskRef.current = plan.task; setDialog({ kind: 'plan', plan }); }}
+          onEditPlan={(plan) => { eventSession.current = { event: plan.event, pending: Promise.resolve() }; activeTaskRef.current = plan.task; setDialog({ kind: 'plan', plan }); }}
           onOpenDay={onOpenDay}
           onOpenLinkedNote={onOpenLinkedNote}
           onHead={(day) => {
@@ -558,19 +589,21 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
           onDeleteTask={editPath ? () => deleteTaskNow({ path: editPath, date: dialog.date, ref: (activeTaskRef.current ?? dialog.item).ref }) : undefined}
         />
       )}
-      {editingPlan && planRange && (linkedTask && taskLink ? (
+      {editingPlan && planRange && (linkedTask && taskLink && !(dialog?.kind === 'plan' && dialog.source) ? (
         <EditTask
           key={`plan-${editingPlan.key}`}
           showCompletion
           task={linkedTask.task}
+          timing={timing}
+          onEditSource={editingPlan.canTrack && editingPlan.event.writable ? () => setDialog({ kind: 'plan', plan: editingPlan, source: true }) : undefined}
           categories={categories}
           when={planRange}
           note={taskLink.note}
           onCancel={closeDialog}
-          onSave={(edit, done) => editOn(occurrenceDay(editingPlan.event, zone), linkedTask, edit, done, taskLink)}
+          onSave={(edit, done) => editOn(occurrenceDay(editingPlan.event, zone), linkedTask, edit, done, taskLink, editingPlan.event)}
           {...subtaskHandlers(taskLink.note)}
           onAddSubtask={(words) => addStepTo(taskLink.note, linkedTask, words)}
-          onRemoveFromCalendar={!editingPlan.canTrack && editingPlan.event.writable ? () => removeEventNow(editingPlan.event) : undefined}
+          onRemoveFromCalendar={editingPlan.event.writable ? () => removeEventNow() : undefined}
           onDeleteTask={editingPlan.canTrack || editingPlan.event.writable ? () => deleteTaskNow({
             path: taskLink.note, date: occurrenceDay(editingPlan.event, zone), ref: (activeTaskRef.current ?? linkedTask).ref,
             event: editingPlan.canTrack ? undefined : editingPlan.event,
@@ -582,9 +615,10 @@ export function CalendarView({ calendarImport = NO_CALENDAR_IMPORT, onManageCate
           event={editingPlan.event}
           when={planRange}
           onCancel={closeDialog}
-          onTrack={editingPlan.canTrack ? () => trackPlan(editingPlan) : undefined}
-          onSave={(fields) => plans.edit(editingPlan.event, fields)}
-          onDelete={editingPlan.event.writable && !(editingPlan.canTrack && editingPlan.event.recurring) ? () => removeEventNow(editingPlan.event) : undefined}
+          timing={timing}
+          tracking={editingPlan.canTrack && !linkedTask ? <FirstCheckInFields onSave={(check) => trackPlan(editingPlan, check)} /> : undefined}
+          onSave={editEventNow}
+          onDelete={editingPlan.event.writable ? (future) => removeEventNow(future) : undefined}
         />
       ))}
       {dialog?.kind === 'delete' && (

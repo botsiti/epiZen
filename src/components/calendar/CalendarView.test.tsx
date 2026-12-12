@@ -59,13 +59,13 @@ vi.mock(import('../../lib/api'), async (original) => ({
     return Promise.resolve(made);
   },
   updateEvent: (occurrence: Occurrence, change: Partial<CalendarEvent>) => {
-    const event = calendar.events.find((e) => e.id === occurrence.id);
+    const event = calendar.events.find((e) => e.id === occurrence.id && e.calendar === occurrence.calendar && e.start === occurrence.start);
     if (!event) return Promise.reject(new Error('gone'));
     Object.assign(event, JSON.parse(JSON.stringify(change)));
     return Promise.resolve({ ...event });
   },
   deleteEvent: (occurrence: Occurrence) => {
-    calendar.events = calendar.events.filter((e) => e.id !== occurrence.id);
+    calendar.events = calendar.events.filter((e) => e.id !== occurrence.id || e.calendar !== occurrence.calendar || e.start !== occurrence.start);
     return Promise.resolve();
   },
 }));
@@ -416,9 +416,11 @@ describe('the calendar', () => {
     });
     const blocks = await within(column).findAllByTestId('cal-plan');
     await userEvent.dblClick(blocks[0]!);
-    await userEvent.click(screen.getByRole('button', { name: 'Track this occurrence' }));
+    expect(screen.getByLabelText('Title')).toHaveAttribute('readonly');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Completed' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save tracking' }));
     const editor = await screen.findByRole('dialog', { name: 'Edit task' });
-    await userEvent.click(within(editor).getByRole('checkbox', { name: 'Completed' }));
+    expect(within(editor).getByRole('checkbox', { name: 'Completed' })).toBeChecked();
     await userEvent.click(within(editor).getByRole('button', { name: '+15' }));
     await userEvent.click(within(editor).getByTestId('edit-task-close'));
     await waitFor(() => expect(source()).toContain('- [x] #daily/sport — Swim [minutes::25]'));
@@ -433,15 +435,38 @@ describe('the calendar', () => {
     expect(calendar.events).toEqual([first, later]);
   });
 
+  it('edits a writable recurrence and deletes only that occurrence by default after sync', async () => {
+    const event = { id: 'meeting', calendar: 'sport', title: 'Swim', notes: 'Pool', start: at(DAY, 600), end: at(DAY, 660),
+      originalStart: at(DAY, 600), allDay: false, recurring: true, canEditFuture: true, writable: true };
+    const sibling = { ...event, start: at(DAY, 900), originalStart: at(DAY, 900), end: at(DAY, 960) };
+    const other = { ...event, calendar: 'home' };
+    calendar.events = [{ ...event }, { ...sibling }, { ...other }];
+    const { onWrite, onWriteTask } = setup();
+    await userEvent.dblClick((await screen.findAllByTestId('cal-plan'))[0]!);
+    expect(screen.getByLabelText('Apply title and description to')).toHaveValue('one');
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'New title' } });
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'New notes' } });
+    await userEvent.click(screen.getByTestId('edit-event-close'));
+    await waitFor(() => expect(calendar.events[0]).toEqual({ ...event, title: 'New title', notes: 'New notes' }));
+    fireEvent(window, new Event('test:calendar-sync'));
+    await userEvent.dblClick(await screen.findByText('New title'));
+    await userEvent.click(screen.getByTestId('edit-event-delete'));
+    expect(screen.getByLabelText('Include future occurrences')).not.toBeChecked();
+    await userEvent.click(screen.getByTestId('edit-event-delete-confirm'));
+    await waitFor(() => expect(calendar.events).toEqual([sibling, other]));
+    expect(onWrite).not.toHaveBeenCalled();
+    expect(onWriteTask).not.toHaveBeenCalled();
+  });
+
   it('offers opt-in tracking on a repeating all-day calendar-only event without a write on open', async () => {
     const event = { id: 'series', calendar: 'r1', title: 'routine', start: at(DAY, 0), end: at(addDays(DAY, 1), 0),
       allDay: true, recurring: true, writable: true };
     calendar.events = [{ ...event }];
     const { onWrite } = setup(TEXT, { ...NO_CALENDAR_IMPORT, calendarOnly: { r1: true } });
     await userEvent.click(await screen.findByRole('button', { name: 'routine' }));
-    expect(screen.getByRole('button', { name: 'Track this occurrence' })).toBeVisible();
-    expect(screen.getByLabelText('Title')).toHaveAttribute('readonly');
-    expect(screen.queryByTestId('edit-event-delete')).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'Completed' })).toBeVisible();
+    expect(screen.getByLabelText('Title')).not.toHaveAttribute('readonly');
+    expect(screen.getByTestId('edit-event-delete')).toBeVisible();
     expect(onWrite).not.toHaveBeenCalled();
     expect(calendar.events).toEqual([event]);
   });
@@ -602,7 +627,7 @@ describe('the calendar', () => {
     await user.dblClick(await screen.findByTestId('cal-plan'));
     const editor = screen.getByRole('dialog', { name: 'Edit event' });
     expect(within(editor).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
-    expect(within(editor).queryByRole('checkbox', { name: 'Completed' })).not.toBeInTheDocument();
+    expect(within(editor).getByRole('checkbox', { name: 'Completed' })).not.toBeChecked();
     expect(within(editor).getByLabelText('Description')).toHaveValue(event.notes);
     const title = within(editor).getByLabelText('Title');
     await user.clear(title);

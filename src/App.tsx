@@ -467,6 +467,17 @@ export function App() {
   }, [periodicNotes, texts, files, plugins.quests, rewards]);
   const images = useMemo(() => new Set(files.filter((file) => file.kind === 'image').map((file) => file.path)), [files]);
   const art = useCallback((quest: Quest) => artPaths(quest).find((path) => images.has(path)), [images]);
+  // A cross-day move keeps one task in its original daily note. Never import it again.
+  const occurrenceNotes = useMemo(() => {
+    const paths = new Map<string, string>();
+    for (const [path, { day }] of dailyFacts.byPath) {
+      for (const task of day?.tasks ?? []) {
+        const id = focusIdOf(task.text);
+        if (id?.startsWith('cal-')) paths.set(id, paths.has(id) ? '' : path);
+      }
+    }
+    return paths;
+  }, [dailyFacts]);
   const importRules = useMemo(() => savedCalendarImport(settings, vault ?? ''), [settings, vault]);
   const periodicPage = useMemo((): PeriodicSpec | undefined => {
     if (view.kind !== 'note') return undefined;
@@ -720,7 +731,7 @@ export function App() {
   const calendarTimeZone = useMemo(() => calendarZonePreference(settings.calendarTimeZone), [settings.calendarTimeZone]);
   const focusToday = useToday(calendarTimeZone);
   const { create: createPeriodFile, newDayText, pending: missedImport, retry: retryImport, dismiss: dismissImport, retrying: retryingImport } =
-    useDailyCalendarImport(vault, plugins.periodic && plugins.calendar, importRules, categories, calendarTimeZone, changeNote, periodic, recognition);
+    useDailyCalendarImport(vault, plugins.periodic && plugins.calendar, importRules, categories, calendarTimeZone, changeNote, periodic, recognition, occurrenceNotes);
   const ensurePeriodic = useCallback(
     async (period: Period, date: Date): Promise<string> => {
       if (!vault || !plugins.periodic) throw new Error('Enable Periodic notes in Settings → Plugins first.');
@@ -1403,7 +1414,7 @@ export function App() {
               </BasesProvider></SearchVaultContext>
             )}
             {view.kind === 'calendar' && (
-              <CalendarView key={String(plugins.periodic)} periodicEnabled={plugins.periodic} calendarImport={importRules} onOpenLinkedNote={openNote} dayHours={dayHours} onSaveDayHours={saveDayHours} weekNote={(date) => weekOf(date).path} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone} focusDate={assistantCalendar} onFocusDate={() => setAssistantCalendar(undefined)}
+              <CalendarView occurrenceNotes={occurrenceNotes} key={String(plugins.periodic)} periodicEnabled={plugins.periodic} calendarImport={importRules} onOpenLinkedNote={openNote} dayHours={dayHours} onSaveDayHours={saveDayHours} weekNote={(date) => weekOf(date).path} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone} focusDate={assistantCalendar} onFocusDate={() => setAssistantCalendar(undefined)}
                 timerEnabled={plugins.timer}
                 dayOf={dayOf}
                 textOf={textOf}

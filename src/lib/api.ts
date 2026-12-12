@@ -229,6 +229,10 @@ export interface CalendarEvent {
   end: number;
   allDay: boolean;
   recurring?: boolean;
+  seriesKey?: string;
+  originalStart?: number;
+  canEditFuture?: boolean;
+  origin?: { id: string; start: number };
   /** Where Senioro and Epizen put the task's words; the title is its category. */
   notes?: string | null;
   url?: string | null;
@@ -245,7 +249,11 @@ export interface NewCalendarEvent {
   url?: string;
 }
 
-export type Occurrence = Pick<CalendarEvent, 'id' | 'start'>;
+export type Occurrence = Pick<CalendarEvent, 'id' | 'start'> & Partial<Pick<CalendarEvent, 'calendar' | 'originalStart'>>;
+export interface CalendarEventChange { start?: number; end?: number; title?: string; notes?: string }
+const occurrence = ({ id, start, calendar, originalStart }: Occurrence, future = false) => ({
+  id, start, ...(calendar === undefined ? {} : { calendar }), ...(originalStart === undefined ? {} : { originalStart }), ...(future ? { future } : {}),
+});
 
 export const calendarAccess = () => invoke<CalendarAccess>('calendar_access');
 /** Shows the system's prompt the first time, and resolves with the answer. */
@@ -258,9 +266,9 @@ export const calendarEvents = (from: number, to: number, localOnly = false) => i
 export const calendarImportEvents = (from: number, to: number, calendarIds: string[]) =>
   invoke<CalendarEvent[]>('calendar_import_events', { from, to, calendarIds });
 export const createEvent = (event: NewCalendarEvent) => invoke<CalendarEvent>('calendar_create', { event });
-export const updateEvent = (at: Occurrence, change: { start?: number; end?: number; title?: string; notes?: string }) =>
-  invoke<CalendarEvent>('calendar_update', { at: { id: at.id, start: at.start }, change });
-export const deleteEvent = (at: Occurrence) => invoke<void>('calendar_delete', { at: { id: at.id, start: at.start } });
+export const updateEvent = (at: Occurrence, change: CalendarEventChange, future?: boolean) =>
+  invoke<CalendarEvent>('calendar_update', { at: occurrence(at, future), change });
+export const deleteEvent = (at: Occurrence, future?: boolean) => invoke<void>('calendar_delete', { at: occurrence(at, future) });
 /** System Settings, at Privacy & Security, Calendars. */
 export const openCalendarSettings = (accounts = false) => invoke<void>('calendar_open_settings', { accounts });
 

@@ -10,3 +10,17 @@ intentional. Quotes preserve literal case in sidebar search, irrespective of the
 Only a submitted query or an opened result is recorded in the per-vault search history.
 This supersedes the all-files modal and its combined implicit path and content match.
 The existing Recent Files command and Graph query semantics keep their own entry points.
+
+## Calendar occurrences
+
+Use the provider's writable occurrence for moves, field edits and deletion. This supersedes
+the recurring edit lock and manual Track this occurrence step. A change targets one date
+unless the person opts into this and future occurrences for supported text edits or deletion.
+Each delete confirmation starts with one occurrence selected. The original calendar, provider
+identity and occurrence date distinguish blocks, including two on the same date.
+
+Keep the existing daily Markdown focus ID for completion, minutes and steps. Only a first
+check-in creates or binds a task. Store the pre-move ID and time as a lookup alias in the
+existing calendar document so a provider move or detachment never requires rewriting a
+note. The daily-note index resolves that task across dates and prevents importing it twice.
+A failed write refreshes the provider view. Existing note conflict checks remain in force.

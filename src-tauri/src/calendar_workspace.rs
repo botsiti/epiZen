@@ -1,7 +1,7 @@
 //! The on-device calendar and the user's selection of macOS calendars share one app-owned
 //! document. System events stay in EventKit. Each change locks, rereads and atomically replaces
 //! the document, including when two Epizen processes use the same settings directory.
-use std::{collections::BTreeSet, fs, io::Write, path::PathBuf};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::Write, path::PathBuf};
 
 use crate::calendar::*;
 use serde::{Deserialize, Serialize};
@@ -27,9 +27,19 @@ struct Document {
     connected: Option<BTreeSet<String>>,
     next: u64,
     events: Vec<Event>,
+    /// Identity aliases only. Completion, minutes and steps remain in daily Markdown.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    origins: BTreeMap<String, EventOrigin>,
 }
 
 impl Document {
+    fn attach_origins(&self, events: &mut [Event]) {
+        if self.origins.is_empty() { return; }
+        for event in events {
+            event.origin = self.origins.get(&event.occurrence_key()).cloned();
+        }
+    }
+
     fn includes(&self, calendar: &str) -> bool {
         calendar == LOCAL
             || self
@@ -41,7 +51,7 @@ impl Document {
     fn occurrence(&self, at: &Occurrence) -> Result<usize, String> {
         self.events
             .iter()
-            .position(|event| event.id == at.id && event.start == at.start)
+            .position(|event| at.matches(event) && event.start == at.start && !at.future)
             .ok_or_else(|| "This plan changed. Reopen it and try again.".into())
     }
 }
@@ -165,6 +175,7 @@ impl CalendarWorkspace {
             }
             self.system.events_in(from, to, Some(&selected))?
         };
+        doc.attach_origins(&mut found);
         if include_local {
             found.extend(
                 doc.events
@@ -175,25 +186,19 @@ impl CalendarWorkspace {
         Ok(found)
     }
 
-    fn check_occurrence(&self, at: &Occurrence) -> Result<(), String> {
+    fn check_occurrence(&self, at: &Occurrence) -> Result<Event, String> {
         let selection = self.read()?;
-        if selection.connected.is_none() {
-            return Ok(());
-        }
-        let events = self.system.events_in(
+        let mut events = self.system.events_in(
             at.start.saturating_sub(SAME_START_MS),
             at.start.saturating_add(SAME_START_MS),
             selection.connected.as_ref(),
         )?;
-        if events.iter().any(|e| {
-            e.id == at.id
-                && e.start.abs_diff(at.start) < SAME_START_MS as u64
-                && selection.includes(&e.calendar)
-        }) {
-            Ok(())
-        } else {
-            Err("The event changed or its calendar was disconnected.".into())
-        }
+        selection.attach_origins(&mut events);
+        let event = events.into_iter().find(|e| at.matches(e) && selection.includes(&e.calendar))
+            .ok_or("The event changed or its calendar was disconnected.")?;
+        if !event.writable { return Err("This event is read-only.".into()); }
+        if at.future && !event.can_edit_future { return Err("Only this occurrence can be changed.".into()); }
+        Ok(event)
     }
 }
 
@@ -227,6 +232,7 @@ impl Calendars for CalendarWorkspace {
                 .system
                 .events_in(from, to, document.connected.as_ref())?;
         }
+        document.attach_origins(&mut found);
         found.extend(
             document
                 .events
@@ -261,6 +267,7 @@ impl Calendars for CalendarWorkspace {
                 end: new.end,
                 all_day: false,
                 recurring: false,
+                series_key: None, original_start: None, can_edit_future: false, origin: None,
                 notes: new.notes.clone(),
                 url: new.url.clone(),
                 writable: true,
@@ -272,12 +279,40 @@ impl Calendars for CalendarWorkspace {
 
     fn update(&self, at: &Occurrence, change: &EventChange) -> Result<Event, String> {
         if !at.id.starts_with(PREFIX) {
-            self.check_occurrence(at)?;
-            return self.system.update(at, change);
+            let before = self.check_occurrence(at)?;
+            if at.future && (change.start.is_some() || change.end.is_some()) {
+                return Err("Move one occurrence at a time.".into());
+            }
+            changed(before.start, before.end, &before.title, change)?;
+            // Store the old lookup key before changing the provider. A rejected change
+            // leaves an identity mapping and no task or event copy.
+            let key = before.occurrence_key();
+            let origin = before.origin.clone().unwrap_or_else(|| EventOrigin { id: before.id.clone(), start: before.start });
+            if before.origin.is_none() && (before.recurring || change.start.is_some()) {
+                self.change(|doc| {
+                    doc.origins.insert(key.clone(), origin.clone());
+                    Ok(())
+                })?;
+            }
+            let mut saved = self.system.update(at, change)?;
+            let new_key = saved.occurrence_key();
+            if new_key != key {
+                self.change(|doc| {
+                    doc.origins.insert(new_key, origin.clone());
+                    Ok(())
+                }).map_err(|err| format!("Calendar saved the edit, but its note link could not be updated. {err}"))?;
+            }
+            if before.origin.is_some() || before.recurring || before.start != saved.start || before.id != saved.id {
+                saved.origin = Some(origin);
+            }
+            return Ok(saved);
         }
         self.change(|doc| {
             let index = doc.occurrence(at)?;
             let event = &mut doc.events[index];
+            if change.start.is_some() && event.origin.is_none() {
+                event.origin = Some(EventOrigin { id: event.id.clone(), start: event.start });
+            }
             (event.start, event.end, event.title) =
                 changed(event.start, event.end, &event.title, change)?;
             if let Some(notes) = &change.notes {
@@ -303,6 +338,47 @@ impl Calendars for CalendarWorkspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recurring_occurrences_keep_their_provider_and_tracking_after_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let calendar = MemoryCalendars::demo().calendars().unwrap().into_iter().find(|item| item.id == "work").unwrap();
+        let day = 86_400_000;
+        let base = |start| Event {
+            id: "routine".into(), calendar: "work".into(), start, end: start + 3_600_000,
+            title: "Morning routine".into(), notes: None, url: Some("https://example.test".into()),
+            recurring: true, original_start: Some(start), series_key: Some("fixture-series".into()),
+            can_edit_future: true, writable: true, all_day: false, origin: None,
+        };
+        let first = base(day);
+        let sibling = base(2 * day);
+        let provider = MemoryCalendars::new(Access::Allowed, vec![calendar], vec![first.clone(), sibling.clone()]);
+        let workspace = CalendarWorkspace::new(Box::new(provider), dir.path().to_owned());
+        let at = Occurrence { id: first.id, start: first.start, calendar: Some(first.calendar),
+            original_start: first.original_start, future: false };
+        let wrong_source = Occurrence { calendar: Some("home".into()), ..at.clone() };
+        assert!(workspace.delete(&wrong_source).is_err());
+        assert!(workspace.update(&at, &EventChange { end: Some(1), ..EventChange::default() }).is_err());
+        let moved = workspace.update(&at, &EventChange {
+            start: Some(3 * day), end: Some(3 * day + 3_600_000), title: Some("Late routine".into()),
+            ..EventChange::default()
+        }).unwrap();
+        let workspace = CalendarWorkspace::new(workspace.system, dir.path().to_owned());
+        assert_eq!(workspace.events(0, 4 * day).unwrap(), vec![sibling.clone(), moved.clone()]);
+        assert_eq!(moved.calendar, "work");
+        assert_eq!(moved.origin, Some(EventOrigin { id: "routine".into(), start: day }));
+        assert_eq!(workspace.import_events(3 * day, 4 * day, vec!["work".into()]).unwrap(), vec![moved.clone()]);
+        assert_eq!(moved.url.as_deref(), Some("https://example.test"));
+        assert!(workspace.local_events(0, 4 * day).unwrap().is_empty());
+        assert!(workspace.delete(&at).is_err());
+        workspace.delete(&Occurrence { start: moved.start, ..at.clone() }).unwrap();
+        assert_eq!(workspace.events(0, 4 * day).unwrap(), vec![sibling.clone()]);
+        let future = Occurrence { start: sibling.start, original_start: sibling.original_start, future: true, ..at };
+        let changed = workspace.update(&future, &EventChange { notes: Some("New description".into()), ..EventChange::default() }).unwrap();
+        assert_eq!(changed.notes.as_deref(), Some("New description"));
+        workspace.delete(&future).unwrap();
+        assert!(workspace.events(0, 4 * day).unwrap().is_empty());
+    }
+
     fn local(dir: &std::path::Path) -> CalendarWorkspace {
         CalendarWorkspace::new(
             Box::new(MemoryCalendars::new(Access::Denied, vec![], vec![])),
@@ -331,6 +407,7 @@ mod tests {
         let at = Occurrence {
             id: made.id.clone(),
             start: made.start,
+            ..Occurrence::default()
         };
         second
             .update(
@@ -346,6 +423,7 @@ mod tests {
             .delete(&Occurrence {
                 id: made.id,
                 start: 1500,
+                ..Occurrence::default()
             })
             .unwrap();
         assert!(second.events(0, 2000).unwrap().is_empty());
@@ -358,6 +436,7 @@ mod tests {
         let at = Occurrence {
             id: event.id.clone(),
             start: event.start,
+            ..Occurrence::default()
         };
         hub.connect("work", false).unwrap();
         assert!(hub.events(0, 4000).unwrap().is_empty());

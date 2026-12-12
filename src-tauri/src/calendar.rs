@@ -46,6 +46,14 @@ pub struct Event {
     pub all_day: bool,
     #[serde(default)]
     pub recurring: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_start: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_edit_future: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<EventOrigin>,
     /// What Senioro and Epizen put the task's words in.
     pub notes: Option<String>,
     pub url: Option<String>,
@@ -67,10 +75,42 @@ pub struct NewEvent {
 }
 
 /// One occurrence of an event: its id, and where it starts now.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Occurrence {
     pub id: String,
     pub start: i64,
+    pub calendar: Option<String>,
+    pub original_start: Option<i64>,
+    #[serde(default)]
+    pub future: bool,
+}
+
+impl Occurrence {
+    pub fn matches(&self, event: &Event) -> bool {
+        self.id == event.id
+            && self.calendar.as_ref().is_none_or(|id| *id == event.calendar)
+            && self.original_start.is_none_or(|start| Some(start) == event.original_start)
+            && if self.calendar.is_some() { self.start == event.start }
+               else { self.start.abs_diff(event.start) < SAME_START_MS as u64 }
+    }
+}
+
+/// The identity used by an existing Markdown focus ID before a provider move or detachment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventOrigin {
+    pub id: String,
+    pub start: i64,
+}
+
+impl Event {
+    pub fn occurrence_key(&self) -> String {
+        serde_json::to_string(&(
+            &self.calendar,
+            self.series_key.as_ref().unwrap_or(&self.id),
+            self.original_start.or_else(|| self.recurring.then_some(self.start)),
+        )).expect("calendar identity serializes")
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -174,7 +214,7 @@ impl MemoryCalendars {
                     start: noon,
                     end: noon + hour,
                     all_day: false,
-                    recurring: false,
+                    recurring: false, series_key: None, original_start: None, can_edit_future: false, origin: None,
                     notes: Some("check-up".to_owned()),
                     url: None,
                     writable: true,
@@ -186,7 +226,7 @@ impl MemoryCalendars {
                     start: noon - hour,
                     end: noon + hour,
                     all_day: true,
-                    recurring: false,
+                    recurring: false, series_key: None, original_start: None, can_edit_future: false, origin: None,
                     notes: None,
                     url: None,
                     writable: false,
@@ -201,6 +241,17 @@ impl MemoryCalendars {
 }
 
 impl Memory {
+    fn future(&self, index: usize) -> Result<Vec<usize>, String> {
+        let selected = &self.events[index];
+        let Some(key) = selected.series_key.as_ref().filter(|_| selected.can_edit_future) else {
+            return Err("Calendar does not allow editing future occurrences from this event.".into());
+        };
+        Ok(self.events.iter().enumerate().filter(|(_, event)| {
+            event.calendar == selected.calendar && event.series_key.as_ref() == Some(key)
+                && event.original_start >= selected.original_start
+        }).map(|(index, _)| index).collect())
+    }
+
     fn allowed(&self) -> Result<(), String> {
         match self.access {
             Access::Allowed => Ok(()),
@@ -219,7 +270,7 @@ impl Memory {
     fn find(&self, at: &Occurrence) -> Result<usize, String> {
         self.events
             .iter()
-            .position(|e| e.id == at.id && (e.start - at.start).abs() < SAME_START_MS)
+            .position(|e| at.matches(e))
             .ok_or_else(|| "That event has changed in Calendar.".to_owned())
     }
 }
@@ -263,7 +314,7 @@ impl Calendars for MemoryCalendars {
             start: event.start,
             end: event.end,
             all_day: false,
-            recurring: false,
+            recurring: false, series_key: None, original_start: None, can_edit_future: false, origin: None,
             notes: event.notes.clone(),
             url: event.url.clone(),
             writable: true,
@@ -279,12 +330,31 @@ impl Calendars for MemoryCalendars {
         let index = memory.find(at)?;
         let calendar = memory.events[index].calendar.clone();
         memory.writable(&calendar)?;
-        let event = &mut memory.events[index];
-        (event.start, event.end, event.title) = changed(event.start, event.end, &event.title, change)?;
-        if let Some(notes) = &change.notes {
-            event.notes = Some(notes.clone());
+        let event = &memory.events[index];
+        if !event.writable { return Err("This event is read-only.".into()); }
+        let (start, end, title) = changed(event.start, event.end, &event.title, change)?;
+        let mut next = event.clone();
+        (next.start, next.end, next.title) = (start, end, title);
+        if let Some(notes) = &change.notes { next.notes = Some(notes.clone()); }
+        if at.future {
+            let mut siblings = memory.future(index)?;
+            let start_delta = i128::from(start) - i128::from(event.start);
+            let end_delta = i128::from(end) - i128::from(event.end);
+            let shift = |time: i64, delta| i64::try_from(i128::from(time) + delta).map_err(|_| "The event time is outside the calendar.");
+            let mut updates = Vec::new();
+            for sibling in siblings.drain(..) {
+                let mut copy = memory.events[sibling].clone();
+                copy.start = shift(copy.start, start_delta)?;
+                copy.end = shift(copy.end, end_delta)?;
+                check_times(copy.start, copy.end)?;
+                if change.title.is_some() { copy.title.clone_from(&next.title); }
+                if change.notes.is_some() { copy.notes.clone_from(&next.notes); }
+                updates.push((sibling, copy));
+            }
+            for (sibling, copy) in updates { memory.events[sibling] = copy; }
         }
-        Ok(event.clone())
+        memory.events[index] = next.clone();
+        Ok(next)
     }
 
     fn delete(&self, at: &Occurrence) -> Result<(), String> {
@@ -293,7 +363,12 @@ impl Calendars for MemoryCalendars {
         let index = memory.find(at)?;
         let calendar = memory.events[index].calendar.clone();
         memory.writable(&calendar)?;
-        memory.events.remove(index);
+        if !memory.events[index].writable { return Err("This event is read-only.".into()); }
+        if at.future {
+            for sibling in memory.future(index)?.into_iter().rev() { memory.events.remove(sibling); }
+        } else {
+            memory.events.remove(index);
+        }
         Ok(())
     }
 }
@@ -327,17 +402,17 @@ mod tests {
 
         // Found within a minute of where it was seen; the other event is left alone.
         let moved = cal
-            .update(&Occurrence { id: made.id.clone(), start: start + 30_000 }, &EventChange { start: Some(start + HOUR), end: Some(start + 2 * HOUR), ..EventChange::default() })
+            .update(&Occurrence { id: made.id.clone(), start: start + 30_000, ..Occurrence::default() }, &EventChange { start: Some(start + HOUR), end: Some(start + 2 * HOUR), ..EventChange::default() })
             .unwrap();
         assert_eq!((moved.start, moved.end, moved.title.as_str(), moved.notes.as_deref()), (start + HOUR, start + 2 * HOUR, "sport", Some("evening run")));
-        let renamed = cal.update(&Occurrence { id: made.id.clone(), start: start + HOUR }, &EventChange { notes: Some("evening swim".to_owned()), ..EventChange::default() }).unwrap();
+        let renamed = cal.update(&Occurrence { id: made.id.clone(), start: start + HOUR, ..Occurrence::default() }, &EventChange { notes: Some("evening swim".to_owned()), ..EventChange::default() }).unwrap();
         assert_eq!((renamed.title.as_str(), renamed.notes.as_deref()), ("sport", Some("evening swim")));
         assert!(cal.events(start, start + HOUR).unwrap().is_empty());
         assert_eq!(cal.events(0, i64::MAX).unwrap().len(), 3);
 
-        let stale = Occurrence { id: made.id.clone(), start };
+        let stale = Occurrence { id: made.id.clone(), start, ..Occurrence::default() };
         assert!(cal.delete(&stale).unwrap_err().contains("changed"));
-        cal.delete(&Occurrence { id: made.id, start: start + HOUR }).unwrap();
+        cal.delete(&Occurrence { id: made.id, start: start + HOUR, ..Occurrence::default() }).unwrap();
         assert_eq!(cal.events(0, i64::MAX).unwrap().len(), 2);
     }
 
@@ -355,7 +430,7 @@ mod tests {
         assert!(cal.create(&long).unwrap_err().contains("a week"));
         let made = cal.create(&plan("work", start)).unwrap();
         let blank = EventChange { title: Some("  ".to_owned()), ..EventChange::default() };
-        assert!(cal.update(&Occurrence { id: made.id, start }, &blank).unwrap_err().contains("title"));
+        assert!(cal.update(&Occurrence { id: made.id, start, ..Occurrence::default() }, &blank).unwrap_err().contains("title"));
     }
 
     #[test]

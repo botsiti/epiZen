@@ -56,8 +56,9 @@ function words(value: string) {
 }
 
 /** A reversible, Markdown-safe ID for one occurrence, including repeated events with the same title. */
-export function occurrenceFocusId(event: Pick<CalendarEvent, 'calendar' | 'id' | 'start'>) {
-  const bytes = new TextEncoder().encode(JSON.stringify([event.calendar, event.id, event.start]));
+export function occurrenceFocusId(event: Pick<CalendarEvent, 'calendar' | 'id' | 'start' | 'origin'>) {
+  const { id, start } = event.origin ?? event;
+  const bytes = new TextEncoder().encode(JSON.stringify([event.calendar, id, start]));
   return 'cal-' + btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join('')).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 
@@ -96,7 +97,7 @@ export function dailyCalendarTasks(events: readonly CalendarEvent[], date: Date,
     const source = sources.get(event.calendar);
     if (!source || (source.recurringOnly && !event.recurring) || parseTaskUrl(event.url)) continue;
     if (event.start < (event.allDay ? localFrom : from) || event.start >= (event.allDay ? localTo : to)) continue;
-    const key = JSON.stringify([event.calendar, event.id, event.start]);
+    const key = occurrenceFocusId(event);
     if (seen.has(key)) continue;
     seen.add(key);
     const title = textIdentity(event.title).replace(/^#daily\//, '');
