@@ -8,7 +8,7 @@ import { reason, type NoteChange } from './useNoteWriter';
 interface MissedImport { root: string; path: string; date: Date; message: string }
 
 export function useDailyCalendarImport(root: string | undefined, enabled: boolean, rules: DailyCalendarImport, categories: string[],
-  zonePreference: string | undefined, write: NoteChange, periodic: PeriodicSettings, recognition: PeriodicRecognition) {
+  zonePreference: string | undefined, write: NoteChange, periodic: PeriodicSettings, recognition: PeriodicRecognition, occurrenceNotes?: ReadonlyMap<string, string>) {
   const [missed, setMissed] = useState<MissedImport[]>([]);
   const [retrying, setRetrying] = useState(false);
   const readTasks = useCallback(async (date: Date) => {
@@ -18,8 +18,8 @@ export function useDailyCalendarImport(root: string | undefined, enabled: boolea
     const zone = zonePreference ?? systemCalendarZone();
     const { from, to } = calendarQueryRange(date, 1, zone);
     const events = await calendarImportEvents(from, to, sources.map((c) => c.id));
-    return dailyCalendarTasks(events, date, zone, rules, categories);
-  }, [enabled, rules, categories, zonePreference]);
+    return dailyCalendarTasks(events, date, zone, rules, categories).filter(task => !occurrenceNotes?.has(task.focusId));
+  }, [enabled, rules, categories, zonePreference, occurrenceNotes]);
   const newDayText = useCallback(async (date: Date) =>
     addCalendarTasks(builtInPeriodicText('day', date), await readTasks(date)), [readTasks]);
   const create = useCallback(async (period: Period, date: Date, path: string, edit?: (text: string) => string | undefined) => {

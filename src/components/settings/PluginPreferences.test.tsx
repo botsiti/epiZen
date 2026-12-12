@@ -40,7 +40,7 @@ it('opens configuration for every plugin and preserves appearance drafts when vi
   expect(screen.getByRole('heading', { name: 'Periodic notes' })).toBeVisible();
   await act(async () => { await flushAll(); });
   const saved = save.mock.lastCall![0] as SettingsDraft;
-  expect(saved.pluginDisplay?.habits).toEqual({ density: 'compact', defaultView: 'History', sections: { today: false } });
+  expect(saved.pluginDisplay?.habits).toEqual({ placement: 'left', density: 'compact', defaultView: 'History', sections: { today: false } });
 });
 it('keeps independent homepage sections and exposes paused dependencies without deleting preferences', async () => {
   const user = userEvent.setup(), save = vi.fn().mockResolvedValue(undefined);
@@ -202,4 +202,39 @@ it('opens a catalog module directly from the directory and keeps edits in the sh
   expect(screen.getByLabelText('Calendar layout')).toHaveValue('compact');
   await act(async () => { await flushAll(); });
   expect((save.mock.lastCall![0] as SettingsDraft).pluginDisplay?.calendar.density).toBe('compact');
+});
+
+it('finds a section by multiple words and moves focus between the directory and its controls', async () => {
+  const user = userEvent.setup();
+  render(<SettingsScreen plugins={ALL_PLUGINS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES}
+    taskCategories={['routine']} folders={[]} birthDate="" podcasts={{ artwork: 'show' }} onSave={vi.fn()} />);
+  const search = screen.getByLabelText('Search settings');
+  await user.type(search, 'hide routine');
+  await user.tab();
+  expect(screen.getByTestId('settings-nav-periodic')).toHaveFocus();
+  await user.keyboard('{ArrowUp}');
+  expect(search).toHaveFocus();
+  await user.tab();
+  await user.keyboard('{Escape}');
+  expect(search).toHaveFocus();
+  expect(search).toHaveValue('');
+  await user.type(search, 'routine hide{Enter}');
+  expect(screen.getByTestId('settings-nav-periodic')).toHaveAttribute('aria-current', 'page');
+  expect(screen.getByRole('heading', { name: 'Periodic notes' }).parentElement).toHaveFocus();
+  await user.tab();
+  expect(screen.getByLabelText('Enable Periodic notes')).toHaveFocus();
+  expect(screen.getByLabelText('Hide routine from daily tasks')).not.toBeChecked();
+});
+
+it('places a sidebar shortcut from the catalog independently of configuration and enablement', async () => {
+  const user = userEvent.setup(), save = vi.fn().mockResolvedValue(undefined);
+  render(<SettingsScreen plugins={ALL_PLUGINS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES}
+    folders={[]} birthDate="" podcasts={{ artwork: 'show' }} onSave={save} />);
+  await user.selectOptions(screen.getByLabelText('Graph sidebar shortcut'), 'hidden');
+  expect(screen.getByLabelText('Configure Graph')).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByLabelText('Enable Graph')).toBeChecked();
+  await user.click(screen.getByTestId('settings-nav-graph'));
+  expect(screen.getByLabelText('Graph sidebar shortcut')).toHaveValue('hidden');
+  await act(async () => { await flushAll(); });
+  expect((save.mock.lastCall![0] as SettingsDraft).pluginDisplay?.graph.placement).toBe('hidden');
 });

@@ -30,6 +30,10 @@ export function useTaskPlans(writeNote: NoteChange, root?: string, vaultName?: s
     }
     const link = { vault: vaultName, note: path, id: focusId };
     const events = found.filter((event) => {
+      // A repeated URL was copied to every sibling by Calendar. Only an
+      // explicitly selected occurrence may be changed through that URL.
+      if (event.recurring && (!selected || event.calendar !== selected.calendar || event.id !== selected.id
+        || event.start !== selected.start || event.originalStart !== selected.originalStart)) return false;
       const target = parseTaskUrl(event.url);
       return target && target.vault === vaultName &&
         sameLink({ ...target, note: resolveTaskPath?.(target.note, target.id) ?? target.note }, link);
@@ -39,7 +43,7 @@ export function useTaskPlans(writeNote: NoteChange, root?: string, vaultName?: s
 
   const edit = useCallback(async (change: TaskChange) => {
     if (root && subscription.current?.root !== root) return;
-    const linked = await lookup(change.path, change.date, change.focusId);
+    const linked = await lookup(change.path, change.date, change.focusId, change.occurrence);
     if (!linked) return;
     const text = planText(change.after.category, change.after.label);
     for (const event of linked.events) {
@@ -54,7 +58,7 @@ export function useTaskPlans(writeNote: NoteChange, root?: string, vaultName?: s
     if (linked?.signal.aborted) throw new Error('The open vault changed. Try again from the current vault.');
     const events = linked?.events ?? [];
     if (event) {
-      const at = events.findIndex((candidate) => candidate.id === event.id && candidate.start === event.start);
+      const at = events.findIndex((candidate) => candidate.calendar === event.calendar && candidate.id === event.id && candidate.start === event.start && candidate.originalStart === event.originalStart);
       if (at < 0) throw new Error('This event changed in Calendar. Reopen it and try again.');
       // Delete the selected event last so the same entry point remains available for a retry.
       events.push(events.splice(at, 1)[0]!);

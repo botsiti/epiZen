@@ -23,7 +23,9 @@ describe('vault-backed music tables', () => {
     await expect($('.base-count')).toHaveText('4 notes');
     await expect($$('.base-block tbody tr')).toBeElementsArrayOfSize(4);
     await expect($('.base-block tbody tr')).toHaveAttribute('data-path', 'Rating/kino/Static Bloom.md');
-    await expect($('.base-block th')).toHaveText('Movie name');
+    const header = $('.base-block th');
+    await expect(header.$('.base-column-heading > button:first-child')).toHaveText('Movie name');
+    await expect(header.$('.base-column-sort')).toHaveAttribute('aria-label', 'Sort by Movie name');
     await expect($('.base-block tbody tr td:nth-child(3) > span')).toHaveText('2024');
     await expect($('.base-block [role="alert"]')).not.toBeExisting();
     await screenshot('185-cinema-base');

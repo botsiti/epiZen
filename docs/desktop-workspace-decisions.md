@@ -1,0 +1,56 @@
+# Desktop workspace decisions
+
+Recorded 2026-12-12 for the local desktop branch.
+
+## Vault search
+
+Use a workspace sidebar view and the existing query grammar shared with Graph. Filename is
+the default scope in the sidebar and explicit content operators make wider searches
+intentional. Quotes preserve literal case in sidebar search, irrespective of the Aa setting.
+Only a submitted query or an opened result is recorded in the per-vault search history.
+This supersedes the all-files modal and its combined implicit path and content match.
+The existing Recent Files command and Graph query semantics keep their own entry points.
+
+## Calendar occurrences
+
+Use the provider's writable occurrence for moves, field edits and deletion. This supersedes
+the recurring edit lock and manual Track this occurrence step. A change targets one date
+unless the person opts into this and future occurrences for supported text edits or deletion.
+Each delete confirmation starts with one occurrence selected. The original calendar, provider
+identity and occurrence date distinguish blocks, including two on the same date.
+
+Keep the existing daily Markdown focus ID for completion, minutes and steps. Only a first
+check-in creates or binds a task. Store the pre-move ID and time as a lookup alias in the
+existing calendar document so a provider move or detachment never requires rewriting a
+note. The daily-note index resolves that task across dates and prevents importing it twice.
+A failed write refreshes the provider view. Existing note conflict checks remain in force.
+
+## Daily task visibility
+
+Expose the same per-vault calendar-only category selection under Daily → Tasks. This
+supersedes making people look under Calendar to hide Routine. The shared setting filters
+daily lists and automatic imports by category, so another task from the same source can
+stay visible. Selecting a category leaves calendar visibility and existing Markdown intact.
+
+## Plugin shortcuts
+
+Replace the lower Plugins grid with a compact strip at the top of each sidebar. Existing
+destinations default to the left strip so they remain discoverable, with right and hidden
+placement saved in per-vault display preferences. Placement leaves plugin enablement intact.
+The command picker opens enabled destinations independently of their placement.
+
+## Base properties
+
+The column popover changes a Base’s display name and preferred editor type at the property
+definition. Type is an Epizen presentation hint in the existing Base YAML. It supersedes
+per-cell type switching and leaves existing row values alone. Cell editors commit a single
+conditional frontmatter write. Ordinary string lists use tags and suggestions, while mixed
+or nested values retain their YAML editor.
+
+## Habit check-ins
+
+The Habits page gives the selected date and check-in list the first visual priority, then
+shows history and administration for the selected habit. Daily notes use the periodic
+note’s Section component for habit check-ins and present streaks beside the rows. This
+supersedes the repeated dashboard cards and hover-only daily streaks. Both views continue
+to read and write the same habit entries in Markdown.

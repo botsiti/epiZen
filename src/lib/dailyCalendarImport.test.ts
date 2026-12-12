@@ -73,3 +73,11 @@ it('restores per-calendar overrides and skips calendar-only sources and categori
     { ...sport, calendar: 'r2', id: 'e2', title: 'routine' },
   ], day, 'America/Los_Angeles', rules, ['routine', 'sport'])).toMatchObject([{ category: 'sport', label: 'Lunch' }]);
 });
+
+it('keeps the Markdown ID after a move and provider detachment even when a sibling shares the new time', () => {
+  const [original] = pick([sport]);
+  const moved = { ...sport, start: sport.start + 3600000, end: sport.end + 3600000 };
+  const occurrences = pick([moved, { ...moved, id: 'detached', origin: { id: sport.id, start: sport.start } }]);
+  expect(occurrences).toHaveLength(2);
+  expect(occurrences.filter(item => item.focusId === original!.focusId)).toHaveLength(1);
+});

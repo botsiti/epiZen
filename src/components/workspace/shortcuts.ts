@@ -8,6 +8,7 @@ export const SHORTCUTS = [
   { action: 'toggleRightSidebar', label: 'Toggle right sidebar', key: '9', keys: '⌘9' },
   { action: 'toggleRightSidebar', label: 'Toggle right sidebar (alternate)', key: 'b', alt: true, keys: '⌥⌘B' },
   { action: 'newNote', label: 'New note', key: 'n', keys: '⌘N' },
+  { action: 'commands', label: 'Show commands', key: 'p', shift: true, keys: '⇧⌘P' },
   { action: 'settings', label: 'Open Settings', key: ',', keys: '⌘,' },
   { action: 'home', label: 'Open Home', key: 'h', shift: true, keys: '⇧⌘H' },
   { action: 'library', label: 'Open Library', key: 'l', shift: true, keys: '⇧⌘L' },
@@ -22,7 +23,7 @@ export type ShortcutAction = typeof SHORTCUTS[number]['action'];
 
 const shortcutGroup: Record<ShortcutAction, string> = {
   collapseFolders: 'Workspace', toggleLeftSidebar: 'Workspace', toggleRightSidebar: 'Workspace', toggleAssistant: 'Spike',
-  newNote: 'Workspace', settings: 'Navigation', home: 'Navigation', library: 'Navigation', today: 'Navigation',
+  commands: 'Workspace', newNote: 'Workspace', settings: 'Navigation', home: 'Navigation', library: 'Navigation', today: 'Navigation',
   newTab: 'Tabs', closeTab: 'Tabs', closeOthers: 'Tabs', editNote: 'Markdown',
 };
 export const SHORTCUT_REFERENCE = [

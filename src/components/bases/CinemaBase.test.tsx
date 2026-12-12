@@ -23,7 +23,7 @@ it('renders the reported cinema block with date boundaries, mixed-case propertie
   expect(screen.getByRole('heading', { name: 'Cinema base' })).toBeVisible();
   const table = screen.getByRole('table');
   expect(within(table).getAllByRole('link').map((link) => link.textContent)).toEqual(['Latest film', 'First film']);
-  expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent?.replace(/[↑↓]/g, '').trim())).toEqual(['Movie name', 'rating', 'Year', 'genre', 'Watched']);
+  expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent?.replace(/[↑↓↕]/g, '').trim())).toEqual(['Movie name', 'rating', 'Year', 'genre', 'Watched']);
   expect(within(table).getAllByRole('columnheader')[0]).toHaveStyle({ minWidth: '305px' });
   expect(within(table).getByText('animation')).toBeVisible();
   expect(within(table).getByText('2025')).toBeVisible();

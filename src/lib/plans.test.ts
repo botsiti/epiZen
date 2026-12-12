@@ -54,7 +54,7 @@ describe('plans on a day', () => {
       ['run', 18 * 60, 18 * 60 + 45, false],
     ]);
     expect(plans[1]?.link).toEqual(LINK);
-    expect(plans[1]?.key).toBe(`run@${run.start}`);
+    expect(plans[1]?.key).toBe(JSON.stringify([run.calendar, run.id, run.originalStart, run.start]));
   });
 
   it('runs to midnight for an event that goes on to the next day', () => {

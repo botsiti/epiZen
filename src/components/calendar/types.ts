@@ -18,6 +18,7 @@ export interface TaskChange {
   path: string;
   date: Date;
   focusId?: string;
+  occurrence?: CalendarEvent;
   before: { label: string; category?: string };
   after: { label: string; category?: string };
 }

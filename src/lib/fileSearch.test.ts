@@ -23,7 +23,7 @@ describe('file search', () => {
   ])('searches Markdown with %s', (query) => expect(paths(query)).toEqual(meeting));
   it('searches attachments by name/path and canvas/base content by text', () => {
     expect(paths('path:Projects file:jpg')).toEqual(['Projects/Banner.jpg']);
-    expect(paths('content:"lunch plan"')).toEqual(['Board.canvas']);
+    expect(paths('content:"Lunch plan"')).toEqual(['Board.canvas']);
     expect(paths('content:records')).toEqual(['Records.base']);
     expect(paths('file:meeting OR path:Daily')).toHaveLength(3);
   });
@@ -41,4 +41,20 @@ describe('file search', () => {
 it('shows context from the line that satisfies the whole grouped expression', () => {
   const index = indexSearchFiles([{ path: 'Example.md', kind: 'note' }], new Map([['Example.md', 'Maya left\nMaya called Nina']]), new Map());
   expect(searchFiles(index, { query: 'line:(Maya Nina)', matchCase: false, sort: 'name-asc' }, []).matches[0]?.snippet).toBe('Maya called Nina');
+});
+
+it('searches filenames by default in the sidebar, keeping quoted case in every scope', () => {
+  const names = ['Lampa.md', 'lampa.md', 'LAMPA.md', 'Other.md'];
+  const data = indexSearchFiles(names.map((path) => ({ path, kind: 'note' })), new Map([
+    ['Lampa.md', '---\nlabel: Lampa\n---\n#Lampa\nЛампа Lampa show\nLampa show'],
+    ['lampa.md', '---\nlabel: lampa\n---\n#lampa\nлампа lampa show'],
+    ['LAMPA.md', 'LAMPA show'], ['Other.md', 'Lampa long show'],
+  ]), new Map());
+  const sidebar = (query: string, matchCase = false) => searchFiles(data, { query, matchCase, sort: 'name-asc', filenameOnly: true }, []).matches;
+  expect(sidebar('lampa')).toHaveLength(3);
+  expect(sidebar('Lampa', true)).toHaveLength(1);
+  for (const query of ['"Lampa"', 'file:"Lampa"', 'path:"Lampa"', 'tag:"Lampa"', '[label:"Lampa"]', 'line:"Лампа"', 'section:"Лампа"', 'ignore-case:content:"Lampa show"']) {
+    expect(sidebar(query).map((m) => m.path), query).toEqual(['Lampa.md']);
+  }
+  expect(sidebar('content:"Lampa show"')[0]?.snippets.map((s) => s.location.line)).toEqual([5, 6]);
 });

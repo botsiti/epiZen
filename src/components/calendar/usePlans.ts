@@ -6,6 +6,7 @@ import {
   deleteEvent,
   listCalendars,
   updateEvent,
+  type CalendarEventChange,
   type CalendarAccess,
   type CalendarEvent,
   type CalendarInfo,
@@ -28,13 +29,13 @@ export interface PlansApi {
   refresh: () => void;
   create: (event: NewCalendarEvent) => Promise<boolean>;
   move: (at: Occurrence, start: number, end: number) => Promise<boolean>;
-  edit: (at: Occurrence, fields: { title?: string; notes?: string }) => Promise<CalendarEvent>;
-  remove: (at: Occurrence) => Promise<boolean>;
+  edit: (at: Occurrence, fields: CalendarEventChange, future?: boolean) => Promise<CalendarEvent>;
+  remove: (at: Occurrence, future?: boolean) => Promise<boolean>;
 }
 
 /** How often the events on show are read again while the window is open: Calendar changes them too. */
 const REFRESH_MS = 60_000;
-const same = (at: Occurrence) => (event: CalendarEvent) => event.id === at.id && event.start === at.start;
+const same = (at: Occurrence) => (event: CalendarEvent) => event.id === at.id && event.start === at.start && (at.calendar === undefined || event.calendar === at.calendar) && (at.originalStart === undefined || event.originalStart === at.originalStart);
 
 /**
  * Apple Calendar's events between `from` and `to`, read again when the range changes, when the
@@ -131,18 +132,18 @@ export function usePlans(from: number, to: number): PlansApi {
         const moved = await updateEvent(at, { start, end });
         return (list) => list.map((event) => (same(at)(event) ? moved : event));
       }, 'The plan wasn’t moved in Calendar'),
-    edit: async (at, fields) => {
+    edit: async (at, fields, future) => {
       try {
-        const edited = await updateEvent(at, fields);
+        const edited = await updateEvent(at, fields, future);
         publish((list) => list.map((event) => same(at)(event) ? edited : event));
         return edited;
       } finally {
         reload();
       }
     },
-    remove: (at) =>
+    remove: (at, future) =>
       change(async () => {
-        await deleteEvent(at);
+        await deleteEvent(at, future);
         return (list) => list.filter((event) => !same(at)(event));
       }, 'The plan wasn’t deleted from Calendar'),
   };

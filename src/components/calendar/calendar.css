@@ -1847,3 +1847,18 @@ section.timer-card[data-density="compact"] { padding: 8px 10px; gap: 3px; }
 
 .plan-manage { flex: none; width: 28px; height: 28px; background: var(--accent-soft); color: var(--text); border-radius: 6px; line-height: 1; }
 .plan-manage:hover { color: var(--accent); }
+
+.cal-event-timing { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.cal-event-timing > label { flex: 1 1 170px; min-width: 0; }
+.cal-event-timing > p { flex-basis: 100%; margin: 0; }
+.cal-event-tracking { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 8px; border: 1px solid var(--hairline); border-radius: var(--radius); padding: 8px 12px; margin: 6px 0; }
+.cal-event-tracking legend { color: var(--text-muted); padding-inline: 5px; }
+.cal-event-steps, .cal-event-tracking > button, .cal-event-tracking > p { grid-column: 1 / -1; }
+.cal-event-steps > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-block: 4px; }
+.cal-event-steps > div > input { flex: 1; min-width: 0; }
+.cal-event-steps label { display: flex; align-items: center; gap: 5px; }
+.cal-event-scope { display: grid; gap: 8px; font-size: 12px; }
+button.cal-allday-event { text-align: left; cursor: pointer; }
+
+.cal-event-scope select { min-height: 33px; padding: 4px 8px; color: var(--text); background: var(--surface-recessed); border: 1px solid var(--hairline); border-radius: 6px; font: inherit; }
+.cal-delete-scope { display: flex; align-items: center; gap: 6px; padding-block: 4px; }

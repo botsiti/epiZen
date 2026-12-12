@@ -3,7 +3,8 @@ import { onMenu, type MenuItemId } from '../../lib/api';
 import { DEFAULT_FILE_KEYS, FILE_COMMANDS, fileChord, keyOf, type FileKeys, type FileCommand } from './fileShortcuts';
 import { SHORTCUTS, type ShortcutAction } from './shortcuts';
 
-export interface ShortcutActions extends Record<ShortcutAction | FileCommand, () => void> {
+export interface ShortcutActions extends Record<Exclude<ShortcutAction, 'commands'> | FileCommand, () => void> {
+  commands?: () => void;
   graph?: () => void;
   localGraph?: () => void;
   back: () => void;
@@ -49,7 +50,8 @@ export function useShortcuts(actions: ShortcutActions, enabled = true, fileKeys:
           && event.altKey === Boolean('alt' in binding && binding.alt) && event.shiftKey === Boolean('shift' in binding && binding.shift);
       });
       if (shortcut) {
-        run(act[shortcut.action]);
+        const action = act[shortcut.action];
+        if (action) run(action);
         return;
       }
       if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'Tab') {

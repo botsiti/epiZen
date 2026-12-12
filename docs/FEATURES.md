@@ -17,7 +17,7 @@ The core stays available with every optional plugin disabled:
 
 ### Vault search
 
-Press **⌘⇧F** or choose Search in the sidebar. To search a folder and its descendants, right-click its name in Files and choose **Search in folder…**. Select text in a note before pressing the vault search shortcut to start with that selection. Opening a result or closing the dialog saves the query in the current vault’s recent searches.
+Press **⌘⇧F** or choose Search in the sidebar. To search a folder and its descendants, right-click its name in Files and choose **Search in folder…**. Select text in a note before pressing the vault search shortcut to start with that selection. Search opens alongside the editor and defaults to filenames. Quoted phrases require exact case, even inside a scope. Use **Aa** for case-sensitive unquoted terms. Enter or opening a result records a query in the vault’s clearable history.
 
 - `path:"Meeting notes/" file:review` finds filenames containing “review” under a matching path. Search covers all visible file paths, including attachments.
 - `content:"weekly review" OR tag:#project` matches a phrase or a tag. Use spaces for AND, parentheses to group terms, and a leading minus to exclude a term.
@@ -27,6 +27,19 @@ Press **⌘⇧F** or choose Search in the sidebar. To search a folder and its de
 - A fenced `query` block in a note shows live, clickable results in reading view. Disable Search in Settings → Plugins to display its Markdown source.
 
 Search reads Markdown, Base YAML and text or labels from Canvas files up to 16 MiB. It honors the vault’s Obsidian excluded-file patterns. Other attachments can be found by path or filename. Long-running patterns time out so search stays responsive. [Obsidian search syntax](https://obsidian.md/help/plugins/search)
+
+### Find and change settings
+
+Open Settings from the sidebar or press **⌘,**. With both sidebars open, use **Sections** to
+browse the directory in a narrow pane. Search for words like `hide routine` or `sidebar shortcut`.
+Use ↓ and ↑ to move through results, Enter to open a section and Tab to reach its controls.
+Escape clears a search. If a save fails, check the message and use **Retry**.
+
+Under **Periodic notes → Daily → Hide from daily tasks**, check Routine to hide its tasks from
+Overview and Tasks and stop automatic imports across calendars. Uncheck it to reverse the choice.
+Calendar events, notes and completion history stay intact. Use **Edit task categories** below
+to change a name or color. In **Plugins**, choose Left sidebar, Right sidebar or Hidden in the
+plugin row. Enabled tools remain available in Commands (**⇧⌘P**) even with a hidden shortcut.
 
 ## Built-in plugins
 
@@ -116,8 +129,10 @@ are not executed. Unsupported views retain source, remote covers remain offline,
 retain drafts for recovery.
 
 The Personal calendar works offline. EventKit provides the calendars you select from macOS accounts.
-Settings → Calendar → Daily note tasks controls which events become unchecked tasks in new daily notes. Turn on **Calendar only** for a calendar to keep its scheduled blocks in Calendar. A calendar named **Routine** starts with this option on unless you previously selected it for import. Under **Calendar-only categories**, choose the categories to keep in Calendar across all sources. To track one existing event, open it and choose **Track this occurrence**. Epizen saves that occurrence’s completion, steps and minutes in its daily note. Repeating events and read-only subscriptions support the same controls. Existing Markdown tasks in those categories remain in the file and are hidden from the daily note’s Overview and Tasks lists. Focus sessions log time into daily Markdown; failed logs remain recoverable.
+Settings → Calendar → Daily note tasks controls which events become unchecked tasks in new daily notes. Turn on **Calendar only** for a calendar to keep its scheduled blocks in Calendar. A calendar named **Routine** starts with this option on unless you previously selected it for import. In **Settings → Periodic notes → Daily → Tasks**, select Routine or another category to hide it across sources. This also updates **Calendar-only categories** in Calendar settings. Uncheck it to restore existing tasks. Open an event to edit its dates and text or record completion, minutes and a step. Choose **Save tracking** to write the first check-in. Dragging and deletion target the selected occurrence by default. Supported recurring events offer a separate future scope. Epizen saves that occurrence’s completion, steps and minutes in its daily note. Repeating events and read-only subscriptions support the same controls. Existing Markdown tasks in those categories remain in the file and are hidden from the daily note’s Overview and Tasks lists. Focus sessions log time into daily Markdown; failed logs remain recoverable.
 Calendar denial, a provider failure or a failed optional screen does not prevent ordinary note editing.
+
+Open **Commands** with ⇧⌘P or the ⌘ button beside the vault name. The command picker includes enabled tools, Settings and plugin management. A saved file shortcut takes precedence. In plugin settings, use **Sidebar shortcut** to put a pinned tool on the left, on the right or hide its icon. A hidden tool stays enabled.
 
 ## Keyboard reference
 

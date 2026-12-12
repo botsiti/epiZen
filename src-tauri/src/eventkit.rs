@@ -14,7 +14,7 @@ use objc2_app_kit::NSColorSpace;
 use objc2_event_kit::{EKAuthorizationStatus, EKCalendar, EKEntityType, EKEvent, EKEventStore, EKSpan};
 use objc2_foundation::{NSDate, NSError, NSString, NSTimeZone, NSURL};
 
-use crate::calendar::{Access, CalendarInfo, Calendars, Event, EventChange, NewEvent, Occurrence, SAME_START_MS, changed, check_times};
+use crate::calendar::{Access, CalendarInfo, Calendars, Event, EventChange, NewEvent, Occurrence, changed, check_times};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long the system's prompt waits for the user before Epizen stops asking.
@@ -88,14 +88,20 @@ fn event(event: &EKEvent) -> Option<Event> {
     // SAFETY: getters on an event the store just returned, inside its call.
     unsafe {
         let calendar = event.calendar();
+        let id = event.eventIdentifier()?.to_string();
+        let recurring = event.hasRecurrenceRules() || event.isDetached();
         Some(Event {
-            id: event.eventIdentifier()?.to_string(),
+            series_key: event.calendarItemExternalIdentifier().map(|value| value.to_string()),
+            original_start: recurring.then(|| event.occurrenceDate().map(|date| ms(&date))).flatten(),
+            can_edit_future: event.hasRecurrenceRules() && !event.isDetached(),
+            origin: None,
+            id,
             calendar: calendar.as_ref().map(|c| c.calendarIdentifier().to_string()).unwrap_or_default(),
             title: event.title().to_string(),
             start: ms(&event.startDate()),
             end: ms(&event.endDate()),
             all_day: event.isAllDay(),
-            recurring: event.hasRecurrenceRules() || event.isDetached(),
+            recurring,
             notes: event.notes().map(|notes| notes.to_string()).filter(|notes| !notes.is_empty()),
             url: event.URL().and_then(|url| url.absoluteString()).map(|url| url.to_string()),
             writable: calendar.is_some_and(|c| c.allowsContentModifications()),
@@ -114,11 +120,17 @@ fn events_between(store: &EKEventStore, from: i64, to: i64) -> Vec<Retained<EKEv
 
 /// The occurrence the page means: its id, starting within a minute of where it was seen.
 fn occurrence(store: &EKEventStore, at: &Occurrence) -> Result<Retained<EKEvent>, String> {
-    events_between(store, at.start - DAY_MS, at.start + DAY_MS)
+    events_between(store, at.start.saturating_sub(DAY_MS), at.start.saturating_add(DAY_MS))
         .into_iter()
-        // SAFETY: getters on events the store just returned.
-        .find(|e| unsafe { e.eventIdentifier() }.is_some_and(|id| id.to_string() == at.id) && (unsafe { ms(&e.startDate()) } - at.start).abs() < SAME_START_MS)
+        .find(|candidate| event(candidate).is_some_and(|candidate| at.matches(&candidate)))
         .ok_or_else(|| "That event has changed in Calendar.".to_owned())
+}
+
+fn span(event: &EKEvent, at: &Occurrence) -> Result<EKSpan, String> {
+    if !at.future { return Ok(EKSpan::ThisEvent); }
+    // SAFETY: reads recurrence on an event fetched from this store.
+    if unsafe { event.hasRecurrenceRules() && !event.isDetached() } { Ok(EKSpan::FutureEvents) }
+    else { Err("Calendar does not allow editing future occurrences from this event.".into()) }
 }
 
 fn writable(event: &EKEvent) -> Result<(), String> {
@@ -263,8 +275,10 @@ impl Calendars for EventKit {
 
     fn update(&self, at: &Occurrence, change: &EventChange) -> Result<Event, String> {
         self.with(|store| {
+            if self.access() != Access::Allowed { return Err("Epizen can't use your calendars.".into()); }
             let found = occurrence(store, at)?;
             writable(&found)?;
+            let span = span(&found, at)?;
             // SAFETY: setters on an event the store just returned, saved inside this call.
             unsafe {
                 let (start, end, title) = changed(ms(&found.startDate()), ms(&found.endDate()), &found.title().to_string(), change)?;
@@ -274,7 +288,10 @@ impl Calendars for EventKit {
                 if let Some(notes) = &change.notes {
                     found.setNotes(Some(&NSString::from_str(notes)));
                 }
-                store.saveEvent_span_commit_error(&found, EKSpan::ThisEvent, true).map_err(|err| message(&err))?;
+                if let Err(err) = store.saveEvent_span_commit_error(&found, span, true) {
+                    store.reset();
+                    return Err(message(&err));
+                }
             }
             event(&found).ok_or_else(|| "Calendar lost the event's id.".to_owned())
         })
@@ -282,10 +299,17 @@ impl Calendars for EventKit {
 
     fn delete(&self, at: &Occurrence) -> Result<(), String> {
         self.with(|store| {
+            if self.access() != Access::Allowed { return Err("Epizen can't use your calendars.".into()); }
             let found = occurrence(store, at)?;
             writable(&found)?;
+            let span = span(&found, at)?;
             // SAFETY: removes an event the store just returned.
-            unsafe { store.removeEvent_span_commit_error(&found, EKSpan::ThisEvent, true) }.map_err(|err| message(&err))
+            unsafe {
+                store.removeEvent_span_commit_error(&found, span, true).map_err(|err| {
+                    store.reset();
+                    message(&err)
+                })
+            }
         })
     }
 }

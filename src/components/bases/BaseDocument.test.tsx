@@ -46,8 +46,9 @@ it('edits a single property through the scoped note writer and preserves the not
   vi.mocked(readBase).mockResolvedValue(SOURCE); vi.mocked(readNote).mockResolvedValue(TEXT); vi.mocked(writeNoteScoped).mockResolvedValue(undefined);
   const user = userEvent.setup(), { onSaved } = setup();
   await user.click(await screen.findByRole('button', { name: 'Edit rating in Album' }));
-  await user.clear(screen.getByRole('textbox', { name: 'rating' }));
-  await user.type(screen.getByRole('textbox', { name: 'rating' }), '95');
+  await user.clear(screen.getByRole('spinbutton', { name: 'rating' }));
+  await user.type(screen.getByRole('spinbutton', { name: 'rating' }), '95');
+  await user.click(screen.getByRole('button', { name: 'Done' }));
   await waitFor(() => expect(onSaved).toHaveBeenCalled());
   expect(writeNoteScoped).toHaveBeenCalledWith('/vault', 'Album.md', TEXT.replace('rating: 88', 'rating: 95'), TEXT);
 });
@@ -87,4 +88,34 @@ it('keeps an invalid source draft recoverable when navigating away, and blocks c
   view.unmount();
   await waitFor(() => expect(recover).toHaveBeenCalledWith('Music.base', 'views: [unfinished', expect.any(String)));
   expect(save).not.toHaveBeenCalled();
+});
+
+it('commits only the Base header configuration and uses removable multiword tags in an embedded table', async () => {
+  vi.clearAllMocks();
+  const source = SOURCE.replace('[file.name, Artist, rating]', '[file.name, genre]');
+  const text = '---\ngenre: [comedy, thriller] # keep\nmetadata: { nested: ["Quoted"] }\n---\nBody.\n';
+  vi.mocked(readBase).mockResolvedValue(source);
+  vi.mocked(writeBase).mockResolvedValue(undefined);
+  vi.mocked(readNote).mockResolvedValue(text);
+  vi.mocked(writeNoteScoped).mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  render(<BasesProvider files={files} texts={new Map([['Album.md', text]])} root="/vault" onRefresh={vi.fn()}><NoteMarkdown path="MOC.md" body={'![[Music.base]]'} files={files} onOpenLink={vi.fn()} /></BasesProvider>);
+  await user.click(await screen.findByRole('button', { name: 'genre' }));
+  await user.clear(screen.getByLabelText('Display name'));
+  await user.type(screen.getByLabelText('Display name'), 'Genres');
+  await user.selectOptions(screen.getByLabelText('Property type'), 'list');
+  await user.click(screen.getByRole('button', { name: 'Done' }));
+  await waitFor(() => expect(writeBase).toHaveBeenCalled());
+  expect(writeNoteScoped).not.toHaveBeenCalled();
+  const revised = vi.mocked(writeBase).mock.calls[0]![2];
+  expect(parseBase(revised).views[0]?.columns[1]).toMatchObject({ label: 'Genres', editorType: 'list' });
+  await user.click(screen.getByRole('button', { name: 'Edit Genres in Album' }));
+  const input = screen.getByRole('textbox', { name: 'Genres' });
+  await user.type(input, 'dark comedy{Enter}');
+  await user.click(screen.getByRole('button', { name: 'Remove thriller' }));
+  await user.click(screen.getByRole('button', { name: 'Done' }));
+  await waitFor(() => expect(writeNoteScoped).toHaveBeenCalledExactlyOnceWith('/vault', 'Album.md', text.replace('[comedy, thriller]', '["comedy","dark comedy"]'), text));
+  await user.click(screen.getByRole('button', { name: 'Edit Genres in Album' }));
+  await user.type(screen.getByRole('textbox', { name: 'Genres' }), 'discard me{Escape}');
+  expect(writeNoteScoped).toHaveBeenCalledTimes(1);
 });

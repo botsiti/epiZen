@@ -1,11 +1,15 @@
-.plugin-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 20px; margin: 0 0 24px; }
+.plugin-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 20px; margin: 0 0 12px; }
 .plugin-controls .preferences-periods { margin: 0; }
 .plugin-controls .settings-finder { width: min(220px, 100%); }
+.plugin-hint { margin: 0 0 20px; font-size: 13px; color: var(--text-muted); }
+.plugin-hint kbd { color: var(--text); font: inherit; white-space: nowrap; }
 .plugin-group { margin: 0 0 28px; }
 .plugin-group h3 { margin: 0 0 9px; font-size: 14px; font-weight: 600; }
 .plugin-list { overflow: hidden; border: 1px solid var(--pref-edge); border-radius: var(--pref-radius); background: var(--pref-panel); }
 .plugin-item + .plugin-item { border-top: 1px solid var(--pref-edge); }
 .plugin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 18px; padding: 4px 16px 4px 5px; }
+.plugin-row:has(.plugin-placement) { grid-template-columns: minmax(0, 1fr) 136px auto; }
+.plugin-row .plugin-placement { display: grid; gap: 2px; color: var(--text-muted); font-size: 12px; padding-block: 4px; }
 .plugin-open { min-width: 0; display: grid; grid-template-columns: 34px minmax(0, 1fr) 16px; align-items: center; gap: 12px; width: 100%; padding: 9px 11px; border-radius: 6px; color: var(--text-muted); text-align: left; }
 .plugin-open:hover, .plugin-open[aria-expanded="true"] { background: var(--pref-hover); }
 .plugin-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; background: var(--pref-field); color: var(--text-muted); }
@@ -38,6 +42,9 @@
 .plugin-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(350px, 100%), 1fr)); gap: 20px; align-items: start; }
 .plugin-column { min-width: 0; container: plugin-column / inline-size; }
 @container plugin-column (max-width: 500px) {
+  .plugin-row:has(.plugin-placement) { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
+  .plugin-row .plugin-placement { grid-row: 2; grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; padding: 0 0 8px 8px; }
+  .plugin-row .plugin-placement select { width: min(136px, 100%); }
   .plugin-row { gap: 7px; padding: 4px 12px 4px 4px; }
   .plugin-open { gap: 10px; padding: 10px 6px; }
   .plugin-options { padding-inline: 16px; }

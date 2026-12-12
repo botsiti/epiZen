@@ -1,5 +1,8 @@
 import { parseNote } from './lib/frontmatter';
 import { isLanguageLessonNote, isLanguageStudyNote } from './lib/language/markdown';
+import { PluginShortcuts, type PluginDestination } from './components/workspace/PluginShortcuts';
+import { WorkspaceCommands } from './components/workspace/WorkspaceCommands';
+import { PLUGINS, type PluginId } from './lib/pluginCatalog';
 import { editorPreferences } from './lib/editorPreferences';
 import { AutosaveRecovery } from './components/useAutosave';
 import { applyHabitRewards } from './lib/habitRewards';
@@ -81,6 +84,7 @@ import { useGraphPreferences } from './components/graph/useGraphPreferences';
 import { useScrollMemory } from './components/workspace/useScrollMemory';
 import { flushSync } from 'react-dom';
 import { SearchVaultContext } from './components/workspace/searchContext';
+import type { SearchLocation } from './lib/fileSearch';
 import { FileFinder } from './components/workspace/FileFinder';
 import { readFileKeys } from './components/workspace/fileShortcuts';
 import type { SidebarCommands } from './components/Sidebar';
@@ -189,6 +193,8 @@ export function App() {
   const languageFocusTokenRef = useRef(0);
   const [requestedSettingsSection, setRequestedSettingsSection] = useState<Section>();
   const sidebar = useRef<SidebarCommands>(null);
+  const [commandsOpen, setCommandsOpen] = useState(false);
+  const [searchJump, setSearchJump] = useState<{ root: string; path: string; location: SearchLocation }>();
   const [finder, setFinder] = useState<{ mode: 'recent' | 'search'; initialQuery?: string; folder?: string }>();
   const [revealedPath, setRevealedPath] = useState<string>();
   const [leftOpen, setLeftOpen] = useState(true);
@@ -465,6 +471,17 @@ export function App() {
   }, [periodicNotes, texts, files, plugins.quests, rewards]);
   const images = useMemo(() => new Set(files.filter((file) => file.kind === 'image').map((file) => file.path)), [files]);
   const art = useCallback((quest: Quest) => artPaths(quest).find((path) => images.has(path)), [images]);
+  // A cross-day move keeps one task in its original daily note. Never import it again.
+  const occurrenceNotes = useMemo(() => {
+    const paths = new Map<string, string>();
+    for (const [path, { day }] of dailyFacts.byPath) {
+      for (const task of day?.tasks ?? []) {
+        const id = focusIdOf(task.text);
+        if (id?.startsWith('cal-')) paths.set(id, paths.has(id) ? '' : path);
+      }
+    }
+    return paths;
+  }, [dailyFacts]);
   const importRules = useMemo(() => savedCalendarImport(settings, vault ?? ''), [settings, vault]);
   const periodicPage = useMemo((): PeriodicSpec | undefined => {
     if (view.kind !== 'note') return undefined;
@@ -620,6 +637,7 @@ export function App() {
     if (command === 'reveal' && !currentNote) return;
     flushSync(() => {
       setLeftOpen(true);
+      setFinder(undefined);
       if (command === 'reveal' && currentNote) {
         setRevealedPath(currentNote);
         revealExplorerFolder(noteFolder(currentNote));
@@ -677,6 +695,8 @@ export function App() {
         resetExplorer();
         setRevealedPath(undefined);
         setFinder(undefined);
+        setCommandsOpen(false);
+        setSearchJump(undefined);
         setAssistantOpen(false);
         setAssistantCalendar(undefined);
         setAssistantCbt(undefined);
@@ -716,7 +736,7 @@ export function App() {
   const calendarTimeZone = useMemo(() => calendarZonePreference(settings.calendarTimeZone), [settings.calendarTimeZone]);
   const focusToday = useToday(calendarTimeZone);
   const { create: createPeriodFile, newDayText, pending: missedImport, retry: retryImport, dismiss: dismissImport, retrying: retryingImport } =
-    useDailyCalendarImport(vault, plugins.periodic && plugins.calendar, importRules, categories, calendarTimeZone, changeNote, periodic, recognition);
+    useDailyCalendarImport(vault, plugins.periodic && plugins.calendar, importRules, categories, calendarTimeZone, changeNote, periodic, recognition, occurrenceNotes);
   const ensurePeriodic = useCallback(
     async (period: Period, date: Date): Promise<string> => {
       if (!vault || !plugins.periodic) throw new Error('Enable Periodic notes in Settings → Plugins first.');
@@ -768,8 +788,12 @@ export function App() {
     newFolder: () => showFiles('folder'),
     revealCurrent: () => showFiles('reveal'),
     showExplorer: () => showFiles('show'),
+    commands: () => setCommandsOpen(true),
     recentFiles: () => setFinder({ mode: 'recent' }),
-    searchFiles: () => { if (plugins.search) setFinder({ mode: 'search', initialQuery: window.getSelection()?.toString() }); },
+    searchFiles: () => { if (!plugins.search) return;
+      setLeftOpen(true);
+      const selection = window.getSelection()?.toString();
+      setFinder({ mode: 'search', initialQuery: selection ? 'content:' + JSON.stringify(selection) : undefined }); },
     collapseFolders: explorer.collapseAll,
     newNote,
     settings: () => { if (view.kind !== 'settings') go({ kind: 'settings' }); },
@@ -1198,18 +1222,66 @@ export function App() {
     <VaultSetup key={status.root} name={status.name} create={setup === 'create'} periodic={periodic} recognition={recognition} files={files} texts={texts} folders={folders} onSave={finishSetup} onSkip={() => finishSetup(periodic, recognition)} />
   </ErrorBoundary>{vaultPanel}</>;
 
+  const destinations: PluginDestination[] = [
+    ['calendar', (newTab) => go({ kind: 'calendar' }, newTab)],
+    ['library', (newTab) => openLibrary('all', newTab)],
+    ['quests', (newTab) => go({ kind: 'quests' }, newTab)],
+    ['habits', (newTab) => go({ kind: 'habits' }, newTab)],
+    ['statistics', (newTab) => go({ kind: 'statistics' }, newTab)],
+    ['graph', (newTab) => go({ kind: 'graph' }, newTab)],
+  ];
+  const rightDestinations = destinations.filter(([id]) => plugins[id] && pluginDisplay[id].placement === 'right');
+  const pluginCommands: Partial<Record<PluginId, () => void>> = {
+    home: () => go(HOME),
+    bases: () => go({ kind: 'new', item: 'base', folder: creationFolder(preferences.fileDefaults, 'note', currentNote) }),
+    spike: () => setAssistantOpen(true),
+    editingToolbar: () => go({ kind: 'settings', section: 'editor' }),
+    periodic: () => openPeriodicOrSay('day', today()),
+    search: () => { setLeftOpen(true); setFinder({ mode: 'search' }); },
+    language: () => {
+      setAssistantLanguage((previous) => ({ dateIso: formatDate(now, 'YYYY-MM-DD'), focus: { token: (previous?.focus.token ?? 0) + 1 } }));
+      openPeriodicOrSay('day', now);
+    },
+    cbt: () => {
+      void ensurePeriodic('day', now).then((path) => {
+        setAssistantCbt({ path, token: Date.now() });
+        openNote(path);
+      }).catch((error: unknown) => go({ kind: 'problem', title: 'Couldn’t open today’s note', message: String(error) }));
+    },
+    ...Object.fromEntries(destinations.map(([id, open]) => [id, () => open(false)])),
+  };
+  const commands = [
+    { name: 'Settings', run: () => go({ kind: 'settings' }) },
+    { name: 'Manage plugins', run: () => go({ kind: 'settings', section: 'plugins' }) },
+    ...PLUGINS.filter(({ id }) => plugins[id]).map(({ id, name, setup }) => ({
+      name, run: pluginCommands[id] ?? (() => go({ kind: 'settings', section: setup?.page ?? id })),
+    })),
+  ];
+
   return (
     <PluginDisplayProvider value={pluginDisplay}><CategoryColors.Provider value={taskColor}><div className={['app', right.open && !assistantOpen && 'has-right', assistantOpen && 'has-assistant', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
       onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
       {vaultPanel}
       {wallpaper && <LiveWallpaper item={wallpaper} still={appearance.wallpaperStill} />}
-      {finder && (finder.mode === 'recent' || plugins.search) && <ErrorBoundary label="File search"><FileFinder key={status.root} {...finder} history={ws.recentSearches}
-        onRemember={(query) => { if (query.length <= 2048) update((old) => ({ ...old, recentSearches: [query, ...(old.recentSearches ?? []).filter((item) => item !== query)].slice(0, 10) })); }}
-        exclusions={inheritedExclusions} root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} /></ErrorBoundary>}
+      {finder?.mode === 'recent' && <ErrorBoundary label="Recent files"><FileFinder mode="recent" root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} /></ErrorBoundary>}
+      {commandsOpen && <WorkspaceCommands commands={commands} onClose={() => setCommandsOpen(false)} />}
       {leftOpen && <Sidebar ref={sidebar} revealedFile={revealedFile}
+        searchPanel={finder?.mode === 'search' && plugins.search && <ErrorBoundary label="File search"><FileFinder key={status.root + ':' + (finder.folder ?? '') + ':' + (finder.initialQuery ?? '')} {...finder} focus={finder} history={ws.recentSearches}
+          onRemember={(query) => { if (query.length <= 2048) update((old) => ({ ...old, recentSearches: query ? [query, ...(old.recentSearches ?? []).filter((item) => item !== query)].slice(0, 10) : [] })); }}
+          exclusions={inheritedExclusions} root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)}
+          onOpen={(path, location) => {
+            if (location && /\.md$/i.test(path)) {
+              setSearchJump({ root: status.root, path, location });
+              go({ kind: 'note', path, editing: true });
+            } else {
+              setSearchJump(undefined);
+              openNote(path);
+            }
+          }} /></ErrorBoundary>}
         currentView={view.kind}
-        onManagePlugins={(newTab) => go({ kind: 'settings', section: 'plugins' }, newTab)}
+        onCommands={() => setCommandsOpen(true)}
+        pluginDisplay={pluginDisplay}
         plugins={plugins}
         vaultName={status.name}
         tree={tree}
@@ -1353,6 +1425,7 @@ export function App() {
                 files={files}
                 onOpenLink={openLink}
                 editing={editingNote}
+                searchLocation={searchJump?.root === status.root && searchJump.path === view.path ? searchJump.location : undefined}
                 onEditingChange={(editing) => setEditing(tab.id, editing)}
                 onRename={() => chooseNoteAction(view.path, 'rename')}
                 onSaved={noteSaved}
@@ -1385,7 +1458,7 @@ export function App() {
               </BasesProvider></SearchVaultContext>
             )}
             {view.kind === 'calendar' && (
-              <CalendarView key={String(plugins.periodic)} periodicEnabled={plugins.periodic} calendarImport={importRules} onOpenLinkedNote={openNote} dayHours={dayHours} onSaveDayHours={saveDayHours} weekNote={(date) => weekOf(date).path} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone} focusDate={assistantCalendar} onFocusDate={() => setAssistantCalendar(undefined)}
+              <CalendarView occurrenceNotes={occurrenceNotes} key={String(plugins.periodic)} periodicEnabled={plugins.periodic} calendarImport={importRules} onOpenLinkedNote={openNote} dayHours={dayHours} onSaveDayHours={saveDayHours} weekNote={(date) => weekOf(date).path} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone} focusDate={assistantCalendar} onFocusDate={() => setAssistantCalendar(undefined)}
                 timerEnabled={plugins.timer}
                 dayOf={dayOf}
                 textOf={textOf}
@@ -1475,7 +1548,7 @@ export function App() {
         ]} onClose={() => setNoteMenu(undefined)} onPick={(action) => chooseNoteAction(noteMenu.path, action)} />}
       {noteAction && <NoteActionDialog key={`${noteAction.action}:${noteAction.path}`} {...noteAction} folders={folders} updateLinks={preferences.fileDefaults.updateLinks} onClose={() => setNoteAction(undefined)} onRun={runNoteAction} />}
       {right.open && !assistantOpen && (
-        <RightSidebar
+        <RightSidebar shortcuts={<PluginShortcuts destinations={rightDestinations} current={view.kind} />}
           graphEnabled={plugins.graph}
           note={frontNote}
           backlinks={frontNote === undefined ? [] : (links.backlinks.get(frontNote) ?? [])}

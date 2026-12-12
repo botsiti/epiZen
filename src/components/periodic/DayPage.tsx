@@ -320,7 +320,7 @@ function Overview({
           onRequestStudyNote={(proposal, lesson) => onOpenLanguageLesson(lesson, proposal)}
         />
       )}
-      {spec.features?.habits !== false && <Section title="Daily habits" i={6}><HabitsTab day={day} spec={spec} actions={actions} /></Section>}
+      {spec.features?.habits !== false && <HabitsTab day={day} spec={spec} actions={actions} />}
       {(day.tasks.length > 0 || day.gratitude) && (
         <Section title="Tasks" note={`${day.tasks.filter((task) => task.done).length} of ${day.tasks.length} done`} i={6}>
           <ul className="task-list">
@@ -604,7 +604,7 @@ function DailyHabit({ habit, definition, stats, color, date, actions }: {
       data-testid="habit-pill" data-habit-id={habit.habitId} data-line={habit.line}>
       {label}<span className="habit-check" aria-hidden="true">{habit.done ? '✓' : ''}</span>
     </button>}
-    <div className="habit-streak-tooltip" role="tooltip" id={description}>
+    <div className="daily-habit-streak" id={description}>
       <span>Current streak <strong>{stats.current}d</strong></span>
       <span>Record streak <strong>{stats.best}d</strong></span>
     </div>
@@ -612,18 +612,16 @@ function DailyHabit({ habit, definition, stats, color, date, actions }: {
 }
 
 function HabitsTab({ day, spec, actions }: { day: Day; spec: PeriodicSpec; actions: PeriodicActions }) {
-  return <>
-    <div className="daily-habit-header">
-      <p>{day.habits.length ? `${day.totals.habitsDone} of ${day.totals.habits} completed` : 'No habits scheduled for this day.'}{day.habitRewardXp ? ` · +${day.habitRewardXp} XP` : ''}</p>
-      {actions.onManageHabits && <button type="button" className="quiet-chip" onClick={actions.onManageHabits}>Manage habits</button>}
-    </div>
+  const progress = (day.habits.length ? `${day.totals.habitsDone} of ${day.totals.habits} completed` : 'No habits scheduled for this day.') + (day.habitRewardXp ? ` · +${day.habitRewardXp} XP` : '');
+  return <Section title="Daily habits" note={progress} i={6} testId="daily-habits"
+    action={actions.onManageHabits && <button type="button" className="nav-chip" onClick={actions.onManageHabits}>Manage habits</button>}>
     <div className="habit-pills">{day.habits.map((habit, i) => {
       const definition = spec.habits?.find((h) => h.id === habit.habitId);
       const stats = spec.habitStats?.[habit.habitId ?? habitNameKey(habit.label)] ?? { current: Number(habit.done), best: Number(habit.done) };
       return <DailyHabit key={habit.habitId ?? habit.line} habit={habit} definition={definition} date={spec.date}
         stats={stats} color={definition ? habitTone(definition.id, definition.color) : habitColor(i)} actions={actions} />;
     })}</div>
-  </>;
+  </Section>;
 }
 
 function StreamTab({ day, actions, onOpen, thoughtRecords }: { day: Day; actions: PeriodicActions; onOpen: (record?: ThoughtRecord) => void; thoughtRecords: boolean }) {

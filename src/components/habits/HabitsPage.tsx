@@ -67,10 +67,14 @@ export function HabitsPage({ habits, problems, days, today, onCreate, onLifecycl
     setProblem('');
   };
   const detail = useRef<HTMLElement>(null);
-  const select = (id: string) => {
+  const select = (id: string, logValue = false) => {
     setSelected(id);
     // In the single-column layout the inspector can be many rows below the selected habit.
     if (detail.current?.parentElement && detail.current.parentElement.clientWidth < 690) detail.current.scrollIntoView?.({ block: 'start' });
+    if (logValue) requestAnimationFrame(() => {
+      const control = detail.current?.querySelector<HTMLButtonElement>('.habit-value-control button');
+      control?.click();
+    });
   };
   const recent = useMemo(() => {
     const last = [...days].filter((d) => d.day?.habits.length).sort((a, b) => b.date.getTime() - a.date.getTime())[0];
@@ -130,15 +134,17 @@ export function HabitsPage({ habits, problems, days, today, onCreate, onLifecycl
           const mark = byDate.get(selectedKey);
           const isDue = Boolean(habit.path && habitActive(habit, selectedKey));
           const type = habit.tracking?.kind === 'goal' ? `${habit.tracking.target} ${habit.tracking.unit} daily` : habit.tracking?.kind === 'measure' ? `Daily · ${habit.tracking.unit}` : 'Daily check-in';
-          const caption = !habit.path ? 'From daily notes' : isDue ? type : live(habit, key) ? 'Off schedule' : 'Archived';
+          const caption = !habit.path ? 'From daily notes' : isDue ? habit.tracking ? type : undefined : live(habit, key) ? 'Off schedule' : 'Archived';
           return <article key={habit.id} style={tone(habit)} data-selected={chosen?.habit.id === habit.id} className="habit-summary" data-testid="habit-summary">
             <button type="button" className="habit-summary-select" aria-pressed={chosen?.habit.id === habit.id} onClick={() => select(habit.id)}>
               <HabitIcon name={habit.name} icon={habit.icon} kind={habit.tracking?.kind} />
               <span className="habit-summary-copy"><strong>{habit.name}</strong>
-                <small>{caption}</small>
+                {caption && <small>{caption}</small>}
                 <span className="habit-summary-foot">{stats.current}d streak · {stats.best}d record</span>
               </span>
             </button>
+            {isDue && habit.tracking && <button type="button" className="habit-quick-check" disabled={busy} aria-label={'Open check-in for ' + habit.name}
+              onClick={() => select(habit.id, true)}>＋</button>}
             {isDue && !habit.tracking && <button type="button" className="habit-quick-check" disabled={busy} aria-label={`${mark?.done ? 'Undo' : 'Complete'} ${selectedLabel} for ${habit.name}`} aria-pressed={!!mark?.done}
               onClick={() => void run(() => onComplete(selectedDate, habit, !!mark?.done, !mark?.done))}>{mark?.done ? '✓' : '+'}</button>}
           </article>;
@@ -159,7 +165,7 @@ export function HabitsPage({ habits, problems, days, today, onCreate, onLifecycl
           </div>
           <div className="habit-entry">
             <div className="habit-entry-header"><strong>{key === selectedKey ? 'Today' : formatDate(selectedDate, 'dddd, D MMMM')}</strong>
-              <button type="button" className="quiet-chip" disabled={busy} onClick={() => onOpenDay(selectedDate)}>Open daily note</button>
+              <button type="button" className="quiet-chip habit-open-note" disabled={busy} onClick={() => onOpenDay(selectedDate)}>Open daily note</button>
             </div>
             {canLog ? (chosen.habit.tracking ? <HabitValueControl key={chosen.habit.id + selectedKey} habit={chosen.habit} value={chosenMark?.value} onSave={(value) => onMeasure(selectedDate, chosen.habit, chosenMark?.value, value)} /> :
               <button type="button" className="habits-check-today" disabled={busy} aria-pressed={!!chosenMark?.done}

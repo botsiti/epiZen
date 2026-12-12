@@ -75,9 +75,8 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 
 - **Sidebar**: notes only, with image-only folders hidden. Folders first, numbers in natural
   order. A note indents one step past its folder's name. Long names end in "…". The selected
-  note gets an accent bar and a soft accent background. Below the scrolling explorer, enabled
-  plugin destinations have labelled two-tone symbols in a compact grid. The current destination
-  has an accent outline. Manage opens the plugin catalog, which uses the same symbols.
+  note gets an accent bar and a soft accent background. Enabled pinned tools use a compact icon strip at the top of either sidebar, with the current
+  destination in accent. The command picker opens enabled tools and the plugin catalog.
 - **File actions**: a note or media title opens a filename editor. A right-click on a note in the
   sidebar offers Duplicate, Reveal in Finder, Rename, Move to folder and Delete. Move to folder opens a searchable list. Click a destination or use the arrow keys and Enter to move it. A running focus session follows the note and keeps its elapsed time. Drag a note to a
   folder or to the Files header to move it to the vault root. Folder targets highlight and expand
@@ -290,7 +289,7 @@ Each plan has one destination. The picker shows the account, calendar name and c
   occurrence's scheduled date and time. Linked tasks show their current description, category and
   logged minutes and completion checkbox. Saving completion updates the source note and its plan
   percentage, even after the event moves to another day. Completed blocks show a check beside the title. Writable
-  single events without a linked task can save their title and description to Apple Calendar. Track this occurrence gives an event its own task in the daily note. Repeating events and read-only subscriptions support local completion, steps and minutes. Newly imported tasks carry an occurrence-specific focus ID.
+  events can save dates, title and description to the original calendar. A first check-in gives an occurrence its own task in the daily note. Repeating events and read-only subscriptions support local completion, steps and minutes. Newly imported tasks carry an occurrence-specific focus ID.
 - **Not drawn**: the time blocks under the notes' tasks. They are the timer's record; the minutes
   are what counts, and the calendar is Calendar.
 - **Day**: one wide column and, beside it, the day's tasks with their minutes; pointing at one
@@ -596,7 +595,11 @@ all past months. Archive, resume and create forms retain failed drafts and repor
 
 Settings uses a searchable sidebar. Application groups Appearance, Hotkeys and Files & links.
 Built-in plugins groups the plugin manager and module preferences. In narrow panes, Sections opens
-the same grouped directory above the current page. Workspace and appearance preferences apply automatically. Assistant connection and voice credentials have explicit setup actions.
+the same grouped directory beside Search settings, with an accent bar marking the current page.
+The directory uses the available pane width, including when both sidebars are open. The section title
+shares a row with save feedback and enablement. A failed save keeps Retry beside the error.
+Daily exclusions and editable category names have separate headings and controls. Shortcut placement
+is visible in plugin rows alongside the enable switch, independent of Configure. Workspace and appearance preferences apply automatically. Assistant connection and voice credentials have explicit setup actions.
 Plugins supports search, on/off filtering and inline configuration. Calendar configuration also
 offers the application-wide time zone. Periodic notes uses a Daily / Weekly / Monthly selector.
 Homepage shows lifetime progress while editing. Library owns catalogue sources and podcast

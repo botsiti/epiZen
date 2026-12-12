@@ -98,7 +98,7 @@ export function plansOn(events: CalendarEvent[], day: Date, zone = systemCalenda
   return events
     .filter((event) => !event.allDay && event.start < to && event.end > from)
     .flatMap((event) => {
-      const key = `${event.id}@${event.start}`, link = parseTaskUrl(event.url);
+      const key = JSON.stringify([event.calendar, event.id, event.originalStart, event.start]), link = parseTaskUrl(event.url);
       const start = event.start <= from ? minuteOf(from) : minuteOf(event.start);
       const end = event.end >= to ? 1440 : minuteOf(event.end);
       if (fold !== undefined && event.start < fold && event.end >= fold) {

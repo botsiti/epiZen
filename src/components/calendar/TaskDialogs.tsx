@@ -243,7 +243,8 @@ interface DeleteAction {
 interface DeleteConfig {
   title: string;
   note: string;
-  extra?: string;
+  extra?: ReactNode;
+  onOpen?: () => void;
   actions: DeleteAction[];
 }
 
@@ -389,7 +390,7 @@ function CalendarEditor({
             <div className="cal-editor-confirm" role="group" aria-label="Confirm deletion" data-testid={`edit-${kind}-delete-confirm-bar`}>
               <p className="cal-editor-confirm-title">{deleteConfig.title}</p>
               <p className="cal-editor-meta">{deleteConfig.note}</p>
-              {deleteConfig.extra && <p className="cal-editor-meta">{deleteConfig.extra}</p>}
+              {deleteConfig.extra && <div className="cal-editor-meta">{deleteConfig.extra}</div>}
               <div className="cal-editor-confirm-actions">
                 <button
                   type="button"
@@ -459,7 +460,8 @@ function CalendarEditor({
                 onClick={() => {
                   setConfirmClose(undefined);
                   setDeleteError(undefined);
-                  setConfirmDelete((open) => !open);
+                  if (!confirmDelete) deleteConfig.onOpen?.();
+                  setConfirmDelete(!confirmDelete);
                 }}
                 data-testid={`edit-${kind}-delete`}
               >
@@ -529,6 +531,8 @@ export function EditTask({
   onDeleteSubtask,
   onDeleteTask,
   onRemoveFromCalendar,
+  timing,
+  onEditSource,
 }: {
   task: DayTask;
   categories: string[];
@@ -543,6 +547,8 @@ export function EditTask({
   onDeleteSubtask?: (subtask: DaySubtask) => Promise<string | undefined>;
   onDeleteTask?: () => Promise<void>;
   onRemoveFromCalendar?: () => Promise<void>;
+  timing?: ReactNode;
+  onEditSource?: () => void;
 }) {
   const toneOf = useTaskColor();
   const [newStep, setNewStep] = useState('');
@@ -634,7 +640,7 @@ export function EditTask({
     onRemoveFromCalendar && onDeleteTask
       ? {
           title: 'Remove from Calendar or delete task?',
-          note: `Removing keeps the task and its minutes in the note. Deleting removes it from the note${along.length ? `, with ${along.join(' and ')}` : ''}, and from connected calendars.`,
+          note: onEditSource ? 'Remove only this event and keep its task, or delete the tracking task and keep the event.' : `Removing keeps the task and its minutes in the note. Deleting removes it from the note${along.length ? `, with ${along.join(' and ')}` : ''}, and from connected calendars.`,
           actions: [
             { label: 'Remove from Calendar', testId: 'edit-task-remove-plan', run: onRemoveFromCalendar },
             { label: 'Delete task', testId: 'edit-task-delete-confirm', run: onDeleteTask, discard: true, primary: true },
@@ -658,6 +664,10 @@ export function EditTask({
 
   return (
     <CalendarEditor kind="task" when={when} onCancel={onCancel} autosave={autosave} invalid={invalid} deleteConfig={deleteConfig}>
+      {timing}
+      {onEditSource && <button type="button" className="quiet-chip" disabled={autosave.saving || invalid} onClick={() => {
+        void autosave.flush().then((failed) => { if (!failed) onEditSource(); });
+      }}>Edit calendar event…</button>}
       {showCompletion && (
         <label className="cal-task-completed">
           <input
@@ -871,14 +881,16 @@ export function EditEvent({
   onCancel,
   onSave,
   onDelete,
-  onTrack,
+  timing,
+  tracking,
 }: {
   event: CalendarEvent;
   when: string;
   onCancel: () => void;
-  onSave: (fields: { title?: string; notes?: string }) => Promise<unknown>;
-  onTrack?: () => Promise<void>;
-  onDelete?: () => Promise<void>;
+  onSave: (fields: { title?: string; notes?: string }, future?: boolean) => Promise<unknown>;
+  onDelete?: (future?: boolean) => Promise<void>;
+  timing?: ReactNode;
+  tracking?: ReactNode;
 }) {
   const initialBase: EventBaseline = { title: event.title, notes: event.notes ?? '' };
   const baseRef = useRef<EventBaseline>(initialBase);
@@ -887,9 +899,8 @@ export function EditEvent({
   const [title, setTitle] = useState(initialBase.title);
   const [notes, setNotes] = useState(initialBase.notes);
 
-  const [tracking, setTracking] = useState(false);
-  const [trackError, setTrackError] = useState('');
-  const readOnly = !event.writable || Boolean(onTrack && event.recurring);
+  const [future, setFuture] = useState(false);
+  const [deleteFuture, setDeleteFuture] = useState(false);
   const autosave = useEditorAutosave(`event:${event.id}`);
 
   const commit = (next: EventBaseline) => {
@@ -912,10 +923,12 @@ export function EditEvent({
         const liveNotes = next.notes !== liveBase.notes;
         if (!liveTitle && !liveNotes) return;
         if (liveTitle && !next.title.trim()) return;
-        await onSave({
+        const changes = {
           title: liveTitle ? next.title.trim() : undefined,
           notes: liveNotes ? next.notes : undefined,
-        });
+        };
+        if (future) await onSave(changes, true);
+        else await onSave(changes);
         baseRef.current = next;
         setSavedBase(next);
       },
@@ -923,21 +936,14 @@ export function EditEvent({
     });
   };
 
-  const track = async () => {
-    if (!onTrack || tracking) return;
-    setTracking(true);
-    setTrackError('');
-    try { if (!await autosave.flush()) await onTrack(); }
-    catch (error) { setTrackError(reason(error)); }
-    finally { setTracking(false); }
-  };
-
   const titleError = title !== savedBase.title && !title.trim() ? 'Enter a title to save.' : undefined;
   const deleteConfig: DeleteConfig | undefined = onDelete
     ? {
         title: `Delete “${savedBase.title || 'untitled'}”?`,
-        note: 'It goes from Calendar on every device.',
-        actions: [{ label: 'Delete event', testId: 'edit-event-delete-confirm', run: onDelete, discard: true, primary: true }],
+        note: deleteFuture ? 'This removes this occurrence and all future occurrences. Earlier ones stay in Calendar.' : event.recurring ? 'Only this occurrence is removed from Calendar.' : 'It goes from Calendar on every device.',
+        onOpen: () => setDeleteFuture(false),
+        extra: event.canEditFuture ? <label className="cal-delete-scope"><input type="checkbox" checked={deleteFuture} onChange={(e) => setDeleteFuture(e.target.checked)} /> Include future occurrences</label> : undefined,
+        actions: [{ label: deleteFuture ? 'Delete this and future occurrences' : event.recurring ? 'Delete this occurrence' : 'Delete event', testId: 'edit-event-delete-confirm', run: () => onDelete(deleteFuture), discard: true, primary: true }],
       }
     : undefined;
 
@@ -947,8 +953,8 @@ export function EditEvent({
         Title
         <input
           autoFocus
-          readOnly={readOnly || tracking}
           value={title}
+          readOnly={!event.writable}
           aria-invalid={titleError ? true : undefined}
           aria-describedby={titleError ? 'edit-event-title-error' : undefined}
           onChange={(e) => {
@@ -967,9 +973,9 @@ export function EditEvent({
       <label className="cal-editor-field">
         Description
         <textarea
-          readOnly={readOnly || tracking}
-          rows={3}
+          rows={2}
           value={notes}
+          readOnly={!event.writable}
           onChange={(e) => {
             const nextNotes = e.target.value;
             setNotes(nextNotes);
@@ -978,11 +984,16 @@ export function EditEvent({
           data-testid="edit-event-notes"
         />
       </label>
-      {onTrack && <div>
-        <button type="button" className="quiet-chip" disabled={tracking || autosave.saving || Boolean(titleError)} onClick={() => void track()}>Track this occurrence</button>
-        <p className="cal-editor-meta">Record completion, minutes, and steps in this day’s note.</p>
-        {trackError && <p role="alert">{trackError}</p>}
+      {timing}
+      {event.writable && event.canEditFuture && <div className="cal-event-scope">
+        <label className="cal-editor-field">Apply title and description to
+          <select value={future ? 'future' : 'one'} onChange={(e) => setFuture(e.target.value === 'future')}>
+            <option value="one">This occurrence</option><option value="future">This and future occurrences</option>
+          </select>
+        </label>
       </div>}
+      {!event.writable && <p className="cal-editor-meta">Read-only calendar</p>}
+      {tracking}
     </CalendarEditor>
   );
 }

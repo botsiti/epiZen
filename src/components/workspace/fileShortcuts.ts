@@ -35,7 +35,8 @@ const reserved = new Set([
   '⌘A', '⌘C', '⌘F', '⌘H', '⌘M', '⌘Q', '⌘V', '⌘X', '⇧⌘W', '⌥⌘H', '⌃⌘F',
 ]);
 export function fileKeyProblem(chord: string, keys: FileKeys): string | undefined {
-  if (reserved.has(chord)) return 'That shortcut is already used by the editor or workspace.';
+  // Existing file bindings take priority over the new command picker shortcut.
+  if (reserved.has(chord) && chord !== '⇧⌘P') return 'That shortcut is already used by the editor or workspace.';
   const owner = FILE_COMMANDS.find(({ id }) => keys[id].includes(chord));
   if (owner) return `That shortcut is assigned to ${owner.label}.`;
 }

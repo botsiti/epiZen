@@ -22,6 +22,9 @@ export function setBaseProperty(text: string, key: string, before: unknown, afte
   if (matches.length > 1) throw new Error('This property has duplicate definitions. Resolve them in the note editor.');
   const offset = 3 + newline.length, pair = matches[0];
   if (!pair) { const at = offset + yaml.length; return text.slice(0, at) + newline + JSON.stringify(key) + ': ' + encoded + text.slice(at); }
+  if (pair.value && 'anchor' in pair.value && pair.value.anchor) {
+    throw new Error('This value supplies a YAML anchor. Edit it in the note so you can review its references.');
+  }
   const range = pair.value && 'range' in pair.value ? pair.value.range : undefined;
   if (!range) throw new Error('This value cannot be edited safely here. Use the note editor.');
   // An alias can be replaced locally; its anchor and all other references remain untouched.

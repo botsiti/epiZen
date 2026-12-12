@@ -114,3 +114,12 @@ it('can delete a linked task from its daily note while Calendar is switched off'
   expect(calendarEvents).not.toHaveBeenCalled();
   expect(deleteEvent).not.toHaveBeenCalled();
 });
+
+it('never deletes siblings that inherited the same task URL from a recurring series', async () => {
+  const selected = { ...event, recurring: true, originalStart: event.start };
+  const sibling = { ...selected, start: event.start + 3600000, end: event.end + 3600000, originalStart: event.start + 3600000 };
+  vi.mocked(calendarEvents).mockResolvedValue([sibling, selected, { ...selected, calendar: 'other' }]);
+  const { remove } = setup();
+  await remove({ ...deletion, event: selected });
+  expect(deleteEvent).toHaveBeenCalledExactlyOnceWith(selected);
+});

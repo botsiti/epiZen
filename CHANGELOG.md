@@ -3,6 +3,13 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.28.0 — 2026-12-12
+
+Search filenames from the sidebar, move a single repeating event with its tracking intact,
+hide categories from daily tasks and choose where plugin shortcuts appear. Edit Base columns
+and tags in place, check off habits from either view and find preferences in a redesigned
+Settings directory. [Release notes](releases/0.28.0.md).
+
 ## 0.27.0 — 2026-12-11
 
 Vault Search supports Obsidian query operators and embedded searches. Calendar can run on its

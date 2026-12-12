@@ -89,7 +89,7 @@ const POPOVER_WIDTH = 300;
 const MIN_HOUR_HEIGHT = 28;
 const MIN_EVENT_HEIGHT = 16;
 
-const wordsOf = (plan: GridPlan) => plan.task
+const wordsOf = (plan: GridPlan) => plan.task && !plan.canTrack
   ? planText(plan.task.task.category?.name, plan.task.task.label)
   : plan.event;
 
@@ -135,7 +135,7 @@ export function TimeGrid(props: Props) {
     window.addEventListener('pointercancel', cancel);
   };
   const [draft, setDraft] = useState<{ col: number; start: number; end: number; saving?: boolean }>();
-  const [drag, setDrag] = useState<{ key: string; start: number; end: number }>();
+  const [drag, setDrag] = useState<{ key: string; col: number; start: number; end: number }>();
   const [held, setHeld] = useState<ReadonlyMap<string, { start: number; end: number }>>(new Map());
   const [popover, setPopover] = useState<Popover>();
   const [prevRangeKey, setPrevRangeKey] = useState(rangeKey);
@@ -269,18 +269,25 @@ export function TimeGrid(props: Props) {
 
   // Moving and resizing: the body moves an event, its top and bottom edges resize it. `fixed`
   // keeps one where it is: one Calendar won't let change, or one running past this day.
-  const itemDown = (event: ReactPointerEvent<HTMLDivElement>, item: { key: string; start: number; end: number }, fixed: boolean, land: (next: { start: number; end: number }, edge: DragEdge) => Promise<unknown>) => {
+  const itemDown = (event: ReactPointerEvent<HTMLDivElement>, item: { key: string; start: number; end: number }, fixed: boolean, col: number, land: (next: { start: number; end: number }, edge: DragEdge, target: number) => Promise<unknown>) => {
     if (event.button !== 0 || (event.target as Element).closest('.cal-block-x')) return;
     event.stopPropagation();
     if (popover) close();
     if (fixed) return;
     const edge = ((event.target as HTMLElement).dataset.edge as DragEdge | undefined) ?? 'move';
-    const y0 = event.clientY;
+    const y0 = event.clientY, x0 = event.clientX;
     let moved = false;
+    const targetAt = (e: PointerEvent) => {
+      if (edge !== 'move') return col;
+      const bounds = body.current?.getBoundingClientRect();
+      if (!bounds || bounds.width <= GUTTER) return col;
+      const width = (bounds.width - GUTTER) / columns.length;
+      return Math.max(0, Math.min(columns.length - 1, Math.floor((e.clientX - bounds.left - GUTTER) / width)));
+    };
     const at = (e: PointerEvent) => dragged(item, edge, ((e.clientY - y0) / hourHeight) * 60);
     const move = (e: PointerEvent) => {
-      if (Math.abs(e.clientY - y0) > 3) moved = true;
-      if (moved) setDrag({ key: item.key, ...at(e) });
+      if (Math.abs(e.clientY - y0) > 3 || edge === 'move' && Math.abs(e.clientX - x0) > 3) moved = true;
+      if (moved) setDrag({ key: item.key, col: targetAt(e), ...at(e) });
     };
     const up = (e: PointerEvent) => {
       setDrag(undefined);
@@ -289,9 +296,10 @@ export function TimeGrid(props: Props) {
       clicked.current = true;
       setTimeout(() => (clicked.current = false), 0);
       const next = at(e);
-      if (next.start === item.start && next.end === item.end) return;
+      const target = targetAt(e);
+      if (target === col && next.start === item.start && next.end === item.end) return;
       setHeld((prev) => new Map(prev).set(item.key, next));
-      void land(next, edge).finally(() =>
+      void land(next, edge, target).finally(() =>
         setHeld((prev) => {
           const rest = new Map(prev);
           rest.delete(item.key);
@@ -313,7 +321,7 @@ export function TimeGrid(props: Props) {
   };
   const askRemoveEvent = (col: number, plan: GridPlan) => setPopover({ kind: 'delete-plan', col, plan, ...placeAt(col, plan.start) });
   const askDeletePlan = (col: number, plan: GridPlan) => {
-    if (plan.task) {
+    if (plan.task && !plan.canTrack) {
       close();
       props.onDeleteTask(plan);
     } else askRemoveEvent(col, plan);
@@ -370,7 +378,7 @@ export function TimeGrid(props: Props) {
               <div key={col.key} className="cal-allday-day">
                 {col.allDay.map(plan => {
                   const { event } = plan;
-                  const label = plan.task?.task.label ?? event.title;
+                  const label = plan.canTrack ? event.title : plan.task?.task.label ?? event.title;
                   return <button type="button" key={plan.key} className="cal-allday-event" style={{ '--tone': toneOf(event) } as CSSProperties}
                     disabled={!plan.canTrack && !plan.task && !event.writable} onClick={() => openEditor(plan)} title={event.notes ?? event.title}>
                     {plan.task?.task.done && '✓ '}{label}
@@ -405,7 +413,7 @@ export function TimeGrid(props: Props) {
           {columns.map((col, c) => {
             // Place by the visible footprint so two short, adjacent labels both stay reachable.
             const placed = lanes(col.plans.flatMap((plan) => {
-              const range = (drag?.key === plan.key ? drag : held.get(plan.key)) ?? plan;
+              const range = (drag?.key === plan.key && drag.col === c ? drag : held.get(plan.key)) ?? plan;
               const visible = clip(range, hours);
               if (!visible) return [];
               const start = Math.min(y(visible.start), height - MIN_EVENT_HEIGHT);
@@ -425,8 +433,7 @@ export function TimeGrid(props: Props) {
                   const top = item.start;
                   const tall = item.end - top;
                   const { start, end } = item.range;
-                  const sourceProtected = plan.canTrack && (plan.event.recurring || plan.task);
-                  const fixed = plan.cut || !plan.event.writable || Boolean(sourceProtected);
+                  const fixed = plan.cut || !plan.event.writable;
                   const words = wordsOf(plan);
                   const notes = words.notes?.split('\n')[0];
                   const calendar = plans.calendars.find((one) => one.id === plan.event.calendar)?.title;
@@ -444,7 +451,7 @@ export function TimeGrid(props: Props) {
                       key={plan.key}
                       className={classes.join(' ')}
                       style={{ top, height: tall - 1, '--lane': lane, '--lanes': count, '--tone': toneOf(plan.event) } as CSSProperties}
-                      onPointerDown={(event) => itemDown(event, plan, fixed, (next, edge) => onMovePlan(col.date, plan, next.start, next.end, edge))}
+                      onPointerDown={(event) => itemDown(event, plan, fixed, c, (next, edge, target) => onMovePlan(columns[target]?.date ?? col.date, plan, next.start, next.end, edge))}
                       onDoubleClick={(event) => {
                         if (!(event.target as Element).closest('.cal-block-x')) openEditor(plan);
                       }}
@@ -464,7 +471,7 @@ export function TimeGrid(props: Props) {
                           className="cal-block-title"
                           onClick={(event) => { if (event.detail === 0) openEditor(plan); }}
                         >
-                          {plan.task?.task.done && <span aria-label="Completed" role="img">✓ </span>}
+                          {(plan.task?.task.done) && <span aria-label="Completed" role="img">✓ </span>}
                           {words.title || 'untitled'}
                         </button>
                         <span className="cal-block-time">
@@ -472,8 +479,8 @@ export function TimeGrid(props: Props) {
                         </span>
                       </span>
                       {tall >= 28 && notes && <span className="cal-block-notes">{notes}</span>}
-                      {tall >= 22 && !sourceProtected && plan.event.writable && (
-                        <button type="button" className="cal-block-x" aria-label={plan.task ? 'Delete this task' : 'Delete this event'} title={plan.task ? 'Delete this task' : 'Delete this event from Calendar'} onClick={() => askDeletePlan(c, plan)} data-testid="cal-plan-delete">
+                      {tall >= 22 && plan.event.writable && (
+                        <button type="button" className="cal-block-x" aria-label={plan.task && !plan.canTrack ? 'Delete this task' : 'Delete this event'} title={plan.task && !plan.canTrack ? 'Delete this task' : 'Delete this event from Calendar'} onClick={() => askDeletePlan(c, plan)} data-testid="cal-plan-delete">
                           ×
                         </button>
                       )}
@@ -481,6 +488,7 @@ export function TimeGrid(props: Props) {
                     </div>
                   );
                 })}
+                {drag?.col === c && !col.plans.some((plan) => plan.key === drag.key) && <div className="cal-block is-draft" style={{ top: y(drag.start), height: Math.max(4, y(drag.end) - y(drag.start)), '--lane': 0, '--lanes': 1, '--tone': 'var(--accent)' } as CSSProperties} aria-hidden="true" />}
                 {draft?.col === c && (
                   <div className={draft.saving ? 'cal-block is-draft is-saving' : 'cal-block is-draft'} style={{ top: y(draft.start), height: Math.max(4, y(draft.end) - y(draft.start) - 2) }} data-testid="cal-draft">
                     <span className="cal-block-time">
@@ -533,7 +541,7 @@ export function TimeGrid(props: Props) {
                 Delete <strong>{clock(popover.plan.start)}–{clock(popover.plan.end)}</strong> “{wordsOf(popover.plan).title}”{wordsOf(popover.plan).notes ? `, ${wordsOf(popover.plan).notes?.split('\n')[0]},` : ''} from Calendar?
               </>
             }
-            note={popover.plan.task ? 'The task stays in its note, with its minutes.' : 'It goes from Calendar on every device.'}
+            note={popover.plan.event.recurring ? 'Only this occurrence is removed. Tasks and other dates stay unchanged.' : popover.plan.task ? 'The task stays in its note, with its minutes.' : 'It goes from Calendar on every device.'}
             onCancel={close}
             onConfirm={() => {
               const { plan } = popover;
@@ -563,7 +571,7 @@ function Fold({ edge, open, from, to, hidden, onToggle, onConfigure }: { edge: '
       onClick={onToggle}
       onContextMenu={onConfigure && ((event) => { event.preventDefault(); onConfigure(event.currentTarget); })}
       title={open ? `Fold ${span} away` : `Show ${span}${count ? `: ${count} block${count === 1 ? '' : 's'}` : ''}`}
-      aria-expanded={open}
+      aria-label={edge === "early" ? "Early hours" : "Late hours"} aria-expanded={open}
       data-testid={`cal-fold-${edge}`}
     >
       <span className="cal-fold-label">
@@ -690,7 +698,7 @@ function PlanMenu({
       onOpenDay={onOpenDay}
       onEdit={plan.task || plan.canTrack || plan.event.writable ? onEdit : undefined}
       editLabel={plan.task ? undefined : 'Edit event…'}
-      onDelete={!(plan.canTrack && (plan.task || plan.event.recurring)) && plan.event.writable ? onDelete : undefined}
+      onDelete={plan.event.writable ? onDelete : undefined}
       deleteLabel="Delete from Calendar…"
       onDeleteTask={!plan.canTrack && plan.task && plan.event.writable ? onDeleteTask : undefined}
       onClose={onClose}
