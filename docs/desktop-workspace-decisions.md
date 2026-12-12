@@ -24,3 +24,10 @@ check-in creates or binds a task. Store the pre-move ID and time as a lookup ali
 existing calendar document so a provider move or detachment never requires rewriting a
 note. The daily-note index resolves that task across dates and prevents importing it twice.
 A failed write refreshes the provider view. Existing note conflict checks remain in force.
+
+## Daily task visibility
+
+Expose the same per-vault calendar-only category selection under Daily → Tasks. This
+supersedes making people look under Calendar to hide Routine. The shared setting filters
+daily lists and automatic imports by category, so another task from the same source can
+stay visible. Selecting a category leaves calendar visibility and existing Markdown intact.

@@ -27,3 +27,8 @@
 .daily-calendar-import .import-source-title small { color: var(--text-muted); }
 .daily-calendar-import .import-source-choices { display: flex; flex-wrap: wrap; column-gap: 18px; padding: 0 4px 5px 16px; }
 .daily-calendar-import .import-source-choices label:has(:disabled) { color: var(--text-faint); cursor: default; }
+
+.daily-task-visibility { margin-block: 12px; }
+.daily-task-visibility p { margin-block: 4px 8px; }
+.daily-task-visibility label:has(:checked) { color: var(--accent); background: var(--accent-soft); }
+.daily-task-visibility input[type=checkbox] { width: auto; margin: 0; }

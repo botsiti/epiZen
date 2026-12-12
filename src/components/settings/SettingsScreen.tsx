@@ -4,7 +4,7 @@ import { ErrorBoundary } from '../ErrorBoundary';
 import { PLUGINS, manifests, type PluginId } from '../../lib/pluginCatalog';
 import { PluginSurface } from '../workspace/PluginDisplay';
 import type { WallpaperLibrary } from './useWallpapers';
-import { CalendarImportPreferences } from './CalendarImportPreferences';
+import { CalendarImportPreferences, DailyTaskVisibility } from './CalendarImportPreferences';
 import { NO_CALENDAR_IMPORT, type DailyCalendarImport } from '../../lib/dailyCalendarImport';
 import { CalendarZonePicker } from '../calendar/CalendarZonePicker';
 import { HomepagePreferences } from './HomepagePreferences';
@@ -200,13 +200,17 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
     : <p role="status">Loading categories and rewards…</p>;
   const setReading = (next: PeriodicRecognition) => { setRecognitionDraft(next); changed(); };
   const inlinePlugin = PLUGINS.find((plugin) => plugin.id === section && !plugin.setup);
+  const taskVisibility = {
+    value: importsDraft ?? calendarImport ?? NO_CALENDAR_IMPORT,
+    categories: taskCategories ?? [],
+    onChange: (next: DailyCalendarImport) => { setImportsDraft(next); changed(); },
+  };
   const pluginControls = {
     folders,
     value: pluginDraft,
     onChange: (next: PluginConfiguration) => { setPluginDraft(next); changed(); },
     onSetup: navigate,
-    calendarImportControl: running.calendar && running.periodic && taskCategories && <CalendarImportPreferences value={importsDraft ?? calendarImport ?? NO_CALENDAR_IMPORT} categories={taskCategories}
-      onChange={(next) => { setImportsDraft(next); changed(); }} />,
+    calendarImportControl: running.calendar && running.periodic && taskCategories && <CalendarImportPreferences {...taskVisibility} />,
     calendarZoneControl: <CalendarZonePicker value={zoneDraft === undefined ? calendarTimeZone : zoneDraft ?? undefined} instant={today().getTime()}
       onSave={(zone) => { setZoneDraft(zone ?? null); changed(); return Promise.resolve(); }} />,
   };
@@ -256,6 +260,7 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
             <div className="preferences-periods" role="group" aria-label="Periodic note type">
               {(['day', 'week', 'month'] as const).map((value) => <button type="button" key={value} aria-pressed={period === value} data-testid={`settings-period-${value}`} onClick={() => setSelectedPeriod(value)}>{value === 'day' ? 'Daily' : value === 'week' ? 'Weekly' : 'Monthly'}</button>)}
             </div>
+            {period === 'day' && taskCategories && <DailyTaskVisibility {...taskVisibility} />}
             {period === 'day' && (rules ? <DailyTaskCategories draft={rules} onChange={changeRules} /> : rewardDate && rulesStatus)}
             <PeriodicFolders value={draft} periods={[period]} folders={folders} onChange={(next) => { setDraft(next); changed(); }} />
             {period === 'day' && recognition && <DailyImport folders={folders} files={files} texts={texts} periodic={draft} value={recognitionDraft} onChange={setReading} />}

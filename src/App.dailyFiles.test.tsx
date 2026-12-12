@@ -275,3 +275,26 @@ it('opens a language study note as a rule card and still allows explicit Markdow
   expect(await screen.findByTestId('note-editor')).toBeVisible();
   expect(notes.get(path)).toBe(text);
 });
+
+it('shares reversible daily Routine visibility with Calendar without changing source import rules or Markdown', async () => {
+  const { settings, user, notes } = workspace([], false, { events: () => [] });
+  const before = new Map(notes);
+  await screen.findByTestId('markdown-home');
+  command(',');
+  await user.click(await screen.findByTestId('settings-nav-calendar'));
+  await user.click(await screen.findByLabelText('Import from Apple · Sport'));
+  await user.click(screen.getByTestId('settings-nav-periodic'));
+  await user.click(await screen.findByLabelText('Hide routine from daily tasks'));
+  const saved = (hidden: string[]) => expect(settings.vaults).toMatchObject({
+    [root]: { dailyCalendarImport: { calendars: [{ id: 'sport', category: 'sport' }], calendarOnlyCategories: hidden } },
+  });
+  await waitFor(() => saved(['routine']));
+  await user.click(screen.getByTestId('settings-nav-calendar'));
+  await user.click(screen.getByText('Calendar-only categories'));
+  expect(screen.getByLabelText('Calendar only for category routine')).toBeChecked();
+  await user.click(screen.getByLabelText('Calendar only for category routine'));
+  await waitFor(() => saved([]));
+  await user.click(screen.getByTestId('settings-nav-periodic'));
+  expect(screen.getByLabelText('Hide routine from daily tasks')).not.toBeChecked();
+  expect(notes).toEqual(before);
+});

@@ -59,13 +59,7 @@ export function CalendarImportPreferences({ value, categories, onChange }: {
     <details className="import-exclusions calendar-only-categories">
       <summary>Calendar-only categories <span>{value.calendarOnlyCategories?.length || 'None'}</span></summary>
       <p>Plans in these categories stay in Calendar. Existing tasks in these categories are hidden from daily task lists.</p>
-      <div>{[...new Set([...categories, ...(value.calendarOnlyCategories ?? [])])].map((tag) => {
-        const id = textIdentity(tag);
-        const selected = value.calendarOnlyCategories ?? [];
-        return <label key={id}><input type="checkbox" checked={selected.includes(id)} aria-label={`Calendar only for category ${tag}`}
-          onChange={(e) => onChange({ ...value, calendarOnlyCategories: e.target.checked ? [...selected, id] : selected.filter((item) => item !== id) })} />
-          <i style={{ background: color(tag) }} />{tag}</label>;
-      })}</div>
+      <CategoryVisibility value={value} categories={categories} onChange={onChange} />
     </details>
     {value.calendars.length > 0 && <>
       <p className="import-help">An event titled “sport” uses the sport category when it exists. For other titles, choose a category above or skip them.</p>
@@ -77,5 +71,32 @@ export function CalendarImportPreferences({ value, categories, onChange }: {
         </label>)}</div>
       </details>
     </>}
+  </section>;
+}
+
+interface VisibilityProps {
+  value: DailyCalendarImport;
+  categories: string[];
+  onChange: (value: DailyCalendarImport) => void;
+}
+
+function CategoryVisibility({ value, categories, onChange, daily }: VisibilityProps & { daily?: boolean }) {
+  const color = useTaskColor();
+  return (
+      <div>{[...new Set([...categories, ...(value.calendarOnlyCategories ?? [])].map(textIdentity))].sort((a, b) => Number(b === 'routine') - Number(a === 'routine')).map((tag) => {
+        const id = textIdentity(tag);
+        const selected = value.calendarOnlyCategories ?? [];
+        return <label key={id}><input type="checkbox" checked={selected.includes(id)} aria-label={daily ? `Hide ${tag} from daily tasks` : `Calendar only for category ${tag}`}
+          onChange={(e) => onChange({ ...value, calendarOnlyCategories: e.target.checked ? [...selected, id] : selected.filter((item) => item !== id) })} />
+          <i style={{ background: color(tag) }} />{tag === 'routine' ? 'Routine' : tag}</label>;
+      })}</div>
+  );
+}
+
+export function DailyTaskVisibility(props: VisibilityProps) {
+  return <section className="daily-calendar-import import-exclusions daily-task-visibility" aria-label="Daily task visibility">
+    <h3>Tasks</h3>
+    <p>Hide selected categories from Overview and Tasks, across all calendars. Your events, notes and completions stay intact. Uncheck a category to show it again.</p>
+    <CategoryVisibility {...props} daily />
   </section>;
 }
