@@ -73,6 +73,8 @@ describe('Obsidian Base compatibility', () => {
     const changed = setBaseProperty(text, 'favorite tracks', ['First', 'Second'], ['Third']);
     expect(changed).toContain('Artist: "Alice" # keep'); expect(changed).toContain('rating: 90 # score'); expect(changed.endsWith('Body [[B]]  \r\n')).toBe(true);
     expect(setBaseProperty('---\n---\nText', 'new key', null, true)).toBe('---\n"new key": true\n---\nText');
+    const anchored = '---\ngenre: &genres [comedy]\ncopy: *genres\n---\nBody\n';
+    expect(() => setBaseProperty(anchored, 'genre', ['comedy'], ['drama'])).toThrow(/anchor/);
   });
   it('round-trips visual filter rules including property names with spaces, dates and types', () => {
     for (const rule of [{ property: 'note.favorite tracks', operator: 'contains', value: 'One', type: 'text' as const }, { property: 'listened', operator: '>=', value: '2026-01-01', type: 'date' as const }, { property: 'rating', operator: '>', value: '80', type: 'number' as const }]) {

@@ -1,17 +1,18 @@
-import { useAutosave } from '../useAutosave';
-import { useRef, useState, type ReactNode } from 'react';
-import { parse, stringify } from 'yaml';
-import { summarize, type BaseRow, type BaseView, type BaseSort } from '../../lib/bases/bases';
+import { useState, type ReactNode } from 'react';
+import { summarize, type BaseRow, type BaseView, type BaseSort, type BaseColumn } from '../../lib/bases/bases';
 import { kind, ownValue, textValue, type Value } from '../../lib/bases/values';
 import { findWikilinks, noteTitle, resolveLink } from '../../lib/links';
 import { parseNote } from '../../lib/frontmatter';
 import { openClicks } from '../workspace/clicks';
 import { VaultImage } from '../VaultImage';
+import { BasePropertyEditor, ColumnPropertyEditor } from './BasePropertyEditor';
+import { stringList, type PropertyType } from '../../lib/bases/propertyTypes';
 import { useBases } from './context';
 
 type Open = (target: string, from: string, newTab?: boolean) => void;
-export function BaseRows({ rows, path, summaryRows = rows, view, sort, onSort, onOpen }: { rows: BaseRow[]; path: string; summaryRows?: BaseRow[]; view: BaseView; sort: BaseSort[]; onSort: (sort: BaseSort[]) => void; onOpen: Open }) {
+export function BaseRows({ rows, path, summaryRows = rows, view, sort, onSort, onOpen, onProperty }: { rows: BaseRow[]; path: string; summaryRows?: BaseRow[]; view: BaseView; sort: BaseSort[]; onSort: (sort: BaseSort[]) => void; onOpen: Open; onProperty?: (column: BaseColumn, label: string, type?: PropertyType) => boolean }) {
   const data = useBases();
+  const [header, setHeader] = useState<{ column: BaseColumn; anchor: HTMLButtonElement }>();
   const [editing, setEditing] = useState<{ row: BaseRow; property: string; before: unknown }>();
   const open = (target: string, from: string) => openClicks((newTab) => onOpen(target, from, newTab));
   const cell = (row: BaseRow, property: string): ReactNode => {
@@ -31,10 +32,29 @@ export function BaseRows({ rows, path, summaryRows = rows, view, sort, onSort, o
     <div className="base-card-content">{view.columns.map((column, index) => <div className={index ? 'base-card-property' : 'base-card-title'} key={column.property}>{index > 0 && <span>{column.label}</span>}{cell(row, column.property)}</div>)}{!view.columns.length && <a href="#" {...open(row.path, row.path)}>{noteTitle(row.path)}</a>}</div>
   </article>)}</div>;
   if (view.type === 'list') return <ol className={`base-list base-list-${view.listMarker}`}>{rows.map((row) => <li key={row.path} data-path={row.path}>{view.columns.map((column, index) => <span className={view.indent && index > 0 ? 'base-list-detail' : undefined} key={column.property}>{index > 0 && !view.indent && <span className="base-list-separator">{view.listSeparator}</span>}{cell(row, column.property)}</span>)}</li>)}</ol>;
-  return <div className="base-scroll" tabIndex={0} role="region" aria-label={`${view.name} rows`}><table><thead><tr>{view.columns.map((column) => <th key={column.property} scope="col" style={column.width ? { minWidth: column.width, width: column.width } : undefined} aria-sort={sort[0]?.property === column.property ? sort[0].direction === 'ASC' ? 'ascending' : 'descending' : 'none'}><button type="button" onClick={() => onSort([{ property: column.property, direction: sort[0]?.property === column.property && sort[0].direction === 'ASC' ? 'DESC' : 'ASC' }])}>{column.label}<span aria-hidden="true">{sort[0]?.property === column.property ? sort[0].direction === 'ASC' ? ' ↑' : ' ↓' : ''}</span></button></th>)}</tr></thead><tbody>{rows.map((row) => <tr key={row.path} data-path={row.path}>{view.columns.map((column) => {
+  const suggestions = editing ? [...new Set(summaryRows.flatMap((row) => {
+    const key = Object.keys(row.properties).find((key) => key.toLowerCase() === editing.property.toLowerCase());
+    const value = key === undefined ? undefined : row.properties[key];
+    return stringList(value) ? value : [];
+  }))].sort((a, b) => a.localeCompare(b)) : [];
+  return <div className="base-scroll" tabIndex={0} role="region" aria-label={view.name + ' rows'}><table><thead><tr>{view.columns.map((column) => {
+    const direction = sort[0]?.property === column.property ? sort[0].direction : undefined;
+    const changeSort = () => onSort([{ property: column.property, direction: direction === 'ASC' ? 'DESC' : 'ASC' }]);
+    return <th key={column.property} scope="col" style={column.width ? { minWidth: column.width, width: column.width } : undefined}
+      aria-sort={direction === 'ASC' ? 'ascending' : direction === 'DESC' ? 'descending' : 'none'}>
+      <div className="base-column-heading">
+        <button type="button" aria-expanded={onProperty ? header?.column.property === column.property : undefined}
+          onClick={(event) => onProperty ? setHeader(header?.column.property === column.property ? undefined : { anchor: event.currentTarget, column }) : changeSort()}>{column.label}</button>
+        <button type="button" className="base-column-sort" title={'Sort by ' + column.label} aria-label={'Sort by ' + column.label} onClick={changeSort}>{direction === 'ASC' ? '↑' : direction === 'DESC' ? '↓' : '↕'}</button>
+      </div>
+      {onProperty && header?.column.property === column.property && <ColumnPropertyEditor anchor={header.anchor} label={column.label} type={column.editorType}
+        editableType={!/^(file|formula)\./.test(column.property)} onClose={() => setHeader(undefined)}
+        onSave={(label, type) => onProperty(column, label, /^(file|formula)\./.test(column.property) ? undefined : type)} />}
+    </th>;
+  })}</tr></thead><tbody>{rows.map((row) => <tr key={row.path} data-path={row.path}>{view.columns.map((column) => {
     const editable = Boolean(data?.onEditProperty) && row.file.kind === 'note' && !/^(file|formula)\./.test(column.property);
     const current = editing?.row.path === row.path && editing.property.toLowerCase() === column.property.replace(/^note\./, '').toLowerCase();
-    return <td key={column.property} onDoubleClick={() => begin(row, column.property)}>{current && editing ? <PropertyEditor key={row.path + column.property} initial={editing.before} label={column.label} onCancel={() => setEditing(undefined)} onSave={(before, value) => data!.onEditProperty!(row.path, editing.property, before, value)} /> : <><span>{cell(row, column.property)}</span>{editable && <button type="button" className="base-edit-property" aria-label={`Edit ${column.label} in ${noteTitle(row.path)}`} title="Edit property" onClick={() => begin(row, column.property)}>✎</button>}</>}</td>;
+    return <td key={column.property} onDoubleClick={() => { if (!current) begin(row, column.property); }}>{current && editing ? <BasePropertyEditor preferred={column.editorType} suggestions={suggestions} path={row.path} key={row.path + column.property} initial={editing.before} label={column.label} onCancel={() => setEditing(undefined)} onSave={(before, value) => data!.onEditProperty!(row.path, editing.property, before, value)} /> : <><span>{cell(row, column.property)}</span>{editable && <button type="button" className="base-edit-property" aria-label={`Edit ${column.label} in ${noteTitle(row.path)}`} title="Edit property" onClick={() => begin(row, column.property)}>✎</button>}</>}</td>;
   })}</tr>)}</tbody>{Object.keys(view.summaries).length > 0 && <tfoot><tr>{view.columns.map((column) => {
     const name = view.summaries[column.property]; let value: Value = null;
     try { if (name) value = summarize(summaryRows.map((row) => view.value(row, column.property)), name, view.summaryDefinitions); } catch { value = 'Summary error'; }
@@ -64,26 +84,4 @@ export function BaseCell({ value, from, onOpen }: { value: Value; from: string; 
   const links = findWikilinks(text); if (!links.length) return text;
   const parts: ReactNode[] = []; let last = 0;
   for (const link of links) { parts.push(text.slice(last, link.index), <a href="#" key={link.index} className="wikilink" {...openClicks((newTab) => onOpen(link.target, from, newTab))}>{link.alias ?? link.target}</a>); last = link.index + link.length; } parts.push(text.slice(last)); return parts;
-}
-function PropertyEditor({ initial, label, onSave, onCancel }: { initial: unknown; label: string; onSave: (before: unknown, value: unknown) => Promise<void>; onCancel: () => void }) {
-  const [type, setType] = useState(initial === null ? 'text' : typeof initial === 'boolean' ? 'checkbox' : typeof initial === 'number' ? 'number' : typeof initial === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(initial) ? 'date' : typeof initial === 'object' ? 'yaml' : 'text');
-  const [text, setText] = useState(initial == null ? '' : typeof initial === 'object' ? stringify(initial).trimEnd() : typeof initial === 'string' ? initial : typeof initial === 'boolean' || typeof initial === 'number' ? String(initial) : '');
-  const [busy, setBusy] = useState(false), [error, setError] = useState<string>();
-  const expected = useRef(initial);
-  const schedule = useAutosave();
-  const change = (format: string, input: string) => {
-    setText(input); setType(format); setError(undefined);
-    schedule(async () => {
-      setBusy(true);
-      try {
-        const value: unknown = input === '' ? null : format === 'number' ? Number(input) : format === 'checkbox' ? input === 'true' : format === 'yaml' ? parse(input, { maxAliasCount: 50 }) as unknown : input;
-        if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('Enter a number.');
-        await onSave(expected.current, value);
-        expected.current = value;
-        return undefined;
-      } catch (reason) { setError(String(reason)); return label; }
-      finally { setBusy(false); }
-    }, () => input);
-  };
-  return <div className="base-cell-editor" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onCancel(); } }}><select aria-label={`${label} type`} value={type} disabled={busy} onChange={(event) => change(event.target.value, text)}><option value="text">Text</option><option value="number">Number</option><option value="date">Date</option><option value="checkbox">Checkbox</option><option value="yaml">List / YAML</option></select>{type === 'checkbox' ? <select aria-label={label} value={text} onChange={(event) => change(type, event.target.value)}><option value="true">Checked</option><option value="false">Unchecked</option></select> : <textarea autoFocus aria-label={label} value={text} disabled={busy} onChange={(event) => change(type, event.target.value)} />}{error && <p role="alert">{error}</p>}<div>{error && <button type="button" className="base-primary" disabled={busy} onClick={() => change(type, text)}>Retry</button>}<button type="button" className="base-text-action" disabled={busy} onClick={onCancel}>Done</button></div></div>;
 }

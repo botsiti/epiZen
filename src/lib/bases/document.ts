@@ -1,10 +1,11 @@
 import { parseDocument, isMap, isSeq, type YAMLMap } from 'yaml';
 import { lineEnding } from '../text';
+import type { PropertyType } from './propertyTypes';
 import type { BaseSort, Filter } from './bases';
 import { parseNote } from '../frontmatter';
 
 export interface ViewPatch { name?: string; type?: 'table' | 'cards' | 'list'; order?: string[]; filters?: Filter | null; sort?: BaseSort[]; groupBy?: BaseSort | null; image?: string | null; cardSize?: number; imageFit?: string; imageAspectRatio?: number; indent?: boolean; listMarker?: string; listSeparator?: string; limit?: number | null }
-export interface BasePatch { view: number; changes?: ViewPatch; allFilters?: Filter | null; addView?: { name: string; type: 'table' | 'cards' | 'list' }; deleteView?: boolean; renameProperty?: { property: string; label: string }; formula?: { name: string; expression: string }; summaries?: Record<string, string>; }
+export interface BasePatch { view: number; changes?: ViewPatch; allFilters?: Filter | null; addView?: { name: string; type: 'table' | 'cards' | 'list' }; deleteView?: boolean; renameProperty?: { property: string; label: string; editorType?: PropertyType }; formula?: { name: string; expression: string }; summaries?: Record<string, string>; }
 /** Only requested YAML nodes change. Unknown keys, comments, other views and quoting survive. */
 export function patchBase(source: string, patch: BasePatch): string {
   const doc = parseDocument(source, { keepSourceTokens: true });
@@ -22,9 +23,15 @@ export function patchBase(source: string, patch: BasePatch): string {
   if (patch.changes) for (const [key, value] of Object.entries(patch.changes)) { if (value === null || Array.isArray(value) && !value.length && key !== 'order') selected.delete(key); else selected.set(key, doc.createNode(value)); }
   const mapping = (name: string): YAMLMap => { let value = doc.get(name, true); if (!isMap(value)) { value = doc.createNode({}); doc.set(name, value); } return value as YAMLMap; };
   if (patch.renameProperty) {
-    const properties = mapping('properties'); const existing = properties.get(patch.renameProperty.property, true);
-    if (isMap(existing)) existing.set('displayName', patch.renameProperty.label);
-    else properties.set(patch.renameProperty.property, doc.createNode({ displayName: patch.renameProperty.label }));
+    const { property, label, editorType } = patch.renameProperty;
+    const properties = mapping('properties');
+    const key = [property, property.replace(/^note\./, ''), 'note.' + property].find((candidate) => properties.has(candidate)) ?? property;
+    const existing = properties.get(key, true);
+    const settings: YAMLMap = isMap(existing) ? existing : doc.createNode({});
+    settings.set('displayName', label);
+    if (editorType === 'auto') settings.delete('epizenType');
+    else if (editorType) settings.set('epizenType', editorType);
+    if (!isMap(existing)) properties.set(key, settings);
   }
   if (patch.formula) { if (!patch.formula.name.trim()) throw new Error('Give the formula a name.'); mapping('formulas').set(patch.formula.name, patch.formula.expression); }
   if (patch.summaries) selected.set('summaries', doc.createNode(patch.summaries));

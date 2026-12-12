@@ -1,3 +1,4 @@
+import { propertyType, type PropertyType } from './propertyTypes';
 import { parse, stringify } from 'yaml';
 import { lineEnding } from '../text';
 import { resolveLink } from '../links';
@@ -6,7 +7,7 @@ import { dateTime, equalValues, numericValue, plainValue, textValue } from './va
 import { FILE_PROPERTIES, PROPERTY_LABELS, fileValue, propertyValue, type BaseRow } from './rows';
 export { baseRows, propertyValue, type BaseRow } from './rows';
 export interface BaseSort { property: string; direction: 'ASC' | 'DESC' }
-export interface BaseColumn { property: string; label: string; width?: number }
+export interface BaseColumn { property: string; label: string; width?: number; editorType?: PropertyType }
 export type Filter = string | { and: Filter[] } | { or: Filter[] } | { not: Filter[] };
 export interface BaseView {
   unavailable?: string;
@@ -92,7 +93,8 @@ export function parseBase(source: string, context: BaseContext = {}): BaseDefini
       const settings = own(properties, property) ?? own(properties, property.replace(/^note\./, '')) ?? own(properties, `note.${property}`);
       const label = object(settings) && typeof settings.displayName === 'string' ? settings.displayName : PROPERTY_LABELS[property] ?? property.replace(/^(note|formula)\./, '');
       const width = widths[property] ?? widths[`note.${property}`];
-      return { property, label, ...(typeof width === 'number' && width > 0 ? { width: Math.min(1200, Math.max(64, width)) } : {}) };
+      const editorType = object(settings) ? propertyType(settings.epizenType) : undefined;
+      return { property, label, ...(editorType && editorType !== 'auto' ? { editorType } : {}), ...(typeof width === 'number' && width > 0 ? { width: Math.min(1200, Math.max(64, width)) } : {}) };
     });
     const sort = raw.sort ?? []; if (!Array.isArray(sort)) throw new Error('Sort must be a list.');
     if (raw.limit !== undefined && (typeof raw.limit !== 'number' || !Number.isInteger(raw.limit) || raw.limit < 0)) throw new Error('The row limit must be a non-negative whole number.');

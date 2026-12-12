@@ -154,3 +154,20 @@
 @container (max-width: 700px) { .base-controls { position: static; } .base-popover { left: 8px; right: 8px; width: auto; top: 48px; } .base-toolbar > input { flex: 1; } .base-toolbar .base-count { margin-right: 0; } .base-card-grid { padding: 12px; gap: 12px; } }
 .base-toolbar { position: relative; }
 @container (max-width: 700px) { .base-popover { top: calc(100% + 4px); } }
+
+.base-column-heading { display: flex; align-items: center; }
+.base-block .base-scroll th .base-column-heading > button:first-child { flex: 1; min-width: 0; }
+.base-block .base-scroll th .base-column-sort { width: auto; padding-inline: 6px 10px; }
+.base-column-editor { z-index: 60; position: fixed; width: min(244px, calc(100vw - 16px)); display: grid; gap: 10px; padding: 12px; box-sizing: border-box; color: var(--text); background: var(--surface-floating); border: 1px solid var(--hairline); border-radius: var(--radius); box-shadow: var(--shadow-popover); font-size: 13px; }
+.base-column-editor label { display: grid; gap: 4px; }
+.base-column-editor input, .base-column-editor select, .base-cell-editor input:not([type='checkbox']) { width: 100%; min-width: 0; box-sizing: border-box; background: var(--surface-recessed); color: var(--text); border: 1px solid var(--hairline); border-radius: 4px; padding: 5px 6px; font: inherit; }
+.base-column-editor > div, .base-cell-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.base-cell-editor { min-width: 132px; }
+.base-tag-field { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.base-tag-field input { flex: 1 1 84px; }
+.base-tag { display: inline-flex; align-items: center; gap: 2px; background: var(--accent-soft); border-radius: 4px; padding: 2px 4px 2px 6px; overflow-wrap: anywhere; }
+.base-tag button, .base-tag-suggestions button { border: 0; border-radius: 4px; color: var(--text); background: transparent; font: inherit; cursor: pointer; }
+.base-tag button:hover, .base-tag-suggestions button:hover, .base-tag-suggestions button[aria-pressed=true] { background: var(--accent-soft); }
+.base-tag-suggestions { display: flex; flex-wrap: wrap; gap: 4px; }
+.base-tag-suggestions button { padding: 3px 6px; border: 1px solid var(--hairline); }
+.base-column-editor > div button { margin: 0; min-height: 32px; padding: 5px 10px; }

@@ -28,7 +28,7 @@ describe('embedded tables', () => {
     expect(onOpenLink).toHaveBeenCalledWith('Rating/music/Recent.md', props.path, true);
     await user.selectOptions(screen.getByLabelText('Table view'), '1');
     expect(names()).toEqual(['High', 'Recent']);
-    await user.click(screen.getByRole('button', { name: /rating/ }));
+    await user.click(screen.getByRole('button', { name: 'Sort by rating' }));
     expect(names()).toEqual(['Recent', 'High']);
     await user.click(screen.getByRole('button', { name: 'Restore saved sort' }));
     expect(names()).toEqual(['High', 'Recent']);

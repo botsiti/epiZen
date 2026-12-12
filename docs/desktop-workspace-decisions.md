@@ -38,3 +38,11 @@ Replace the lower Plugins grid with a compact strip at the top of each sidebar. 
 destinations default to the left strip so they remain discoverable, with right and hidden
 placement saved in per-vault display preferences. Placement leaves plugin enablement intact.
 The command picker opens enabled destinations independently of their placement.
+
+## Base properties
+
+The column popover changes a Base’s display name and preferred editor type at the property
+definition. Type is an Epizen presentation hint in the existing Base YAML. It supersedes
+per-cell type switching and leaves existing row values alone. Cell editors commit a single
+conditional frontmatter write. Ordinary string lists use tags and suggestions, while mixed
+or nested values retain their YAML editor.
