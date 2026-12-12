@@ -17,7 +17,7 @@ The core stays available with every optional plugin disabled:
 
 ### Vault search
 
-Press **⌘⇧F** or choose Search in the sidebar. To search a folder and its descendants, right-click its name in Files and choose **Search in folder…**. Select text in a note before pressing the vault search shortcut to start with that selection. Opening a result or closing the dialog saves the query in the current vault’s recent searches.
+Press **⌘⇧F** or choose Search in the sidebar. To search a folder and its descendants, right-click its name in Files and choose **Search in folder…**. Select text in a note before pressing the vault search shortcut to start with that selection. Search opens alongside the editor and defaults to filenames. Quoted phrases require exact case, even inside a scope. Use **Aa** for case-sensitive unquoted terms. Enter or opening a result records a query in the vault’s clearable history.
 
 - `path:"Meeting notes/" file:review` finds filenames containing “review” under a matching path. Search covers all visible file paths, including attachments.
 - `content:"weekly review" OR tag:#project` matches a phrase or a tag. Use spaces for AND, parentheses to group terms, and a leading minus to exclude a term.

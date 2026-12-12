@@ -22,6 +22,7 @@ import { flushBeforeClose, trackSave, whenSaved } from '../lib/saving';
 import { lineEnding } from '../lib/text';
 import type { EditorPreferences } from '../lib/editorPreferences';
 import { NoteViewToggle } from './editor/NoteViewToggle';
+import type { SearchLocation } from '../lib/fileSearch';
 import { Editor } from './Editor';
 import { NoteTitle } from './workspace/NoteTitle';
 import { MediaPage } from './library/MediaPage';
@@ -40,6 +41,7 @@ import type { LanguageSettings } from '../lib/language/types';
 
 interface NoteProps {
   editingToolbar?: boolean;
+  searchLocation?: SearchLocation;
   editingMode?: EditorPreferences['editingMode'];
   onChangeBase?: (before: string, after: string, occurrence: number) => Promise<void>;
   path: string;
@@ -305,7 +307,7 @@ export function NoteView(props: ViewProps) {
   if (note.text === undefined) return null;
   if (editing) {
     return (
-      <NoteEditor vaultRoot={vaultRoot} editingMode={props.editingMode} editingToolbar={props.editingToolbar}
+      <NoteEditor vaultRoot={vaultRoot} editingMode={props.editingMode} editingToolbar={props.editingToolbar} searchLocation={props.searchLocation}
         path={path}
         text={note.text}
         files={files}
@@ -444,7 +446,7 @@ interface EditorProps extends NoteProps {
  * meanwhile, saving stops and says so; nothing is overwritten, and the text that wasn't saved
  * is never dropped without a word: Done stays put, and leaving hands it to `onUnsaved`.
  */
-function NoteEditor({ editingMode = 'live', editingToolbar, path, vaultRoot, text, onOpenLink, onSaved, onDone, onUnsaved, linkTargets, onRename }: EditorProps) {
+function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, path, vaultRoot, text, onOpenLink, onSaved, onDone, onUnsaved, linkTargets, onRename }: EditorProps) {
   // Decided once: saves keep the note's line ending, so it can't change under the editor.
   const [separator] = useState(() => lineEnding(text));
   const [draft, setDraft] = useState(text);
@@ -542,7 +544,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, path, vaultRoot, tex
       )}
       {separator ? (
         <Editor formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
-          initial={text} lineSeparator={separator} onChange={change} linkTargets={linkTargets} />
+          initial={text} searchLocation={searchLocation} lineSeparator={separator} onChange={change} linkTargets={linkTargets} />
       ) : (
         <p className="note-warning" data-testid="mixed-line-endings">
           This note mixes line endings, so Epizen won't edit it: saving would change lines you didn't touch.

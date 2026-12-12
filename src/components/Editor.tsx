@@ -1,3 +1,4 @@
+import type { SearchLocation } from '../lib/fileSearch';
 import { autocompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { livePreview, noteMarkdown } from './editor/livePreview';
@@ -14,6 +15,7 @@ import { MARKDOWN_KEYS } from './workspace/markdownKeys';
 import { NoteFormatting } from './NoteFormatting';
 
 interface Props {
+  searchLocation?: SearchLocation;
   formatting?: boolean;
   live?: boolean;
   onOpenWikiLink?: (target: string) => void;
@@ -77,7 +79,7 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, linkTargets = [], extensions, placeholder: empty = 'Start writing…' }: Props) {
+export function Editor({ searchLocation, formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, linkTargets = [], extensions, placeholder: empty = 'Start writing…' }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
@@ -136,6 +138,15 @@ export function Editor({ formatting, live = false, onOpenWikiLink, toolbar = fal
   }, []);
 
   useEffect(() => { editor.current?.dispatch({ effects: mode.current.reconfigure(live ? livePreview : []) }); }, [live]);
+  useEffect(() => {
+    const view = editor.current;
+    if (!searchLocation || !view) return;
+    const line = view.state.doc.line(Math.min(searchLocation.line, view.state.doc.lines));
+    const anchor = Math.min(line.to, line.from + searchLocation.column);
+    const head = Math.min(line.to, anchor + searchLocation.length);
+    view.dispatch({ selection: { anchor, head }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) });
+    view.focus();
+  }, [searchLocation]);
   const focusEditor = useCallback(() => editor.current?.focus(), []);
   const controls = toolbar && <NoteFormatting density={density} returnFocus={focusEditor} apply={(command) => {
     if (editor.current) { command(editor.current); editor.current.focus(); }

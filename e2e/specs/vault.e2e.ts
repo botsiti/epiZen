@@ -892,13 +892,13 @@ describe('the demo vault', () => {
     await pressCommand('r', { shift: true });
     await expect($(`[role="tree"] [data-path="${ALBUM}"]`)).toBeFocused();
     await pressCommand('f', { shift: true });
-    const finder = $('[role="dialog"][aria-label="Search in all files"]');
+    const finder = $('.vault-search[aria-label="Search in all files"]');
     try {
       await finder.$('input[type="search"]').setValue('Lighthouse Accountant');
       await screenshot('file-search-results');
-      await $(`button=${FILM}`).click();
+      await finder.$(`button[aria-label="${FILM}"]`).click();
     } finally {
-      if (await finder.isExisting()) await finder.$('button[aria-label="Close"]').click();
+      if (await finder.isExisting()) await finder.$('button[aria-label="Show files"]').click();
     }
     await waitForNote(FILM);
     expect(diffSnapshots(before, snapshotVault(vaultCopy()))).toEqual([]);

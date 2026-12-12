@@ -27,9 +27,9 @@ export function useFileSearch({ root, files, texts, exclusions = noExclusions }:
   const [extras, setExtras] = useState<{ files: VaultFile[]; root: string; texts: Map<string, string>; failed: boolean }>();
   const active = Boolean(options.query.trim());
   const plan = useMemo(() => {
-    try { return compileVaultQuery(options.query); }
+    try { return compileVaultQuery(options.query, false, options.filenameOnly); }
     catch { return undefined; }
-  }, [options.query]);
+  }, [options.query, options.filenameOnly]);
   const extraFiles = useMemo(() => plan?.readsExtraText ? files.filter((f) => f.kind === 'base' || /\.canvas$/i.test(f.path)) : [], [files, plan?.readsExtraText]);
   const loadExtras = !!plan?.readsExtraText && extraFiles.length > 0;
   const loaded = extras?.files === files && extras.root === root ? extras : undefined;
@@ -50,7 +50,7 @@ export function useFileSearch({ root, files, texts, exclusions = noExclusions }:
     return () => { live = false; };
   }, [files, loaded, loadExtras, root, extraFiles]);
   const extra = loaded?.texts ?? emptyMap;
-  const optionsKey = useMemo(() => ({ query: options.query, matchCase: options.matchCase, sort: options.sort }), [options.query, options.matchCase, options.sort]);
+  const optionsKey = useMemo(() => ({ query: options.query, matchCase: options.matchCase, sort: options.sort, filenameOnly: options.filenameOnly }), [options.query, options.matchCase, options.sort, options.filenameOnly]);
   const background = !!plan && (files.length > 500 || plan.regex || exclusions.some((path) => path.startsWith('/') && path.endsWith('/')));
   const needsIndex = !!plan && !background;
   const index = useMemo(() => needsIndex ? indexSearchFiles(files, texts, extra) : [], [files, texts, extra, needsIndex]);

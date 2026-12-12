@@ -81,6 +81,7 @@ import { useGraphPreferences } from './components/graph/useGraphPreferences';
 import { useScrollMemory } from './components/workspace/useScrollMemory';
 import { flushSync } from 'react-dom';
 import { SearchVaultContext } from './components/workspace/searchContext';
+import type { SearchLocation } from './lib/fileSearch';
 import { FileFinder } from './components/workspace/FileFinder';
 import { readFileKeys } from './components/workspace/fileShortcuts';
 import type { SidebarCommands } from './components/Sidebar';
@@ -189,6 +190,7 @@ export function App() {
   const languageFocusTokenRef = useRef(0);
   const [requestedSettingsSection, setRequestedSettingsSection] = useState<Section>();
   const sidebar = useRef<SidebarCommands>(null);
+  const [searchJump, setSearchJump] = useState<{ root: string; path: string; location: SearchLocation }>();
   const [finder, setFinder] = useState<{ mode: 'recent' | 'search'; initialQuery?: string; folder?: string }>();
   const [revealedPath, setRevealedPath] = useState<string>();
   const [leftOpen, setLeftOpen] = useState(true);
@@ -620,6 +622,7 @@ export function App() {
     if (command === 'reveal' && !currentNote) return;
     flushSync(() => {
       setLeftOpen(true);
+      setFinder(undefined);
       if (command === 'reveal' && currentNote) {
         setRevealedPath(currentNote);
         revealExplorerFolder(noteFolder(currentNote));
@@ -677,6 +680,7 @@ export function App() {
         resetExplorer();
         setRevealedPath(undefined);
         setFinder(undefined);
+        setSearchJump(undefined);
         setAssistantOpen(false);
         setAssistantCalendar(undefined);
         setAssistantCbt(undefined);
@@ -769,7 +773,10 @@ export function App() {
     revealCurrent: () => showFiles('reveal'),
     showExplorer: () => showFiles('show'),
     recentFiles: () => setFinder({ mode: 'recent' }),
-    searchFiles: () => { if (plugins.search) setFinder({ mode: 'search', initialQuery: window.getSelection()?.toString() }); },
+    searchFiles: () => { if (!plugins.search) return;
+      setLeftOpen(true);
+      const selection = window.getSelection()?.toString();
+      setFinder({ mode: 'search', initialQuery: selection ? 'content:' + JSON.stringify(selection) : undefined }); },
     collapseFolders: explorer.collapseAll,
     newNote,
     settings: () => { if (view.kind !== 'settings') go({ kind: 'settings' }); },
@@ -1204,10 +1211,20 @@ export function App() {
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
       {vaultPanel}
       {wallpaper && <LiveWallpaper item={wallpaper} still={appearance.wallpaperStill} />}
-      {finder && (finder.mode === 'recent' || plugins.search) && <ErrorBoundary label="File search"><FileFinder key={status.root} {...finder} history={ws.recentSearches}
-        onRemember={(query) => { if (query.length <= 2048) update((old) => ({ ...old, recentSearches: [query, ...(old.recentSearches ?? []).filter((item) => item !== query)].slice(0, 10) })); }}
-        exclusions={inheritedExclusions} root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} /></ErrorBoundary>}
+      {finder?.mode === 'recent' && <ErrorBoundary label="Recent files"><FileFinder mode="recent" root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} /></ErrorBoundary>}
       {leftOpen && <Sidebar ref={sidebar} revealedFile={revealedFile}
+        searchPanel={finder?.mode === 'search' && plugins.search && <ErrorBoundary label="File search"><FileFinder key={status.root + ':' + (finder.folder ?? '') + ':' + (finder.initialQuery ?? '')} {...finder} focus={finder} history={ws.recentSearches}
+          onRemember={(query) => { if (query.length <= 2048) update((old) => ({ ...old, recentSearches: query ? [query, ...(old.recentSearches ?? []).filter((item) => item !== query)].slice(0, 10) : [] })); }}
+          exclusions={inheritedExclusions} root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)}
+          onOpen={(path, location) => {
+            if (location && /\.md$/i.test(path)) {
+              setSearchJump({ root: status.root, path, location });
+              go({ kind: 'note', path, editing: true });
+            } else {
+              setSearchJump(undefined);
+              openNote(path);
+            }
+          }} /></ErrorBoundary>}
         currentView={view.kind}
         onManagePlugins={(newTab) => go({ kind: 'settings', section: 'plugins' }, newTab)}
         plugins={plugins}
@@ -1353,6 +1370,7 @@ export function App() {
                 files={files}
                 onOpenLink={openLink}
                 editing={editingNote}
+                searchLocation={searchJump?.root === status.root && searchJump.path === view.path ? searchJump.location : undefined}
                 onEditingChange={(editing) => setEditing(tab.id, editing)}
                 onRename={() => chooseNoteAction(view.path, 'rename')}
                 onSaved={noteSaved}

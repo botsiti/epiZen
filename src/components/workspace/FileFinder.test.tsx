@@ -83,9 +83,29 @@ it('treats a folder name literally and searches only its descendants, even with 
   const input = screen.getByRole('searchbox', { name: 'Search in “' + folder + '”' });
   await user.type(input, 'content:hello OR file:Board');
   expect(screen.getByText(inside)).toBeVisible();
-  expect(screen.getByText(base)).toBeVisible();
+  expect(screen.getByRole('button', { name: base })).toBeVisible();
   expect(screen.queryByText(outside)).toBeNull();
   expect(readBase).toHaveBeenCalledExactlyOnceWith('/vault', base);
   await user.click(screen.getByText(inside));
   expect(open).toHaveBeenCalledWith(inside);
+});
+
+it('drops the previous worker response after moving on to a new filename query', async () => {
+  vi.useFakeTimers();
+  let delayed!: (response: MessageEvent) => void;
+  vi.stubGlobal('Worker', class {
+    terminate() {}
+    postMessage() {}
+    set onmessage(callback: (response: MessageEvent) => void) { delayed = callback; }
+  });
+  try {
+    const remember = vi.fn();
+    render(<FileFinder {...vault} recent={[]} mode="search" initialQuery="file:/Review/" onOpen={vi.fn()} onRemember={remember} onClose={vi.fn()} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(75); });
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'canvas' } });
+    act(() => delayed(new MessageEvent('message', { data: { matches: [{ path: 'Projects/Review.md', snippets: [], nameMarks: [] }] } })));
+    expect(screen.getByRole('button', { name: 'Board.canvas' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Projects/Review.md' })).toBeNull();
+    expect(remember).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); vi.useRealTimers(); }
 });

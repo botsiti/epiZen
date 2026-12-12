@@ -39,6 +39,7 @@ interface Props {
   onCreateFolder?: (path: string) => Promise<void>;
   onRevealFolder?: (folder: string) => void;
   onMoveNote?: (path: string, folder: string) => void;
+  searchPanel?: ReactNode;
   onSearchFiles?: (folder?: string) => void;
   onNewBase?: () => void;
   onOpenFolder: () => void;
@@ -106,6 +107,7 @@ export function Sidebar({ ref, ...props }: Props) {
             {vaultName}
           </button>
         </div>
+        {props.searchPanel || <>
         {timer}
         {calendar}
         <div className="explorer-tools" role="toolbar" aria-label="File actions"><span className={drag.over === '' ? 'tree-drop-root is-drop-target' : 'tree-drop-root'} {...drag.dropTarget('')} data-testid="tree-root-drop">{drag.dragged ? 'Vault root' : 'Files'}</span>
@@ -128,6 +130,7 @@ export function Sidebar({ ref, ...props }: Props) {
           {creating !== undefined && (!creating || !parentVisible(visibleTree, creating)) && folderDraft(0)}
           <TreeItems nodes={visibleTree} depth={0} selected={selected} isOpen={isFolderOpen} toggle={onToggleFolder} onOpenNote={onOpenNote} onNoteMenu={onNoteMenu} onFolderMenu={search ? (path, x, y, trigger) => setFolderMenu({ path, x, y, trigger }) : undefined} drag={drag} canMove={Boolean(props.onMoveNote)} draftParent={creating} folderDraft={folderDraft} />
         </ul>
+        </>}
       </div>
       {folderMenu && search && <FileMenu label={folderMenu.path} x={folderMenu.x} y={folderMenu.y} onClose={closeMenu}
         items={[{ label: 'Search in folder…', run: () => { closeMenu(); search(folderMenu.path); } }]} />}

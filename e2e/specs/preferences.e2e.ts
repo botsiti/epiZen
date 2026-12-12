@@ -37,24 +37,25 @@ describe('focused preferences and file creation', () => {
   before(prepareWindow);
   it('finds a file by folder and filename with the vault search shortcut', async () => {
     await pressCommand('f', { shift: true });
-    const dialog = $('[role="dialog"][aria-label="Search in all files"]');
+    const dialog = $('.vault-search[aria-label="Search in all files"]');
     await dialog.$('input[type="search"]').setValue('path:Templates file:/^Weekly\\.md$/');
-    const result = dialog.$('button=Templates/Weekly.md');
+    const result = dialog.$('button[aria-label="Templates/Weekly.md"]');
     await expect(result).toBeDisplayed();
     await expect(dialog.$('.file-search-count')).toHaveText(expect.stringContaining('1 file'));
     await screenshot('159-vault-file-search');
     await result.click();
+    await dialog.$('button[aria-label="Show files"]').click();
     await expect($('[role="tab"][data-active="true"]')).toHaveAttribute('data-title', 'Weekly');
   });
 
   it('scopes an explorer folder search and applies an additional filename filter', async () => {
     await clickAs('[data-testid="tree-folder"][data-path="Calendar"]', 'right');
     await $('[role="menuitem"]=Search in folder…').click();
-    const dialog = $('[role="dialog"][aria-label="Search in “Calendar”"]');
+    const dialog = $('.vault-search[aria-label="Search in “Calendar”"]');
     await dialog.$('input[type="search"]').setValue('file:"Custom Quests.md" OR path:Templates/');
     await expect(dialog.$('.file-search-count')).toHaveText(expect.stringContaining('1 file'));
-    await expect(dialog.$('button=Calendar/Custom Quests.md')).toBeDisplayed();
-    await dialog.$('button[aria-label="Close"]').click();
+    await expect(dialog.$('button[aria-label="Calendar/Custom Quests.md"]')).toBeDisplayed();
+    await dialog.$('button[aria-label="Show files"]').click();
   });
 
   it('connects existing daily notes and persists library sources without changing Markdown', async () => {

@@ -5,8 +5,13 @@ import { compileVaultQuery, type SearchData, type SearchFile } from './vaultQuer
 import { excludedFromVault } from './vaultExclusions';
 
 export type SearchSort = 'name-asc' | 'name-desc' | 'modified-desc' | 'modified-asc' | 'created-desc' | 'created-asc';
-export interface SearchOptions { query: string; matchCase: boolean; sort: SearchSort }
-export interface SearchMatch { path: string; snippet: string; context: string }
+export interface SearchOptions { query: string; matchCase: boolean; sort: SearchSort; filenameOnly?: boolean }
+export interface SearchLocation { line: number; column: number; length: number }
+export interface SearchSnippet { text: string; marks: [number, number][]; location: SearchLocation }
+export interface SearchMatch {
+  path: string; snippet: string; context: string;
+  nameMarks: [number, number][]; snippets: SearchSnippet[];
+}
 export interface SearchResult { matches: SearchMatch[]; description?: string; error?: string }
 interface IndexedFile extends SearchFile { path: string; metadata: VaultFile }
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -47,24 +52,56 @@ function sortFiles(files: IndexedFile[], sort: SearchSort) {
   });
 }
 
-function excerpt(source: string, offset: number, extra: number) {
-  const lineStart = source.lastIndexOf('\n', Math.max(0, offset - 1));
-  const start = Math.max(0, lineStart + 1 - extra, offset - 75 - extra);
-  const lineEnd = source.indexOf('\n', offset);
-  const end = Math.min(lineEnd === -1 ? source.length : lineEnd + extra, offset + 160 + extra);
-  return source.slice(start, end).trim();
+function previewer(source: string) {
+  let cursor = 0, line = 1;
+  return (offset: number, length: number, extra: number): SearchSnippet => {
+    const lineStart = source.lastIndexOf('\n', offset - 1) + 1;
+    const start = Math.max(0, lineStart - extra, offset - 75 - extra);
+    const lineEnd = source.indexOf('\n', offset + length);
+    const end = Math.min(lineEnd === -1 ? source.length : lineEnd + extra, offset + Math.max(length, 160) + extra);
+    if (lineStart < cursor) { cursor = 0; line = 1; }
+    while (cursor < lineStart) {
+      cursor = source.indexOf('\n', cursor) + 1;
+      line++;
+    }
+    return { text: source.slice(start, end), marks: [[offset - start, offset + length - start]], location: { line, column: offset - lineStart, length } };
+  };
 }
 
 export function searchFiles(files: IndexedFile[], options: SearchOptions, exclusions: readonly string[]): SearchResult {
   if (!options.query.trim()) return { matches: [] };
   try {
-    const query = compileVaultQuery(options.query, options.matchCase);
+    const query = compileVaultQuery(options.query, options.matchCase, options.filenameOnly);
     const excluded = excludedFromVault(exclusions);
-    const context = new Map<string, Pick<SearchMatch, 'snippet' | 'context'>>();
-    const matches = files.filter((file) => !excluded(file.path) && query.matches(file, (source, offset) => {
-      if (!context.has(file.path)) context.set(file.path, { snippet: excerpt(source, offset, 0), context: excerpt(source, offset, 160) });
-    }));
-    return { matches: sortFiles(matches, options.sort).map(({ path }) => ({ path, snippet: '', context: '', ...context.get(path) })), description: query.description };
+    const results = new Map<string, SearchMatch>();
+    const matches = files.filter((file) => {
+      if (excluded(file.path)) return false;
+      const hit: SearchMatch = { path: file.path, snippet: '', context: '', nameMarks: [], snippets: [] };
+      const text = file.search?.text;
+      const excerpt = text && previewer(text);
+      const found = query.matches(file, (source, offset, length, target, base) => {
+        if (target) {
+          const from = offset + (target === 'file' ? file.path.length - file.title.length : 0);
+          hit.nameMarks.push([from, from + length]);
+          return;
+        }
+        if (!text || !excerpt || hit.snippets.length >= 32) return;
+        const start = base ?? text.indexOf(source);
+        if (start < 0) return;
+        const at = start + offset;
+        const snippet = excerpt(at, length, 0);
+        const previous = hit.snippets.find((s) => s.location.line === snippet.location.line);
+        if (previous && previous.text === snippet.text) previous.marks.push(...snippet.marks);
+        else hit.snippets.push(snippet);
+        if (!hit.snippet) {
+          hit.snippet = snippet.text.trim();
+          hit.context = excerpt(at, length, 160).text.trim();
+        }
+      });
+      if (found) results.set(file.path, hit);
+      return found;
+    });
+    return { matches: sortFiles(matches, options.sort).map(({ path }) => results.get(path)!), description: query.description };
   } catch {
     return { matches: [], error: 'Check the search expression for an unfinished operator, quote, group, property or pattern.' };
   }

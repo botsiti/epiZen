@@ -108,7 +108,7 @@ it('opens an old ISO note by content, creates its next day in Calendar, and keep
   command('f', true);
   const search = await screen.findByRole('searchbox', { name: 'Search in all files' });
   expect(search).toHaveFocus();
-  await user.type(search, 'searchable journal passage{Enter}');
+  await user.type(search, 'content:"Searchable journal passage"{Enter}');
   await waitFor(() => expect(screen.getByTestId('periodic')).toHaveAttribute('data-path', previous));
   await user.click(screen.getByTestId('nav-next'));
   await waitFor(() => expect(screen.getByTestId('periodic')).toHaveAttribute('data-path', target));
@@ -129,7 +129,7 @@ it('reveals a nested search result and assigns, executes and removes a recent-fi
   const { settings, user } = workspace();
   await screen.findByTestId('markdown-home');
   command('f', true);
-  await user.type(await screen.findByRole('searchbox'), 'distinct line{Enter}');
+  await user.type(await screen.findByRole('searchbox'), 'content:"distinct line"{Enter}');
   await screen.findByTestId('note-title');
   expect(screen.queryByRole('tree')).toBeNull();
   command('r', true);
@@ -178,7 +178,7 @@ it('moves a focused note from the folder picker and opens manual creation in its
   const { user, notes, settings } = workspace([['Index.md', '[today](2026-11-25.md)']], true);
   await screen.findByTestId('markdown-home');
   command('f', true);
-  await user.type(await screen.findByRole('searchbox'), 'searchable journal passage{Enter}');
+  await user.type(await screen.findByRole('searchbox'), 'content:"Searchable journal passage"{Enter}');
   await screen.findByTestId('periodic');
   command('r', true);
   const row = await screen.findByRole('button', { name: '2026-11-25' });
@@ -212,7 +212,7 @@ it('saves calendar import choices in plugin settings and retries a failed read i
   await user.click(screen.getByRole('checkbox', { name: 'Exclude routine' }));
   await waitFor(() => expect(settings.vaults).toMatchObject({ [root]: { dailyCalendarImport: { calendars: [{ id: 'sport', category: 'sport' }], excluded: ['routine'] } } }));
   command('f', true);
-  await user.type(await screen.findByRole('searchbox', { name: 'Search in all files' }), 'searchable journal passage{Enter}');
+  await user.type(await screen.findByRole('searchbox', { name: 'Search in all files' }), 'content:"Searchable journal passage"{Enter}');
   await waitFor(() => expect(screen.getByTestId('periodic')).toHaveAttribute('data-path', previous));
   expect(events).not.toHaveBeenCalled();
   await user.click(screen.getByTestId('nav-next'));
@@ -252,7 +252,7 @@ it('opens ordinary notes in the chosen view and uses the saved editor mode behin
   await user.selectOptions(screen.getByRole('combobox', { name: 'Default view for notes' }), 'reading');
   await waitFor(() => expect(settings.editor).toEqual({ defaultView: 'reading', editingMode: 'source' }));
   command('f', true);
-  await user.type(await screen.findByRole('searchbox', { name: 'Search in all files' }), 'distinct line{Enter}');
+  await user.type(await screen.findByRole('searchbox', { name: 'Search in all files' }), 'content:"distinct line"{Enter}');
   await user.click(await screen.findByRole('button', { name: 'Edit note' }));
   expect(await screen.findByTestId('note-editor')).toHaveAttribute('data-editing-mode', 'source');
   expect(screen.getByTestId('editor')).toHaveTextContent('<u>A distinct line</u>');
