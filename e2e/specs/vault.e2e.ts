@@ -2528,11 +2528,20 @@ describe('the demo vault', () => {
     const tooltip = $('[id="' + description + '"]');
     await expect(tooltip).not.toBeDisplayed();
     await screenshot('152-daily-habits');
-    await checkIn.moveTo();
+    // The embedded driver synthesizes mousemove without a pointer boundary
+    // crossing. Dispatch the actual over/out pair without moving the Mac cursor.
+    const point = (type: 'pointerover' | 'pointerout') => browser.execute((id, eventType) => {
+      const button = document.querySelector<HTMLElement>('[aria-describedby="' + id + '"]');
+      if (!button) throw new Error('The habit is no longer in the daily list.');
+      button.dispatchEvent(new PointerEvent(eventType, { bubbles: true, pointerType: 'mouse' }));
+    }, description, type);
+    await point('pointerover');
     await expect(tooltip).toBeDisplayed();
     await expect(tooltip.$('span:first-child')).toHaveText('Current streak 1d');
     await expect(tooltip.$('span:last-child')).toHaveText('Record streak 1d');
     await screenshot('152-daily-habit-streaks');
+    await point('pointerout');
+    await expect(tooltip).not.toBeDisplayed();
   });
 
   it('searches habit artwork and deletes one confirmed routine without changing other notes', async () => {

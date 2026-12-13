@@ -599,6 +599,7 @@ function DailyHabit({ habit, definition, stats, color, date, actions }: {
   stats: { current: number; best: number }; color: string; date: Date; actions: PeriodicActions;
 }) {
   const description = useId();
+  const [pointed, setPointed] = useState(false);
   const label = <><HabitIcon name={habit.label} icon={definition?.icon} kind={definition?.tracking?.kind} />
     <span className="habit-label">{habit.label}</span></>;
   const streak = <span className="daily-habit-streak" role="tooltip" id={description}>
@@ -606,7 +607,9 @@ function DailyHabit({ habit, definition, stats, color, date, actions }: {
     <span>Record streak <strong>{stats.best}d</strong></span>
   </span>;
   const measure = actions.onMeasureHabit;
-  return <div className="daily-habit-row" style={{ '--tone': color } as CSSProperties}>
+  return <div className="daily-habit-row" style={{ '--tone': color } as CSSProperties}
+    data-pointed={pointed || undefined} onPointerEnter={() => setPointed(true)}
+    onPointerLeave={() => setPointed(false)} onPointerCancel={() => setPointed(false)}>
     {definition?.tracking && measure ? <div className="habit-pill" data-habit-id={definition.id}>
       <span className="daily-habit-label" tabIndex={0} aria-describedby={description}>{label}</span>
       {streak}

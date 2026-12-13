@@ -1034,7 +1034,7 @@ button.segment:hover {
 .daily-habit-row { position: relative; min-width: 0; }
 .daily-habit-row + .daily-habit-row { border-top: 1px solid var(--glass-line); }
 .habit-pill { display: flex; width: 100%; min-height: 44px; min-width: 0; gap: 12px; align-items: center; padding: 8px; border-radius: var(--radius-sm); text-align: left; }
-.daily-habit-row:is(:hover, :has(:focus-visible)) .habit-pill { background: color-mix(in srgb, var(--tone) 9%, transparent); }
+.daily-habit-row:is([data-pointed], :has(:focus-visible)) .habit-pill { background: color-mix(in srgb, var(--tone) 9%, transparent); }
 .daily-habit-label { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; }
 .daily-habit-row .habit-symbol { width: 26px; height: 26px; }
 .habit-check { display: grid; place-items: center; flex: none; width: 23px; height: 23px; border: 1px solid color-mix(in srgb, var(--tone) 60%, transparent); border-radius: 50%; }
@@ -1067,8 +1067,8 @@ button.segment:hover {
     box-shadow: var(--shadow-card);
   }
 }
-.daily-habit-row:hover .daily-habit-streak,
-.habit-pills:not(:has(.daily-habit-row:hover)) .daily-habit-row:has(:focus-visible) .daily-habit-streak {
+.daily-habit-row[data-pointed] .daily-habit-streak,
+.habit-pills:not(:has(.daily-habit-row[data-pointed])) .daily-habit-row:has(:focus-visible) .daily-habit-streak {
   visibility: visible;
   opacity: 1;
   transition: opacity var(--dur-fast) var(--ease-press) 150ms;
