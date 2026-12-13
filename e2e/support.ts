@@ -24,9 +24,8 @@ export async function selectOption(selector: string, value: string) {
  */
 export async function prepareWindow() {
   assertTestDesktop();
-  // Start hidden, choose the requested panel, then show without focus. This runs in a
-  // Mocha hook so an unavailable local display fails the suite before any test runs.
-  // Hosted runners may only have a virtual monitor; an explicit local flag requires Retina.
+  // A dedicated session can use its default display, including a hosted virtual
+  // display. Honor an explicit monitor selection before showing any window.
   await browser.execute(async (displayName) => {
     const tauri = (window as unknown as { __TAURI__: {
       dpi: { PhysicalPosition: new (x: number, y: number) => unknown };
@@ -35,11 +34,13 @@ export async function prepareWindow() {
         getCurrentWindow: () => { setPosition: (position: unknown) => Promise<void>; show: () => Promise<void> };
       };
     } }).__TAURI__;
-    const monitors = await tauri.window.availableMonitors();
-    const builtIn = monitors.find((monitor) => displayName && displayName !== 'builtin' ? monitor.name === displayName : /built.?in|color lcd|retina/i.test(monitor.name ?? ''));
-    if (displayName && !builtIn) throw new Error(`The MacBook display is unavailable: ${monitors.map((monitor) => monitor.name).join(', ')}`);
     const current = tauri.window.getCurrentWindow();
-    if (builtIn) await current.setPosition(new tauri.dpi.PhysicalPosition(builtIn.position.x + Math.round(32 * builtIn.scaleFactor), builtIn.position.y + Math.round(48 * builtIn.scaleFactor)));
+    if (displayName) {
+      const monitors = await tauri.window.availableMonitors();
+      const target = monitors.find((monitor) => displayName === 'builtin' ? /built.?in|color lcd|retina/i.test(monitor.name ?? '') : monitor.name === displayName);
+      if (!target) throw new Error(`Test display unavailable: ${displayName}`);
+      await current.setPosition(new tauri.dpi.PhysicalPosition(target.position.x + Math.round(32 * target.scaleFactor), target.position.y + Math.round(48 * target.scaleFactor)));
+    }
     await current.show();
   }, process.env.EPIZEN_TEST_DISPLAY ?? '');
   await browser.setWindowSize(1280, 820);

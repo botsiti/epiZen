@@ -12,19 +12,17 @@ here; keep workflow rules here so the two cannot drift.
 - Epizen is a calm, macOS-first desktop app: Tauri 2, Rust, React, TypeScript and Vite.
   Read [DESIGN.md](DESIGN.md) for UI work and [REVIEW.md](REVIEW.md) for change risks.
   Mobile, Windows and Linux builds remain out of scope.
-- When opening, previewing or testing Epizen on this Mac, use the MacBook Pro's built-in
-  Retina display, not the main Xiaomi / Mi Monitor. Verify the target display before showing
-  app or test windows; keep the external display available for the user's work. Preserve the
-  display arrangement and main-display setting. If the built-in display is unavailable, report
-  that constraint rather than silently using the Xiaomi display.
-- All agent preview and test windows belong on **Desktop 2** of that display. Never show them
-  on every Space or switch the user's desktop to run checks. Verify Desktop 2 before launching
-  or showing windows; if it cannot be verified, continue non-UI work and report native checks
-  as deferred. Local E2E startup enforces this in `e2e/desktop.ts`. Production smoke previews
-  must set `EPIZEN_PREVIEW_DESKTOP_ONLY=1` so Spike also stays on that desktop.
-  If the installed desktop manager is available, assign only the task's preview app to Desktop 2
-  without following that Space, then verify its window assignment and the unchanged active desktop.
-  Remove the task-specific assignment when the preview is cleaned up.
+- Keep checks out of the user's working session. Preserve keyboard focus, pointer, clipboard,
+  audio, notifications, open apps, Spaces and display layout. No particular monitor or numbered
+  desktop is required. Never switch Spaces, rearrange displays or move the user's windows for a test.
+- Use local unit tests, muted headless browser checks and `npm run smoke:local` for the production
+  app after building it. The smoke script starts a hidden, nonactivating webview on a temporary
+  demo-vault copy with isolated settings, reports notification access without prompting, and
+  checks that the vault stays byte-identical. Do not launch a second visible app for smoke tests.
+- Run visible native journeys on a hosted Mac via `full-check.yml` for the exact pushed revision.
+  A separate, dedicated test login or VM can use `EPIZEN_ISOLATED_DESKTOP=1 npm run check`.
+  Never set that flag in the user's working session. If a test requires a real prompt, banner
+  or audible playback, use an isolated session or arrange it with the user. Report any gaps.
 - Notes remain ordinary Obsidian-compatible Markdown: frontmatter, wikilinks, embeds,
   callouts, tasks and inline fields. No database, sidecars, proprietary syntax or execution
   of Obsidian plugins. Preserve text outside the requested edit, including formatting.
@@ -190,11 +188,12 @@ not launch E2E or produce a production bundle.
 
 When the user says to test the day's features or run overnight checks, run the existing full
 suite. This instruction file does not schedule a job, and no nightly schedule is configured.
-Choose local execution for unpushed changes, or the remote workflow for the pushed revision:
+Use the hosted Mac for the pushed revision. For unpushed changes, use an isolated test
+session, or push the intended revision when authorized. Never substitute a different commit.
 
 ```sh
-# Local: includes the current working tree.
-npm run check
+# Only inside a dedicated test login or VM, including its local edits.
+EPIZEN_ISOLATED_DESKTOP=1 npm run check
 
 # GitHub: tests the pushed main revision, not local uncommitted edits.
 gh workflow run full-check.yml --ref main
@@ -210,7 +209,7 @@ Use the intended pushed branch in `--ref` if the work is not on `main`.
    cover no vault, a missing vault, the demo-vault copy and the large graph fixture.
 3. Keep one full run per checkout. E2E regenerates `evidence/`; preserve any evidence needed
    before another run. Test windows stay visible without taking keyboard focus so macOS keeps rendering them;
-   do not interact with them. They stay on Desktop 2, never on all workspaces. The
+   run them only in the isolated session and never across all workspaces. The
    bottom 32px of captures are below the page because of the title bar.
 4. Wait for completion and inspect every result. For GitHub, identify the run for the intended
    workflow/ref/commit, then use `gh run watch RUN_ID --exit-status`. A dispatched, queued or

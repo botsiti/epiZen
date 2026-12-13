@@ -18,8 +18,11 @@ The main application retains its existing deployment target.
 2. Write `releases/VERSION.md`: user-visible changes, compatibility, validation actually completed,
    and material known limitations. Update `CHANGELOG.md` and the README when needed.
 3. Run the relevant tests, `npm run check:fast`, and the required desktop journeys. For a broad
-   release, run `npm run check` and inspect its screenshots. Build the normal production app;
-   never distribute the `e2e` feature or a WebDriver plugin.
+   release, run `full-check.yml` on the exact pushed revision and inspect its screenshots.
+   Build with `npm run tauri -- build --bundles app` and run `npm run smoke:local`. The local
+   smoke check restores a demo note without showing a window or asking for permissions.
+   The hosted release check launches the extracted archive normally. Never distribute
+   the `e2e` feature or a WebDriver plugin.
 4. Open a PR using the repository template. Wait for the latest revision's required `check` status,
    fix failures and merge. Tag the merged revision, not an unreviewed local working tree.
 

@@ -138,7 +138,10 @@ cp -R demo-vault "$EPIZEN_DEMO/vault"
 EPIZEN_VAULT="$EPIZEN_DEMO/vault" npm run tauri dev
 ```
 
-`npm run check:fast` runs the daytime checks; `npm run check` also runs desktop E2E.
+`npm run check:fast` runs without opening windows. After `npm run tauri -- build --bundles app`,
+run `npm run smoke:local` to check the production build on a disposable vault in the background.
+Run visible desktop E2E on a hosted Mac with `gh workflow run full-check.yml --ref <pushed-branch>`.
+In a dedicated test session, `EPIZEN_ISOLATED_DESKTOP=1 npm run check` includes local changes.
 [AGENTS.md](AGENTS.md) describes the working agreement, [DESIGN.md](DESIGN.md) the interface,
 and [REVIEW.md](REVIEW.md) the review priorities. The [Core Plugin guide](docs/module-design.md#add-or-change-a-core-plugin) describes how to add a module, style it and test its dependencies. See [RELEASING.md](RELEASING.md) for versioning,
 production builds and GitHub Releases.

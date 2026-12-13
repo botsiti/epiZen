@@ -28,6 +28,7 @@ mod native {
     static APP: OnceLock<AppHandle> = OnceLock::new();
     type Delivery = oneshot::Sender<Result<(), String>>;
     unsafe extern "C" {
+        fn epizen_notification_status();
         fn epizen_install_notifications(handle: extern "C" fn(*const c_char, f64));
         fn epizen_prepare_notifications(
             context: *mut c_void,
@@ -44,7 +45,12 @@ mod native {
         );
     }
 
-    pub fn install(app: &AppHandle) {
+    pub fn install(app: &AppHandle, background: bool) {
+        if background {
+            // Reads the bundled app's own authorization without installing a delegate.
+            unsafe { epizen_notification_status() };
+            return;
+        }
         if APP.set(app.clone()).is_ok() {
             unsafe { epizen_install_notifications(action) };
         }
@@ -129,7 +135,7 @@ mod native {
 pub use native::install;
 
 #[cfg(not(all(target_os = "macos", not(feature = "e2e"))))]
-pub fn install(_: &tauri::AppHandle) {}
+pub fn install(_: &tauri::AppHandle, _: bool) {}
 
 #[tauri::command]
 pub async fn timer_notify(

@@ -1,4 +1,4 @@
-"""Launch the signed production app on the hosted macOS release runner and verify vault hydration."""
+"""Verify production vault hydration in a hidden webview locally or on the hosted release Mac."""
 import hashlib
 import json
 import os
@@ -16,9 +16,12 @@ def contents(folder):
 
 
 def main():
-    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or sys.platform != "darwin":
-        raise SystemExit("This smoke check uses the hosted macOS release runner's desktop.")
+    if sys.platform != "darwin":
+        raise SystemExit("The production smoke check requires macOS.")
+    hosted = os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
     executable = Path(sys.argv[1]).resolve(strict=True) / "Contents/MacOS/epizen"
+    if not hosted and b"EPIZEN_BACKGROUND_PREVIEW" not in executable.read_bytes():
+        raise SystemExit("Build the current production app first. Older apps may show a window.")
     fixture = Path(__file__).resolve().parents[1] / "demo-vault"
     with tempfile.TemporaryDirectory(prefix="epizen-release-") as directory:
         parent = Path(directory).resolve()
@@ -39,6 +42,9 @@ def main():
                 {"view": {"kind": "note", "path": note}, "pinned": False}]},
         }))
         env = {**os.environ, "EPIZEN_CONFIG_DIR": str(config), "EPIZEN_PREVIEW_DESKTOP_ONLY": "1"}
+        env.pop("EPIZEN_VAULT", None)
+        if not hosted:
+            env["EPIZEN_BACKGROUND_PREVIEW"] = "1"
         app = subprocess.Popen([str(executable), "--vault", str(vault)], env=env)
         try:
             deadline = time.monotonic() + 60

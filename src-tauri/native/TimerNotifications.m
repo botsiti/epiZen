@@ -32,6 +32,21 @@ API_AVAILABLE(macos(10.14))
 
 static EpizenTimerNotifications *delegate API_AVAILABLE(macos(10.14));
 
+// Read-only diagnostics for a hidden launch. Never request authorization or send an alert.
+void epizen_notification_status(void) {
+    if (@available(macOS 10.14, *)) {
+        if (![NSBundle.mainBundle.bundleURL.pathExtension isEqualToString:@"app"]) return;
+        [UNUserNotificationCenter.currentNotificationCenter getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
+            const char *access = settings.authorizationStatus == UNAuthorizationStatusDenied ? "denied" :
+                settings.authorizationStatus == UNAuthorizationStatusNotDetermined ? "not requested" :
+                settings.authorizationStatus == UNAuthorizationStatusAuthorized ? "authorized" : "limited";
+            fprintf(stderr, "Epizen notification settings: %s, Notification Center %s, banners %s.\n",
+                    access, settings.notificationCenterSetting == UNNotificationSettingEnabled ? "on" : "off",
+                    settings.alertSetting == UNNotificationSettingEnabled && settings.alertStyle != UNAlertStyleNone ? "on" : "off");
+        }];
+    }
+}
+
 void epizen_install_notifications(ActionHandler handle) {
     // The notification center requires a bundled application. Cargo tests run unbundled.
     if (@available(macOS 10.14, *)) {

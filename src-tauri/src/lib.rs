@@ -493,6 +493,24 @@ fn close_now(app: tauri::AppHandle, closing: State<'_, Closing>) {
 }
 
 pub fn run() {
+    // A background smoke check uses a normal bundled webview. Configure it
+    // before Tao can order or activate the window, even for a single frame.
+    let background = std::env::var_os("EPIZEN_BACKGROUND_PREVIEW").is_some();
+    let mut context = tauri::generate_context!();
+    if background {
+        if std::env::var_os("EPIZEN_CONFIG_DIR").is_none_or(|dir| dir.is_empty())
+            || vault_arg(std::env::args_os()).is_none()
+        {
+            eprintln!("Background preview needs an isolated configuration and an explicit vault.");
+            return;
+        }
+        for window in &mut context.config_mut().app.windows {
+            window.visible = false;
+            window.focus = false;
+            window.visible_on_all_workspaces = false;
+            window.background_throttling = Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+        }
+    }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Closing::default())
@@ -521,14 +539,17 @@ pub fn run() {
             WindowEvent::Destroyed if window.label() == tray::MAIN => { pet::close(window.app_handle()); prompt::close(window.app_handle()); tray::close(window.app_handle()); },
             _ => {}
         })
-        .setup(|app| {
-            timer_notifications::install(app.handle());
+        .setup(move |app| {
+            timer_notifications::install(app.handle(), background);
             // Tests point this at a temporary folder, so they never read or change real settings.
             let dir = match std::env::var_os("EPIZEN_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
                 Some(dir) => PathBuf::from(dir),
                 None => app.path().app_config_dir()?,
             };
-            app.manage(CalendarWorkspace::new(calendars(), dir.clone()));
+            let provider = if background {
+                Box::new(MemoryCalendars::new(Access::Denied, vec![], vec![])) as Box<dyn Calendars>
+            } else { calendars() };
+            app.manage(CalendarWorkspace::new(provider, dir.clone()));
             let settings = Settings::new(dir);
             let state = VaultState::from_startup(
                 std::env::args_os(),
@@ -538,7 +559,7 @@ pub fn run() {
             vault_management::refresh_menu(app.handle(), &settings, &state);
             app.manage(RwLock::new(state));
             app.manage(settings);
-            prompt::install(app.handle())?;
+            if !background { prompt::install(app.handle())?; }
             Ok(())
         })
         .invoke_handler({
@@ -628,6 +649,13 @@ pub fn run() {
             #[cfg(feature = "e2e")]
             let test_dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![tray::tray_test_show];
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+                // Background checks must not add menu items, global shortcuts,
+                // companion windows or desktop alerts to a live session.
+                if background && matches!(invoke.message.command(),
+                    "tray_publish" | "pet_enable" | "prompt_enable" | "prepare_timer_notifications" | "timer_notify") {
+                    invoke.resolver.resolve(());
+                    return true;
+                }
                 #[cfg(feature = "e2e")]
                 if invoke.message.command() == "tray_test_show" {
                     return test_dispatch(invoke);
@@ -650,13 +678,17 @@ pub fn run() {
         .plugin(tauri_plugin_wdio::init())
         .plugin(tauri_plugin_wdio_webdriver::init());
 
-    let app = builder.build(tauri::generate_context!()).expect("error while building Epizen");
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(!background);
+    let mut app = builder.build(context).expect("error while building Epizen");
+    #[cfg(target_os = "macos")]
+    if background { app.set_activation_policy(tauri::ActivationPolicy::Prohibited); }
     #[cfg(all(target_os = "macos", not(feature = "e2e")))]
-    let _calendar_observer = {
+    let _calendar_observer = (!background).then(|| {
         let handle = app.handle().clone();
         eventkit::observe_changes(move || { let _ = handle.emit("epizen://calendar-changed", ()); })
-    };
-    app.run(|app, event| {
+    });
+    app.run(move |app, event| {
         // Cmd+Q and the app menu's Quit come here, not through the window.
         if let RunEvent::ExitRequested { ref api, .. } = event
             && app.state::<Closing>().hold()
@@ -666,7 +698,7 @@ pub fn run() {
             let _ = app.emit(CLOSE_REQUESTED, ());
         }
         #[cfg(target_os = "macos")]
-        if let RunEvent::Reopen { .. } = event
+        if !background && let RunEvent::Reopen { .. } = event
             && let Some(main) = app.get_webview_window(tray::MAIN)
         { let _ = main.unminimize(); let _ = main.show(); let _ = main.set_focus(); }
     });

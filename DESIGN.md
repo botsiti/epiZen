@@ -770,7 +770,7 @@ only while the Spike plugin is enabled. A shortcut-registration failure reports 
 Spike remains available. The regular ⌘8 sidebar command stays local to Epizen.
 
 The prompt opens at Spike's position and current workspace without bringing the main app
-forward. Preview/test windows retain the Desktop 2 restriction. Escape or the close control saves
+forward. Preview windows stay with their own workspace in an isolated session. Escape or the close control saves
 the draft and stops recording; a failed save keeps the pill open with its text. Its per-vault
 app-owned draft survives hiding and restarting. A submitted prompt retains a stable identity until
 the main conversation has saved it, so retrying a handoff cannot repeat a request or note action.
@@ -803,7 +803,7 @@ the recording for retry. Never silently route on-device recordings to a cloud pr
 “Start CBT” opens today’s existing five-step thought-record form. Opening an existing day does
 not write; a missing day uses the ordinary reviewed creation action. A repeated request keeps
 any unfinished form text. Saving a conversational record reveals the CBT tab without reopening
-an empty wizard. A requested page can reveal the hidden main window; previews retain Desktop 2.
+an empty wizard. A requested page can reveal the hidden main window; background checks keep it hidden.
 
 Spike adds categorized daily tasks and weekly/monthly quests through the same Markdown writers
 as their composers. It saves only supplied personal reflections. Planned minutes never become
