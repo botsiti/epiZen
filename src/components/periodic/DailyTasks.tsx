@@ -11,6 +11,8 @@ import {
 import { formatMinutes, type Day, type DaySubtask, type DayTask } from '../../lib/day';
 import { textIdentity } from '../../lib/text';
 import { useTaskColor } from '../CategoryColors';
+import { formatSeconds, shownSeconds, type SessionTime } from '../../lib/timer';
+import { useNow } from '../calendar/useNow';
 import { primeChime } from '../calendar/chime';
 import type { PeriodicActions, PeriodicSpec } from './types';
 import './dailyTasks.css';
@@ -401,6 +403,15 @@ function TaskComposer({
   );
 }
 
+export function TaskFocusTime({ session }: { session: SessionTime }) {
+  const paused = session.pausedAt !== undefined;
+  const now = useNow(!paused, 250);
+  const label = paused ? 'Focus paused' : session.planned ? 'Pomodoro remaining' : 'Focus elapsed';
+  return <span className="task-focus-time" role="timer" aria-label={label} title={label} data-testid="task-focus-time">
+    {paused && 'Paused '}{formatSeconds(shownSeconds(session, now))}
+  </span>;
+}
+
 /** One full-width task row inside `.tasks-sheet`, with inline hover/focus actions and an expandable subtask tree. */
 function TaskItem({
   task,
@@ -428,6 +439,7 @@ function TaskItem({
   const totalSteps = subtasks.length;
   const showTree = (totalSteps > 0 && !collapsed) || addingStep;
   const canSubtask = Boolean(actions.onAddSubtask);
+  const focus = actions.activeFocus?.line === task.line ? actions.activeFocus.session : undefined;
 
   const openMenuAt = (event: MouseEvent) => {
     event.preventDefault();
@@ -526,6 +538,7 @@ function TaskItem({
         </div>
 
         <div className="task-item-right">
+          {focus && <TaskFocusTime session={focus} />}
           <div className="task-item-actions">
             {canSubtask && (
               <button
@@ -541,7 +554,7 @@ function TaskItem({
                 </svg>
               </button>
             )}
-            {isToday && actions.focusEnabled !== false && !task.done && (
+            {isToday && actions.focusEnabled !== false && !focus && !task.done && (
               <button
                 type="button"
                 className="task-action-btn is-focus"

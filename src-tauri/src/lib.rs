@@ -615,6 +615,7 @@ pub fn run() {
             calendar_update,
             calendar_delete,
             calendar_open_settings,
+            timer_notifications::prepare_timer_notifications, timer_notifications::open_notification_settings,
             timer_notifications::timer_notify, timer_notifications::take_break_response,
             tray::tray_publish,
             tray::tray_state,

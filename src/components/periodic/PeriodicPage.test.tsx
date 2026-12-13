@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { addDays, sameDay, today } from '../../lib/dates';
 import { parseDay } from '../../lib/day';
+import { initialTimer, pause, start, type TimerState } from '../../lib/timer';
 import { parseQuests } from '../../lib/quests';
 import type { DayEntry } from '../../lib/rollup';
 import { PeriodicPage } from './PeriodicPage';
@@ -98,6 +99,49 @@ describe('the day page', () => {
     expect(screen.getByTestId('tile-time')).toHaveTextContent('1h 59m');
     expect(screen.getByTestId('tile-habits')).toHaveTextContent('1 / 2');
     expect(screen.getByTestId('hero')).toHaveTextContent('Busy but calm.');
+  });
+
+  it('associates each daily habit with its own streaks without changing its check-in action', async () => {
+    const user = userEvent.setup(), act = actions();
+    render(<PeriodicPage spec={{ ...spec('day'), habitStats: { 'no sweet': { current: 4, best: 12 } } }}
+      path="d.md" text={DAY} actions={act} />);
+    await user.click(screen.getByRole('tab', { name: 'Habits' }));
+    const habit = screen.getByRole('button', { name: 'no sweet' });
+    expect(habit).toHaveAccessibleDescription(/Current streak 4d.*Record streak 12d/);
+    expect(screen.getByRole('button', { name: 'no news' })).toHaveAccessibleDescription(/Current streak 1d.*Record streak 1d/);
+    await user.click(habit);
+    expect(act.onToggle).toHaveBeenCalledWith(expect.objectContaining({ label: 'no sweet' }));
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+  });
+
+  it('tracks a running or paused round in both task lists without offering to restart it', async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const user = userEvent.setup(), act = actions();
+    const text = DAY.replace('[x] #daily/sport', '[ ] #daily/sport');
+    const task = { path: 'd.md', day: '2026-08-14', line: 18, category: 'code', label: 'refactor the settings screen' };
+    const at = Date.now();
+    const timer = start(initialTimer(), at, { id: 'tray', task, mode: 'pomodoro', minutes: 25 });
+    const page = (state: TimerState) => <PeriodicPage spec={{ ...spec('day'), focusToday: DATE, focusSession: state.session }}
+      path="d.md" text={text} actions={act} />;
+    const { rerender } = render(page(timer));
+    expect(screen.getByRole('timer', { name: 'Pomodoro remaining' })).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: 'Tasks' }));
+    const row = within(screen.getByText(task.label).closest('li')!);
+    expect(row.queryByTestId('task-quick-focus')).toBeNull();
+    expect(row.getByRole('timer')).toHaveTextContent('25:00');
+    expect(screen.getByRole('button', { name: /Focus on gym/ })).toBeInTheDocument();
+    rerender(page(pause(timer, at + 65_000)));
+    expect(row.getByRole('timer')).toHaveTextContent('Paused 23:55');
+    await user.click(row.getByTestId('task-more'));
+    expect(screen.getByText('Focus paused')).toBeVisible();
+    expect(screen.queryByTestId('focus-pomodoro')).toBeNull();
+    await user.keyboard('{Escape}');
+    rerender(page(initialTimer()));
+    expect(row.queryByRole('timer')).toBeNull();
+    expect(row.getByTestId('task-quick-focus')).toBeInTheDocument();
+    expect(act.onFocus).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
   });
 
   it('hides calendar-only categories on both daily task lists and restores the original tasks when unchecked', async () => {

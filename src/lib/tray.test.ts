@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseDay } from './day';
 import { initialTimer, pause, start, startRest, type TimerState, type TimerTask } from './timer';
-import { customMinutes, isSessionTask, panelNow, panelView, readCommand, startCommand, trayClock, trayTooltip, type PanelView } from './tray';
+import { customMinutes, panelNow, panelView, readCommand, startCommand, trayClock, trayTooltip, type PanelView } from './tray';
 
 // The tasks of demo-vault/Calendar/2026/days 2026/01.09.2026.md, as they are, the last one given a focus-id.
 const TEXT = `### Tasks
@@ -62,11 +62,21 @@ describe('the panel’s view', () => {
   });
 
   it('finds the round’s task by focus-id first, then by its words and category', () => {
-    const line = TEXT.split('\n')[7] ?? '';
-    expect(isSessionTask(REVIEW, PATH, line, 'draft the weekly review', 'kaizen')).toBe(true);
-    expect(isSessionTask({ ...REVIEW, focusId: '20260901-02' }, PATH, line, 'draft the weekly review', 'kaizen')).toBe(false);
-    expect(isSessionTask({ ...REVIEW, focusId: undefined, category: 'Kaizen' }, PATH, line, 'draft the weekly review', 'kaizen')).toBe(true);
-    expect(isSessionTask(REVIEW, 'Calendar/2026/days 2026/02.09.2026.md', line, 'draft the weekly review', 'kaizen')).toBe(false);
+    const current = (task: TimerTask) => view(running(task, 'pomodoro'), { scope: REVIEW.vault }).tasks.filter(t => t.current).map(t => t.line);
+    expect(current({ ...REVIEW, line: 99, label: 'renamed' })).toEqual([7]);
+    expect(current({ ...REVIEW, focusId: '20260901-02' })).toEqual([]);
+    expect(current({ ...REVIEW, focusId: undefined, category: 'Kaizen' })).toEqual([7]);
+    expect(current({ ...REVIEW, path: 'other.md' })).toEqual([]);
+    expect(current({ ...REVIEW, day: '2026-09-02' })).toEqual([]);
+    expect(current({ ...REVIEW, vault: '/other' })).toEqual([]);
+  });
+
+  it('shows just the selected line for duplicate names and leaves ambiguous moves unmarked', () => {
+    const text = '### Tasks\n- [ ] #daily/code — Test\n- [ ] #daily/code — Test';
+    const current = (line: number) => view(running({ ...REVIEW, line, label: 'Test', category: 'code', focusId: undefined }, 'stopwatch'),
+      { text, day: parseDay(text) }).tasks.map(t => t.current);
+    expect(current(2)).toEqual([false, true]);
+    expect(current(3)).toEqual([false, false]);
   });
 
   it('keeps out what changes without changing anything shown, so it isn’t sent again for nothing', () => {

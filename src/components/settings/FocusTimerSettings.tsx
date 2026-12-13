@@ -364,7 +364,7 @@ export function FocusTimerSettings({
             <div className="pomo-toggle-row">
               <label className="pomo-toggle-copy" htmlFor="pomo-break-notifications">
                 <strong>Break notifications</strong>
-                <small>Desktop banner and in-app prompt when breaks start or end</small>
+                <small>Show Pomodoro and break alerts in Epizen and macOS Notification Center.</small>
               </label>
               <div className="pomo-toggle-end">
                 {prefs.breakNotifications && onTestNotification && (

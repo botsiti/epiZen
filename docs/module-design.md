@@ -2,7 +2,7 @@
 
 Epizen applies the [Codebase Design principles](https://github.com/mattpocock/skills/tree/main/skills/engineering/codebase-design)
 at its existing feature seams. A module owns behavior and its tests; its callers should not need
-to know its internal sequencing or dependencies. Feature modules ship as built-ins in the macOS application.
+to know its internal sequencing or dependencies. Feature modules ship as [Core Plugins](FEATURES.md#core-plugins) in the macOS application.
 
 ## Assistant
 
@@ -17,9 +17,11 @@ Neither gets a shortcut around reviewed writes or vault path checks. The process
 bounded I/O, cancellation and child cleanup for Codex and local speech synthesis. Speech owns
 permission handling, on-device recognition and temporary audio cleanup.
 
-## Plugin preferences and lifecycle
+## Core Plugin preferences and lifecycle
 
-The existing plugin catalog owns identifiers and dependencies. `effectivePlugins` determines
+The `CORE_PLUGINS` catalog in `src/lib/pluginCatalog.ts` owns names, identifiers and dependencies.
+Only modules imported from the application bundle run. The existing `plugins` preferences key and
+each manifest ID stay stable across display-name changes. `effectivePlugins` determines
 what can run; a disabled parent pauses dependents while preserving their configured choices.
 Per-vault display settings are validated in `pluginDisplay.ts`. Settings owns one editable draft;
 the runtime context exposes saved values, not another mutable store. Feature screens consume
@@ -40,7 +42,7 @@ Native journeys prove changes against disposable vault copies and keep all unrel
 `App.tsx` continues to compose existing modules and shared navigation. Further extraction should
 move coherent behavior behind a smaller interface, not move its parameter list into another file.
 
-## Add or change a built-in plugin
+## Add or change a Core Plugin
 
 1. Give the feature a stable ID and a manifest under `src/lib/builtins/`. Register it in `src/lib/pluginCatalog.ts` and add a symbol in `src/components/PluginIcon.tsx`. Settings builds the switch and display controls from the catalog. Stored IDs belong to the vault, so keep the ID stable when renaming a feature.
 2. Declare standalone workspace views in `routes`. The workspace checks their owner on navigation, reload and Back. If the feature embeds content inside a core Markdown note, keep its plain-text representation available and check the effective plugin state at the embed and command entry points.

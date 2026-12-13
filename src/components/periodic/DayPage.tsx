@@ -12,6 +12,7 @@ import { habitColor, METRICS } from '../../lib/categories';
 import { noteTitle } from '../../lib/links';
 import { textIdentity } from '../../lib/text';
 import { addDays, formatDate, isoWeek, sameDay, startOfMonth, startOfWeek, today } from '../../lib/dates';
+import { sessionTaskLine, type SessionTime } from '../../lib/timer';
 import { formatMinutes, parseDay, type Day, type DayTask } from '../../lib/day';
 import type { ThoughtRecord } from '../../lib/cbt';
 import { missingFromDay } from '../../lib/rollup';
@@ -23,7 +24,7 @@ import { questsIn } from '../../lib/quests';
 import { QuestBoard } from './Quests';
 import { FocusMenu } from '../calendar/FocusMenu';
 import { DeleteTask, EditTask } from '../calendar/TaskDialogs';
-import { DailyTasksView } from './DailyTasks';
+import { DailyTasksView, TaskFocusTime } from './DailyTasks';
 import { Tags, ThoughtWizard } from './ThoughtWizard';
 import type { PeriodicActions, PeriodicSpec } from './types';
 import { SleepField } from './SleepField';
@@ -105,6 +106,9 @@ export function DayPage({ spec, path, text, actions }: Props) {
   const month = startOfMonth(date);
   const isToday = sameDay(date, today());
   const canFocus = spec.focusToday ? sameDay(date, spec.focusToday) : isToday;
+  const session = actions.focusEnabled !== false && spec.focusSession;
+  const line = session ? sessionTaskLine(session.task, sourceDay.tasks, path, date) : undefined;
+  const taskActions = session && line !== undefined ? { ...actions, activeFocus: { line, session } } : actions;
 
   return (
     <article className="periodic" data-testid="periodic" data-period="day" data-path={path}>
@@ -149,12 +153,12 @@ export function DayPage({ spec, path, text, actions }: Props) {
           <Overview
             day={day}
             spec={spec}
-            actions={actions}
+            actions={taskActions}
             isToday={canFocus}
             onOpenLanguageLesson={openLessonInLanguageTab}
           />
         )}
-        {activeTab === 'Tasks' && <TasksTab day={day} spec={spec} actions={actions} isToday={canFocus} />}
+        {activeTab === 'Tasks' && <TasksTab day={day} spec={spec} actions={taskActions} isToday={canFocus} />}
         {activeTab === 'Habits' && <HabitsTab day={day} spec={spec} actions={actions} />}
         {activeTab === 'Quests' && (
           <QuestBoard quests={questsIn(spec.quests, date, addDays(date, 1))} art={spec.art} today={today()} onToggle={actions.onQuestToggle} onProgress={actions.onQuestProgress} onChange={actions.onQuestChange} />
@@ -325,7 +329,7 @@ function Overview({
         <Section title="Tasks" note={`${day.tasks.filter((task) => task.done).length} of ${day.tasks.length} done`} i={6}>
           <ul className="task-list">
             {day.tasks.map((task) => (
-              <TaskRow key={task.line} task={task} onToggle={actions.onToggle} onMenu={menuOn(task, setOpen)} />
+              <TaskRow key={task.line} task={task} focus={actions.activeFocus?.line === task.line ? actions.activeFocus.session : undefined} onToggle={actions.onToggle} onMenu={menuOn(task, setOpen)} />
             ))}
           </ul>
           {day.gratitude && (
@@ -540,7 +544,9 @@ function TaskActions({ open, tasks, isToday, categories, actions, onOpen }: { op
       focusEnabled={actions.focusEnabled}
       at={open}
       label={task.label}
-      noFocus={isToday ? undefined : 'Focus runs on today’s tasks: the timer logs into today’s note.'}
+      noFocus={actions.activeFocus?.line === task.line
+        ? (actions.activeFocus.session.pausedAt === undefined ? 'Focus in progress' : 'Focus paused')
+        : isToday ? undefined : 'Focus runs on today’s tasks: the timer logs into today’s note.'}
       onFocus={(how) => actions.onFocus({ line: task.line, label: task.label, category: task.category?.name }, how)}
       onEdit={() => onOpen({ kind: 'edit', task })}
       onDeleteTask={() => onOpen({ kind: 'delete', task })}
@@ -550,7 +556,7 @@ function TaskActions({ open, tasks, isToday, categories, actions, onOpen }: { op
 }
 
 /** A task to tick: the tick writes that one box back to the note. */
-function TaskRow({ task, onToggle, onMenu }: { task: DayTask; onToggle: (task: DayTask) => void; onMenu: (event: MouseEvent) => void }) {
+function TaskRow({ task, focus, onToggle, onMenu }: { task: DayTask; focus?: SessionTime; onToggle: (task: DayTask) => void; onMenu: (event: MouseEvent) => void }) {
   const taskColor = useTaskColor();
   const color = taskColor(task.category?.name);
   const doneSteps = task.subtasks.filter((step) => step.done).length;
@@ -565,6 +571,7 @@ function TaskRow({ task, onToggle, onMenu }: { task: DayTask; onToggle: (task: D
           data-line={task.line}
         />
         <span className="task-text">{task.label || <span className="faint">untitled</span>}</span>
+        {focus && <TaskFocusTime session={focus} />}
         {task.subtasks.length > 0 && (
           <span className="task-row-steps" title={`${doneSteps} of ${task.subtasks.length} steps complete`}>
             {doneSteps}/{task.subtasks.length}
@@ -594,20 +601,21 @@ function DailyHabit({ habit, definition, stats, color, date, actions }: {
   const description = useId();
   const label = <><HabitIcon name={habit.label} icon={definition?.icon} kind={definition?.tracking?.kind} />
     <span className="habit-label">{habit.label}</span></>;
+  const streak = <span className="daily-habit-streak" role="tooltip" id={description}>
+    <span>Current streak <strong>{stats.current}d</strong></span>
+    <span>Record streak <strong>{stats.best}d</strong></span>
+  </span>;
   const measure = actions.onMeasureHabit;
   return <div className="daily-habit-row" style={{ '--tone': color } as CSSProperties}>
     {definition?.tracking && measure ? <div className="habit-pill" data-habit-id={definition.id}>
       <span className="daily-habit-label" tabIndex={0} aria-describedby={description}>{label}</span>
+      {streak}
       <HabitValueControl habit={definition} value={habit.habitValue} onSave={(value) => measure(date, definition, habit.habitValue, value)} />
     </div> : <button type="button" className="habit-pill" aria-pressed={habit.done}
-      aria-describedby={description} onClick={() => actions.onToggle(habit)}
+      aria-label={habit.label} aria-describedby={description} onClick={() => actions.onToggle(habit)}
       data-testid="habit-pill" data-habit-id={habit.habitId} data-line={habit.line}>
-      {label}<span className="habit-check" aria-hidden="true">{habit.done ? '✓' : ''}</span>
+      {label}{streak}<span className="habit-check" aria-hidden="true">{habit.done ? '✓' : ''}</span>
     </button>}
-    <div className="daily-habit-streak" id={description}>
-      <span>Current streak <strong>{stats.current}d</strong></span>
-      <span>Record streak <strong>{stats.best}d</strong></span>
-    </div>
   </div>;
 }
 

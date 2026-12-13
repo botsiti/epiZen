@@ -18,6 +18,6 @@ export function AssistantConfiguration({ value, pluginEnabled, profileExists, on
   }, [value.provider]);
   return <div className="spike-configuration">
     {!pluginEnabled && <p className="spike-availability">Enable Spike to use the desktop companion. <button type="button" onClick={onBack}>Manage plugin</button></p>}
-    <AssistantSettings pluginEnabled={pluginEnabled} workspace backLabel="Plugins" value={value} configured={configured} profileExists={profileExists} onSave={onSave} onCompanionChange={(patch) => onSave({ ...value, ...patch })} onConnection={check} onProfile={onOpenProfile} onBack={onBack} />
+    <AssistantSettings pluginEnabled={pluginEnabled} workspace backLabel="Core Plugins" value={value} configured={configured} profileExists={profileExists} onSave={onSave} onCompanionChange={(patch) => onSave({ ...value, ...patch })} onConnection={check} onProfile={onOpenProfile} onBack={onBack} />
   </div>;
 }

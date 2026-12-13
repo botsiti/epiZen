@@ -486,6 +486,15 @@
   margin-top: 1px;
 }
 
+.task-focus-time {
+  flex: none;
+  color: color-mix(in srgb, var(--tone) 65%, var(--text));
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .task-item-actions {
   display: inline-flex;
   align-items: center;

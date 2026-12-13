@@ -1,6 +1,7 @@
 import { calendarMoment, calendarZonePreference, systemCalendarZone } from './calendarZone';
 import { formatDate } from './dates';
-import { LAST_MINUTE } from './timeblocks';
+import type { DayTask } from './day';
+import { LAST_MINUTE, taskLineFor } from './timeblocks';
 
 // The focus timer, as Senioro runs it (AppController's start, pause, resume, commit and rest),
 // extended with Pomodoro cycles (short & long breaks, auto-start, melodies, notifications and
@@ -57,6 +58,12 @@ export interface TimerTask {
   focusId?: string;
   /** The vault's folder, so a session never writes into another vault opened since. */
   vault?: string;
+}
+
+/** An open note and the menu bar must agree even after edits move a task. */
+export function sessionTaskLine(task: TimerTask, tasks: readonly DayTask[], path: string, date: Date, vault?: string) {
+  if (task.path !== path || task.day !== dayKey(date) || (vault && task.vault && task.vault !== vault)) return undefined;
+  return taskLineFor(tasks, task);
 }
 
 /** Times are milliseconds since the epoch; lengths are milliseconds unless named otherwise. */

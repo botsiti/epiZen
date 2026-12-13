@@ -24,6 +24,10 @@ export function TrayPanel({ view, now, send, onOpen, onQuit, problem }: Props) {
 
   const pendingBreak = view?.options?.timer !== false && !view?.session && !view?.rest ? view?.pendingBreak : undefined;
 
+  const soundPhase = view?.options?.timer === false ? 'idle'
+    : pendingBreak || view?.rest ? 'break'
+    : view?.session?.mode === 'pomodoro' ? 'pomodoro' : 'idle';
+
   return (
     <div className="tray" data-density={view?.options?.density} data-testid="tray">
       {pendingBreak && view ? (
@@ -52,7 +56,11 @@ export function TrayPanel({ view, now, send, onOpen, onQuit, problem }: Props) {
               </button>
             )}
           </nav>
-          {soundEnabled && <FocusSound key={view?.scope ?? view?.vault} expanded={sounds} onPlaybackChange={setSoundPlaying} />}
+        </>
+      )}
+      {soundEnabled && <FocusSound key={view?.scope ?? view?.vault} expanded={sounds && !pendingBreak} phase={soundPhase} onPlaybackChange={setSoundPlaying} />}
+      {!pendingBreak && (
+        <>
           {(problem || view?.warning) && <p className="tray-warning" role="status">{problem ?? view?.warning}</p>}
           <span className="tray-divider" aria-hidden="true" />
           {shown && view ? (

@@ -1,4 +1,4 @@
-import { PLUGINS, type PluginId } from '../../lib/pluginCatalog';
+import { CORE_PLUGINS, type PluginId } from '../../lib/pluginCatalog';
 
 export type Section = 'editor' | 'appearance' | 'files' | 'hotkeys' | 'plugins' | PluginId;
 
@@ -20,8 +20,8 @@ export const SECTIONS: { id: Section; title: string; group: string; words: strin
   { id: 'editor', title: 'Editor', group: 'Application', words: 'notes reading editing source mode live preview default view' },
   { id: 'hotkeys', title: 'Hotkeys', group: 'Application', words: 'keyboard shortcuts commands' },
   { id: 'files', title: 'Files & links', group: 'Application', words: 'new note create folder location attachments wikilinks markdown move rename' },
-  { id: 'plugins', title: 'Plugins', group: 'Built-in plugins', words: 'manage enable disable sidebar shortcuts location placement left right hidden' },
-  ...PLUGINS.map(({ id, name, description }) => ({
-    id, title: name, group: 'Built-in plugins', words: description + ' ' + (keywords[id] ?? ''),
+  { id: 'plugins', title: 'Core Plugins', group: 'Core Plugins', words: 'manage built-in enable disable sidebar shortcuts location placement left right hidden' },
+  ...CORE_PLUGINS.map(({ id, name, description }) => ({
+    id, title: name, group: 'Core Plugins', words: description + ' ' + (keywords[id] ?? ''),
   })).sort((a, b) => a.title.localeCompare(b.title)),
 ];

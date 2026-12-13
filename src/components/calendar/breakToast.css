@@ -88,6 +88,15 @@
   overflow: hidden;
 }
 
+.break-toast-warning {
+  font-size: 12.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.break-toast-warning p { margin: 4px 0; color: var(--text-muted); }
+.break-toast-warning button { padding: 0; color: var(--accent); text-align: left; }
+.break-toast-warning button:hover { text-decoration: underline; }
+
 .break-toast-close {
   flex: none;
   display: grid;

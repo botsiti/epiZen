@@ -2,7 +2,7 @@ import { calendarMoment, systemCalendarZone } from './calendarZone';
 import { day, formatDate } from './dates';
 import { clock, formatMinutes, type Day } from './day';
 import { focusIdOf } from './timeblocks';
-import { CUSTOM_MINUTES, dayKey, elapsed, formatSeconds, restLeft, shownSeconds, type PendingBreak, type Rest, type SessionTime, type TimerMode, type TimerPrefs, type TimerState, type TimerTask } from './timer';
+import { CUSTOM_MINUTES, dayKey, elapsed, formatSeconds, restLeft, sessionTaskLine, shownSeconds, type PendingBreak, type Rest, type SessionTime, type TimerMode, type TimerPrefs, type TimerState } from './timer';
 
 // The menu bar item and its panel (src-tauri/src/tray.rs), as the main window shapes them. The
 // timer is the main window's: it publishes what the item and the panel show, and the panel's
@@ -97,14 +97,6 @@ export interface PanelView {
   warning?: string;
 }
 
-/** The round is on this one of the note's tasks: by focus-id when both have one, else by words and category. */
-export function isSessionTask(task: TimerTask, path: string, line: string, label: string, category?: string): boolean {
-  if (task.path !== path) return false;
-  const id = focusIdOf(line);
-  if (task.focusId && id) return task.focusId === id;
-  return task.label === label && (task.category ?? '').toLowerCase() === (category ?? '').toLowerCase();
-}
-
 export interface PanelInput {
   taskColor?: (tag?: string) => string;
   planColors?: Map<string, string>;
@@ -128,6 +120,9 @@ export interface PanelInput {
 export function panelView({ planColors, taskColor, scope, options, navigation, vault, today, calendarTimeZone, path, text, day, timer, unwritten, problem }: PanelInput): PanelView {
   const lines = text?.split('\n').map((line) => line.replace(/\r$/, '')) ?? [];
   const { session, rest, pendingBreak, cycleCount, prefs } = timer;
+  const currentLine = session && day && path !== undefined && options?.timer !== false
+    ? sessionTaskLine(session.task, day.tasks, path, today, scope)
+    : undefined;
   const tasks = day && path !== undefined && vault
     ? day.tasks.map((task): PanelTask => {
         const line = lines[task.line] ?? '';
@@ -140,7 +135,7 @@ export function panelView({ planColors, taskColor, scope, options, navigation, v
           ...(category ? { category } : {}),
           minutes: task.minutes ?? 0,
           done: task.done,
-          current: Boolean(session && isSessionTask(session.task, path, line, task.label, category)),
+          current: currentLine === task.line,
         };
       })
     : [];

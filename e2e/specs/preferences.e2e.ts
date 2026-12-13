@@ -192,7 +192,7 @@ describe('focused preferences and file creation', () => {
       await $('[aria-label="Browse settings sections"]').click();
       await expect($('[aria-label="Browse settings sections"]')).toHaveAttribute('aria-expanded', 'true');
       await expect($('.settings-directory [aria-label="Application"]')).toBeDisplayed();
-      await expect($('.settings-directory [aria-label="Built-in plugins"]')).toBeDisplayed();
+      await expect($('.settings-directory [aria-label="Core Plugins"]')).toBeDisplayed();
       await screenshot('176-settings-section-browser');
       await $('[aria-label="Search settings"]').setValue('sidebar shortcut');
       await section('plugins');

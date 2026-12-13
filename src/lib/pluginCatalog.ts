@@ -17,7 +17,8 @@ import { timerPlugin } from './builtins/timer';
 import { menubarPlugin } from './builtins/menubar';
 import type { View } from './tabs';
 
-const modules = {
+/** All Core Plugins ship with the app. These keys are the stable per-vault settings IDs. */
+const corePlugins = {
   editingToolbar: editingToolbarPlugin,
   home: homePlugin,
   search: searchPlugin,
@@ -36,8 +37,8 @@ const modules = {
   timer: timerPlugin,
   menubar: menubarPlugin,
 };
-export type PluginId = keyof typeof modules;
-export type PluginSetupPage = Extract<(typeof modules)[PluginId], { setup: unknown }>['setup']['page'];
+export type PluginId = keyof typeof corePlugins;
+export type PluginSetupPage = Extract<(typeof corePlugins)[PluginId], { setup: unknown }>['setup']['page'];
 
 type PluginRouteKey = View['kind'] | 'new-base';
 
@@ -53,8 +54,8 @@ interface PluginManifest {
   views?: readonly string[];
   sections?: readonly { key: string; label: string }[];
 }
-export const manifests: Readonly<Record<PluginId, PluginManifest>> = modules;
-export const PLUGINS = (Object.keys(manifests) as PluginId[]).map((id) => ({ id, ...manifests[id] }));
+export const manifests: Readonly<Record<PluginId, PluginManifest>> = corePlugins;
+export const CORE_PLUGINS = (Object.keys(manifests) as PluginId[]).map((id) => ({ id, ...manifests[id] }));
 
 // Resolve once when the host loads. A bad declaration fails at startup and in the catalog tests.
 function dependenciesOf(id: PluginId, path: PluginId[]): PluginId[] {
@@ -62,9 +63,9 @@ function dependenciesOf(id: PluginId, path: PluginId[]): PluginId[] {
   const parents = manifests[id].requires ?? [];
   return [...new Set(parents.flatMap((parent) => [parent, ...dependenciesOf(parent, [...path, id])]))];
 }
-export const pluginDependencies = Object.fromEntries(PLUGINS.map(({ id }) => [id, dependenciesOf(id, [])])) as Record<PluginId, PluginId[]>;
+export const pluginDependencies = Object.fromEntries(CORE_PLUGINS.map(({ id }) => [id, dependenciesOf(id, [])])) as Record<PluginId, PluginId[]>;
 const routeOwners = new Map<PluginRouteKey, PluginId>();
-for (const plugin of PLUGINS) {
+for (const plugin of CORE_PLUGINS) {
   for (const route of plugin.routes ?? []) {
     if (routeOwners.has(route)) throw new Error(`Two plugins own the ${route} view.`);
     routeOwners.set(route, plugin.id);

@@ -303,7 +303,9 @@ Each plan has one destination. The picker shows the account, calendar name and c
   plus a zero-blur in-app `.break-toast`) and synthesized Web Audio break melodies with live preview. Both
   Focus timer settings and Statistics include visual Pomodoro statistics across Today, Week, Month and Year
   with category-stacked bar charts and category breakdowns. Statistics switches between Focus time and Pomodoro in one card. The macOS break-ready banner offers Start break and Skip for the pending round. The sidebar pill carries the task and time while
-  the session is active.
+  the session is active. Daily tasks show the same clock in place of the active task’s start button.
+  A paused session shows its frozen time. Foreground completions request both a banner and a
+  Notification Center entry. If access is denied, the in-app prompt links to notification settings.
 - **Writes**: drawing on empty time (a drag, or a click for half an hour, on 15-minute marks) plans
   a task: an event in Calendar written as Senioro writes one (the category as its title, the task's
   words as its notes, in the category's calendar), linked to the task. The note only gets the task
@@ -331,7 +333,9 @@ The menu bar shows the main window’s focus timer and gives quick access to the
   and the vault are ready. Open Epizen and Quit sit in the footer.
 - **Sound**. Choose White noise, Brown noise, Rain or Forest birds. The player has a dedicated Play/Pause
   control and volume slider. The two field recordings ship with their CC0 credits. Playback
-  continues while the panel is closed. Quitting or disabling the tray stops playback.
+  continues while the panel is closed. A completed Pomodoro suspends the loop until the
+  next round, keeping the sound and volume. A manual pause prevents automatic playback.
+  Quitting or disabling the tray stops playback.
 - **Tasks**. The active timer has one place to pause, resume, stop, or skip rest. When a Pomodoro
   finishes with Auto-start break disabled (the default), the menu bar shows the ready break duration
   and opens directly to an intuitive completion screen (`You’ve got a Pomo. / Time to relax.`) with
@@ -594,13 +598,13 @@ all past months. Archive, resume and create forms retain failed drafts and repor
 ### Focused preferences and file creation
 
 Settings uses a searchable sidebar. Application groups Appearance, Hotkeys and Files & links.
-Built-in plugins groups the plugin manager and module preferences. In narrow panes, Sections opens
+Core Plugins groups Manage all and the individual plugin preferences. In narrow panes, Sections opens
 the same grouped directory beside Search settings, with an accent bar marking the current page.
 The directory uses the available pane width, including when both sidebars are open. The section title
 shares a row with save feedback and enablement. A failed save keeps Retry beside the error.
 Daily exclusions and editable category names have separate headings and controls. Shortcut placement
 is visible in plugin rows alongside the enable switch, independent of Configure. Workspace and appearance preferences apply automatically. Assistant connection and voice credentials have explicit setup actions.
-Plugins supports search, on/off filtering and inline configuration. Calendar configuration also
+Core Plugins supports search, on/off filtering and inline configuration. Calendar configuration also
 offers the application-wide time zone. Periodic notes uses a Daily / Weekly / Monthly selector.
 Homepage shows lifetime progress while editing. Library owns catalogue sources and podcast
 artwork. Appearance compares solid and glass surfaces before saving.
@@ -620,13 +624,11 @@ remain visible after reopening. Files & links stores per-vault defaults for note
 photos added to monthly notes. Periodic notes retain their own locations. Autocomplete supports
 shortest, relative and vault paths, with a choice of wikilink or Markdown syntax.
 
-### Markdown core and built-in plugins
+### Markdown core and Core Plugins
 
 A new vault opens as a Markdown workspace: files, editor, wikilinks, backlinks, tabs and history.
-There is no automatic dashboard or periodic-note setup. Settings → Plugins enables optional
-Homepage, epiBase, Library, Graph, Periodic notes, Check-ins, Habits, CBT, Quests, Statistics,
-Calendar and Focus timer modules. Existing configured vaults retain their previous features on
-upgrade; new plugin preferences are per-vault. The homepage's profile, memento mori, recent
+Settings → Core Plugins lists the [included workflows](docs/FEATURES.md#core-plugins).
+Search is available by default. Existing vaults retain their choices on upgrade. The homepage's profile, memento mori, recent
 check-ins, focus, tasks, spheres, quests and library sections can be selected individually.
 
 The plugin list uses grouped rows, leading line icons, brief secondary descriptions and trailing
@@ -648,7 +650,7 @@ averages use only recorded days, and unrecorded metrics are omitted from cards, 
 
 ### Obsidian Bases
 
-The built-in **epiBase** plugin is enabled per vault in Settings → Plugins. When disabled,
+The built-in **epiBase** plugin is enabled per vault in Settings → Core Plugins. When disabled,
 embedded Bases show a quiet placeholder with a link to plugin settings and collapsed source.
 The existing `bases` preference key remains compatible with saved choices.
 
@@ -687,7 +689,7 @@ queries in their original notes; no DataviewJS or Obsidian plugin code is execut
 
 The original Spike artwork is an 8×11 transparent sprite atlas, with its original frame timing.
 Spike is an optional per-vault plugin. Existing connected assistants and desktop companions stay
-enabled on upgrade; new vaults opt in from Settings → Plugins. Configure leads to Spike settings,
+enabled on upgrade; new vaults opt in from Settings → Core Plugins. Configure leads to Spike settings,
 including the local companion controls, without discarding other preference drafts. Disabling
 Spike first flushes the conversation and refuses to discard a failed save, then removes its
 sidebar, companion and listeners while retaining its settings and history.
@@ -831,14 +833,14 @@ Spike keeps a compact Write / Dictate dock below his sprite. Clicking Write or S
 
 Appearance → Liquid glass includes an app-owned library of local pictures, animated GIFs and compatible MP4 or QuickTime movies. Adding makes a copy outside the vault. Save appearance applies the selected background and opacity across vaults. Moving media pauses when the workspace loses focus or is hidden. Still mode and Reduce Motion use a stationary frame, and Reduce Transparency uses the solid workspace. Removing an imported copy leaves the source file intact.
 
-### Built-in plugin host
+### Core Plugin host
 
 Each optional workflow declares its stable ID in the catalog and its contributions in
 `src/lib/builtins/`. The catalog supplies Settings, route ownership, display defaults and
 dependencies. Workspace routes consult the active vault's effective plugins on each render,
 including when a tab is restored or revisited. Disabling a dependency pauses its dependents
 and keeps their saved settings. Markdown editing, the file explorer and workspace navigation
-are host services. Built-in plugins ship with Epizen.
+are host services. Core Plugins ship with Epizen.
 
 The vault’s Obsidian Daily Notes folder and filename pattern supply the initial daily destination,
 including for older setups with the root/ISO default. Epizen naming overrides take precedence.

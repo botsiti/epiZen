@@ -2,7 +2,7 @@ import { parseNote } from './lib/frontmatter';
 import { isLanguageLessonNote, isLanguageStudyNote } from './lib/language/markdown';
 import { PluginShortcuts, type PluginDestination } from './components/workspace/PluginShortcuts';
 import { WorkspaceCommands } from './components/workspace/WorkspaceCommands';
-import { PLUGINS, type PluginId } from './lib/pluginCatalog';
+import { CORE_PLUGINS, type PluginId } from './lib/pluginCatalog';
 import { editorPreferences } from './lib/editorPreferences';
 import { AutosaveRecovery } from './components/useAutosave';
 import { applyHabitRewards } from './lib/habitRewards';
@@ -24,7 +24,7 @@ import { calendarHours, type Hours } from './lib/schedule';
 import { CalendarView } from './components/calendar/CalendarView';
 import { BreakToast } from './components/calendar/BreakToast';
 import { chime } from './components/calendar/chime';
-import { applyBreakResponse, buildBreakAlert, deliverSystemNotification, testBreakAlert, type BreakAlert } from './components/calendar/notifications';
+import { applyBreakResponse, buildBreakAlert, deliverSystemNotification, isCurrentBreakAlert, testBreakAlert, type BreakAlert } from './components/calendar/notifications';
 import { FocusTimerSettings } from './components/settings/FocusTimerSettings';
 import { HabitPreferences } from './components/habits/HabitPreferences';
 import { taskRefs } from './components/calendar/taskRefs';
@@ -34,6 +34,7 @@ import type { DeleteDailyTask, TaskChange, TaskChoice } from './components/calen
 import { useDailyCalendarImport } from './components/calendar/useDailyCalendarImport';
 import { useTaskPlans } from './components/calendar/useTaskPlans';
 import { reason, useNoteWriter } from './components/calendar/useNoteWriter';
+import { useNotificationWarning } from './components/calendar/useNotificationWarning';
 import { useTimer, type TimerDeps } from './components/calendar/useTimer';
 import { GraphView } from './components/GraphView';
 import { NewNote } from './components/NewNote';
@@ -739,7 +740,7 @@ export function App() {
     useDailyCalendarImport(vault, plugins.periodic && plugins.calendar, importRules, categories, calendarTimeZone, changeNote, periodic, recognition, occurrenceNotes);
   const ensurePeriodic = useCallback(
     async (period: Period, date: Date): Promise<string> => {
-      if (!vault || !plugins.periodic) throw new Error('Enable Periodic notes in Settings → Plugins first.');
+      if (!vault || !plugins.periodic) throw new Error('Enable Periodic notes in Settings → Core Plugins first.');
       const existing = periodicNotes.get(periodKey(period, date));
       if (existing) return existing;
       if (catalog.matches.has(periodKey(period, date))) throw new Error('More than one note has this date. Choose its calendar note in Settings → Existing notes.');
@@ -955,6 +956,9 @@ export function App() {
   }, [showBreakAlert]);
   const timerDeps = useMemo((): TimerDeps => ({ save: (state) => updateSettings({ timer: state }), write: writeBlock, chime, onEvent: handleTimerEvent }), [writeBlock, handleTimerEvent]);
   const timer = useTimer(timerDeps, settings.timer, status?.state === 'open', plugins.timer);
+  const focusSession = plugins.timer && timer.state.session?.task.vault === vault ? timer.state.session : undefined;
+  const notificationWarning = useNotificationWarning(timer.state, !!focusSession);
+  if (breakAlert && (!plugins.timer || !isCurrentBreakAlert(breakAlert, timer.state))) setBreakAlert(undefined);
   const handleBreakResponse = useEffectEvent((response: BreakResponse) => {
     if (plugins.timer && applyBreakResponse(response, timer, vault, dayKey(focusToday))) setBreakAlert(undefined);
   });
@@ -1180,9 +1184,9 @@ export function App() {
         day: todayEntry.day,
         timer: timer.state,
         unwritten,
-        problem: startProblem ?? (timer.saveError && `The timer couldn’t save itself: ${timer.saveError}`),
+        problem: startProblem ?? (timer.saveError && `The timer couldn’t save itself: ${timer.saveError}`) ?? notificationWarning,
       }),
-    [taskColor, trayColors, vault, vaultName, setup, pluginDisplay.menubar, plugins.timer, plugins.periodic, plugins.calendar, focusToday, calendarTimeZone, todayEntry, texts, timer.state, timer.saveError, unwritten, startProblem],
+    [taskColor, trayColors, vault, vaultName, setup, pluginDisplay.menubar, plugins.timer, plugins.periodic, plugins.calendar, focusToday, calendarTimeZone, todayEntry, texts, timer.state, timer.saveError, unwritten, startProblem, notificationWarning],
   );
   const startFromTray = useCallback((choice: TaskChoice, how: FocusHow) => void startTimer(focusToday, choice, how), [startTimer, focusToday]);
   // Opening the panel had it show today's list again; the start was on the day before's.
@@ -1252,8 +1256,8 @@ export function App() {
   };
   const commands = [
     { name: 'Settings', run: () => go({ kind: 'settings' }) },
-    { name: 'Manage plugins', run: () => go({ kind: 'settings', section: 'plugins' }) },
-    ...PLUGINS.filter(({ id }) => plugins[id]).map(({ id, name, setup }) => ({
+    { name: 'Manage Core Plugins', run: () => go({ kind: 'settings', section: 'plugins' }) },
+    ...CORE_PLUGINS.filter(({ id }) => plugins[id]).map(({ id, name, setup }) => ({
       name, run: pluginCommands[id] ?? (() => go({ kind: 'settings', section: setup?.page ?? id })),
     })),
   ];
@@ -1339,6 +1343,7 @@ export function App() {
         />
         {breakAlert && (
           <BreakToast
+            key={breakAlert.id}
             alert={breakAlert}
             rest={timer.state.rest}
             onStartBreak={(seconds, kind) => timer.startRest(seconds, kind)}
@@ -1435,7 +1440,9 @@ export function App() {
                 onOpenSettings={openSettingsSection}
                 onUnsaved={(path, text, message) => showUnsaved(tab.id, path, text, message)}
                 linkTargets={linkTargets}
-                periodic={periodicPage ? { ...periodicPage, focusToday, focusThoughtRecord: assistantCbt?.path === view.path ? assistantCbt.token : undefined, startThoughtRecord: assistantCbt?.path === view.path && assistantCbt.start ? assistantCbt.token : undefined, focusLanguage: periodicPage.period === 'day' && assistantLanguage?.dateIso === formatDate(periodicPage.date, 'YYYY-MM-DD') ? assistantLanguage.focus : undefined } : undefined}
+                periodic={periodicPage ? { ...periodicPage, focusToday,
+                  focusSession,
+                  focusThoughtRecord: assistantCbt?.path === view.path ? assistantCbt.token : undefined, startThoughtRecord: assistantCbt?.path === view.path && assistantCbt.start ? assistantCbt.token : undefined, focusLanguage: periodicPage.period === 'day' && assistantLanguage?.dateIso === formatDate(periodicPage.date, 'YYYY-MM-DD') ? assistantLanguage.focus : undefined } : undefined}
                 media={mediaPage}
                 genreSuggestions={mediaPage ? genreCounts(library.get(mediaPage.spec.kind) ?? []).map(([name]) => name) : []}
                 onManageHabits={() => go({ kind: 'habits' })}
@@ -1522,7 +1529,7 @@ export function App() {
                   categories={categories}
                   timeZone={calendarTimeZone}
                   onStart={(choice) => void startTimer(focusToday, choice)}
-                  startProblem={startProblem}
+                  startProblem={startProblem ?? notificationWarning}
                   days={dailyNotes}
                   today={todayNote.date}
                   vault={vault}

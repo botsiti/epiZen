@@ -1031,15 +1031,49 @@ button.segment:hover {
 /* Habits */
 
 .habit-pills { display: grid; grid-template-columns: minmax(0, 1fr); }
-.daily-habit-row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; border-bottom: 1px solid var(--glass-line); }
-.habit-pill { display: flex; flex: 1 1 170px; min-height: 40px; min-width: 0; gap: 8px; align-items: center; padding: 5px 8px; border-radius: 7px; text-align: left; }
-button.habit-pill:hover, .daily-habit-row:focus-within .habit-pill { background: color-mix(in srgb, var(--tone) 9%, transparent); }
-.daily-habit-label { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
+.daily-habit-row { position: relative; min-width: 0; }
+.daily-habit-row + .daily-habit-row { border-top: 1px solid var(--glass-line); }
+.habit-pill { display: flex; width: 100%; min-height: 44px; min-width: 0; gap: 12px; align-items: center; padding: 8px; border-radius: var(--radius-sm); text-align: left; }
+.daily-habit-row:is(:hover, :has(:focus-visible)) .habit-pill { background: color-mix(in srgb, var(--tone) 9%, transparent); }
+.daily-habit-label { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; }
 .daily-habit-row .habit-symbol { width: 26px; height: 26px; }
 .habit-check { display: grid; place-items: center; flex: none; width: 23px; height: 23px; border: 1px solid color-mix(in srgb, var(--tone) 60%, transparent); border-radius: 50%; }
 .habit-pill[aria-pressed=true] .habit-check { background: var(--tone); color: var(--bg); }
 .habit-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.daily-habit-streak { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 8px; color: var(--text-muted); font-size: 11px; }
+.daily-habit-streak {
+  display: flex;
+  flex: none;
+  gap: 16px;
+  margin-inline: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+}
+@container (max-width: 620px) {
+  .daily-habit-streak {
+    position: absolute;
+    z-index: 2;
+    bottom: calc(100% + 4px);
+    right: 0;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding: 8px 12px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-sm);
+    background: var(--surface-floating);
+    box-shadow: var(--shadow-card);
+  }
+}
+.daily-habit-row:hover .daily-habit-streak,
+.habit-pills:not(:has(.daily-habit-row:hover)) .daily-habit-row:has(:focus-visible) .daily-habit-streak {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity var(--dur-fast) var(--ease-press) 150ms;
+}
+.daily-habit-streak span { white-space: nowrap; }
 .daily-habit-streak strong { color: var(--text); font-variant-numeric: tabular-nums; }
 
 .habit-grid {
