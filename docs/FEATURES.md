@@ -13,7 +13,7 @@ The core stays available with every optional plugin disabled:
 - Create notes and folders in chosen locations. Rename a note and update incoming links, duplicate it,
   reveal it in Finder, or move its Markdown file to recoverable trash.
 - Conditional atomic saves detect external edits. Conflicts and failed saves retain recovery text.
-- New vaults start with the core; optional workflows are enabled per vault in Settings → Plugins.
+- Choose workflows for each vault in Settings → Core Plugins.
 
 ### Vault search
 
@@ -24,7 +24,7 @@ Press **⌘⇧F** or choose Search in the sidebar. To search a folder and its de
 - `task-todo:(call OR email)` finds an incomplete task. Use `task-done:` for completed tasks, `task:` for either, or `line:`, `block:` and `section:` to match terms within the same part of a note.
 - `[status:Draft OR Published] [duration:>5]` filters frontmatter. `[aliases]` checks for the property and `[aliases:null]` checks for an empty YAML value.
 - `file:/^Meeting [0-9]+/`, `match-case:ABC` and `ignore-case:abc` support patterns and case overrides. Search options also control case, result order, context and query explanations. **Copy results** copies a list of wikilinks.
-- A fenced `query` block in a note shows live, clickable results in reading view. Disable Search in Settings → Plugins to display its Markdown source.
+- A fenced `query` block in a note shows live, clickable results in reading view. Disable Search in Settings → Core Plugins to display its Markdown source.
 
 Search reads Markdown, Base YAML and text or labels from Canvas files up to 16 MiB. It honors the vault’s Obsidian excluded-file patterns. Other attachments can be found by path or filename. Long-running patterns time out so search stays responsive. [Obsidian search syntax](https://obsidian.md/help/plugins/search)
 
@@ -38,30 +38,35 @@ Escape clears a search. If a save fails, check the message and use **Retry**.
 Under **Periodic notes → Daily → Hide from daily tasks**, check Routine to hide its tasks from
 Overview and Tasks and stop automatic imports across calendars. Uncheck it to reverse the choice.
 Calendar events, notes and completion history stay intact. Use **Edit task categories** below
-to change a name or color. In **Plugins**, choose Left sidebar, Right sidebar or Hidden in the
+to change a name or color. In **Core Plugins**, choose Left sidebar, Right sidebar or Hidden in the
 plugin row. Enabled tools remain available in Commands (**⇧⌘P**) even with a hidden shortcut.
 
-## Built-in plugins
+## Core Plugins
+
+These 17 plugins ship with Epizen. **Settings → Core Plugins → Manage all** lists them by
+Workspace, Daily life and Planning. Each vault keeps its own choices. The Markdown editor,
+file explorer, tabs and navigation remain available with every plugin disabled.
+Epizen does not load third-party plugin code.
 
 | Plugin | What it adds | Where to configure |
 | --- | --- | --- |
-| Editing toolbar | Formatting actions for selected text in the Markdown editor | Plugins → Editing toolbar |
-| Search | Vault-wide queries over file paths and Markdown | Plugins → Search |
-| Homepage | Profile and XP, memento mori, check-ins, focus, tasks, spheres, quests and recent library | Plugins → Homepage; Homepage settings |
-| epiBase | Obsidian `.base` files and embedded table, card and list views | Plugins → epiBase; each base’s toolbar |
-| Library | Books, albums, films, podcast episodes and videos with covers, ratings, filters and calendar views | Plugins → Library; Homepage settings for lookup sources/artwork |
-| Graph | Draggable nodes, query color groups, global and local views, and creation-time playback | Graph settings |
-| Spike | Conversation sidebar, desktop companion, global quick prompt and dictation | Plugins → Spike → Set up Spike |
-| Periodic notes | Daily, weekly and monthly pages with calendar navigation | Plugins → Periodic notes; Periodic notes settings |
-| Check-ins | Selectable mood, energy, focus, social and sleep fields | Plugins → Check-ins |
-| Habits | Daily check-ins, targets and measurements, streaks, charts and Markdown export | Plugins → Habits; Habits screen |
-| Language | English placement, daily practice, feedback and study notes | Plugins → Language and the daily Language tab |
-| CBT | Thought-record wizard and saved reflection sessions | Plugins → CBT; daily CBT tab |
-| Quests | Weekly/monthly/custom goals, progress, XP, deadlines and adventure logs | Plugins → Quests; quest details |
-| Statistics | Recorded focus, check-in and habit analysis, plus year summaries | Plugins → Statistics; Statistics and Summaries |
-| Calendar | On-device planning, selected iCloud and Google calendars, and daily-note imports | Plugins → Calendar and the Calendars picker |
-| Focus timer | Focus/rest sessions, daily-note logging and menu-bar controls | Plugins → Focus timer; Calendar and menu bar |
-| Menu bar | Status item with optional daily tasks, timer controls and ambient sound | Plugins → Menu bar |
+| Editing toolbar | Formatting actions for selected text in the Markdown editor | Core Plugins → Editing toolbar |
+| Search | Vault-wide queries over file paths and Markdown | Core Plugins → Search |
+| Homepage | Profile and XP, memento mori, check-ins, focus, tasks, spheres, quests and recent library | Core Plugins → Homepage |
+| epiBase | Obsidian `.base` files and embedded table, card and list views | Core Plugins → epiBase and each base’s toolbar |
+| Library | Books, albums, films, podcast episodes and videos with covers, ratings, filters and calendar views | Core Plugins → Library and its lookup sources |
+| Graph | Draggable nodes, query color groups, global and local views, and creation-time playback | Core Plugins → Graph |
+| Spike | Conversation sidebar, desktop companion, global quick prompt and dictation | Core Plugins → Spike → Set up Spike |
+| Periodic notes | Daily, weekly and monthly pages with calendar navigation | Core Plugins → Periodic notes |
+| Check-ins | Selectable mood, energy, focus, social and sleep fields | Core Plugins → Check-ins |
+| Habits | Daily check-ins, targets and measurements, streaks, charts and Markdown export | Core Plugins → Habits and the Habits screen |
+| Language | English placement, daily practice, feedback and study notes | Core Plugins → Language and the daily Language tab |
+| CBT | Thought-record wizard and saved reflection sessions | Core Plugins → CBT and the daily CBT tab |
+| Quests | Weekly/monthly/custom goals, progress, XP, deadlines and adventure logs | Core Plugins → Quests and quest details |
+| Statistics | Recorded focus, check-in and habit analysis, plus year summaries | Core Plugins → Statistics and the Statistics screen |
+| Calendar | On-device planning, selected iCloud and Google calendars, and daily-note imports | Core Plugins → Calendar and the Calendars picker |
+| Focus timer | Focus/rest sessions, daily-note logging and menu-bar controls | Core Plugins → Focus timer, Calendar and the menu bar |
+| Menu bar | Status item with optional daily tasks, timer controls and ambient sound | Core Plugins → Menu bar |
 
 Calendar and Periodic notes each have their own switch. With Calendar alone, draw a time block,
 enter an event name and choose its calendar. With both enabled, blocks can link to daily tasks.
@@ -70,7 +75,7 @@ With Periodic notes alone, daily tasks can be added, edited and completed in Mar
 Check-ins, Habits, CBT, Language, Quests, Statistics and Focus timer each require Periodic notes.
 Turning it off pauses those workflows and preserves their saved settings and Markdown. Disabling a plugin leaves notes untouched. Display preferences
 include compact layouts and module-specific starting views or summary sections where available.
-Contributors can follow the [built-in plugin guide](module-design.md#add-or-change-a-built-in-plugin).
+Contributors can follow the [Core Plugin guide](module-design.md#add-or-change-a-core-plugin).
 
 ## Spike companion, prompts and voice
 
@@ -112,6 +117,15 @@ Plus / Minus / Next reflections and daily rollups. Monthly reviews include refle
 spending and optional local photos, a Wheel of Life, weekly reviews and quests. Home Summaries offers
 month-by-month reflections and recorded averages, including months without daily notes.
 
+A running task shows the same time in the menu bar and daily note. Pause or resume the session
+from the menu bar or Focus timer. Focus sounds pause at the end of a Pomodoro and resume at
+the same volume on the next round. Manually paused sounds stay paused.
+
+To check macOS delivery, choose **Settings → Focus timer → Break notifications → Test**.
+If macOS blocks it, open **System Settings → Notifications → Epizen** and enable notifications,
+banners and Notification Center. The in-app prompt remains available if macOS declines delivery.
+
+Hover over a daily habit or focus it with the keyboard to see its current and record streaks.
 Habit definitions are normal notes with stable identities and tracking periods. Daily checkboxes record
 completions, and an inline field holds each measured value. Habits shows weekly activity, current and
 best streaks, milestone progress, goal bars, measurement trends and a monthly calendar. Choose colors

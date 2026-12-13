@@ -3,6 +3,12 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.29.0 — 2026-12-13
+
+Daily tasks show the active focus timer. Pomodoro alerts reach Notification Center when
+allowed, and focus sounds resume at the chosen volume. Hover or use the keyboard to see
+habit streaks. Settings lists all 17 Core Plugins. [Release notes](releases/0.29.0.md).
+
 ## 0.28.0 — 2026-12-12
 
 Search filenames from the sidebar, move a single repeating event with its tracking intact,

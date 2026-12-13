@@ -1,5 +1,5 @@
 import { focusRecording } from '../lib/api';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties } from 'react';
 
 const SOUNDS = { white: 'White noise', brown: 'Brown noise', rain: 'Rain', forest: 'Forest birds' } as const;
 type Sound = keyof typeof SOUNDS;
@@ -28,12 +28,12 @@ function makeLoop(context: AudioContext, sound: Sound) {
 
 interface Player {
   play: () => Promise<void>;
-  pause: () => void;
+  pause: () => Promise<void>;
   volume: (value: number) => void;
   close: () => void;
 }
 
-function playerFor(sound: Sound, failed: () => void): Player {
+function playerFor(sound: Sound): Player {
   const context = new AudioContext();
   let closed = false;
   const close = () => { closed = true; void context.close().catch(() => undefined); };
@@ -62,7 +62,7 @@ function playerFor(sound: Sound, failed: () => void): Player {
         prepared ??= prepare();
         await Promise.all([resumed, prepared]);
       },
-      pause: () => { void context.suspend().catch(failed); },
+      pause: () => context.suspend(),
       volume: (value) => gain.gain.setTargetAtTime(value, context.currentTime, 0.03),
       close,
     };
@@ -73,16 +73,22 @@ const PLAY_PATH = 'M5.1 3.7a.85.85 0 0 1 1.29-.73l6.15 4.31a.85.85 0 0 1 0 1.44l
 const PAUSE_PATH = 'M4.25 3.85a.85.85 0 0 1 .85-.85h.9a.85.85 0 0 1 .85.85v8.3a.85.85 0 0 1-.85.85h-.9a.85.85 0 0 1-.85-.85z M9.15 3.85a.85.85 0 0 1 .85-.85h.9a.85.85 0 0 1 .85.85v8.3a.85.85 0 0 1-.85.85h-.9a.85.85 0 0 1-.85-.85z';
 
 /** Hiding the sound controls leaves the player alive. Changing vault or disabling sound disposes it. */
-export function FocusSound({ expanded, onPlaybackChange }: { expanded: boolean; onPlaybackChange?: (playing: boolean) => void }) {
+export function FocusSound({ expanded, phase = 'idle', onPlaybackChange }: {
+  expanded: boolean;
+  phase?: 'idle' | 'pomodoro' | 'break';
+  onPlaybackChange?: (playing: boolean) => void;
+}) {
   const player = useRef<Player>(undefined);
   const generation = useRef(0);
+  const resumeOnFocus = useRef(false);
   const notifyPlayback = useRef(onPlaybackChange);
   const wasPlaying = useRef(false);
   const [selected, setSelected] = useState<Sound>('brown');
-  const [playback, setPlayback] = useState<'idle' | 'loading' | 'playing'>('idle');
+  const [playback, setPlayback] = useState<'idle' | 'loading' | 'playing' | 'waiting'>('idle');
   const [problem, setProblem] = useState<string>();
   const [volume, setVolume] = useState(35);
   const playing = playback === 'playing';
+  const active = playing || playback === 'loading';
   useEffect(() => { notifyPlayback.current = onPlaybackChange; }, [onPlaybackChange]);
   useEffect(() => {
     if (wasPlaying.current === playing) return;
@@ -99,42 +105,65 @@ export function FocusSound({ expanded, onPlaybackChange }: { expanded: boolean; 
     }
   }, []);
 
+  function failed(request: number) {
+    if (request !== generation.current) return;
+    generation.current++;
+    resumeOnFocus.current = false;
+    player.current?.close();
+    player.current = undefined;
+    setPlayback('idle');
+    setProblem('Sound couldn’t start. Try again.');
+  }
+
   function start(sound: Sound) {
     const request = ++generation.current;
-    let next = player.current;
-    const failed = () => {
-      if (request !== generation.current && (!next || player.current !== next)) return;
-      generation.current++;
-      player.current?.close();
-      player.current = undefined;
-      setPlayback('idle');
-      setProblem('Sound couldn’t start. Try again.');
-    };
+    resumeOnFocus.current = false;
     try {
-      next ??= playerFor(sound, failed);
-      player.current = next;
+      const next = player.current ??= playerFor(sound);
       next.volume((volume / 100) ** 2);
       setProblem(undefined);
       setPlayback('loading');
       void next.play().then(() => { if (request === generation.current) setPlayback('playing'); },
-        () => { if (request === generation.current) failed(); });
-    } catch { failed(); }
+        () => failed(request));
+    } catch { failed(request); }
   }
 
   function select(sound: Sound) {
     if (sound === selected) return;
     generation.current++;
+    resumeOnFocus.current = false;
     player.current?.close();
     player.current = undefined;
     setSelected(sound);
     setProblem(undefined);
-    if (playback !== 'idle') start(sound);
+    if (active) start(sound);
+    else setPlayback('idle');
   }
 
+  // Suspend only the loop that was playing when a Pomodoro completed.
+  // Keep its buffer and gain, including through the wait after a break.
+  const previousPhase = useRef(phase);
+  const followTimer = useEffectEvent(() => {
+    const previous = previousPhase.current;
+    previousPhase.current = phase;
+    const loop = player.current;
+    if (!loop) return;
+    const suspend = previous === 'pomodoro' && phase === 'break' && active;
+    const resume = phase === 'pomodoro' && resumeOnFocus.current;
+    if (!suspend && !resume) return;
+    resumeOnFocus.current = suspend;
+    const request = ++generation.current;
+    void (suspend ? loop.pause() : loop.play()).then(() => {
+      if (request === generation.current) setPlayback(suspend ? 'waiting' : 'playing');
+    }, () => failed(request));
+  });
+  useEffect(() => { followTimer(); }, [phase]);
+
   function transport() {
-    if (playback === 'idle') { start(selected); return; }
-    generation.current++;
-    player.current?.pause();
+    if (!active) { start(selected); return; }
+    const request = ++generation.current;
+    resumeOnFocus.current = false;
+    void player.current?.pause().catch(() => failed(request));
     setPlayback('idle');
   }
 
@@ -143,11 +172,11 @@ export function FocusSound({ expanded, onPlaybackChange }: { expanded: boolean; 
       <div className="tray-sound-player">
         <button className="tray-transport" type="button" aria-label={`${playback === 'playing' ? 'Pause' : playback === 'loading' ? 'Cancel loading' : 'Play'} ${SOUNDS[selected]}`} onClick={transport}>
           <svg aria-hidden="true" viewBox="0 0 16 16" width="15" height="15" fill="currentColor">
-            <path d={playback !== 'idle' ? PAUSE_PATH : PLAY_PATH} />
+            <path d={active ? PAUSE_PATH : PLAY_PATH} />
           </svg>
         </button>
         <div className="tray-sound-title">
-          <small>Focus sound</small>
+          <small>{playback === 'waiting' ? 'Resumes with focus' : 'Focus sound'}</small>
           <strong>{SOUNDS[selected]}</strong>
         </div>
         <div className="tray-volume-wrap">

@@ -7,6 +7,7 @@ import type { Period, PeriodicFeatures } from '../../lib/periodic';
 import type { Quest, QuestChange, QuestEntry } from '../../lib/quests';
 import type { WeekHeading } from '../../lib/sections';
 import type { DayEntry } from '../../lib/rollup';
+import type { Session, SessionTime } from '../../lib/timer';
 import type { TaskEdit } from '../../lib/timeblocks';
 import type { MonthlyField } from '../../lib/monthlyReview';
 import type { VoiceSettings } from '../../lib/assistant/voice';
@@ -19,6 +20,7 @@ export interface PeriodicSpec {
   /** A new assistant save can reveal the CBT tab without owning its local navigation state. */
   focusThoughtRecord?: number;
   focusToday?: Date;
+  focusSession?: Session;
   /** Explicit assistant request to open the form; a saved record only reveals the tab. */
   startThoughtRecord?: number;
   /** Assistant or slash-command deep-link to reveal the Language tab and optional mode/intent. */
@@ -61,6 +63,7 @@ export interface PeriodicSpec {
 
 export interface PeriodicActions {
   focusEnabled?: boolean;
+  activeFocus?: { line: number; session: SessionTime };
   /** Opens the note of that day, week or month, or creates it with built-in starting text. */
   onOpenPeriod: (period: Period, date: Date) => void;
   onOpenNote: (path: string) => void;

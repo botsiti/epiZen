@@ -56,7 +56,7 @@ export function SettingsToolbar({ section, query, onQuery, onNavigate, error, on
     if (event.key === 'ArrowDown') { event.preventDefault(); setExpanded(true); requestAnimationFrame(() => nav.current?.querySelector('button')?.focus()); }
     if (event.key === 'Enter' && query.trim() && shown[0]) { event.preventDefault(); choose(shown[0].id); }
   };
-  const groups = term ? ['Search results'] : ['Application', 'Built-in plugins'];
+  const groups = term ? ['Search results'] : ['Application', 'Core Plugins'];
   return <aside className="settings-toolbar">
     <div className="settings-toolbar-line">
       <div className="settings-wordmark"><PreferenceIcon name="settings" /><h1>Settings</h1></div>
@@ -81,7 +81,7 @@ export function SettingsToolbar({ section, query, onQuery, onNavigate, error, on
         return items.length > 0 && <div className="settings-nav-group" role="group" aria-label={group} key={group}>
           <h2>{group}{term && ` · ${shown.length}`}</h2>
           {items.map((item) => <button type="button" key={item.id} aria-current={section === item.id ? 'page' : undefined}
-            data-testid={`settings-nav-${item.id}`} onClick={() => choose(item.id)}><PreferenceIcon name={item.id} />{item.title}</button>)}
+            data-testid={`settings-nav-${item.id}`} onClick={() => choose(item.id)}><PreferenceIcon name={item.id} />{item.id === 'plugins' && !term ? 'Manage all' : item.title}</button>)}
         </div>;
       })}
       {!shown.length && <span role="status" className="settings-no-match">No matching settings.</span>}

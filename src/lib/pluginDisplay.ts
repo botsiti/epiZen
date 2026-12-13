@@ -1,5 +1,5 @@
 import type { Settings } from './api';
-import { PLUGINS, manifests, type PluginId } from './pluginCatalog';
+import { CORE_PLUGINS, manifests, type PluginId } from './pluginCatalog';
 
 export const SIDEBAR_TOOLS = ['calendar', 'library', 'quests', 'habits', 'statistics', 'graph'] as const;
 export type PluginPlacement = 'left' | 'right' | 'hidden';
@@ -10,7 +10,7 @@ export type PluginDisplays = Record<PluginId, PluginDisplay>;
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 export function pluginDisplays(value?: unknown): PluginDisplays {
   const saved = record(value);
-  return Object.fromEntries(PLUGINS.map(({ id }) => {
+  return Object.fromEntries(CORE_PLUGINS.map(({ id }) => {
     const item = record(saved[id]), options = manifests[id], sections = record(item.sections);
     const placement = item.placement === 'right' || item.placement === 'hidden' || item.placement === 'left'
       ? item.placement : hasPluginShortcut(id) ? 'left' : 'hidden';

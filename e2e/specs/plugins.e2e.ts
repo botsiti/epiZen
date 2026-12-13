@@ -18,6 +18,8 @@ describe('a Markdown core with optional workflows', () => {
     await openFolders('Journal'); await openNote(DAY);
     await expect($('[data-testid="periodic"]')).not.toBeExisting();
     await $('[data-testid="open-settings"]').click();
+    await expect($('.preferences-heading h2')).toHaveText('Core Plugins');
+    await expect($$('.plugin-item[data-plugin]')).toBeElementsArrayOfSize(17);
     await screenshot('201-plugin-catalog');
     for (const name of ['Homepage', 'Periodic notes', 'Check-ins', 'Habits', 'CBT', 'Statistics']) await toggle(name);
     await $('[aria-label="Configure Check-ins"]').click();

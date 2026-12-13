@@ -13,12 +13,10 @@ API_AVAILABLE(macos(10.14))
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
         willPresentNotification:(UNNotification *)notification
           withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completion {
-    // The workspace already shows the timer prompt while Epizen is frontmost.
     if (@available(macOS 11.0, *)) {
-        BOOL preview = [notification.request.content.userInfo[@"preview"] boolValue];
-        completion(preview ? UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList : UNNotificationPresentationOptionList);
+        completion(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList);
     } else {
-        completion(0);
+        completion(UNNotificationPresentationOptionAlert);
     }
 }
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
@@ -33,6 +31,21 @@ API_AVAILABLE(macos(10.14))
 @end
 
 static EpizenTimerNotifications *delegate API_AVAILABLE(macos(10.14));
+
+// Read-only diagnostics for a hidden launch. Never request authorization or send an alert.
+void epizen_notification_status(void) {
+    if (@available(macOS 10.14, *)) {
+        if (![NSBundle.mainBundle.bundleURL.pathExtension isEqualToString:@"app"]) return;
+        [UNUserNotificationCenter.currentNotificationCenter getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
+            const char *access = settings.authorizationStatus == UNAuthorizationStatusDenied ? "denied" :
+                settings.authorizationStatus == UNAuthorizationStatusNotDetermined ? "not requested" :
+                settings.authorizationStatus == UNAuthorizationStatusAuthorized ? "authorized" : "limited";
+            fprintf(stderr, "Epizen notification settings: %s, Notification Center %s, banners %s.\n",
+                    access, settings.notificationCenterSetting == UNNotificationSettingEnabled ? "on" : "off",
+                    settings.alertSetting == UNNotificationSettingEnabled && settings.alertStyle != UNAlertStyleNone ? "on" : "off");
+        }];
+    }
+}
 
 void epizen_install_notifications(ActionHandler handle) {
     // The notification center requires a bundled application. Cargo tests run unbundled.
@@ -49,6 +62,58 @@ void epizen_install_notifications(ActionHandler handle) {
     }
 }
 
+static const char *allowNotifications = "Turn on Allow notifications for Epizen in System Settings → Notifications.";
+
+API_AVAILABLE(macos(10.14))
+static const char *deliveryError(NSError *error) {
+    if ([error.domain isEqualToString:UNErrorDomain] && error.code == UNErrorCodeNotificationsNotAllowed) {
+        return allowNotifications;
+    }
+    return error.localizedDescription.UTF8String;
+}
+
+// A nil request checks access at the start of a round without posting anything.
+// A partially enabled channel must not prevent delivery to the other one.
+API_AVAILABLE(macos(10.14))
+static void authorize(UNUserNotificationCenter *center, UNNotificationRequest *request,
+                      void *context, DeliveryHandler done) {
+    [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL granted, NSError *error) {
+        if (!granted || error) {
+            done(context, error ? deliveryError(error) : allowNotifications);
+            return;
+        }
+        [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
+            if (settings.authorizationStatus == UNAuthorizationStatusDenied) {
+                done(context, allowNotifications);
+                return;
+            }
+            const char *warning = NULL;
+            if (settings.notificationCenterSetting == UNNotificationSettingDisabled) {
+                warning = "Enable Notification Center for Epizen in System Settings → Notifications.";
+            } else if (settings.alertSetting == UNNotificationSettingDisabled || settings.alertStyle == UNAlertStyleNone) {
+                warning = "Enable banners for Epizen in System Settings → Notifications.";
+            }
+            if (!request) {
+                done(context, warning);
+                return;
+            }
+            [center addNotificationRequest:request withCompletionHandler:^(NSError *failure) {
+                done(context, failure ? deliveryError(failure) : warning);
+            }];
+        }];
+    }];
+}
+
+void epizen_prepare_notifications(void *context, DeliveryHandler done) {
+    if (@available(macOS 10.14, *)) {
+        if (delegate) {
+            authorize(UNUserNotificationCenter.currentNotificationCenter, nil, context, done);
+            return;
+        }
+    }
+    done(context, "Open the bundled Epizen app on macOS 10.14 or later to use notifications.");
+}
+
 void epizen_notify(const char *title, const char *subtitle, const char *body, double round, bool preview,
                    void *context, DeliveryHandler done) {
     if (@available(macOS 10.14, *)) {
@@ -60,21 +125,14 @@ void epizen_notify(const char *title, const char *subtitle, const char *body, do
         content.title = @(title);
         content.subtitle = @(subtitle);
         content.body = @(body);
-        content.userInfo = @{@"preview": @(preview), @"round": @(round)};
+        content.userInfo = @{@"round": @(round)};
         if (round > 0) {
             content.categoryIdentifier = @"break-ready";
         }
-        UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:@"epizen-focus-timer" content:content trigger:nil];
-        UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
-        [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL granted, NSError *error) {
-            if (!granted || error) {
-                done(context, error ? error.localizedDescription.UTF8String : "Allow Epizen in System Settings → Notifications to see desktop banners.");
-                return;
-            }
-            [center addNotificationRequest:request withCompletionHandler:^(NSError *failure) {
-                done(context, failure.localizedDescription.UTF8String);
-            }];
-        }];
+        // Each completion stays in Notification Center when the next break ends.
+        NSString *identifier = preview ? @"epizen-timer-preview" : NSUUID.UUID.UUIDString;
+        UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:identifier content:content trigger:nil];
+        authorize(UNUserNotificationCenter.currentNotificationCenter, request, context, done);
     } else {
         done(context, "Timer banners require macOS 10.14 or later.");
     }

@@ -118,7 +118,7 @@ const OPTIONAL_TOOL_ARGS: Record<string, readonly string[]> = {
   propose_study_note: ['learnerOriginal', 'learnerRevised'],
 };
 export function assertToolAvailable(name: string, context: AssistantContext): void {
-  for (const feature of FEATURE_TOOLS[name] ?? []) if (context.features?.[feature] === false) throw new Error(`Enable ${feature === 'cbt' ? 'CBT' : feature === 'language' ? 'Language' : feature} in Settings → Plugins to use this action. Your notes are unchanged.`);
+  for (const feature of FEATURE_TOOLS[name] ?? []) if (context.features?.[feature] === false) throw new Error(`Enable ${feature === 'cbt' ? 'CBT' : feature === 'language' ? 'Language' : feature} in Settings → Core Plugins to use this action. Your notes are unchanged.`);
 }
 function instant(value: string): number {
   const time = Date.parse(value);

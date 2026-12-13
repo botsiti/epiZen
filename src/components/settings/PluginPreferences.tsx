@@ -1,12 +1,12 @@
 import { useId, useState, type ReactNode } from 'react';
-import { CHECK_INS, HOME_SECTIONS, PLUGINS, effectivePlugins, setPlugin, type CheckInSettings, type HomeSections, type LanguageSettings, type PluginConfiguration, type PluginId, type PluginSettings } from '../../lib/plugins';
+import { CHECK_INS, HOME_SECTIONS, CORE_PLUGINS, effectivePlugins, setPlugin, type CheckInSettings, type HomeSections, type LanguageSettings, type PluginConfiguration, type PluginId, type PluginSettings } from '../../lib/plugins';
 import { PreferenceIcon } from './icons';
 import './plugins.css';
 import { hasPluginShortcut, type PluginDisplays, type PluginPlacement } from '../../lib/pluginDisplay';
 import { manifests, pluginDependencies, type PluginSetupPage } from '../../lib/pluginCatalog';
 
 interface Props { folders?: string[]; calendarImportControl?: ReactNode; calendarZoneControl?: ReactNode; value: PluginConfiguration; onChange: (next: PluginConfiguration) => void; onSetup?: (section: PluginSetupPage) => void }
-function SidebarShortcut({ plugin, value, onChange }: Pick<Props, 'value' | 'onChange'> & { plugin: (typeof PLUGINS)[number] }) {
+function SidebarShortcut({ plugin, value, onChange }: Pick<Props, 'value' | 'onChange'> & { plugin: (typeof CORE_PLUGINS)[number] }) {
   const { display } = value;
   const current = display[plugin.id];
   if (!hasPluginShortcut(plugin.id)) return null;
@@ -25,7 +25,7 @@ export function PluginPreferences({ folders, calendarZoneControl, calendarImport
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'All' | 'Enabled' | 'Disabled'>('All');
   const active = effectivePlugins(value);
-  const shown = PLUGINS.filter((item) => (filter === 'All' || value[item.id] === (filter === 'Enabled')) &&
+  const shown = CORE_PLUGINS.filter((item) => (filter === 'All' || value[item.id] === (filter === 'Enabled')) &&
     `${item.name} ${item.description}`.toLowerCase().includes(search.trim().toLowerCase()));
   const groupList = (group: string) => {
       const items = shown.filter((item) => item.group === group);
@@ -55,7 +55,7 @@ export function PluginPreferences({ folders, calendarZoneControl, calendarImport
   </div>;
 }
 
-export function PluginOptions({ inCatalog, plugin, folders, calendarZoneControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props & { inCatalog?: boolean; plugin: (typeof PLUGINS)[number] }) {
+export function PluginOptions({ inCatalog, plugin, folders, calendarZoneControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props & { inCatalog?: boolean; plugin: (typeof CORE_PLUGINS)[number] }) {
   const { checks, home, display, language } = configuration;
   const onChecks = (checks: CheckInSettings) => update({ ...configuration, checks });
   const onHome = (home: HomeSections) => update({ ...configuration, home });

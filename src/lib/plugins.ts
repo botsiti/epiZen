@@ -3,13 +3,13 @@ import type { Settings } from './api';
 import { DEFAULT_LANGUAGE_SETTINGS, normalizeLanguageSettings, savedLanguageSettings, type LanguageSettings } from './language/types';
 import type { PluginDisplays } from './pluginDisplay';
 
-import { PLUGINS, pluginDependencies, type PluginId } from './pluginCatalog';
-export { PLUGINS, requiredPlugin, type PluginId } from './pluginCatalog';
+import { CORE_PLUGINS, pluginDependencies, type PluginId } from './pluginCatalog';
+export { CORE_PLUGINS, requiredPlugin, type PluginId } from './pluginCatalog';
 export { DEFAULT_LANGUAGE_SETTINGS, normalizeLanguageSettings, savedLanguageSettings, type LanguageSettings };
 export type PluginSettings = Record<PluginId, boolean>;
 export interface PluginConfiguration { enabled: PluginSettings; home: HomeSections; checks: CheckInSettings; display: PluginDisplays; language: LanguageSettings }
-export const NO_PLUGINS = Object.fromEntries(PLUGINS.map(({ id }) => [id, false])) as PluginSettings;
-export const ALL_PLUGINS = Object.fromEntries(PLUGINS.map(({ id }) => [id, true])) as PluginSettings;
+export const NO_PLUGINS = Object.fromEntries(CORE_PLUGINS.map(({ id }) => [id, false])) as PluginSettings;
+export const ALL_PLUGINS = Object.fromEntries(CORE_PLUGINS.map(({ id }) => [id, true])) as PluginSettings;
 export const CHECK_INS = [{ key: 'mood', label: 'Mood' }, { key: 'energy', label: 'Energy' }, { key: 'focus', label: 'Focus' }, { key: 'soc', label: 'Social' }, { key: 'sleep', label: 'Sleep' }] as const;
 export type CheckInKey = typeof CHECK_INS[number]['key'];
 export interface CheckInSettings { enabled: boolean; metrics: CheckInKey[] }
@@ -46,7 +46,7 @@ export function pluginSettings(settings: Settings, root: string): PluginSettings
   const defaults = legacyDefaults ? ALL_PLUGINS : NO_PLUGINS;
   const legacy = record(settings.periodicFeatures);
   const assistant = record(vault.assistant);
-  return Object.fromEntries(PLUGINS.map(({ id }) => {
+  return Object.fromEntries(CORE_PLUGINS.map(({ id }) => {
     if (typeof saved[id] === 'boolean') return [id, saved[id]];
     // Vault search was a core command before it had its own switch.
     if (id === 'search') return [id, true];
@@ -61,7 +61,7 @@ export function pluginSettings(settings: Settings, root: string): PluginSettings
   })) as PluginSettings;
 }
 export function effectivePlugins(configured: PluginSettings): PluginSettings {
-  return Object.fromEntries(PLUGINS.map(({ id }) => [id, configured[id] && pluginDependencies[id].every((parent) => configured[parent])])) as PluginSettings;
+  return Object.fromEntries(CORE_PLUGINS.map(({ id }) => [id, configured[id] && pluginDependencies[id].every((parent) => configured[parent])])) as PluginSettings;
 }
 export function setPlugin(configured: PluginSettings, id: PluginId, enabled: boolean): PluginSettings {
   const next = { ...configured, [id]: enabled };

@@ -5,12 +5,13 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { SettingsScreen, type SettingsDraft } from './SettingsScreen';
 import { DEFAULT_PERIODIC, DEFAULT_PERIODIC_FEATURES } from '../../lib/periodic';
-import { ALL_PLUGINS, NO_PLUGINS, DEFAULT_HOME_SECTIONS, PLUGINS } from '../../lib/plugins';
+import { ALL_PLUGINS, NO_PLUGINS, DEFAULT_HOME_SECTIONS, CORE_PLUGINS } from '../../lib/plugins';
 
 it('configures plugins and selected check-ins, keeps failed drafts, and saves per-vault choices together', async () => {
   const user = userEvent.setup(), save = vi.fn().mockRejectedValue('Settings are busy');
   render(<SettingsScreen plugins={NO_PLUGINS} homeSections={DEFAULT_HOME_SECTIONS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} onSave={save} />);
-  expect(screen.getByRole('heading', { name: 'Plugins' })).toBeVisible();
+  expect(screen.getByTestId('plugin-settings')).toBeVisible();
+  expect(screen.getByLabelText('Core Plugins', { selector: 'header' })).toHaveTextContent('Core Plugins');
   await user.click(screen.getByRole('switch', { name: 'Enable Check-ins' }));
   expect(screen.getByRole('switch', { name: 'Enable Periodic notes' })).toBeChecked();
   await user.click(screen.getByRole('button', { name: 'Configure Check-ins' }));
@@ -30,7 +31,7 @@ it('configures plugins and selected check-ins, keeps failed drafts, and saves pe
 it('opens configuration for every plugin and preserves appearance drafts when visiting setup', async () => {
   const user = userEvent.setup(), save = vi.fn().mockResolvedValue(undefined);
   render(<SettingsScreen plugins={ALL_PLUGINS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} onSave={save} />);
-  for (const plugin of PLUGINS) expect(screen.getByRole('button', { name: `Configure ${plugin.name}` })).toBeVisible();
+  for (const plugin of CORE_PLUGINS) expect(screen.getByRole('button', { name: `Configure ${plugin.name}` })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Configure Habits' }));
   await user.selectOptions(screen.getByRole('combobox', { name: 'Habits layout' }), 'compact');
   await user.selectOptions(screen.getByRole('combobox', { name: 'Habits default view' }), 'History');
@@ -60,13 +61,13 @@ it('keeps independent homepage sections and exposes paused dependencies without 
 
 it('opens Spike setup from its plugin while retaining other unsaved preferences', async () => {
   const user = userEvent.setup(), save = vi.fn().mockResolvedValue(undefined);
-  render(<SettingsScreen spikeSettings={(onBack) => <button onClick={onBack}>Back to plugins</button>} plugins={NO_PLUGINS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} onSave={save} />);
+  render(<SettingsScreen spikeSettings={(onBack) => <button onClick={onBack}>Back to Core Plugins</button>} plugins={NO_PLUGINS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} onSave={save} />);
   await user.click(screen.getByRole('switch', { name: 'Enable Spike' }));
   await user.click(screen.getByRole('switch', { name: 'Enable Library' }));
   for (let visit = 0; visit < 2; visit++) {
     await user.click(screen.getByRole('button', { name: 'Configure Spike' }));
     await user.click(screen.getByRole('button', { name: 'Set up Spike' }));
-    await user.click(screen.getByRole('button', { name: 'Back to plugins' }));
+    await user.click(screen.getByRole('button', { name: 'Back to Core Plugins' }));
   }
   expect(screen.getByRole('switch', { name: 'Enable Spike' })).toBeChecked();
   expect(screen.getByRole('switch', { name: 'Enable Library' })).toBeChecked();
@@ -192,8 +193,8 @@ it('keeps the catalog and its draft usable when an individual plugin settings pa
 it('opens a catalog module directly from the directory and keeps edits in the shared draft', async () => {
   const user = userEvent.setup(), save = vi.fn().mockResolvedValue(undefined);
   render(<SettingsScreen plugins={ALL_PLUGINS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} onSave={save} />);
-  const modules = within(screen.getByRole('group', { name: 'Built-in plugins' }));
-  for (const plugin of PLUGINS) expect(modules.getByRole('button', { name: plugin.name })).toBeVisible();
+  const modules = within(screen.getByRole('group', { name: 'Core Plugins' }));
+  for (const plugin of CORE_PLUGINS) expect(modules.getByRole('button', { name: plugin.name })).toBeVisible();
   await user.type(screen.getByLabelText('Search settings'), 'timezone{Enter}');
   expect(screen.getByRole('heading', { name: 'Calendar' })).toBeVisible();
   await user.selectOptions(screen.getByLabelText('Calendar layout'), 'compact');

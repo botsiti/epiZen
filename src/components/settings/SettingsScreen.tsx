@@ -1,7 +1,7 @@
 import { editorPreferences, type EditorPreferences } from '../../lib/editorPreferences';
 import { useAutosave } from '../useAutosave';
 import { ErrorBoundary } from '../ErrorBoundary';
-import { PLUGINS, manifests, type PluginId } from '../../lib/pluginCatalog';
+import { CORE_PLUGINS, manifests, type PluginId } from '../../lib/pluginCatalog';
 import { PluginSurface } from '../workspace/PluginDisplay';
 import type { WallpaperLibrary } from './useWallpapers';
 import { CalendarImportPreferences, DailyTaskVisibility } from './CalendarImportPreferences';
@@ -211,7 +211,7 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
     ? <p role="alert">{rewardError} <button type="button" className="quiet-button" onClick={retryRewards}>Retry settings</button></p>
     : <p role="status">Loading categories and rewards…</p>;
   const setReading = (next: PeriodicRecognition) => { setRecognitionDraft(next); changed(); };
-  const inlinePlugin = PLUGINS.find((plugin) => plugin.id === section && !plugin.setup);
+  const inlinePlugin = CORE_PLUGINS.find((plugin) => plugin.id === section && !plugin.setup);
   const taskVisibility = {
     value: importsDraft ?? calendarImport ?? NO_CALENDAR_IMPORT,
     categories: taskCategories ?? [],

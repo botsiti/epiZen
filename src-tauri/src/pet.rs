@@ -38,7 +38,7 @@ pub fn remember_position(app: &AppHandle) {
 }
 fn create(app: &AppHandle) -> Result<WebviewWindow, String> {
     if let Some(window) = app.get_webview_window(LABEL) { return Ok(window); }
-    // Agent previews and E2E must stay on Desktop 2 instead of covering the user's Space.
+    // Keep all preview windows on the same Space as their own workspace.
     let all_workspaces = !cfg!(feature = "e2e") && std::env::var_os("EPIZEN_PREVIEW_DESKTOP_ONLY").is_none();
     let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("pet.html".into()))
         .title("Spike · Epizen").inner_size(WIDTH, HEIGHT).resizable(false)

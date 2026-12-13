@@ -18,9 +18,8 @@ Ordinary notes open in Live Preview by default. Switch between reading and editi
 - **Manage files safely.** Rename from the title with automatic incoming-link updates, duplicate,
   reveal in Finder, or move a note to recoverable trash from the sidebar. Saves check for external
   edits, and failed saves preserve your text.
-- **Choose your plugins.** New vaults start with Markdown. Enable Homepage, epiBase, Library,
-  Graph, Spike, Periodic notes, Habits, CBT, Check-ins, Quests, Statistics, Calendar, Focus timer and Menu bar in
-  Settings → Plugins. Existing vaults keep their workflow choices on upgrade.
+- **Choose your [Core Plugins](docs/FEATURES.md#core-plugins).** Settings → Core Plugins lists
+  the workflows included with Epizen. Enable them per vault. Existing choices survive upgrades.
 - **Use your Obsidian Bases with epiBase.** Open or import `.base` files and embed named views in notes.
   Configure tables, cards and lists with properties, nested filters, sorting, grouping, formulas
   and summaries. Edits remain ordinary YAML and Markdown with conflict-checked saves.
@@ -88,7 +87,7 @@ or OpenRouter transcription model. API usage is billed by that provider. On-devi
 uses Apple’s local speech model on supported macOS 26+ systems. macOS can download the language on first use. Older systems use Keyboard Dictation with Speech Recognition permission. Subscription spoken replies use the macOS
 system voice; API spoken replies are AI-generated.
 
-Enable **Settings → Plugins → Spike**, then choose **Configure → Set up Spike** to connect the
+Enable **Settings → Core Plugins → Spike**, then choose **Configure → Set up Spike** to connect the
 assistant, choose a profile note, configure dictation and show the desktop companion. The companion can be shown before connecting an AI
 account. Conversation history is scoped to the vault, and Export creates an ordinary Markdown
 transcript, including unsent text and unresolved changes, without replacing an existing file.
@@ -116,11 +115,11 @@ from the same panels. Disabling a plugin retains its choices and leaves Markdown
 
 For 0.27.0 and later, download the **macOS universal ZIP** from the release, unzip it and drag
 **Epizen.app** into Applications. The same app contains the Intel and Apple Silicon executables
-and its built-in plugins. The web interface targets the macOS WebKit shipped with Safari 16.4 or newer. Earlier releases offer an Apple Silicon ZIP. The release notes identify
+and its Core Plugins. The web interface targets the macOS WebKit shipped with Safari 16.4 or newer. Earlier releases offer an Apple Silicon ZIP. The release notes identify
 the signing status. An ad-hoc signed build may require approval in System Settings → Privacy &
 Security on first launch. Each archive has a SHA-256 checksum. [GitHub Releases](https://github.com/botsiti/epiZen/releases)
 
-Open a vault and choose **Settings → Plugins** to enable the workflows you want. Search is
+Open a vault and choose **Settings → Core Plugins** to enable the workflows you want. Search is
 available immediately with **⌘⇧F**. For example, enter `path:"Meeting notes/" file:review`
 or `task-todo:(call OR email)`. To keep an iCloud calendar out of daily tasks, open **Settings →
 Calendar → Daily note tasks** and choose **Calendar only** for that calendar. Routine calendars
@@ -139,7 +138,10 @@ cp -R demo-vault "$EPIZEN_DEMO/vault"
 EPIZEN_VAULT="$EPIZEN_DEMO/vault" npm run tauri dev
 ```
 
-`npm run check:fast` runs the daytime checks; `npm run check` also runs desktop E2E.
+`npm run check:fast` runs without opening windows. After `npm run tauri -- build --bundles app`,
+run `npm run smoke:local` to check the production build on a disposable vault in the background.
+Run visible desktop E2E on a hosted Mac with `gh workflow run full-check.yml --ref <pushed-branch>`.
+In a dedicated test session, `EPIZEN_ISOLATED_DESKTOP=1 npm run check` includes local changes.
 [AGENTS.md](AGENTS.md) describes the working agreement, [DESIGN.md](DESIGN.md) the interface,
-and [REVIEW.md](REVIEW.md) the review priorities. The [built-in plugin guide](docs/module-design.md#add-or-change-a-built-in-plugin) describes how to add a module, style it and test its dependencies. See [RELEASING.md](RELEASING.md) for versioning,
+and [REVIEW.md](REVIEW.md) the review priorities. The [Core Plugin guide](docs/module-design.md#add-or-change-a-core-plugin) describes how to add a module, style it and test its dependencies. See [RELEASING.md](RELEASING.md) for versioning,
 production builds and GitHub Releases.

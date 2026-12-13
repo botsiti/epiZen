@@ -39,7 +39,7 @@ describe('Language built-in plugin: CEFR placement, writing review, conscious st
 
   let dailyPath = '';
 
-  it('enables Language in Settings → Plugins without changing vault notes and opens Language beside CBT', async () => {
+  it('enables Language in Settings → Core Plugins without changing vault notes and opens Language beside CBT', async () => {
     const before = snapshotVault(root);
 
     await $('[data-testid="open-settings"]').click();

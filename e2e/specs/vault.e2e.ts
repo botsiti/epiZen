@@ -1878,6 +1878,32 @@ describe('the demo vault', () => {
     expect(readFileSync(today, 'utf8')).not.toMatch(/e2e focus[^\n]*\n {4}- \d\d:\d\d/);
   });
 
+  it('shows a menu bar Pomodoro on its daily task without a second start action', async () => {
+    await openTray();
+    const task = $('[aria-label="Start a round on e2e focus"]');
+    await task.$('[data-testid="tray-start-25"]').click();
+    await expect($('[data-testid="tray-now"]')).toHaveAttribute('data-state', 'running');
+    await $('[data-testid="tray-open-daily"]').click();
+    await browser.switchToWindow('main');
+    await showTab('Tasks');
+    const row = $('.task-item:has([aria-label="e2e focus"])');
+    await expect(row.$('[data-testid="task-focus-time"]')).toHaveAttribute('aria-label', 'Pomodoro remaining');
+    await expect(row.$('[data-testid="task-quick-focus"]')).not.toBeExisting();
+    await screenshot('47-daily-task-focus');
+    await openTray();
+    await $('[data-testid="tray-pause"]').click();
+    await expect($('[data-testid="tray-now"]')).toHaveAttribute('data-state', 'paused');
+    await $('[data-testid="tray-open-daily"]').click();
+    await browser.switchToWindow('main');
+    await expect(row.$('[data-testid="task-focus-time"]')).toHaveText(expect.stringContaining('Paused'));
+    await openTray();
+    await $('[data-testid="tray-stop"]').click();
+    await expect($('[data-testid="tray-now"]')).toHaveAttribute('data-state', 'idle');
+    await $('[data-testid="tray-open-daily"]').click();
+    await browser.switchToWindow('main');
+    await expect(row.$('[data-testid="task-quick-focus"]')).toBeExisting();
+  });
+
   it('folds a finished daily task in the menu bar and lets the user inspect it', async () => {
     await pressCommand('d', { shift: true });
     await showTab('Tasks');
@@ -2499,11 +2525,23 @@ describe('the demo vault', () => {
     const checkIn = $('.habit-label=Morning Forest journey').$('..');
     await checkIn.waitForDisplayed();
     const description = await checkIn.getAttribute('aria-describedby');
-    await browser.execute((id) => document.querySelector<HTMLElement>('[aria-describedby="' + id + '"]')?.focus(), description);
     const tooltip = $('[id="' + description + '"]');
+    await expect(tooltip).not.toBeDisplayed();
+    await screenshot('152-daily-habits');
+    // The embedded driver synthesizes mousemove without a pointer boundary
+    // crossing. Dispatch the actual over/out pair without moving the Mac cursor.
+    const point = (type: 'pointerover' | 'pointerout') => browser.execute((id, eventType) => {
+      const button = document.querySelector<HTMLElement>('[aria-describedby="' + id + '"]');
+      if (!button) throw new Error('The habit is no longer in the daily list.');
+      button.dispatchEvent(new PointerEvent(eventType, { bubbles: true, pointerType: 'mouse' }));
+    }, description, type);
+    await point('pointerover');
+    await expect(tooltip).toBeDisplayed();
     await expect(tooltip.$('span:first-child')).toHaveText('Current streak 1d');
     await expect(tooltip.$('span:last-child')).toHaveText('Record streak 1d');
     await screenshot('152-daily-habit-streaks');
+    await point('pointerout');
+    await expect(tooltip).not.toBeDisplayed();
   });
 
   it('searches habit artwork and deletes one confirmed routine without changing other notes', async () => {

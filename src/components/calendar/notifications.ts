@@ -1,7 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import type { TimerApi } from './useTimer';
 import { timerNotify, type BreakResponse } from '../../lib/api';
-import type { TimerEvent } from '../../lib/timer';
+import type { TimerEvent, TimerState } from '../../lib/timer';
 
 export interface BreakAlert {
   id: number;
@@ -49,10 +49,10 @@ export function buildBreakAlert(event: TimerEvent, id: number): BreakAlert {
       id,
       tone: 'rest',
       kicker: isLong ? `Long break ready · ${dur}` : `Short break ready · ${dur}`,
-      title: isLong ? 'Cycle complete. Time for a long break.' : 'You’ve got a Pomo. Time to relax.',
+      title: isLong ? 'Cycle complete. Time for a long break.' : 'Pomodoro complete. Time to relax.',
       body: `${taskPart}${event.minutes}m logged · ${cyclePart}`,
       action: 'start-break',
-      actionLabel: isLong ? `Relax · ${dur}` : `Relax · ${dur}`,
+      actionLabel: `Relax · ${dur}`,
       secondaryLabel: 'Skip',
       breakKind: event.breakKind,
       breakSeconds: event.breakSeconds,
@@ -101,6 +101,18 @@ export async function deliverSystemNotification(alert: BreakAlert, round?: numbe
     await timerNotify(alert.kicker, alert.title, alert.body, round, alert.preview);
   } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
     new Notification(alert.kicker, { body: `${alert.title}\n${alert.body}` });
+  }
+}
+
+/** The menu bar and Calendar can handle a prompt without clicking the in-app toast. */
+export function isCurrentBreakAlert(alert: BreakAlert, state: TimerState) {
+  if (alert.preview) return true;
+  if (!state.prefs.breakNotifications) return false;
+  switch (alert.action) {
+    case 'start-break': return !!state.pendingBreak;
+    case 'skip-break': return !!state.rest;
+    case 'pause': return !!state.session && state.session.pausedAt === undefined;
+    default: return !state.session && !state.rest && !state.pendingBreak;
   }
 }
 

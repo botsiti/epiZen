@@ -276,13 +276,22 @@ export function newTaskLabel(words: string): string {
 }
 
 /** The note's tasks that the snapshot describes: by focus-id when it has one, else by words and category. */
-function matching(text: string, want: TaskSnapshot) {
+function matching(tasks: readonly DayTask[], want: TaskSnapshot) {
   const label = asWritten(want.label);
   const category = want.category === undefined ? undefined : textIdentity(want.category);
-  const tasks = parseDay(text).tasks;
   return want.focusId
     ? tasks.filter((task) => focusIdOf(task.text) === want.focusId)
     : tasks.filter((task) => task.label === label && (task.category ? textIdentity(task.category.name) : undefined) === category);
+}
+
+function uniqueMatch(matches: DayTask[], line?: number) {
+  const found = matches.length > 1 ? matches.filter((task) => task.line === line) : matches;
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/** Resolve the same row for read-only indicators as for the eventual time entry. */
+export function taskLineFor(tasks: readonly DayTask[], want: TaskSnapshot) {
+  return uniqueMatch(matching(tasks, want), want.line)?.line;
 }
 
 /**
@@ -290,16 +299,15 @@ function matching(text: string, want: TaskSnapshot) {
  * tasks match and its line can't tell them apart.
  */
 export function findTask(text: string, want: TaskSnapshot): LineRef {
-  const matches = matching(text, want);
-  const found = matches.length > 1 ? matches.filter((task) => task.line === want.line) : matches;
-  const task = found.length === 1 ? found[0] : undefined;
+  const matches = matching(parseDay(text).tasks, want);
+  const task = uniqueMatch(matches, want.line);
   const label = asWritten(want.label);
   if (!task) throw new Error(matches.length ? `Two tasks read “${label}”, so Epizen can’t tell which one is meant` : `“${label}” is no longer in the note`);
   return { line: task.line, text: (text.split('\n')[task.line] ?? '').replace(/\r$/, '') };
 }
 
 /** True when the note has a task the snapshot describes, even if two do. */
-export const hasTask = (text: string, want: TaskSnapshot) => matching(text, want).length > 0;
+export const hasTask = (text: string, want: TaskSnapshot) => matching(parseDay(text).tasks, want).length > 0;
 
 /** Senioro's focus-id for a new one of the day's tasks: `YYYYMMDD-NN`, after the highest the note has. */
 export function nextFocusId(text: string, day: Date): string {

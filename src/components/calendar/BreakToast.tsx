@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { openNotificationSettings } from '../../lib/api';
 import { formatSeconds, restLeft, type Rest } from '../../lib/timer';
 import { useNow } from './useNow';
 import type { BreakAlert } from './notifications';
@@ -17,6 +18,7 @@ interface Props {
 /** Calm in-app Pomodoro break & return banner mounted inside `.workspace`. */
 export function BreakToast({ alert, rest, onStartBreak, onSkipBreak, onStartNext, onPause, onDismiss }: Props) {
   const pausedRef = useRef(false);
+  const [settingsFailed, setSettingsFailed] = useState(false);
   const now = useNow(Boolean(rest && alert.action === 'skip-break'), 500);
   const remaining = rest && alert.action === 'skip-break' ? restLeft(rest, now) : undefined;
 
@@ -88,7 +90,13 @@ export function BreakToast({ alert, rest, onStartBreak, onSkipBreak, onStartNext
           <span className="break-toast-kicker">{alert.kicker}</span>
           <strong className="break-toast-title">{alert.title}</strong>
           <p className="break-toast-body">{alert.body}</p>
-          {alert.deliveryError && <p className="break-toast-body" role="alert">{alert.deliveryError}</p>}
+          {alert.deliveryError && <div className="break-toast-warning">
+            <p role="alert">{settingsFailed ? 'Open System Settings → Notifications → Epizen.' : alert.deliveryError}</p>
+            <button type="button" onClick={() => {
+              setSettingsFailed(false);
+              void openNotificationSettings().catch(() => setSettingsFailed(true));
+            }}>Open notification settings</button>
+          </div>}
         </div>
         <button type="button" className="break-toast-close" aria-label="Dismiss notification" onClick={onDismiss} data-testid="break-toast-dismiss">
           ×

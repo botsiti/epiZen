@@ -41,17 +41,24 @@ afterEach(() => {
 
 it('rejects unavailable display setup before showing a test window', async () => {
   vi.stubEnv('EPIZEN_TEST_DISPLAY', 'Missing Retina display');
-  await expect(prepareWindow()).rejects.toThrow('The MacBook display is unavailable');
+  await expect(prepareWindow()).rejects.toThrow('Test display unavailable');
   expect(show).not.toHaveBeenCalled();
   expect(setAlwaysOnTop).not.toHaveBeenCalled();
 });
 
-it('does not show or raise a window when Desktop 2 cannot be verified', async () => {
-  vi.mocked(assertTestDesktop).mockImplementationOnce(() => { throw new Error('Desktop 2 is unavailable.'); });
-  await expect(prepareWindow()).rejects.toThrow('Desktop 2 is unavailable');
+it('does not show or raise a window in a shared session', async () => {
+  vi.mocked(assertTestDesktop).mockImplementationOnce(() => { throw new Error('Shared desktop.'); });
+  await expect(prepareWindow()).rejects.toThrow('Shared desktop');
   expect(show).not.toHaveBeenCalled();
   expect(setPosition).not.toHaveBeenCalled();
   expect(setAlwaysOnTop).not.toHaveBeenCalled();
+});
+
+it('uses the runner’s default display without repositioning', async () => {
+  vi.stubEnv('EPIZEN_TEST_DISPLAY', undefined);
+  await prepareWindow();
+  expect(setPosition).not.toHaveBeenCalled();
+  expect(show).toHaveBeenCalledOnce();
 });
 
 it('positions the requested Retina panel before showing the window without focusing it', async () => {

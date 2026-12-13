@@ -16,7 +16,7 @@ it('groups all periods in one section and retains drafts across periods and fail
   const application = within(nav.getByRole('group', { name: 'Application' }));
   expect(application.getByRole('button', { name: 'Hotkeys' })).toBeVisible();
   expect(application.getByRole('button', { name: 'Appearance' })).toBeVisible();
-  expect(within(nav.getByRole('group', { name: 'Built-in plugins' })).getByRole('button', { name: 'Plugins' })).toBeVisible();
+  expect(within(nav.getByRole('group', { name: 'Core Plugins' })).getByRole('button', { name: 'Manage all' })).toBeVisible();
   expect(nav.getByRole('button', { name: 'Periodic notes' })).toHaveAttribute('aria-current', 'page');
   expect(nav.queryByRole('button', { name: 'Daily notes' })).toBeNull();
   await user.clear(screen.getByLabelText('Daily notes folder'));
@@ -152,17 +152,17 @@ it('applies workspace and appearance edits independently while browsing sections
   expect(appearance).toHaveBeenCalledWith({ surface: 'glass', opacity: .72, motion: false });
 });
 
-it('keeps an unsaved Spike form while browsing settings and clears it on an explicit return to Plugins', async () => {
+it('keeps an unsaved Spike form while browsing settings and clears it on an explicit return to Core Plugins', async () => {
   const user = userEvent.setup();
   render(<SettingsScreen periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} folders={[]} birthDate="" podcasts={{ artwork: 'show' }}
-    onSave={vi.fn()} spikeSettings={(back) => <><input aria-label="Spike draft" defaultValue="" /><button type="button" onClick={back}>Back to Plugins</button></>} />);
+    onSave={vi.fn()} spikeSettings={(back) => <><input aria-label="Spike draft" defaultValue="" /><button type="button" onClick={back}>Back to Core Plugins</button></>} />);
   await user.click(screen.getByTestId('settings-nav-spike'));
   await user.type(screen.getByLabelText('Spike draft'), 'notes/profile.md');
   await user.click(screen.getByTestId('settings-nav-hotkeys'));
   expect(screen.queryByRole('textbox', { name: 'Spike draft' })).toBeNull();
   await user.click(screen.getByTestId('settings-nav-spike'));
   expect(screen.getByLabelText('Spike draft')).toHaveValue('notes/profile.md');
-  await user.click(screen.getByRole('button', { name: 'Back to Plugins' }));
+  await user.click(screen.getByRole('button', { name: 'Back to Core Plugins' }));
   expect(screen.queryByLabelText('Spike draft')).toBeNull();
 });
 

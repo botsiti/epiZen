@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { PLUGINS, type PluginId } from './pluginCatalog';
+import { CORE_PLUGINS, type PluginId } from './pluginCatalog';
 import { ALL_PLUGINS, NO_PLUGINS, DEFAULT_HOME_SECTIONS, DEFAULT_LANGUAGE_SETTINGS, checkInSettings, effectivePlugins, pluginPreferencesPatch, pluginSettings, savedCheckIns, savedLanguageSettings, setPlugin } from './plugins';
 
-describe('built-in plugins', () => {
+describe('Core Plugins', () => {
   it('starts new vaults with the Markdown core and preserves existing configured vaults', () => {
     expect(pluginSettings({}, '/new')).toEqual({ ...NO_PLUGINS, search: true });
     expect(pluginSettings({ vaults: { '/old': { complete: true } } }, '/old')).toEqual({ ...ALL_PLUGINS, spike: false, language: false });
@@ -97,10 +97,18 @@ it('keeps vault search available on upgrade and remembers an explicit disable', 
   expect(pluginSettings(saved, 'two').search).toBe(true);
 });
 
+it.each(CORE_PLUGINS)('restores $name and its dependencies only in the configured vault', ({ id }) => {
+  const enabled = setPlugin(NO_PLUGINS, id, true);
+  const settings = pluginPreferencesPatch({ vaults: { other: { plugins: NO_PLUGINS } } }, 'demo', enabled, DEFAULT_HOME_SECTIONS);
+  const reloaded = JSON.parse(JSON.stringify(settings)) as typeof settings;
+  expect(effectivePlugins(pluginSettings(reloaded, 'demo'))).toEqual(enabled);
+  expect(effectivePlugins(pluginSettings(reloaded, 'other'))).toEqual(NO_PLUGINS);
+});
+
 it('preserves independent workflows for every pair of plugin switches', () => {
   const dailyWorkflows = new Set<PluginId>(['cbt', 'checkins', 'habits', 'language', 'quests', 'statistics', 'timer']);
-  for (const { id: first } of PLUGINS) {
-    for (const { id: second } of PLUGINS) {
+  for (const { id: first } of CORE_PLUGINS) {
+    for (const { id: second } of CORE_PLUGINS) {
       // Start from a Markdown vault, opt into two workflows, then remove one.
       const configured = setPlugin(setPlugin(NO_PLUGINS, first, true), second, true);
       expect(Object.keys(configured).filter((key) => configured[key as PluginId]).sort()).toEqual(

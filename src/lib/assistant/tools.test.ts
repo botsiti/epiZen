@@ -193,5 +193,5 @@ it('opens Language without writing an existing daily note, creates tailored exer
     ...context,
     features: { periodic: true, cbt: true, quests: true, library: true, calendar: true, language: false },
   });
-  await expect(execute(call('open_language', {}), signal())).rejects.toThrow('Enable Language in Settings → Plugins');
+  await expect(execute(call('open_language', {}), signal())).rejects.toThrow('Enable Language in Settings → Core Plugins');
 });

@@ -2,6 +2,9 @@ import { focusRecording } from '../lib/api';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { initialTimer, skipBreakToFocus, start, startRest, tick, type TimerState } from '../lib/timer';
+import { panelView } from '../lib/tray';
+import { TrayPanel } from './TrayPanel';
 import { FocusSound } from './FocusSound';
 
 vi.mock('../lib/api', () => ({ focusRecording: vi.fn() }));
@@ -65,6 +68,65 @@ describe('focus sounds', () => {
     await user.click(screen.getByRole('button', { name: 'Play White noise' }));
     expect(contexts).toHaveLength(1);
     expect(active.resume).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['skip', 'manual', 'automatic'])('resumes the same loop and volume after a %s break', async (flow) => {
+    const user = userEvent.setup(), { contexts } = mockAudio();
+    const task = { path: 'today.md', day: '2026-09-01', line: 1, label: 'Review' };
+    const now = new Date(2026, 8, 1, 13).getTime(), finished = now + 25 * 60_000;
+    const base = initialTimer();
+    base.prefs.autoStartBreak = base.prefs.autoStartPomodoro = flow === 'automatic';
+    const running = start(base, now, { id: 'round', task, mode: 'pomodoro', minutes: 25 });
+    const show = (timer: TimerState) => <TrayPanel now={now} send={vi.fn()} onOpen={vi.fn()} onQuit={vi.fn()}
+      view={panelView({ vault: 'demo', today: new Date(now), timer, unwritten: 0 })} />;
+    const { rerender } = render(show(running));
+    await user.click(screen.getByRole('button', { name: 'Sound' }));
+    await user.click(screen.getByRole('button', { name: 'Play Brown noise' }));
+    await screen.findByRole('button', { name: 'Pause Brown noise' });
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '62' } });
+    const audio = contexts[0]!;
+    const done = tick(running, finished).state;
+    rerender(show(done));
+    expect(audio.suspend).toHaveBeenCalledOnce();
+    expect(audio.close).not.toHaveBeenCalled();
+    expect(audio.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(0.62 ** 2, 1, 0.03);
+    if (flow === 'skip') {
+      rerender(show(skipBreakToFocus(done, finished, 'next')));
+    } else {
+      const rest = done.rest ? done : startRest(done, finished);
+      rerender(show(rest));
+      expect(screen.getByRole('slider')).toHaveValue('62');
+      const end = finished + rest.rest!.seconds * 1000;
+      const ready = tick(rest, end, () => 'next').state;
+      rerender(show(ready));
+      if (flow === 'manual') {
+        expect(audio.resume).toHaveBeenCalledOnce();
+        rerender(show(start(ready, end, { id: 'next', task, mode: 'pomodoro', minutes: 25 })));
+      }
+    }
+    await screen.findByRole('button', { name: 'Pause Brown noise' });
+    expect(contexts).toHaveLength(1);
+    expect(audio.source.start).toHaveBeenCalledOnce();
+    expect(audio.resume).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('slider')).toHaveValue('62');
+    expect(audio.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(0.62 ** 2, 1, 0.03);
+  });
+
+  it('keeps manual pauses and independent playback separate from automatic restarts', async () => {
+    const user = userEvent.setup(), { contexts } = mockAudio();
+    const { rerender } = render(<FocusSound expanded />);
+    await user.click(screen.getByRole('button', { name: 'Rain' }));
+    vi.mocked(focusRecording).mockResolvedValue(new ArrayBuffer(32));
+    await user.click(screen.getByRole('button', { name: 'Play Rain' }));
+    await screen.findByRole('button', { name: 'Pause Rain' });
+    rerender(<FocusSound expanded phase="break" />);
+    expect(contexts[0]?.suspend).not.toHaveBeenCalled();
+    rerender(<FocusSound expanded phase="pomodoro" />);
+    await user.click(screen.getByRole('button', { name: 'Pause Rain' }));
+    rerender(<FocusSound expanded phase="break" />);
+    rerender(<FocusSound expanded phase="pomodoro" />);
+    expect(screen.getByRole('button', { name: 'Play Rain' })).toBeVisible();
+    expect(contexts[0]?.resume).toHaveBeenCalledOnce();
   });
 
   it('recovers from a failed start and keeps one sound active when switching', async () => {

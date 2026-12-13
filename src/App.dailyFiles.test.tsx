@@ -1,3 +1,5 @@
+import { emit } from '@tauri-apps/api/event';
+import { startCommand, type PanelView, type TrayCommand } from './lib/tray';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -30,9 +32,11 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
       task: { path: previous, vault: root, day: '2026-11-25', line: 0, label: 'Plan' },
     } };
   }
+  let panel: PanelView | undefined;
   mockIPC((command, args) => {
     const { path, text, expected, patch } = args as { path: string; text: string; expected: string; patch: Settings };
     switch (command) {
+      case 'tray_publish': panel = (args as { status: { panel?: PanelView } }).status.panel; return;
       case 'vault_status': return { state: 'open', root, name: 'Test', dailyNaming: { folder: 'Calendar', format: 'YYYY/[days ]YYYY/DD.MM.YYYY' } };
       case 'read_vault_snapshot': return { files: [...notes.keys()].map((path) => ({ path, kind: 'note' })), folders: ['Notes', 'Notes/Projects'], notes: [...notes].map(([path, text]) => ({ path, text })) };
       case 'list_files': return [...notes.keys()].map((path) => ({ path, kind: 'note' }));
@@ -68,12 +72,53 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
   Element.prototype.scrollTo = vi.fn();
   const user = userEvent.setup();
   render(<App />);
-  return { notes, settings, user };
+  return { notes, settings, user, panel: () => panel };
 }
 
 afterEach(async () => {
   await act(async () => { cleanup(); await Promise.resolve(); });
   clearMocks();
+});
+
+it('keeps the daily task and break prompt in sync with a menu bar Pomodoro', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const now = Date.parse('2026-11-25T21:15:00Z');
+    vi.setSystemTime(now);
+    const text = '- [ ] #daily/code — Plan [minutes::0]';
+    const daily = builtInPeriodicText('day', new Date(2026, 10, 26)).replace('### Tasks', '### Tasks\n' + text);
+    const { notes, user, panel } = workspace([[target, daily]], false, undefined, 'Europe/Moscow');
+    const before = new Map(notes);
+    await screen.findByTestId('markdown-home');
+    const tray = async (payload: TrayCommand) => act(async () => {
+      await emit('epizen://tray-command', { ...payload, scope: root });
+    });
+    await waitFor(() => expect(panel()?.tasks[0]?.label).toBe('Plan'));
+    const view = panel()!;
+    await tray(startCommand(view.day, view.tasks[0]!, { mode: 'pomodoro', minutes: 25 }));
+    await waitFor(() => expect(panel()?.tasks[0]?.current).toBe(true));
+    await tray({ kind: 'open', destination: 'daily-note' });
+    await user.click(await screen.findByRole('tab', { name: 'Tasks' }));
+    expect(await screen.findByTestId('task-focus-time')).toHaveTextContent('25:00');
+    expect(screen.queryByTestId('task-quick-focus')).toBeNull();
+    vi.setSystemTime(now + 60_000);
+    await tray({ kind: 'pause' });
+    expect(screen.getByTestId('task-focus-time')).toHaveTextContent('Paused 24:00');
+    await tray({ kind: 'resume' });
+    expect(notes).toEqual(before);
+    vi.setSystemTime(now + 25 * 60_000);
+    await act(async () => { await emit('epizen://timer-due'); });
+    expect(await screen.findByTestId('break-toast')).toHaveTextContent('Pomodoro complete');
+    await waitFor(() => expect(notes.get(target)).toContain('Plan [minutes::25]'));
+    before.set(target, notes.get(target)!);
+    await tray({ kind: 'skip-break' });
+    expect(await screen.findByTestId('task-focus-time')).toHaveTextContent('25:00');
+    expect(screen.queryByTestId('break-toast')).toBeNull();
+    await tray({ kind: 'stop' });
+    expect(screen.getByTestId('task-quick-focus')).toBeInTheDocument();
+    expect(notes).toEqual(before);
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+  } finally { vi.useRealTimers(); }
 });
 
 it('starts and logs focus against the calendar day when its date differs from the Mac', async () => {

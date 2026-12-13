@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { initialTimer } from '../../lib/timer';
+import { initialTimer, pause, start, startRest } from '../../lib/timer';
 import { timerNotify } from '../../lib/api';
-import { applyBreakResponse, deliverSystemNotification, testBreakAlert } from './notifications';
+import { applyBreakResponse, buildBreakAlert, deliverSystemNotification, isCurrentBreakAlert, testBreakAlert } from './notifications';
 
 vi.mock('../../lib/api', () => ({ timerNotify: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }));
@@ -13,6 +13,35 @@ it('sends the toast copy and preview flag to Epizen and surfaces denied delivery
   expect(timerNotify).toHaveBeenCalledWith(preview.kicker, preview.title, preview.body, undefined, true);
   vi.mocked(timerNotify).mockRejectedValueOnce(new Error('Notifications disabled'));
   await expect(deliverSystemNotification(preview)).rejects.toThrow('Notifications disabled');
+});
+
+it('sends real focus completions to Notification Center with actions only for the waiting round', async () => {
+  const alert = buildBreakAlert({ kind: 'focus', breakKind: 'short', breakSeconds: 300, autoStarted: false,
+    task: { day: '2026-12-11', line: 3, path: 'day.md', label: 'Review' }, minutes: 25, cycleCompleted: 1, cycleTarget: 4 }, 1);
+  await deliverSystemNotification(alert, 1234);
+  expect(timerNotify).toHaveBeenCalledWith('Short break ready · 5 min', expect.stringContaining('Pomodoro complete'),
+    expect.stringContaining('Review'), 1234, undefined);
+  const rest = buildBreakAlert({ kind: 'rest', breakKind: 'short', autoStartedFocus: false, nextMinutes: 25 }, 2);
+  await deliverSystemNotification(rest);
+  expect(timerNotify).toHaveBeenLastCalledWith('Break complete', rest.title, rest.body, undefined, undefined);
+});
+
+it('retires each break action as soon as another timer surface handles it', () => {
+  const idle = initialTimer();
+  const task = { day: '2026-12-11', line: 3, path: 'day.md', label: 'Review' };
+  const rest = startRest(idle, 1000);
+  const next = start(idle, 2000, { id: 'new', task, minutes: 25, mode: 'pomodoro' });
+  const ready = buildBreakAlert({ kind: 'rest', breakKind: 'short', autoStartedFocus: false, task, nextMinutes: 25 }, 1);
+  expect(isCurrentBreakAlert(ready, idle)).toBe(true);
+  expect(isCurrentBreakAlert(ready, next)).toBe(false);
+  const active = buildBreakAlert({ kind: 'rest', breakKind: 'short', autoStartedFocus: true, task, nextMinutes: 25 }, 2);
+  expect(isCurrentBreakAlert(active, next)).toBe(true);
+  expect(isCurrentBreakAlert(active, pause(next, 3000))).toBe(false);
+  const relaxing = buildBreakAlert({ kind: 'focus', breakKind: 'short', breakSeconds: 300, autoStarted: true,
+    task, minutes: 25, cycleCompleted: 1, cycleTarget: 4 }, 3);
+  expect(isCurrentBreakAlert(relaxing, rest)).toBe(true);
+  expect(isCurrentBreakAlert(relaxing, idle)).toBe(false);
+  expect(isCurrentBreakAlert(testBreakAlert(4, 300), next)).toBe(true);
 });
 
 it('limits native Start break and Skip actions to the current pending round, vault and day', () => {
