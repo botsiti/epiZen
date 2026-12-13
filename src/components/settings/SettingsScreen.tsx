@@ -1,3 +1,4 @@
+import { AgentAccess } from '../connector/AgentAccess';
 import { editorPreferences, type EditorPreferences } from '../../lib/editorPreferences';
 import { useAutosave } from '../useAutosave';
 import { ErrorBoundary } from '../ErrorBoundary';
@@ -250,6 +251,7 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
       {liveSettings ? <PluginSurface id={section}>{running[section] && (!plugins || effectivePlugins(plugins)[section])
         ? section === 'habits' ? habitSettings : timerSettings?.()
         : <p className="preferences-footnote">Enable {active.title} to use these controls.</p>}</PluginSurface>
+        : section === 'agents' ? <AgentAccess />
         : section === 'appearance' && appearance && onSaveAppearance ? <AppearancePreferences library={wallpaperLibrary} value={appearanceDraft ?? appearance} onChange={setAppearanceDraft} onSave={onSaveAppearance} nativeError={appearanceError} /> : section === 'spike' ? null : section === 'hotkeys' ? <ShortcutReference fileKeys={fileKeys} onSave={onSaveFileKeys} /> : <form id={id} className="preferences-form" onSubmit={(event) => event.preventDefault()}>
         <fieldset className="preferences-fields">
           {(section === 'plugins' || section === 'menubar') && menuBarNotice}

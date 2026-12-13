@@ -25,6 +25,7 @@ mod rewards;
 mod settings;
 mod tray;
 mod timer_notifications;
+mod connector;
 mod vault;
 mod vault_management;
 
@@ -513,6 +514,7 @@ pub fn run() {
     }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(connector::Connector::default())
         .manage(Closing::default())
         .manage(assistant::Assistant::default())
         .manage(pet::Pet::default())
@@ -636,6 +638,7 @@ pub fn run() {
             calendar_update,
             calendar_delete,
             calendar_open_settings,
+            connector::connector_start, connector::connector_stop, connector::connector_reply,
             timer_notifications::prepare_timer_notifications, timer_notifications::open_notification_settings,
             timer_notifications::timer_notify, timer_notifications::take_break_response,
             tray::tray_publish,

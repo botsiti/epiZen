@@ -6,8 +6,8 @@ import { conversationMarkdown, newConversation, parseConversation, parseConversa
 import { assistantTools, assertToolAvailable, createToolHandler } from '../../lib/assistant/tools';
 import type { AgentRun, AssistantContext, AssistantProvider, OpenLanguageRequest, ResponseItem, ToolCall, ToolResult } from '../../lib/assistant/types';
 import { parseLanguageCommand } from '../../lib/language/commands';
-import { KINDS, noteFileName } from '../../lib/library';
-import { parseSearch, readDetails, searchRequests, type Service } from '../../lib/lookup';
+import { noteFileName } from '../../lib/library';
+import { searchCatalog } from '../library/searchCatalog';
 import { trackSave } from '../../lib/saving';
 
 export interface AssistantHost {
@@ -64,15 +64,7 @@ export class AssistantController {
     this.executeTool = createToolHandler(root, {
       newDayText: async (date) => this.host.newDayText?.(date),
       context: () => this.context(), readNote: api.assistantReadNote,
-      lookupMedia: async (kind, query) => {
-        const source = KINDS.find((spec) => spec.kind === kind)?.source;
-        if (!source) return [];
-        const answers: Partial<Record<Service, unknown>> = {};
-        const results = await Promise.allSettled(searchRequests(source, query).map(async ({ service, url }) => { answers[service] = await api.lookupJson(url); }));
-        if (results.every((result) => result.status === 'rejected') && results.length) throw new Error('The catalogue is unavailable. You can still enter this title manually.');
-        const found = parseSearch(source, answers).slice(0, 8);
-        return Promise.all(found.map((result) => readDetails(result, api.lookupJson).catch(() => result)));
-      },
+      lookupMedia: searchCatalog,
       listCalendars: api.listCalendars,
       listEvents: api.calendarEvents,
       searchConversations: (root, query) => api.assistantSearchChats(root, query, this.snapshot.thread.messages.at(-1)?.id),

@@ -126,6 +126,11 @@ Calendar → Daily note tasks** and choose **Calendar only** for that calendar. 
 start with this choice unless they already have an explicit import preference.
 
 
+## Local agent connector preview
+
+[Connect a desktop agent](docs/agent-connector.md) to the open vault using the optional plugin in
+this branch. Access starts off and ends when you switch vaults or quit.
+
 ## Develop and verify
 
 Use the Node version in `.nvmrc` and the Rust toolchain in `rust-toolchain.toml`.

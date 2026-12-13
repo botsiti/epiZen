@@ -291,3 +291,11 @@ export async function chooseWallpaper(): Promise<Wallpaper | undefined> {
   return item ? wallpaperMedia(item) : undefined;
 }
 export const removeWallpaper = (id: string) => invoke<void>('remove_wallpaper', { id });
+
+// An opt-in local agent session is tied to one open vault and the main window.
+export const startAgentAccess = (root: string, scope: string) => invoke<void>('connector_start', { root, scope });
+export const stopAgentAccess = (scope: string) => invoke<void>('connector_stop', { scope });
+export const replyToAgent = (scope: string, serial: number, result: Record<string, unknown>) => invoke<void>('connector_reply', { scope, serial, result });
+export interface AgentRequest { scope: string; serial: number; tool: string; arguments: Record<string, unknown> }
+export const onAgentRequest = (fn: (request: AgentRequest) => void) =>
+  listen<AgentRequest>('epizen://agent-request', ({ payload }) => fn(payload));

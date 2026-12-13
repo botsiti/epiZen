@@ -1,3 +1,5 @@
+import { AgentAccessProvider, AgentStatus } from './components/connector/AgentAccess';
+import type { AssistantContext, OpenLanguageRequest } from './lib/assistant/types';
 import { parseNote } from './lib/frontmatter';
 import { isLanguageLessonNote, isLanguageStudyNote } from './lib/language/markdown';
 import { PluginShortcuts, type PluginDestination } from './components/workspace/PluginShortcuts';
@@ -365,6 +367,7 @@ export function App() {
       rawSection === 'plugins' ||
       rawSection === 'files' ||
       rawSection === 'hotkeys' ||
+      rawSection === 'agents' ||
       rawSection === 'appearance'
         ? rawSection
         : 'plugins';
@@ -549,7 +552,7 @@ export function App() {
     setTexts((prev) => new Map(prev).set(path, text));
     setFiles((prev) => prev.map((file) => file.path === path ? { ...file, modified: Date.now(), size: new TextEncoder().encode(text).length } : file));
   }, []);
-  const languageNoteSaved = useCallback((path: string, text: string) => {
+  const indexSavedNote = useCallback((path: string, text: string) => {
     const size = new TextEncoder().encode(text).length;
     const modified = Date.now();
     setTexts((prev) => new Map(prev).set(path, text));
@@ -985,7 +988,10 @@ export function App() {
     if (action === 'reveal') void revealNote(path).catch((err: unknown) => setFileActionError(`Could not reveal the note: ${reason(err)}`));
     else setNoteAction({ path, action });
   }, []);
-  const runNoteAction = useCallback(async (action: Exclude<NoteAction, 'reveal'>, path: string, name: string) => {
+  const runNoteAction = useCallback(async (action: Exclude<NoteAction, 'reveal'>, path: string, name: string, reviewed?: string) => {
+    const confirmSource = (text: string) => {
+      if (reviewed !== undefined && text !== reviewed) throw new Error('This note changed after the agent proposed the action. Review it again.');
+    };
     if (!vault || fileOperation.current) throw new Error('Wait for the current file action to finish.');
     fileOperation.current = true;
     setFileBusy(true);
@@ -1001,6 +1007,7 @@ export function App() {
       }
       if (action === 'delete') {
         const expected = await readNote(path, vault);
+        confirmSource(expected);
         await trashNote(path, expected, vault);
         update((previous) => previous.tabs.filter((item) => notePath(currentView(item)) === path).reduce((next, item) => closeTab(next, item.id), previous));
         setFiles((previous) => previous.filter((file) => file.path !== path));
@@ -1015,6 +1022,7 @@ export function App() {
       if (destination === path) return;
       if (action === 'duplicate') {
         const expected = await readNote(path, vault);
+        confirmSource(expected);
         await createNote(destination, expected, vault);
         setFiles((previous) => [...previous, { path: destination, kind: 'note' }]);
         setTexts((previous) => new Map(previous).set(destination, expected));
@@ -1024,6 +1032,7 @@ export function App() {
       const [snapshot, found, latest] = await Promise.all([readAllNotes(), listFiles(), getSettings()]);
       const source = snapshot.find((note) => note.path === path);
       if (!source) throw new Error('This note is no longer in the vault.');
+      confirmSource(source.text);
       const scoped = vaultPreferences(latest, vault, dailyNaming, locations);
       const linkEdits = renameLinkEdits(scoped.fileDefaults.updateLinks ? snapshot : [source], found, path, destination);
       const patch = relocatedNoteSettings(latest, vault, path, destination, source.text, scoped.periodic, scoped.recognition);
@@ -1256,13 +1265,53 @@ export function App() {
   };
   const commands = [
     { name: 'Settings', run: () => go({ kind: 'settings' }) },
+    { name: 'Agent access', run: () => go({ kind: 'settings', section: 'agents' }) },
     { name: 'Manage Core Plugins', run: () => go({ kind: 'settings', section: 'plugins' }) },
     ...CORE_PLUGINS.filter(({ id }) => plugins[id]).map(({ id, name, setup }) => ({
       name, run: pluginCommands[id] ?? (() => go({ kind: 'settings', section: setup?.page ?? id })),
     })),
   ];
 
+  const agentContext: AssistantContext = { root: status.root, now, calendarTimeZone, questAreas, questPresets, files, texts, currentPath: frontNote, dailyPath: assistantCatalog.index.get(periodKey('day', now)), dailyAmbiguous: !assistantCatalog.index.has(periodKey('day', now)) && (assistantCatalog.matches.get(periodKey('day', now))?.length ?? 0) > 1, periodic, recognition, languageFolder: languageSettings.folders.english, features: { periodic: plugins.periodic, cbt: plugins.cbt, quests: plugins.quests, library: plugins.library, calendar: plugins.calendar, language: plugins.language }, settings: assistantSettings };
+  const openLanguage = (request: OpenLanguageRequest) => {
+    const targetDate = (request.date ? parseDate(request.date, 'YYYY-MM-DD') : undefined) ?? now;
+    languageFocusTokenRef.current += 1;
+    setAssistantLanguage({
+      dateIso: formatDate(targetDate, 'YYYY-MM-DD'),
+      focus: {
+        token: languageFocusTokenRef.current,
+        intent: request.intent,
+        mode: request.mode,
+        topic: request.topic,
+      },
+    });
+    const existingDayPath = periodicNotes.get(periodKey('day', targetDate));
+    if (existingDayPath) openNote(existingDayPath);
+    else if (plugins.periodic) openPeriodicOrSay('day', targetDate);
+  };
   return (
+    <AgentAccessProvider key={status.root} host={{
+      context: agentContext, plugins, dayOf, links, library, habits: habitCatalog.habits, quests, categories,
+      metrics: features.checkIns.metrics, scales: dailyFacts.scales, exclusions: inheritedExclusions, timer: timer.state, clock: timer, editing: editingPath, newDayText,
+      saved: indexSavedNote, folders, refresh,
+      file: plan => runNoteAction(plan.action, plan.path, plan.name, plan.before),
+      open: result => {
+        if (result.openLanguage) openLanguage(result.openLanguage);
+        else if (result.openPath) {
+          if (result.openCbt) setAssistantCbt({ path: result.openPath, token: Date.now(), start: result.startCbt });
+          openNote(result.openPath);
+        }
+      },
+      navigate: id => {
+        if (id === 'settings') { openSettingsSection('plugins'); return; }
+        const plugin = CORE_PLUGINS.find(p => p.id === id);
+        if (!plugin || !plugins[plugin.id]) throw new Error('Choose an enabled Core Plugin.');
+        if (['cbt', 'periodic', 'language'].includes(plugin.id)) throw new Error('Use start_cbt, open_period or open_language.');
+        const navigate = pluginCommands[plugin.id];
+        if (navigate) navigate();
+        else openSettingsSection(plugin.id);
+      },
+    }}>
     <PluginDisplayProvider value={pluginDisplay}><CategoryColors.Provider value={taskColor}><div className={['app', right.open && !assistantOpen && 'has-right', assistantOpen && 'has-assistant', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
       onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
@@ -1326,6 +1375,7 @@ export function App() {
       />}
       <div className="workspace" ref={workspaceRef}>
         <TabBar
+          agentStatus={<AgentStatus />}
           ws={ws}
           onActivate={(id) => update((prev) => activate(prev, id))}
           onClose={(id) => update((prev) => closeTab(prev, id))}
@@ -1434,7 +1484,7 @@ export function App() {
                 onEditingChange={(editing) => setEditing(tab.id, editing)}
                 onRename={() => chooseNoteAction(view.path, 'rename')}
                 onSaved={noteSaved}
-                onLanguageSaved={languageNoteSaved}
+                onLanguageSaved={indexSavedNote}
                 languageNote={{ enabled: plugins.language, settings: languageSettings, aiConfig: languageAiConfig, texts }}
                 onRefreshVault={refresh}
                 onOpenSettings={openSettingsSection}
@@ -1566,22 +1616,8 @@ export function App() {
           onOpen={openNote}
         />
       )}
-      {plugins.spike && <AssistantWorkspace newDayText={newDayText} glass={appearance.surface === 'glass'} key={status.root} context={{ root: status.root, now, calendarTimeZone, questAreas, questPresets, files, texts, currentPath: frontNote, dailyPath: assistantCatalog.index.get(periodKey('day', now)), dailyAmbiguous: !assistantCatalog.index.has(periodKey('day', now)) && (assistantCatalog.matches.get(periodKey('day', now))?.length ?? 0) > 1, periodic, recognition, languageFolder: languageSettings.folders.english, features: { periodic: plugins.periodic, cbt: plugins.cbt, quests: plugins.quests, library: plugins.library, calendar: plugins.calendar, language: plugins.language }, settings: assistantSettings }} open={assistantOpen} onOpen={() => setAssistantOpen(true)} onClose={() => setAssistantOpen(false)} onSaved={noteSaved} onRefresh={refresh} onOpenCalendar={(time) => { setAssistantCalendar({ time, token: Date.now() }); go({ kind: 'calendar' }); }} onOpenNote={(path, cbt, start) => { if (cbt) setAssistantCbt({ path, token: Date.now(), start }); openNote(path); }} onOpenLanguage={(request) => {
-        const targetDate = (request.date ? parseDate(request.date, 'YYYY-MM-DD') : undefined) ?? now;
-        languageFocusTokenRef.current += 1;
-        setAssistantLanguage({
-          dateIso: formatDate(targetDate, 'YYYY-MM-DD'),
-          focus: {
-            token: languageFocusTokenRef.current,
-            intent: request.intent,
-            mode: request.mode,
-            topic: request.topic,
-          },
-        });
-        const existingDayPath = periodicNotes.get(periodKey('day', targetDate));
-        if (existingDayPath) openNote(existingDayPath);
-        else if (plugins.periodic) openPeriodicOrSay('day', targetDate);
-      }} onSaveSettings={saveAssistantSettings} />}
+      {plugins.spike && <AssistantWorkspace newDayText={newDayText} glass={appearance.surface === 'glass'} key={status.root} context={agentContext} open={assistantOpen} onOpen={() => setAssistantOpen(true)} onClose={() => setAssistantOpen(false)} onSaved={noteSaved} onRefresh={refresh} onOpenCalendar={(time) => { setAssistantCalendar({ time, token: Date.now() }); go({ kind: 'calendar' }); }} onOpenNote={(path, cbt, start) => { if (cbt) setAssistantCbt({ path, token: Date.now(), start }); openNote(path); }} onOpenLanguage={openLanguage} onSaveSettings={saveAssistantSettings} />}
     </div></CategoryColors.Provider></PluginDisplayProvider>
+    </AgentAccessProvider>
   );
 }

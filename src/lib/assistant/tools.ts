@@ -84,6 +84,8 @@ export const assistantTools = (areas: readonly { name: string }[] = SPHERES): Re
 ];
 
 export interface AssistantToolPorts {
+  /** A local paged reader can request a larger intermediate snapshot than a model prompt. */
+  notePreviewLimit?: number;
   newDayText?: (date: Date) => Promise<string | undefined>;
   context: () => AssistantContext;
   readNote: (root: string, path: string) => Promise<string>;
@@ -157,7 +159,8 @@ export function createToolHandler(root: string, ports: AssistantToolPorts) {
       }
       case 'read_note': {
         const path = string(args, 'path', 1024), value = await readFresh(path); read.set(path, value);
-        return { value: { path, text: value.slice(0, 40000), truncated: value.length > 40000 } };
+        const limit = ports.notePreviewLimit ?? 40000;
+        return { value: { path, text: value.slice(0, limit), truncated: value.length > limit } };
       }
       case 'lookup_media': {
         const kind = string(args, 'kind') as MediaKind;
