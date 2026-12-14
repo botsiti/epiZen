@@ -8,7 +8,8 @@ import { addDays, addMonths, formatDate, isoWeek, monthGrid, sameDay, startOfMon
 import { averageSleepMinutes } from '../../lib/sleep';
 import { formatMinutes } from '../../lib/day';
 import { rollup, spread, type DayEntry, type Rollup } from '../../lib/rollup';
-import { Donut, LineChart, Ring, Sparkline } from './charts';
+import { Trend } from './Trend';
+import { Donut, Ring, Sparkline } from './charts';
 import { order } from './effects';
 import { CountUp } from './motion';
 import { Bar, CategoryBars, Covers, HabitGrid, Hero, NavButton, Section, Tabs, Tile } from './parts';
@@ -97,7 +98,7 @@ export function WeekPage({ spec, path, text, actions }: Props) {
         {tab === 'Quests' && (
           <>
             <QuestComposer presets={spec.questPresets} areas={spec.questAreas} scope="weekly" onAdd={actions.onAddQuest} />
-            <QuestBoard
+            <QuestBoard presets={spec.questPresets}
               quests={questsIn(spec.quests, monday, addDays(monday, 7))}
               art={spec.art}
               today={today()}
@@ -178,7 +179,7 @@ export function MonthPage({ spec, path, text, actions, files }: Props) {
         {tab === 'Quests' && (
           <>
             <QuestComposer presets={spec.questPresets} areas={spec.questAreas} scope="monthly" onAdd={actions.onAddQuest} />
-            <QuestBoard
+            <QuestBoard presets={spec.questPresets}
               quests={questsIn(spec.quests, first, next)}
               art={spec.art}
               today={now}
@@ -459,27 +460,16 @@ function Habits({ sum, labels }: { sum: Rollup; labels: string[] }) {
 
 function Stats({ sum, spec, labels }: { sum: Rollup; spec: PeriodicSpec; labels: string[] }) {
   const metrics = METRICS.filter(({ key }) => sum.average(key) !== undefined);
-  const scale = Math.max(...METRICS.map(({ key }) => spec.scales[key] ?? 5));
+  const scale = Math.max(1, ...metrics.map(({ key }) => spec.scales[key] ?? 5));
   const done = spread(sum.series('done'));
   return (
     <>
-      {metrics.length > 0 && <Section title="How the days felt" note={metrics.map(({ label }) => label).join(' · ')}>
-        <div className="card glass rise chart-card">
-          <LineChart series={metrics.map(({ key, label, color }) => ({ label, color, values: sum.series(key) }))} max={scale} labels={labels} />
-          <ul className="chart-legend">
-            {metrics.map(({ key, label, color }) => (
-              <li key={key}>
-                <span className="chip-dot" style={{ background: color }} />
-                {label} <span className="faint">{sum.average(key) ?? '—'}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
+      {metrics.length > 0 && <Section title="How the days felt" note={metrics.length === 1 ? metrics[0]!.label + ' · Average ' + sum.average(metrics[0]!.key) : undefined}>
+        <Trend series={metrics.map(({ key, label, color }) => ({ label, color, values: sum.series(key), average: sum.average(key) }))} max={scale} labels={labels} />
       </Section>}
-      <Section title="Plan done" note={done ? `min ${done.min}% · median ${done.median}% · average ${done.mean}% · max ${done.max}%` : undefined} i={1}>
-        <div className="card glass rise chart-card">
-          <LineChart series={[{ label: 'Plan done', color: 'var(--accent)', values: sum.series('done') }]} max={100} labels={labels} height={150} />
-        </div>
+      <Section title="Plan done" note={done ? `Average ${done.mean}% · Median ${done.median}% · Range ${done.min}–${done.max}%` : undefined} i={1}>
+        {done ? <Trend series={[{ label: 'Plan done', color: 'var(--accent)', values: sum.series('done') }]} max={100} labels={labels} height={150} unit="%" />
+          : <p className="empty-line">No plan completion recorded in this period.</p>}
       </Section>
       <Section title="Where the time went" note={formatMinutes(sum.totals.logged)} i={2}>
         {sum.byCategory.length ? (

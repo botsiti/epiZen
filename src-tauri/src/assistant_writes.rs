@@ -29,7 +29,7 @@ pub fn apply_note(vault: &Vault, settings: &Settings, action: &NoteAction) -> Re
         return Err("This assistant action is too large or has no identifier.".to_owned());
     }
     let mark = fingerprint(action)?;
-    let mut receipts: Vec<Receipt> = serde_json::from_value(settings.assistant_actions().map_err(|_| "The action history is unreadable. Review it before making further assistant changes.".to_owned())?)
+    let mut receipts: Vec<Receipt> = serde_json::from_value(settings.assistant_actions().map_err(|_| "The action history is unreadable. Review it before making further agent changes.".to_owned())?)
         .map_err(|_| "The action history has an invalid format. No note was changed.".to_owned())?;
     if let Some(index) = receipts.iter().position(|receipt| receipt.id == action.id) {
         if receipts[index].fingerprint != mark { return Err("This action identifier belongs to a different change.".to_owned()); }
@@ -41,9 +41,9 @@ pub fn apply_note(vault: &Vault, settings: &Settings, action: &NoteAction) -> Re
         }
         return Err("The earlier save has an uncertain outcome. Your draft is retained in the action history. Review the note before trying a new action.".to_owned());
     }
-    if receipts.iter().filter(|receipt| !receipt.done && !receipt.abandoned).count() >= 32 { return Err("Resolve the pending assistant saves before making more changes.".to_owned()); }
+    if receipts.iter().filter(|receipt| !receipt.done && !receipt.abandoned).count() >= 32 { return Err("Resolve the pending agent saves before making more changes.".to_owned()); }
     // Completed receipts retain only identifiers and fingerprints, not note contents. Keep
-    // them so resuming an old conversation cannot replay a completed action after pruning.
+    // them so resuming an earlier operation cannot replay a completed action after pruning.
     // Reject known conflicts before creating a pending receipt. Vault repeats the comparison
     // immediately before its atomic replacement to contain external edits during this save.
     if let Some(expected) = &action.before {
@@ -103,7 +103,7 @@ pub fn apply_cover(vault: &Vault, settings: &Settings, action: &CoverAction, byt
     let path = crate::net::image_path(&action.path, format).map_err(|error| error.to_string())?;
     if vault.read_image(&path).is_ok() { return Err("A cover already exists at this destination. Prepare the Library entry again to choose a new filename.".into()); }
     let mut receipts: Vec<Receipt> = serde_json::from_value(settings.assistant_actions().map_err(|error| error.to_string())?).map_err(|_| "The action history is unreadable.")?;
-    if receipts.iter().filter(|receipt| !receipt.done && !receipt.abandoned).count() >= 32 { return Err("Resolve the pending assistant saves before adding another cover.".into()); }
+    if receipts.iter().filter(|receipt| !receipt.done && !receipt.abandoned).count() >= 32 { return Err("Resolve the pending agent saves before adding another cover.".into()); }
     receipts.push(Receipt { id: cover_id(action), fingerprint: fingerprint(action)?, path: path.clone(), done: false, draft: None, result: Some(path.clone()), abandoned: false, root: action.root.clone(), cover_hash: Some(format!("{:x}", Sha256::digest(bytes))) });
     save(settings, &receipts)?;
     crate::net::store_image(vault, &action.path, bytes).map_err(|error| error.to_string())?;
@@ -141,7 +141,7 @@ pub fn apply_calendar(calendars: &dyn crate::Calendars, settings: &Settings, act
     // Recheck a suggested free slot at approval time, after resolving prior receipts so
     // retrying our own successful event never conflicts with itself.
     if action.avoid_conflicts && calendars.events(action.start, action.end)?.iter().any(|event| event.start < action.end && event.end > action.start) {
-        return Err("This calendar slot is no longer free. Ask Spike to find another time; no event was created.".to_owned());
+        return Err("This calendar slot is no longer free. Choose another time. No event was created.".to_owned());
     }
     receipts.push(Receipt { id: action.id.clone(), fingerprint: mark, path: format!("calendar:{}", action.calendar), done: false, draft: None, result: None, abandoned: false, root: action.root.clone(), cover_hash: None });
     save(settings, &receipts)?;
@@ -152,6 +152,7 @@ pub fn apply_calendar(calendars: &dyn crate::Calendars, settings: &Settings, act
 }
 
 /// Stop retrying an uncertain operation without deleting its recovery draft or undoing a save.
+#[cfg(test)]
 pub fn abandon(settings: &Settings, root: &str, id: &str) -> Result<(), String> {
     let mut receipts: Vec<Receipt> = serde_json::from_value(settings.assistant_actions().map_err(|_| "The action history is unreadable.".to_owned())?).map_err(|_| "The action history is invalid.".to_owned())?;
     let cover = format!("cover:{id}");

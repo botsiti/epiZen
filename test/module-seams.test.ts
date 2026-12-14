@@ -29,8 +29,8 @@ it('keeps domain rules independent of feature rendering and native invocation', 
   }
   expect(violations).toEqual([]);
 });
-it('keeps the assistant implementation behind its public workspace and artwork interfaces', () => {
-  const folder = join(root, 'components/assistant') + '/', publicFiles = ['AssistantWorkspace.tsx', 'AssistantConfiguration.tsx', 'QuickPrompt.tsx', 'Spike.tsx'];
+it('keeps the connector behind the agent access interface', () => {
+  const folder = join(root, 'components/connector') + '/', publicFiles = ['AgentAccess.tsx'];
   const violations = files.filter((file) => !file.startsWith(folder)).flatMap((file) => imports(file).filter(({ target }) => target?.startsWith(folder) && !publicFiles.some((name) => target === folder + name)).map(({ target }) => `${relative(root, file)} imports ${relative(root, target!)}`));
   expect(violations).toEqual([]);
 });

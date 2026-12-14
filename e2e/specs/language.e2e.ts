@@ -1,4 +1,4 @@
-import { $, $$, browser, expect } from '@wdio/globals';
+import { $, browser, expect } from '@wdio/globals';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { diffSnapshots, snapshotVault } from '../../scripts/vault-snapshot.mjs';
@@ -7,34 +7,7 @@ import { prepareWindow, pressCommand, screenshot, scrollIntoView, selectOption, 
 
 const root = join(dirname(vaultCopy()), 'language-vault');
 
-async function sendToSpike(text: string) {
-  await $('[aria-label="Message Spike"]').waitForEnabled();
-  await $('[aria-label="Message Spike"]').setValue(text);
-  await $('.assistant-composer button[type="submit"]').waitForEnabled();
-  await $('.assistant-composer button[type="submit"]').click();
-  await browser.waitUntil(async () =>
-    browser.execute(
-      (message) =>
-        [...document.querySelectorAll('.assistant-message.is-user')].some((item) =>
-          item.textContent?.includes(message),
-        ),
-      text,
-    ),
-  );
-  await browser.waitUntil(async () => !(await $('[aria-label="Stop assistant"]').isExisting()));
-}
-
-async function applySpikeAction() {
-  const selector = '.assistant-action.is-saved';
-  const previous = await $$(selector).length;
-  const buttons = $$('.assistant-action-buttons button');
-  await buttons[0]!.scrollIntoView();
-  await buttons[0]!.click();
-  await browser.waitUntil(async () => (await $$(selector).length) > previous);
-  await browser.waitUntil(async () => !(await $('[aria-label="Stop assistant"]').isExisting()));
-}
-
-describe('Language built-in plugin: CEFR placement, writing review, conscious study notes and Spike /english', () => {
+describe('Language built-in plugin: CEFR placement, writing review, conscious study notes', () => {
   before(prepareWindow);
 
   let dailyPath = '';
@@ -45,7 +18,6 @@ describe('Language built-in plugin: CEFR placement, writing review, conscious st
     await $('[data-testid="open-settings"]').click();
     await expect($('[aria-label="Enable Language"]')).not.toBeSelected();
     await $('[aria-label="Enable Language"]').click();
-    await $('[aria-label="Enable Spike"]').click();
     await $('[aria-label="Configure Language"]').click();
     await scrollIntoView('[data-plugin="language"]');
     await expect($('[aria-label="English vault folder"]')).toHaveValue('English');
@@ -53,13 +25,20 @@ describe('Language built-in plugin: CEFR placement, writing review, conscious st
     await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved');
     await screenshot('240-language-plugin-settings');
 
-    // Connect fake Codex provider so Finish & Check and /english run deterministically offline.
-    await $('[data-testid="open-assistant"]').click();
-    await $('.assistant-sidebar').$('button=Connect Spike').click();
-    await selectOption('.assistant-sidebar [aria-label="Spike connection"]', 'codex');
-    await $('.assistant-sidebar .assistant-preferences button[type="submit"]').click();
-    await $('[aria-label="Message Spike"]').waitForEnabled();
-    await $('[aria-label="Close assistant"]').click();
+    await $('[data-testid="settings-nav-language"]').click();
+    await selectOption('.language-connections select', 'codex');
+    await $('button=Save review settings').click();
+    await expect($('.language-connections [role="status"]')).toHaveText('Review settings saved.');
+    await screenshot('240-language-review-settings');
+
+    await selectOption('.language-voice [aria-label="Voice provider"]', 'openrouter');
+    await selectOption('.language-voice [aria-label="Transcription model"]', 'microsoft/mai-transcribe-2');
+    await $('.language-voice [aria-label="Voice API key"]').setValue('router-test-only-credential');
+    await $('.language-voice').$('button=Save voice settings').click();
+    await expect($('.language-voice [role="status"]')).toHaveText('Voice settings saved.');
+    await expect($('.language-connections select')).toHaveValue('codex');
+    await scrollIntoView('.language-voice');
+    await screenshot('240-language-dictation');
 
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
 
@@ -186,22 +165,5 @@ describe('Language built-in plugin: CEFR placement, writing review, conscious st
     await $('[data-testid="calendar-day"].is-today').click();
     await expect($('[data-testid="periodic"][data-period="day"]')).toHaveAttribute('data-path', dailyPath);
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
-  });
-
-  it('runs /english in Spike with slash suggestions and deep-links to the Daily Note Language tab', async () => {
-    await $('[data-testid="open-assistant"]').click();
-    await $('[aria-label="Message Spike"]').waitForEnabled();
-    await $('[aria-label="Message Spike"]').setValue('/e');
-    await expect($('[aria-label="Language commands"]')).toBeDisplayed();
-
-    const before = snapshotVault(root);
-    await sendToSpike('/english speaking remote work');
-    await expect($('.assistant-action.is-review')).toHaveText(expect.stringContaining('remote work'));
-    expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
-
-    await applySpikeAction();
-    await expect($('[data-testid="tab"][data-tab="Language"]')).toHaveAttribute('aria-selected', 'true');
-    await expect($('[data-testid="practice-studio"]')).toHaveAttribute('data-mode', 'speaking');
-    await screenshot('245-language-spike-slash');
   });
 });

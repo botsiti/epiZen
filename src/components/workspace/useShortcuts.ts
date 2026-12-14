@@ -89,7 +89,6 @@ export function useShortcuts(actions: ShortcutActions, enabled = true, fileKeys:
         'close-other-tabs': act.closeOthers,
         'left-sidebar': act.toggleLeftSidebar,
         'right-sidebar': act.toggleRightSidebar,
-        'spike-sidebar': act.toggleAssistant,
         'collapse-folders': act.collapseFolders,
         'new-note': act.newNote,
         settings: act.settings,

@@ -133,7 +133,10 @@ describe('the demo vault', () => {
     await expect($('[data-testid="tree-folder"][data-path="Templates"]')).not.toBeExisting();
     await screenshot('03-home');
     await scrollIntoView('[data-testid="spheres"]');
-    await expect($('[data-testid="lead-sphere"]')).toHaveText(expect.stringContaining('Personal Growth'));
+    const sphere = $('[data-testid="spheres"] [data-sphere="Personal Growth"] button');
+    await sphere.click();
+    await expect(sphere).toHaveAttribute('aria-pressed', 'true');
+    await expect($('.sphere-milestone')).toHaveText(expect.stringContaining('XP to Lv'));
     await screenshot('34-home-spheres');
     await scrollIntoView('[data-testid="recent-library"]');
     await screenshot('36-home-shelves');
@@ -150,8 +153,12 @@ describe('the demo vault', () => {
   it('opens quests and statistics with period navigation', async () => {
     await $('[data-testid="open-quests"]').click();
     await expect($('[data-testid="quests-page"]')).toBeDisplayed();
-    await $('[aria-label="Previous month"]').click();
+    await expect($('.character-landscape')).toBeDisplayed();
+    await expect($('.sphere-map')).toBeDisplayed();
     await screenshot('100-quests');
+    await $('.quest-page-head .nav-chip').click();
+    await $('[aria-label="Previous month"]').click();
+    await screenshot('100-quest-log');
     await browser.setWindowSize(1024, 820);
     await $('[data-testid="open-statistics"]').click();
     await expect($('[data-testid="statistics-page"]')).toBeDisplayed();
@@ -1351,6 +1358,7 @@ describe('the demo vault', () => {
     await expect(friday).toHaveText(expect.stringContaining('6h 6m'));
     await screenshot('week-sleep-durations');
     await showTab('Stats');
+    await expect($('.trend-plot')).toBeDisplayed();
     await screenshot('31-week-stats');
 
     // Ticking a weekly quest writes its box, its done date and today's XP stamp into the weekly note.
@@ -1380,6 +1388,7 @@ describe('the demo vault', () => {
     expect(await $$('[data-testid="week-card"]').length).toBe(6);
     await screenshot('32-month-weeks');
     await showTab('Stats');
+    await expect($('.trend-plot')).toBeDisplayed();
     await screenshot('33-month-stats');
     await showTab('Quests');
     await expect($('.mythic-shelf')).toBeDisplayed();
@@ -1430,6 +1439,8 @@ describe('the demo vault', () => {
       field?.dispatchEvent(new Event('input', { bubbles: true }));
     }, '100');
     await expect($('[data-testid="quest-total"]')).toHaveText('Personal Growth 1000 · bonus +300 · 1300 XP in all once done');
+    expect(await browser.execute(() => [...document.querySelectorAll('.quest-sphere-name')].every(el =>
+      el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().height < 24))).toBe(true);
     await screenshot('61-quest-composer');
     await $('[data-testid="quest-add"]').click();
     const quest = '- [ ] #quest/weekly - Read 100 pages [xp::1000] [spheres::Personal Growth, Spiritual:30] [tier::epic] [target::100] [current::0]';
@@ -1438,6 +1449,9 @@ describe('the demo vault', () => {
     await browser.waitUntil(() => read() === added, { timeout: 5000, timeoutMsg: 'the quest never reached the weekly note' });
     await expect($('[data-testid="quest-status"]')).toHaveText('Saved');
     await scrollIntoView('button[aria-label="Details of Read 100 pages"]');
+    expect(await $$('[data-testid="quest-sphere"][aria-pressed="true"]').length).toBe(0);
+    await expect($('[data-testid="quest-target"]')).toHaveValue('0');
+    await expect($('[data-tier="rare"]')).toHaveAttribute('aria-checked', 'true');
     await screenshot('62-quest-added');
 
     // Its detail, and a chapter for its adventure log, added with ⌘ + Enter.
@@ -2190,6 +2204,7 @@ describe('the demo vault', () => {
     await screenshot('121-summaries');
     await $('[data-testid="open-quests"]').click();
     await $('[data-testid="quest-xp-summary"]').waitForDisplayed();
+    await scrollIntoView('[data-testid="quest-xp-summary"]');
     await screenshot('125-quest-xp');
     await $('[data-testid="sidebar-vault"]').click();
     await $('[data-testid="open-summaries"]').click();
@@ -2337,11 +2352,16 @@ describe('the demo vault', () => {
     await $('button=Edit quest').click();
     await $('[aria-label="Quest title"]').setValue('Revised journey quest');
     await $('[aria-label="Quest description"]').setValue('Keep making time for the things that matter.');
+    const epic = $('[data-testid="quest-detail"] [data-tier="epic"]');
+    const xp = (await epic.$('small').getText()).replace(/\D/g, '');
+    await epic.click();
+    await expect($('[aria-label="XP reward"]')).toHaveValue(xp);
     await screenshot('134-quest-edit');
     await $('[data-testid="quest-detail"]').$('button=Done').click();
     await browser.waitUntil(() => readFileSync(full, 'utf8').includes('Revised journey quest'));
     await expect($('[data-testid="quest-detail"]')).not.toBeExisting();
-    expect(readFileSync(full, 'utf8')).toContain('[current::2]');
+    await browser.waitUntil(() => readFileSync(full, 'utf8').split('\n').some(line =>
+      line.includes('Revised journey quest') && line.includes('[tier::epic]') && line.includes('[xp::' + xp + ']') && line.includes('[current::2]')));
     expect(readFileSync(full, 'utf8')).toContain('Keep this chapter.');
     const priorDeletion = readFileSync(full, 'utf8');
     await $('[aria-label="Details of Revised journey quest"]').click();

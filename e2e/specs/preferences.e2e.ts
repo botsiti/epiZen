@@ -258,6 +258,40 @@ describe('focused preferences and file creation', () => {
     await expect($('[data-testid="library"]')).toBeDisplayed();
   });
 
+  it('creates and finds files inside the folder opened with right-click', async () => {
+    const before = snapshotVault(root);
+    const context = async (path: string) => {
+      await clickAs('[data-testid="tree-folder"][data-path="' + path + '"]', 'right');
+      await $('[data-testid="folder-menu"]').waitForDisplayed();
+    };
+
+    await context('Fresh ideas');
+    await screenshot('178-folder-context-menu');
+    await $('[role="menuitem"]=New folder…').click();
+    await $('[data-testid="new-folder-name"]').setValue('Archive');
+    await $('[data-testid="new-folder-create"]').click();
+    await expect($('[data-testid="tree-folder"][data-path="Fresh ideas/Archive"]')).toBeDisplayed();
+    expect(existsSync(join(root, 'Fresh ideas/Archive'))).toBe(true);
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
+
+    await context('Fresh ideas/Archive');
+    await $('[role="menuitem"]=New note…').click();
+    await expect($('[data-testid="new-note-folder"]')).toHaveValue('Fresh ideas/Archive');
+    await $('[data-testid="new-note-name"]').setValue('First thought in the archive');
+    await $('[data-testid="new-note-create"]').click();
+    await $('[data-testid="editor"]').waitForDisplayed();
+    const note = 'Fresh ideas/Archive/First thought in the archive.md';
+    expect(readFileSync(join(root, note), 'utf8')).toBe('');
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([`added: ${note}`]);
+
+    await context('Fresh ideas/Archive');
+    await $('[role="menuitem"]=Search in folder…').click();
+    const panel = $('.vault-search[aria-label="Search in “Fresh ideas/Archive”"]');
+    await panel.$('input[type="search"]').setValue('First thought');
+    await expect(panel.$('button[aria-label="' + note + '"]')).toBeDisplayed();
+    await panel.$('button[aria-label="Show files"]').click();
+  });
+
   it('moves an open note by dropping it on the explorer and keeps editor shortcuts scoped', async () => {
     const before = snapshotVault(root);
     const folder = $('[data-testid="tree-folder"][data-path="Fresh ideas"]');

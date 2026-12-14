@@ -68,15 +68,6 @@
     transform var(--dur-instant) var(--ease-press);
 }
 
-/* Overrides assistant.css:76 (.assistant-tab-button 36x36) without touching assistant.css. */
-.tabbar .assistant-tab-button {
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
-  overflow: hidden;
-  border-radius: 7px;
-}
-
 @media (hover: hover) {
   .tabbar-button:hover:not(:disabled) {
     background: var(--surface-interactive-hover);
@@ -96,8 +87,7 @@
 }
 
 .tabbar-right.is-on,
-.tabbar-sidebar.is-on,
-.tabbar .assistant-tab-button[aria-pressed='true'] {
+.tabbar-sidebar.is-on {
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -327,3 +317,14 @@
   border-radius: var(--radius-md);
   box-shadow: var(--rim-inset);
 }
+
+.file-context-menu {
+  min-width: min(192px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  background: var(--palette-surface);
+}
+
+.file-context-menu button:disabled { opacity: .55; }
+.file-menu-divider { height: 1px; margin: 4px 8px; background: var(--border); }

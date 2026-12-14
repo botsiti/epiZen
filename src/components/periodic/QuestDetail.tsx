@@ -1,3 +1,5 @@
+import { QuestTier, TierGem } from './QuestTier';
+import { tierGuidance } from './questTiers';
 import { useAutosave } from '../useAutosave';
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
@@ -13,6 +15,7 @@ import { steps, timeChip } from './questTime';
 
 interface Props {
   entry: QuestEntry;
+  presets?: Record<Quest['tier'], number>;
   art?: string;
   today: Date;
   onToggle: (quest: Quest) => void;
@@ -33,10 +36,11 @@ const longDay = (iso: string) => {
 /** ⌘ or Ctrl with Enter. */
 const sends = (event: KeyboardEvent) => event.key === 'Enter' && (event.metaKey || event.ctrlKey);
 
-export function QuestDetail({ entry, art, today, onToggle, onProgress, onChange, onClose }: Props) {
+export function QuestDetail({ entry, presets, art, today, onToggle, onProgress, onChange, onClose }: Props) {
   const { quest, period } = entry;
   const mythic = quest.scope === 'custom';
   const tier = TIERS[quest.tier];
+  const frozen = quest.rewardRule !== undefined;
   const mainSphere = quest.spheres[0];
   const sphere = mainSphere?.displayName ?? mainSphere?.name;
   const tone = mainSphere?.color ?? (sphere ? sphereColor(sphere) : tier.color);
@@ -132,9 +136,9 @@ export function QuestDetail({ entry, art, today, onToggle, onProgress, onChange,
 
   return createPortal(
     <div className="periodic-layer quest-dialog-backdrop" onMouseDown={(event) => event.target === event.currentTarget && requestClose()} data-testid="quest-detail">
-      <div className={`quest-dialog${mythic ? ' is-mythic' : ''}${edit ? ' is-editing' : ''}`} role="dialog" aria-modal="true" aria-label={quest.title} style={{ '--tone': tone, '--tier': mythic ? MYTHIC.color : tier.color } as CSSProperties}>
+      <div className={`quest-dialog${mythic ? ' is-mythic' : ''}${edit ? ' is-editing' : ''}`} role="dialog" aria-modal="true" aria-label={quest.title} style={{ '--tone': edit ? TIERS[edit.tier].color : tone, '--tier': mythic ? MYTHIC.color : tier.color } as CSSProperties}>
         <div className="quest-dialog-art">
-          {art ? <VaultImage path={art} alt="" className="quest-art-image" /> : <span className="quest-art-blank" aria-hidden="true" />}
+          {art ? <VaultImage path={art} alt="" className="quest-art-image" /> : <span className="quest-art-blank" aria-hidden="true"><TierGem tier={quest.tier} /></span>}
           <span className="quest-veil" aria-hidden="true" />
           {sphere && (
             <span className="quest-dialog-chip is-sphere">
@@ -142,7 +146,7 @@ export function QuestDetail({ entry, art, today, onToggle, onProgress, onChange,
               {sphere}
             </span>
           )}
-          <span className="quest-dialog-chip is-tier">{mythic ? `${MYTHIC.glyph} Mythic` : `${tier.glyph} ${quest.tier}`}</span>
+          <span className="quest-dialog-chip is-tier" title={mythic ? undefined : tierGuidance[quest.tier]}>{mythic ? `${MYTHIC.glyph} Mythic` : `${tier.glyph} ${quest.tier}`}</span>
           <button type="button" className="wizard-round is-small quest-dialog-close" onClick={requestClose} aria-label="Close" title="Close (Esc)" data-testid="quest-detail-close">
             ×
           </button>
@@ -159,8 +163,15 @@ export function QuestDetail({ entry, art, today, onToggle, onProgress, onChange,
           {edit && <form id="quest-edit-form" className="quest-edit-form" onSubmit={(event) => event.preventDefault()}>
             <label>Title<input autoFocus aria-label="Quest title" value={edit.title} onChange={(event) => updateQuest({ ...edit, title: event.target.value })} /></label>
             <label>Description<textarea aria-label="Quest description" value={edit.description} onChange={(event) => updateQuest({ ...edit, description: event.target.value })} /></label>
-            <div className="quest-edit-numbers"><label>XP reward<input aria-label="XP reward" type="number" min="0" step="1" value={edit.xp} onChange={(event) => updateQuest({ ...edit, xp: event.target.valueAsNumber })} /></label><label>Tier<select aria-label="Quest tier" value={edit.tier} onChange={(event) => updateQuest({ ...edit, tier: event.target.value as typeof edit.tier })}>{Object.keys(TIERS).map((name) => <option key={name} value={name}>{name}</option>)}</select></label><label>Target · optional<input aria-label="Quest target" type="number" min={Math.max(1, quest.current ?? 0)} step="1" value={edit.target ?? ''} onChange={(event) => updateQuest({ ...edit, target: event.target.value === '' ? undefined : event.target.valueAsNumber })} /></label></div>
-            <p className="faint">Progress and log entries are kept. Changing the reward or target updates the XP totals.</p>
+            <QuestTier tier={edit.tier} presets={presets} disabled={frozen}
+              onPick={(tier, xp) => updateQuest({ ...edit, tier, xp })} />
+            <div className="quest-edit-numbers">
+              <label>XP reward<input aria-label="XP reward" type="number" min="0" step="1" disabled={frozen}
+                value={Number.isFinite(edit.xp) ? edit.xp : ''} onChange={event => updateQuest({ ...edit, xp: event.target.valueAsNumber })} /></label>
+              <label>Target · optional<input aria-label="Quest target" type="number" min={Math.max(1, quest.current ?? 0)}
+                step="1" value={edit.target ?? ''} onChange={event => updateQuest({ ...edit, target: event.target.value === '' ? undefined : event.target.valueAsNumber })} /></label>
+            </div>
+            {frozen && <p className="faint">This quest has a fixed reward. Its tier and XP stay together.</p>}
           </form>}
           <div hidden={Boolean(edit)}>
           {quest.spheres.length > 1 && (
@@ -348,7 +359,7 @@ export function QuestDetail({ entry, art, today, onToggle, onProgress, onChange,
         </div>
 
         <footer className="wizard-foot">
-          {edit ? <><button type="button" className="quiet-chip" onClick={onClose}>Done</button>{problem && <button type="button" onClick={() => updateQuest(edit)}>Retry</button>}</> : <>
+          {edit ? <><button type="button" className="primary-button" onClick={requestClose}>Done</button>{problem && <button type="button" onClick={() => updateQuest(edit)}>Retry</button>}</> : <>
           <span className="wizard-step">{quest.done ? (quest.doneOn ? `Done ${formatDate(parseDate(quest.doneOn, 'YYYY-MM-DD') ?? today, 'D MMM')}` : 'Done') : when ? `Open · ${when}` : 'Open'}</span>
           <button
             type="button"

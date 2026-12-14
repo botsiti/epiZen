@@ -56,7 +56,6 @@ export interface LanguageTabProps {
   settings: LanguageSettings;
   aiConfig: LanguageAiConfig;
   voiceSettings?: VoiceSettings;
-  spokenReplies?: boolean;
   filePaths: readonly string[];
   texts: ReadonlyMap<string, string>;
   focus?: LanguageTabFocus;
@@ -245,7 +244,7 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
     [effectiveTexts],
   );
 
-  // Handle incoming focus deep-links from Spike / slash commands / Daily Note Overview card.
+  // Handle incoming focus deep-links from the connector / slash commands / Daily Note Overview card.
   const [seenFocusToken, setSeenFocusToken] = useState<number | undefined>(undefined);
   if (focus && focus.token !== seenFocusToken) {
     setSeenFocusToken(focus.token);

@@ -487,6 +487,38 @@ describe('the week page writes', () => {
     );
     expect(await screen.findByText('Saved')).toBeInTheDocument();
     expect(screen.getByTestId('quest-title')).toHaveValue('');
+    expect(screen.getByTestId('quest-target')).toHaveValue(0);
+    expect(screen.getByTestId('quest-xp')).toHaveValue(500);
+    expect(screen.getByRole('radio', { name: /rare/i, checked: true })).toBeVisible();
+    expect(screen.getAllByTestId('quest-sphere').every(b => b.getAttribute('aria-pressed') === 'false')).toBe(true);
+    expect(screen.queryByTestId('quest-total')).toBeNull();
+    await user.click(screen.getByRole('button', { name: /^Spiritual/ }));
+    expect(screen.getByTestId('quest-total')).toHaveTextContent('Spiritual 500');
+  });
+
+  it('keeps the draft after a failed save, then resets to the vault defaults on retry', async () => {
+    const user = userEvent.setup();
+    const act = actions();
+    vi.mocked(act.onAddQuest).mockRejectedValueOnce(new Error('Conflict'));
+    const questPresets = { common: 125, rare: 450, epic: 1100, legendary: 2700 };
+    render(<PeriodicPage spec={{ ...weekSpec(), questPresets }} path={W40} text={WEEK} actions={act} />);
+    await user.click(screen.getByRole('tab', { name: 'Quests' }));
+    await user.click(screen.getByTestId('quest-new'));
+    await user.type(screen.getByTestId('quest-title'), 'Practice daily');
+    await user.click(screen.getByRole('button', { name: /^Spiritual/ }));
+    await user.hover(screen.getByRole('radio', { name: /legendary/i }));
+    expect(screen.getByText(/rare turning point/)).toBeVisible();
+    expect(screen.getByTestId('quest-xp')).toHaveValue(450);
+    await user.click(screen.getByRole('radio', { name: /rare/i }));
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByText(/within reach/)).toBeVisible();
+    await user.click(screen.getByTestId('quest-add'));
+    expect(await screen.findByText('Conflict')).toBeInTheDocument();
+    expect(screen.getByTestId('quest-title')).toHaveValue('Practice daily');
+    expect(screen.getByTestId('quest-total')).toHaveTextContent('Spiritual 1100');
+    await user.click(screen.getByTestId('quest-add'));
+    await screen.findByText('Saved');
+    expect(screen.getByTestId('quest-xp')).toHaveValue(450);
   });
 
   it('lights the tier a typed XP falls in, and keeps a monthly quest monthly', async () => {

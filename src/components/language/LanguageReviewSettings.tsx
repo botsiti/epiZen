@@ -1,0 +1,57 @@
+import { useState } from 'react';
+import { assistantConnection, setAssistantKey } from '../../lib/api';
+import type { AssistantSettings } from '../../lib/assistant/types';
+import { VoicePreferences } from './VoicePreferences';
+
+interface Props {
+  value: AssistantSettings;
+  onSave: (value: AssistantSettings) => Promise<void>;
+}
+
+/** Practice works offline. Only an explicit choice enables a review provider. */
+export function LanguageReviewSettings({ value, onSave }: Props) {
+  const [provider, setProvider] = useState(value.enabled ? value.provider : 'offline');
+  const [model, setModel] = useState(value.model);
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+  const save = async () => {
+    setBusy(true); setError(''); setStatus('');
+    try {
+      if (provider === 'offline') await onSave({ ...value, enabled: false });
+      else {
+        if (!/^[\w.-]{1,128}$/.test(model.trim())) throw new Error('Enter a valid model name.');
+        if (provider === 'openai' && key.trim()) { await setAssistantKey(key.trim()); setKey(''); }
+        const connection = await assistantConnection(provider === 'openai' ? 'openai' : 'codex');
+        if (!connection.configured) throw new Error(provider === 'openai' ? 'Enter an OpenAI API key.' : 'Sign in using codex login on this Mac.');
+        await onSave({ ...value, enabled: true, model: model.trim(), provider: provider === 'openai' ? 'openai' : 'codex' });
+      }
+      setStatus('Review settings saved.');
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+  return <div className="language-connections">
+    <fieldset className="preferences-card" disabled={busy}>
+      <h3>Language review</h3>
+      <label>Review provider<select value={provider} onChange={event => {
+        setProvider(event.target.value); setStatus(''); setError(''); setKey('');
+      }}>
+        <option value="offline">Offline practice</option>
+        <option value="codex">ChatGPT subscription via Codex</option>
+        <option value="openai">OpenAI API</option>
+      </select></label>
+      {provider !== 'offline' && <>
+        <p>Requested evaluations send the exercise, submission and relevant study context to the selected provider.</p>
+        <label>Model<input value={model} onChange={event => { setModel(event.target.value); setStatus(''); }} /></label>
+      </>}
+      {provider === 'openai' && <label>OpenAI API key · billed separately
+        <input type="password" autoComplete="off" placeholder="Use the saved key or paste a replacement"
+          value={key} onChange={event => { setKey(event.target.value); setStatus(''); }} /></label>}
+      <button type="button" className="quiet-button" onClick={() => void save()}>Save review settings</button>
+      {status && <p role="status">{status}</p>}
+      {error && <p role="alert">{error}</p>}
+    </fieldset>
+    <VoicePreferences disabled={busy} value={value.voice} onSave={voice => onSave({ ...value, voice })} onBusy={setBusy} />
+  </div>;
+}

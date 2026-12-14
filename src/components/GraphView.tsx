@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { findNodes, type Graph, type GraphNode } from '../lib/graph';
 import { DEFAULT_GRAPH_OPTIONS, type GraphOptions } from '../lib/graphOptions';
 import { parseNote } from '../lib/frontmatter';
@@ -46,7 +46,9 @@ function noteExcerpt(source?: string) {
 
 export function GraphView({ graph, center, compact = false, options, onChange, saveError, onRetry, onOpen, onContextMenu, onLocal, onVault, textOf }: Props) {
   const [query, setQuery] = useState('');
-  const [hover, setHover] = useState<{id: string; point?: {x: number; y: number}}>();
+  const host = useRef<HTMLDivElement>(null);
+  const pointer = useRef<{id: string; point?: {x: number; y: number}} | undefined>(undefined);
+  const [hover, setHover] = useState<typeof pointer.current>();
   const [modifier, setModifier] = useState(false);
   const [settled, setSettled] = useState(false);
   const [fit, setFit] = useState(0);
@@ -54,7 +56,7 @@ export function GraphView({ graph, center, compact = false, options, onChange, s
   const [choice, setChoice] = useState(0);
   const matches = useMemo(() => findNodes(graph.nodes, query), [graph, query]);
   const match = matches[choice] ?? matches[0];
-  const focused = hover?.id ?? match?.id ?? center;
+  const focused = match?.id ?? center;
   const replay = useGraphReplay(graph.nodes.length);
   const legend = useMemo(() => {
     const used = new Set(graph.nodes.map(node => node.color));
@@ -65,9 +67,17 @@ export function GraphView({ graph, center, compact = false, options, onChange, s
   const time = shown ? ordered[shown - 1]?.created : undefined;
   const date = time === undefined ? (shown ? 'Undated' : 'Beginning') : new Date(time).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
   const visibleMatch = match && (replay.progress === undefined || ordered.indexOf(match) < shown) ? match : undefined;
+  // The canvas paints ordinary hover directly. Only an open note preview needs
+  // a React update when the pointer changes nodes.
+  const indicate = useCallback(() => {
+    if (host.current) host.current.dataset.focus = pointer.current?.id ?? focused ?? '';
+  }, [focused]);
+  useLayoutEffect(() => { indicate(); setHover(modifier ? pointer.current : undefined); }, [indicate, modifier]);
   const pointAt = useCallback((id: string | undefined, point?: {x: number; y: number}) => {
-    setHover((last) => id ? last?.id === id ? last : { id, point } : undefined);
-  }, []);
+    pointer.current = id ? { id, point } : undefined;
+    indicate();
+    if (modifier) setHover(pointer.current);
+  }, [indicate, modifier]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => setModifier(e.metaKey || e.ctrlKey);
     const clear = () => setModifier(false);
@@ -85,7 +95,7 @@ export function GraphView({ graph, center, compact = false, options, onChange, s
     ? graph.nodes.length.toLocaleString() + ' nodes · ' + graph.links.length.toLocaleString() + ' links'
     : shown.toLocaleString() + ' of ' + graph.nodes.length.toLocaleString() + ' nodes';
   return <div className={compact ? 'graph is-local graph-explorer' : 'graph graph-explorer'} data-testid={compact ? 'local-graph' : 'graph'}
-    data-center={center} data-focus={focused ?? ''} data-settled={settled} data-nodes={graph.nodes.length} data-links={graph.links.length}
+    ref={host} data-center={center} data-settled={settled} data-nodes={graph.nodes.length} data-links={graph.links.length}
     onPointerMove={(event) => { if ((event.metaKey || event.ctrlKey) !== modifier) setModifier(event.metaKey || event.ctrlKey); }}>
     <GraphCanvas graph={graph} center={center} focus={visibleMatch?.id} options={options} onOpen={open}
       onContextMenu={onContextMenu} onHover={pointAt} fitToken={fit} zoomRequest={zoom} replay={replay.progress} onSettled={setSettled}/>

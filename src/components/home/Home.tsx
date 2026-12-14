@@ -13,7 +13,7 @@ import { QuestBoard } from '../periodic/Quests';
 import { Memento } from './Memento';
 import { RecentLibrary } from './RecentLibrary';
 import { DEFAULT_HOME_SECTIONS, type HomeSections } from '../../lib/plugins';
-import { LeadSphere, Spheres } from './Spheres';
+import { Spheres } from './Spheres';
 import { Averages, Focus, Today } from './Week';
 import '../periodic/periodic.css';
 import './home.css';
@@ -97,10 +97,7 @@ export function Home(props: HomeProps) {
         {sections.focus && <Focus dayOf={dayOf} today={today} onOpenNote={props.onOpenNote} i={3} />}
         {sections.today && <Today entry={todayEntry} today={today} todayNote={props.todayNote} exists={props.exists} onOpenPeriod={props.onOpenPeriod} i={4} />}
       </div>
-      {sections.spheres && <div className="home-row is-spheres">
-        <Spheres spheres={spheres} i={5} onEdit={props.onEditSpheres} />
-        <LeadSphere spheres={spheres} dayOf={dayOf} today={today} i={6} />
-      </div>}
+      {sections.spheres && <Spheres spheres={spheres} i={5} onEdit={props.onEditSpheres} />}
       {sections.quests && <Section
         title={`Quests · ${formatDate(month, 'MMMM')}`}
         note={`${thisMonth.filter(({ quest }) => quest.done).length}/${thisMonth.length} done`}
@@ -108,7 +105,7 @@ export function Home(props: HomeProps) {
         i={7}
         testId="home-quests"
       >
-        <QuestBoard pageSize={8} quests={thisMonth} art={props.art} today={today} onToggle={props.onQuestToggle} onProgress={props.onQuestProgress} onChange={props.onQuestChange} />
+        <QuestBoard presets={props.rewards?.questRewards.presets} pageSize={8} quests={thisMonth} art={props.art} today={today} onToggle={props.onQuestToggle} onProgress={props.onQuestProgress} onChange={props.onQuestChange} />
       </Section>}
       {sections.library && <RecentLibrary items={props.library} onOpen={props.onOpenNote} onSeeAll={props.onSeeLibrary} />}
     </div>

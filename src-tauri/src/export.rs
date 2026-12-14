@@ -1,4 +1,4 @@
-//! A user-selected Markdown destination shared by conversations and habit reports.
+//! A user-selected Markdown destination for habit reports.
 
 #[tauri::command]
 pub async fn export_markdown(app: tauri::AppHandle, window: tauri::WebviewWindow, settings: tauri::State<'_, crate::Settings>, name: String, text: String) -> Result<Option<String>, String> {

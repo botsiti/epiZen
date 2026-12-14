@@ -152,20 +152,6 @@ it('applies workspace and appearance edits independently while browsing sections
   expect(appearance).toHaveBeenCalledWith({ surface: 'glass', opacity: .72, motion: false });
 });
 
-it('keeps an unsaved Spike form while browsing settings and clears it on an explicit return to Core Plugins', async () => {
-  const user = userEvent.setup();
-  render(<SettingsScreen periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} folders={[]} birthDate="" podcasts={{ artwork: 'show' }}
-    onSave={vi.fn()} spikeSettings={(back) => <><input aria-label="Spike draft" defaultValue="" /><button type="button" onClick={back}>Back to Core Plugins</button></>} />);
-  await user.click(screen.getByTestId('settings-nav-spike'));
-  await user.type(screen.getByLabelText('Spike draft'), 'notes/profile.md');
-  await user.click(screen.getByTestId('settings-nav-hotkeys'));
-  expect(screen.queryByRole('textbox', { name: 'Spike draft' })).toBeNull();
-  await user.click(screen.getByTestId('settings-nav-spike'));
-  expect(screen.getByLabelText('Spike draft')).toHaveValue('notes/profile.md');
-  await user.click(screen.getByRole('button', { name: 'Back to Core Plugins' }));
-  expect(screen.queryByLabelText('Spike draft')).toBeNull();
-});
-
 it('keeps controls enabled during in-flight autosave, shows status in the heading, and preserves mid-flight edits', async () => {
   const user = userEvent.setup();
   let finishFirst!: () => void;

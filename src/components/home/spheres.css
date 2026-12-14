@@ -1,0 +1,47 @@
+.sphere-profile { padding: clamp(16px, 3cqi, 32px); border-radius: var(--radius-xl); }
+.sphere-profile header { display: flex; align-items: center; justify-content: space-between; }
+.sphere-profile h2 { color: var(--text); margin: 0; font: 500 27px/1.2 var(--font-display); letter-spacing: -.025em; }
+.sphere-layout { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: clamp(16px,4cqi,48px); align-items: center; margin-top: 16px; }
+.sphere-map { display: block; width: min(100%, 400px); justify-self: center; overflow: visible; }
+.sphere-shape { transform-origin: center; animation: sphere-settle var(--dur-data) var(--ease-settle) both; }
+@keyframes sphere-settle { from { opacity: 0; transform: scale(.91); } }
+.sphere-ranking ul, .sphere-history ul { list-style: none; padding: 0; margin: 0; }
+.sphere-ranking button {
+  border-radius: var(--radius-md);
+  color: var(--text);
+  display: grid;
+  align-items: center;
+  text-align: left;
+  grid-template-columns: 20px minmax(0, 1fr) auto 50px;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  transition: background-color var(--dur-fast);
+}
+.sphere-ranking button:focus-visible { outline: 2px solid var(--tone); }
+.sphere-ranking button[aria-pressed=true] { background-color: color-mix(in srgb, var(--tone) 9%, transparent); }
+.sphere-ranking button strong, .sphere-ranking svg { color: color-mix(in srgb, var(--tone) 80%, var(--text)); }
+.sphere-ranking button strong { text-align: right; font-weight: 600; }
+.sphere-xp, .sphere-history { color: var(--text-muted); font-size: 12px; }
+.sphere-history { margin-top: 16px; border-top: 1px solid var(--hairline); padding-top: 12px; }
+.sphere-history li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.sphere-history summary { cursor: pointer; }
+.sphere-milestone { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; align-items: baseline; padding: 16px 12px 0; margin-top: 12px; border-top: 1px solid var(--hairline); color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.sphere-milestone span:first-child { grid-column: 1 / -1; font-size: 11px; letter-spacing: var(--track-ui); text-transform: uppercase; }
+.sphere-milestone strong { font-size: 15px; color: var(--text); font-weight: 550; overflow-wrap: anywhere; }
+.sphere-milestone meter { appearance: none; grid-column: 1 / -1; width: 100%; border: none; height: 4px; margin: 6px 0 0; border-radius: 4px; overflow: hidden; background: var(--hairline); }
+.sphere-milestone meter::-webkit-meter-bar { height: 4px; border: 0; background: none; }
+.sphere-milestone meter::-webkit-meter-optimum-value { background: var(--tone); }
+@container (max-width: 710px) {
+  .sphere-layout { grid-template-columns: minmax(0, 1fr); }
+  .sphere-map { width: min(86%, 320px); }
+  .sphere-ranking button { padding: 10px 6px; gap: 6px; }
+}
+@container (max-width: 380px) {
+  .sphere-ranking button { grid-template-columns: 20px minmax(0,1fr) auto; }
+  .sphere-xp { grid-area: 2 / 2; }
+  .sphere-milestone { grid-template-columns: minmax(0, 1fr); }
+}

@@ -362,12 +362,12 @@ async function ensureConfigured(
 ): Promise<void> {
   signal?.throwIfAborted();
   if (!config.enabled) {
-    throw new Error('Connect and enable Spike AI in Settings before running AI language analysis.');
+    throw new Error('Connect and enable Language review in Settings before running AI language analysis.');
   }
   const status = await port.connection(config.provider);
   signal?.throwIfAborted();
   if (!status.configured) {
-    throw new Error('Connect Spike AI in Settings before running AI language analysis.');
+    throw new Error('Connect Language review in Settings before running AI language analysis.');
   }
 }
 

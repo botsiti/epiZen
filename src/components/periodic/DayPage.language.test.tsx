@@ -24,7 +24,6 @@ vi.mock('../../lib/api', () => ({
   assistantConnection: vi.fn(() => Promise.resolve({ configured: false })),
   assistantRespond: vi.fn(),
   assistantTranscribe: vi.fn(),
-  assistantSpeak: vi.fn(),
 }));
 
 beforeAll(() => {

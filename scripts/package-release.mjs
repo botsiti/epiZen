@@ -12,6 +12,12 @@ if (process.platform !== 'darwin' || basename(app) !== 'Epizen.app') throw new E
 const plist = `${app}/Contents/Info.plist`;
 const field = (key) => execFileSync('plutil', ['-extract', key, 'raw', '-o', '-', plist], { encoding: 'utf8' }).trim();
 if (field('CFBundleIdentifier') !== tauri.identifier || field('CFBundleShortVersionString') !== version) throw new Error('The built app does not match this version.');
+// Include the local marketplace and adapter even on Macs without a source checkout.
+for (const [source, destination] of Object.entries(tauri.bundle.resources)) {
+  if (!destination.startsWith('connector/')) continue;
+  const file = resolve(app, 'Contents/Resources', destination);
+  if (!readFileSync(file).equals(readFileSync(resolve('src-tauri', source)))) throw new Error('Connector resource mismatch in ' + destination);
+}
 const archs = (binary) => execFileSync('lipo', ['-archs', binary], { encoding: 'utf8' }).trim().split(/\s+/).sort().join(' ');
 const architecture = archs(resolve(app, 'Contents/MacOS/epizen'));
 const platform = { 'arm64 x86_64': 'universal', arm64: 'arm64', x86_64: 'x86_64' }[architecture];

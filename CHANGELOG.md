@@ -3,6 +3,13 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.30.0 — 2026-12-14
+
+Compare life spheres and character achievements, edit tier rewards, inspect weekly charts
+and work directly from a folder. The optional local MCP connector ships with the app.
+Spike has been removed. Language keeps its review and dictation settings.
+[Release notes](releases/0.30.0.md).
+
 ## 0.29.0 — 2026-12-13
 
 Daily tasks show the active focus timer. Pomodoro alerts reach Notification Center when

@@ -1,6 +1,6 @@
 [package]
 name = "epizen"
-version = "0.29.0"
+version = "0.30.0"
 description = "A calm desktop app for a vault of plain Markdown notes"
 edition = "2024"
 publish = false
@@ -20,18 +20,14 @@ tauri = { version = "~2.12", features = ["tray-icon", "protocol-asset"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "=0.10.9"
-base64 = "=0.23.1"
-futures-util = { version = "=0.3.34", features = ["sink"] }
-tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
 tauri-plugin-dialog = "2.8"
 xattr = "1"
 # Lookups for the library (src/net.rs): https only, to a fixed list of hosts. Pinned, with rustls
 # and the system's certificate store, and no cookies, proxies' auth or anything else.
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
 # Already in the tree through Tauri; `time` paces MusicBrainz to one request a second.
-tokio = { version = "1", features = ["sync", "time", "macros", "process", "io-util"] }
+tokio = { version = "1", features = ["sync", "time", "macros", "process", "io-util", "net"] }
 tempfile = "3"
-tauri-plugin-global-shortcut = "=2.4.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "=3.7.0"

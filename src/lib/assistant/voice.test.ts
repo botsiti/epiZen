@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { assistantSettings, DEFAULT_ASSISTANT } from './types';
 import { voiceSettings } from './voice';
-it('preserves existing speech routing on upgrade and separates future voice choices from the conversation provider', () => {
+it('preserves existing speech routing on upgrade and separates future voice choices from the review provider', () => {
   expect(assistantSettings({ enabled: true }).voice.provider).toBe('openai');
   expect(assistantSettings({ provider: 'codex' }).voice.provider).toBe('local');
   expect(assistantSettings({ ...DEFAULT_ASSISTANT, provider: 'codex', voice: { provider: 'openrouter', model: 'microsoft/mai-transcribe-2' } }).voice).toEqual({ provider: 'openrouter', model: 'microsoft/mai-transcribe-2' });

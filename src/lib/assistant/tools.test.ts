@@ -22,13 +22,12 @@ it('requires reading the exact current note before proposing a change and refuse
   vi.mocked(ports.readNote).mockResolvedValue('Outside edit.');
   await expect(execute(call('append_note', { path: 'Keep.md', text: 'More.' }), signal())).rejects.toThrow('changed since');
 });
-it('routes CBT to today and memory to the configured profile as proposals, without performing writes', async () => {
+it('routes CBT to today as a proposal, without performing writes', async () => {
   const { execute } = setup();
   const thought = await execute(call('save_thought_record', { situation: 'I missed something.', before: ['Sad'], distortions: [], balanced: '', after: [] }), signal());
   expect(thought.change).toMatchObject({ kind: 'note', before: null });
   expect(thought.openCbt).toBe(true);
-  const memory = await execute(call('remember', { text: 'I prefer short replies.' }), signal());
-  expect(memory.change).toMatchObject({ path: 'Assistant/Profile.md', before: null });
+
 });
 it('prepares an ordinary note in the configured inbox and preserves exact Markdown', async () => {
   const { execute, ports } = setup();

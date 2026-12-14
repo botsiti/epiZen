@@ -6,6 +6,9 @@ See the [README](../README.md) for installation and [release notes](../CHANGELOG
 
 ## Markdown workspace
 
+Right-click a folder or press Shift+F10 to create a note, a subfolder or a Base there.
+You can also search that folder, copy its relative path or reveal it in Finder.
+
 The core stays available with every optional plugin disabled:
 
 - Read and edit Markdown with frontmatter, wikilinks, embeds, callouts, tasks, highlights and live preview.
@@ -17,7 +20,7 @@ The core stays available with every optional plugin disabled:
 
 ### Vault search
 
-Press **⌘⇧F** or choose Search in the sidebar. To search a folder and its descendants, right-click its name in Files and choose **Search in folder…**. Select text in a note before pressing the vault search shortcut to start with that selection. Search opens alongside the editor and defaults to filenames. Quoted phrases require exact case, even inside a scope. Use **Aa** for case-sensitive unquoted terms. Enter or opening a result records a query in the vault’s clearable history.
+Press **⌘⇧F** or choose Search in the sidebar. To search a folder and its descendants, right-click its name in Files and choose **Search in folder…**. Select text in a note before pressing the vault search shortcut to start with that selection. Vault-wide search defaults to filenames. Folder search includes text and paths relative to that folder. Use `file:` to limit a search to names. Quoted phrases require exact case, even inside a scope. Use **Aa** for case-sensitive unquoted terms. Enter or opening a result records a query in the vault’s clearable history.
 
 - `path:"Meeting notes/" file:review` finds filenames containing “review” under a matching path. Search covers all visible file paths, including attachments.
 - `content:"weekly review" OR tag:#project` matches a phrase or a tag. Use spaces for AND, parentheses to group terms, and a leading minus to exclude a term.
@@ -43,7 +46,7 @@ plugin row. Enabled tools remain available in Commands (**⇧⌘P**) even with a
 
 ## Core Plugins
 
-These 17 plugins ship with Epizen. **Settings → Core Plugins → Manage all** lists them by
+These 16 plugins ship with Epizen. **Settings → Core Plugins → Manage all** lists them by
 Workspace, Daily life and Planning. Each vault keeps its own choices. The Markdown editor,
 file explorer, tabs and navigation remain available with every plugin disabled.
 Epizen does not load third-party plugin code.
@@ -56,7 +59,6 @@ Epizen does not load third-party plugin code.
 | epiBase | Obsidian `.base` files and embedded table, card and list views | Core Plugins → epiBase and each base’s toolbar |
 | Library | Books, albums, films, podcast episodes and videos with covers, ratings, filters and calendar views | Core Plugins → Library and its lookup sources |
 | Graph | Draggable nodes, query color groups, global and local views, and creation-time playback | Core Plugins → Graph |
-| Spike | Conversation sidebar, desktop companion, global quick prompt and dictation | Core Plugins → Spike → Set up Spike |
 | Periodic notes | Daily, weekly and monthly pages with calendar navigation | Core Plugins → Periodic notes |
 | Check-ins | Selectable mood, energy, focus, social and sleep fields | Core Plugins → Check-ins |
 | Habits | Daily check-ins, targets and measurements, streaks, charts and Markdown export | Core Plugins → Habits and the Habits screen |
@@ -77,37 +79,26 @@ Turning it off pauses those workflows and preserves their saved settings and Mar
 include compact layouts and module-specific starting views or summary sections where available.
 Contributors can follow the [Core Plugin guide](module-design.md#add-or-change-a-core-plugin).
 
-## Spike companion, prompts and voice
+## Language practice and external agents
 
-Choose the assistant connection in Spike settings:
+Language exercises and saved study notes work offline. In Settings → Language, choose a review
+provider if you want feedback on a submission. Codex uses its own ChatGPT login. OpenAI API
+usage is billed separately. Choose the dictation provider independently. On-device recognition
+requires a supported language and macOS permission.
 
-- **ChatGPT subscription through the installed Codex CLI:** uses Codex’s existing login and plan
-  limits. Epizen does not extract its tokens or silently switch to API billing. Install Codex and
-  run `codex login` before connecting.
-- **OpenAI API:** uses a key stored in macOS Keychain; API usage is billed separately.
+The optional [agent connector](agent-connector.md) gives a local agent scoped access to the
+current vault. Changing vaults ends the session. Check each agent’s privacy settings before sharing notes.
 
-Show the desktop companion before or after connecting. Drag Spike to move him, pause his animation,
-click him or **Text** for the prompt directly below him, or right-click to hide him. ⇧⌘Space brings both back and hides them on a second press. System Reduce Motion is respected.
+## Character and charts
 
-Use the prompt from other apps, or open the full sidebar with ⌘8. Spike can capture ordinary notes
-and links, search relevant notes and past conversations, add library entries with catalogue covers, dates, ratings and comments, remember preferences
-in an editable profile note, propose calendar events and save CBT thought records. Proposed changes
-show their destination and full text for review unless automatic application was explicitly enabled.
-The quick prompt uses the same controller and conditional-write path as the sidebar.
+Open Quests to see your lifetime level, streak and completed quests by tier. Life spheres
+share one scale. Point to an icon or focus a row to see XP remaining to the next level.
+The month selector changes the quest log and leaves the character totals in place.
 
-Dictation is independent of the assistant connection. Select **On this Mac**, **OpenAI API** or
-**OpenRouter**, enter the transcription model, connect the selected API key if needed, and save voice
-settings. API credentials stay in Keychain. Audio is uploaded only when sending voice to the selected
-remote provider. Local recognition requires macOS permission and an installed supported language.
-A failed transcription retains its recording for retry; closing the prompt stops recording.
-
-Drafts survive hiding the prompt and app restarts. Unsent sidebar and quick-prompt drafts remain
-separate. Interrupted turns and failed actions offer recovery without replaying completed writes.
-Conversation history belongs to the current vault and lives in app settings; Export creates a new
-ordinary Markdown transcript without replacing an existing file. Profile memories remain editable
-Markdown in the vault. Closing the main window while Spike is enabled saves and hides it; Quit exits.
-
-![Spike quick prompt with demo content](images/spike-quick-prompt.png)
+Choose a tier to set its XP reward. Hover or focus a tier for examples. Saving a new quest clears
+the form for the next one. A failed save keeps the draft. In a weekly or monthly Stats tab,
+point to a day or use the arrow keys to inspect its values. Select a metric to highlight
+its line and select it again to restore the comparison.
 
 ## Reviews, planning and collections
 
@@ -153,9 +144,6 @@ Open **Commands** with ⇧⌘P or the ⌘ button beside the vault name. The comm
 | Shortcut | Action |
 | --- | --- |
 | ⌘7 / ⌘9 | Left / right workspace sidebar |
-| ⌘8 | Spike conversation sidebar |
-| ⇧⌘Space | Show/hide Spike and his prompt |
-| ⌥⇧⌘Space | Global Spike dictation, start/finish |
 | ⌃3 | Collapse all explorer folders |
 | ⌘N / ⌘, | New note / Settings |
 | ⇧⌘H / ⇧⌘L / ⇧⌘D | Home / Library / today’s daily note |
@@ -163,11 +151,8 @@ Open **Commands** with ⇧⌘P or the ⌘ button beside the vault name. The comm
 | ⌥⌘1–8 / ⌥⌘9 | Select tab 1–8 / last tab |
 | ⌃Tab / ⇧⌃Tab | Next / previous tab |
 | ⌘[ / ⌘] | Tab history outside text fields |
-| Escape | Save and close the quick prompt, retaining it if saving fails |
 
 Workspace commands pause in modal dialogs. Settings → Hotkeys includes a searchable reference.
-Global Spike shortcuts are registered only while its plugin is enabled; registration failures are
-reported locally and clicking the companion remains available.
 
 ## Compatibility and limits
 
@@ -177,11 +162,3 @@ reported locally and clicking the companion remains available.
 - Microphone, local Speech Recognition and Calendar features depend on macOS permissions and support.
 - Physical microphone and account-specific paid-provider behaviour cannot be proven by offline tests;
   release notes distinguish automated, native, live and deferred validation.
-
-Spike can open today’s CBT form, add categorized daily tasks, create weekly/monthly quests,
-update requested periodic fields, and schedule a full-duration free calendar block from a part
-of the day. The normal review/automatic preference applies. Calendar availability is checked
-again before a suggested slot is saved. The built-in `SPIKE.MD` and the current vault’s root
-`AGENTS.md`/`SPIKE.MD` provide bounded conversation guidance; hidden memory archives stay private.
-
-A saved calendar block opens its date in the calendar. Library cover downloads happen only when a proposed entry is applied. A failed download keeps the proposal available; retries reuse the same saved attachment instead of creating duplicates. The saved entry opens its media page.

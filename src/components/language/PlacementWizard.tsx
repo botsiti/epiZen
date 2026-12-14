@@ -342,9 +342,9 @@ export function PlacementWizard({
                                 <button
                                   type="button"
                                   className="nav-chip"
-                                  onClick={() => onOpenSettings('spike')}
+                                  onClick={() => onOpenSettings('language')}
                                 >
-                                  Connect AI in Spike Settings
+                                  Connect AI in Language settings
                                 </button>
                               )}
                             </>

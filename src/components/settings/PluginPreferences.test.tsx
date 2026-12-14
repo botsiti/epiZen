@@ -59,22 +59,6 @@ it('keeps independent homepage sections and exposes paused dependencies without 
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ homeSections: { ...DEFAULT_HOME_SECTIONS, memento: false }, plugins: { ...ALL_PLUGINS, periodic: false } }));
 });
 
-it('opens Spike setup from its plugin while retaining other unsaved preferences', async () => {
-  const user = userEvent.setup(), save = vi.fn().mockResolvedValue(undefined);
-  render(<SettingsScreen spikeSettings={(onBack) => <button onClick={onBack}>Back to Core Plugins</button>} plugins={NO_PLUGINS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} onSave={save} />);
-  await user.click(screen.getByRole('switch', { name: 'Enable Spike' }));
-  await user.click(screen.getByRole('switch', { name: 'Enable Library' }));
-  for (let visit = 0; visit < 2; visit++) {
-    await user.click(screen.getByRole('button', { name: 'Configure Spike' }));
-    await user.click(screen.getByRole('button', { name: 'Set up Spike' }));
-    await user.click(screen.getByRole('button', { name: 'Back to Core Plugins' }));
-  }
-  expect(screen.getByRole('switch', { name: 'Enable Spike' })).toBeChecked();
-  expect(screen.getByRole('switch', { name: 'Enable Library' })).toBeChecked();
-  await act(async () => { await flushAll(); });
-  expect(save).toHaveBeenCalledWith(expect.objectContaining({ plugins: { ...NO_PLUGINS, spike: true, library: true } }));
-});
-
 it('edits life spheres and task rules from the quest plugin and keeps the draft across pages and a failed save', async () => {
   const user = userEvent.setup(), save = vi.fn().mockRejectedValue(new Error('XP settings are busy'));
   render(<SettingsScreen rewardDocument={{ revision: 0 }} rewardDate="2026-11-18" plugins={NO_PLUGINS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} onSave={save} />);
@@ -174,19 +158,19 @@ it('keeps the catalog and its draft usable when an individual plugin settings pa
   const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const user = userEvent.setup(), save = vi.fn().mockResolvedValue(undefined);
   let broken = true;
-  function SpikeSettings() { if (broken) throw new Error('Fixture settings failure'); return <p>Connection ready</p>; }
+  function LanguageSettings() { if (broken) throw new Error('Fixture settings failure'); return <p>Connection ready</p>; }
   try {
-    render(<SettingsScreen spikeSettings={() => <SpikeSettings />} plugins={NO_PLUGINS} periodic={DEFAULT_PERIODIC}
+    render(<SettingsScreen languageReview={<LanguageSettings />} plugins={{ ...NO_PLUGINS, periodic: true, language: true }} periodic={DEFAULT_PERIODIC}
       features={DEFAULT_PERIODIC_FEATURES} folders={[]} birthDate="" podcasts={{ artwork: 'show' }} onSave={save} />);
     await user.click(screen.getByRole('switch', { name: 'Enable Menu bar' }));
-    await user.click(screen.getByTestId('settings-nav-spike'));
-    expect(screen.getByRole('alert')).toHaveTextContent('Spike settings couldn’t be shown');
+    await user.click(screen.getByTestId('settings-nav-language'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Language settings couldn’t be shown');
     broken = false;
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(screen.getByText('Connection ready')).toBeVisible();
     await user.click(screen.getByTestId('settings-nav-plugins'));
     await act(async () => { await flushAll(); });
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ plugins: { ...NO_PLUGINS, menubar: true } }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ plugins: { ...NO_PLUGINS, periodic: true, language: true, menubar: true } }));
   } finally { log.mockRestore(); }
 });
 

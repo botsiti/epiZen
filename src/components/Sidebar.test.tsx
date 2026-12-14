@@ -11,11 +11,11 @@ import { useShortcuts } from './workspace/useShortcuts';
 vi.mock('../lib/api', () => ({ onMenu: () => Promise.resolve(() => {}) }));
 const tree = buildTree(['Notes/Projects/Selected.md', 'Notes/Elsewhere.md', 'Reading/Book.md', 'Habits/Walk.md', 'Templates/Daily.md', 'Notes/Templates/Example.md'].map((path) => ({ kind: 'note', path })));
 const noop = () => {};
-function Explorer({ onCreateFolder, onMoveNote, onSearchFiles, plugins }: Pick<Parameters<typeof Sidebar>[0], 'onCreateFolder' | 'onMoveNote' | 'onSearchFiles' | 'plugins'> = {}) {
+function Explorer(actions: Partial<Pick<Parameters<typeof Sidebar>[0], 'onCreateFolder' | 'onMoveNote' | 'onSearchFiles' | 'plugins' | 'onNewNote' | 'onNewBase' | 'onRevealInFinder'>> = {}) {
   const [visible, setVisible] = useState(true);
   const explorer = useExplorer(tree, 'Notes/Projects/Selected.md');
-  useShortcuts({ newFolder: noop, revealCurrent: noop, showExplorer: noop, recentFiles: noop, searchFiles: noop, newTab: noop, closeTab: noop, closeOthers: noop, editNote: noop, toggleLeftSidebar: () => setVisible((shown) => !shown), toggleRightSidebar: noop, toggleAssistant: noop, collapseFolders: explorer.collapseAll, newNote: noop, settings: noop, home: noop, library: noop, today: noop, back: noop, forward: noop, cycle: noop, showTab: noop });
-  return <>{visible && <Sidebar plugins={plugins} onSearchFiles={onSearchFiles} onCreateFolder={onCreateFolder} onMoveNote={onMoveNote} folderParent="Notes" vaultName="Test" tree={tree} selected="Notes/Projects/Selected.md" isFolderOpen={explorer.isOpen} onToggleFolder={explorer.toggle} onCollapseFolders={explorer.collapseAll} onOpenNote={noop} onHome={noop} onNewNote={noop} onOpenFolder={noop} onSettings={noop} onGraph={noop} onCalendar={noop} onLibrary={noop} onQuests={noop} onStatistics={noop} onNoteMenu={noop} />}</>;
+  useShortcuts({ newFolder: noop, revealCurrent: noop, showExplorer: noop, recentFiles: noop, searchFiles: noop, newTab: noop, closeTab: noop, closeOthers: noop, editNote: noop, toggleLeftSidebar: () => setVisible((shown) => !shown), toggleRightSidebar: noop, collapseFolders: explorer.collapseAll, newNote: noop, settings: noop, home: noop, library: noop, today: noop, back: noop, forward: noop, cycle: noop, showTab: noop });
+  return <>{visible && <Sidebar onRevealFolder={explorer.reveal} folderParent="Notes" vaultName="Test" tree={tree} selected="Notes/Projects/Selected.md" isFolderOpen={explorer.isOpen} onToggleFolder={explorer.toggle} onCollapseFolders={explorer.collapseAll} onOpenNote={noop} onHome={noop} onNewNote={noop} onOpenFolder={noop} onSettings={noop} onGraph={noop} onCalendar={noop} onLibrary={noop} onQuests={noop} onStatistics={noop} onNoteMenu={noop} {...actions} />}</>;
 }
 
 it('collapses selected-note ancestors and nested folders, and retains state across hiding the explorer', () => {
@@ -121,12 +121,70 @@ it('offers scoped search for the selected folder and removes the command when Se
   const folder = screen.getByRole('button', { name: 'Projects' });
   fireEvent.contextMenu(folder);
   const item = screen.getByRole('menuitem', { name: 'Search in folder…' });
-  expect(item).toHaveFocus();
+  expect(screen.getByRole('menuitem', { name: 'New note…' })).toHaveFocus();
   fireEvent.click(item);
   expect(search).toHaveBeenCalledExactlyOnceWith('Notes/Projects');
   expect(screen.queryByRole('menu')).toBeNull();
   rerender(<Explorer onSearchFiles={search} plugins={{ ...ALL_PLUGINS, search: false }} />);
   fireEvent.contextMenu(folder);
-  expect(screen.queryByRole('menu')).toBeNull();
+  expect(screen.queryByRole('menuitem', { name: 'Search in folder…' })).toBeNull();
+  expect(screen.getByRole('menuitem', { name: 'New note…' })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Search vault' })).toBeNull();
+});
+
+it('targets the right-clicked folder for creation and restores focus to its row', async () => {
+  const user = userEvent.setup();
+  const create = vi.fn().mockResolvedValue(undefined);
+  const note = vi.fn(), base = vi.fn();
+  render(<Explorer onCreateFolder={create} onNewNote={note} onNewBase={base} />);
+  const reading = screen.getByRole('button', { name: 'Reading' });
+  fireEvent.contextMenu(reading, { clientX: 40, clientY: 80 });
+  const menu = within(screen.getByRole('menu', { name: 'Reading' }));
+  expect(menu.getByRole('menuitem', { name: 'New note…' })).toHaveFocus();
+  expect(reading).toHaveAttribute('data-open', 'false');
+  await user.keyboard('{Enter}');
+  expect(note).toHaveBeenCalledExactlyOnceWith('Reading');
+
+  const projects = screen.getByRole('button', { name: 'Projects' });
+  fireEvent.contextMenu(projects);
+  await user.click(screen.getByRole('menuitem', { name: 'New base…' }));
+  expect(base).toHaveBeenCalledExactlyOnceWith('Notes/Projects');
+
+  fireEvent.contextMenu(reading);
+  await user.click(screen.getByRole('menuitem', { name: 'New folder…' }));
+  const name = screen.getByRole('textbox', { name: 'Folder name' });
+  expect(reading).toHaveAttribute('data-open', 'true');
+  expect(name).toHaveFocus();
+  await user.keyboard('Archive{Enter}');
+  expect(create).toHaveBeenCalledExactlyOnceWith('Reading/Archive');
+  expect(reading).toHaveFocus();
+});
+
+it('offers folder search, clipboard and Finder actions with keyboard dismissal and failure recovery', async () => {
+  const user = userEvent.setup();
+  const search = vi.fn();
+  const reveal = vi.fn().mockRejectedValueOnce(new Error('Folder missing')).mockResolvedValueOnce(undefined);
+  render(<Explorer onSearchFiles={search} onRevealInFinder={reveal} />);
+  const folder = screen.getByRole('button', { name: 'Projects' });
+  folder.focus();
+  await user.keyboard('{Shift>}{F10}{/Shift}');
+  await user.keyboard('{ArrowDown}{Enter}');
+  expect(search).toHaveBeenCalledExactlyOnceWith('Notes/Projects');
+  fireEvent.contextMenu(folder);
+  await user.click(screen.getByRole('menuitem', { name: 'Copy relative path' }));
+  expect(await navigator.clipboard.readText()).toBe('Notes/Projects');
+  expect(await screen.findByRole('status')).toHaveTextContent('Folder path copied.');
+
+  fireEvent.contextMenu(folder);
+  await user.keyboard('{End}{Enter}');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Folder missing');
+  expect(reveal).toHaveBeenLastCalledWith('Notes/Projects');
+  fireEvent.contextMenu(folder);
+  await user.keyboard('{End}{Enter}');
+  expect(reveal).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  fireEvent.contextMenu(folder);
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(folder).toHaveFocus();
 });

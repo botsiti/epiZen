@@ -41,6 +41,39 @@ function DayDetail({ entry }: { entry: DayEntry }) {
   </div>;
 }
 
+/** Compare the same seven-day window with the one immediately before it.
+ * A missing daily note adds no recorded time. */
+function RecentFocus({ days, onSelect, active }: {
+  days: DayEntry[]; onSelect: (day: number) => void; active: number;
+}) {
+  const recent = days.slice(-7);
+  const minutes = (entry: DayEntry) => entry.day?.totals.logged ?? 0;
+  const total = (week: DayEntry[]) => week.reduce((n, entry) => n + minutes(entry), 0);
+  const now = total(recent);
+  const previous = total(days.slice(-14, -7));
+  const delta = Math.abs(now - previous);
+  const peak = Math.max(1, ...recent.map(minutes));
+  return <div className="recent-focus">
+    <div>
+      <span>Last 7 days</span>
+      <strong>{formatMinutes(now)} <small>focused</small></strong>
+      <span>{!now && !previous ? 'No time logged in the last 14 days' : !delta ? 'Same as the previous 7 days'
+        : formatMinutes(delta) + (now > previous ? ' more' : ' less') + ' than the previous 7 days'}</span>
+    </div>
+    <div className="recent-bars" role="group" aria-label="Last 7 days of focus">
+      {recent.map(entry => {
+        const key = entry.date.getTime();
+        const label = formatDate(entry.date, 'MMM D') + ' · ' + formatMinutes(minutes(entry));
+        return <button type="button" key={key} title={label} aria-label={label} aria-pressed={active === key}
+          onClick={() => onSelect(key)} onFocus={() => onSelect(key)} onMouseEnter={() => onSelect(key)}>
+          <span><i style={{ height: minutes(entry) / peak * 100 + '%' }} /></span>
+          {formatDate(entry.date, 'ddd')}
+        </button>;
+      })}
+    </div>
+  </div>;
+}
+
 /** Keep the grid and other statistics stationary while inspecting a day. */
 export function FocusActivity({ dayOf, today }: { dayOf: (date: Date) => DayEntry; today: Date }) {
   const [selected, setSelected] = useState<number>();
@@ -89,6 +122,7 @@ export function FocusActivity({ dayOf, today }: { dayOf: (date: Date) => DayEntr
   }
 
   return <section className="card glass insight-card focus-activity" aria-labelledby="focus-activity-title">
+    <RecentFocus days={days.slice(-14).map(d => d.entry)} onSelect={setSelected} active={active.key} />
     <header className="activity-heading"><h2 id="focus-activity-title">Focus activity</h2><span>Last 52 weeks</span></header>
     <div className="activity-chart">
       <div className="activity-weekdays" aria-hidden="true"><span>Mon</span><span>Wed</span><span>Fri</span><span>Sun</span></div>

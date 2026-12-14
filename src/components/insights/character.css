@@ -1,0 +1,69 @@
+.character {
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
+  margin-bottom: var(--space-6);
+}
+.character-landscape {
+  position: relative;
+  display: grid;
+  align-content: center;
+  gap: 32px;
+  padding: clamp(24px, 4cqi, 48px);
+  min-height: clamp(236px, 29cqi, 354px);
+  color: #f5f6f2;
+  background: linear-gradient(90deg, rgb(6 16 16 / 78%), rgb(6 16 16 / 32%) 42%, transparent 72%),
+    url('./journey.jpg') 75% 50% / cover no-repeat;
+}
+.character-identity { display: flex; align-items: center; gap: 20px; }
+.character-identity .ring { --accent: #bce3d3; flex: none; }
+.character-identity .ring svg { overflow: visible; }
+.character-identity .donut-track { stroke: rgb(255 255 255 / 17%); }
+.character-level { display: grid; place-items: center; gap: 2px; text-transform: uppercase; font-size: 10px; letter-spacing: .12em; }
+.character-level strong { font: 500 32px/1 var(--font-display); letter-spacing: -.04em; }
+.character-identity h2 { font: 500 clamp(32px,4.4cqi,54px)/1.06 var(--font-display); letter-spacing: -.035em; margin: 0; }
+.character-identity p, .character-stats dt { margin: 8px 0 0; color: #c6d6d1; font-size: 13px; }
+.character-stats { margin: 0; display: flex; gap: 0; font-variant-numeric: tabular-nums; }
+.character-stats div { padding-inline: clamp(16px, 2.4cqi, 32px); border-left: 1px solid rgb(255 255 255 / 19%); }
+.character-stats div:first-child { padding-left: 0; border: 0; }
+.character-stats dt { margin: 0 0 5px; }
+.character-stats dd { font: 500 25px/1.1 var(--font-display); margin: 0; }
+.character-stats small { font: 14px var(--font-ui); }
+.character-honours { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); padding: 20px 0; border-bottom: 1px solid var(--hairline); }
+.character-medal { display: flex; align-items: center; justify-content: center; gap: 12px; text-transform: capitalize; color: var(--text-muted); font-size: 14px; }
+.character-medal + .character-medal { border-left: 1px solid var(--hairline); }
+.character-medal svg { color: var(--gem); }
+.character-medal[data-earned=false] svg { color: var(--text-faint); }
+.character-medal strong { font-size: 17px; font-weight: 550; color: var(--text); font-variant-numeric: tabular-nums; }
+.character-spheres { padding: 0 28px; }
+.character-spheres > summary { display: flex; justify-content: space-between; align-items: center; padding: 22px 0; cursor: pointer; font: 500 26px var(--font-display); letter-spacing: -.02em; }
+.character-spheres > summary::-webkit-details-marker { display: none; }
+.character-spheres > summary span { font: 18px var(--font-ui); color: var(--text-muted); transition: transform var(--dur-state); }
+.character-spheres[open] > summary span { transform: rotate(180deg); }
+.character-spheres .sphere-profile { padding: 0 0 24px; }
+.character-spheres .sphere-layout { margin: 0; }
+@container (max-width: 720px) {
+  .character-honours { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px 0; }
+  .character-medal:nth-child(3) { border-left: 0; }
+  .character-medal { justify-content: start; padding-left: 20px; gap: 8px; }
+  .character-medal strong { margin-left: auto; margin-right: 20px; }
+  .character-spheres { padding-inline: 16px; }
+  .character-landscape { background-position: 69% 50%; }
+}
+@container (max-width: 545px) {
+  .character-landscape { min-height: 320px; padding: 16px; align-content: end; gap: 20px;
+    background: linear-gradient(0deg, rgb(5 14 14 / 96%) 6%, rgb(5 14 14 / 60%) 40%, transparent 78%),
+      url('./journey.jpg') 82% top / auto 88% no-repeat, #071211; }
+  .character-identity { gap: 12px; }
+  .character-identity h2 { font-size: 30px; }
+  .character-stats { justify-content: space-between; }
+  .character-stats dt { font-size: 12px; }
+  .character-stats dd { font-size: 22px; }
+  .character-stats div { padding-inline: 10px; }
+  .character-medal { padding-left: 8px; gap: 4px; font-size: 12px; }
+  .character-medal strong { margin-right: 8px; font-size: 14px; }
+  .character-medal svg { width: 20px; }
+}

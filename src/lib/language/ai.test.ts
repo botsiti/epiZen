@@ -386,7 +386,7 @@ describe('language AI bridge', () => {
         folder: 'English',
         port: disconnectedPort,
       }),
-    ).rejects.toThrow(/Connect Spike AI/);
+    ).rejects.toThrow(/Connect Language review/);
     expect(disconnectedPort.respond).not.toHaveBeenCalled();
 
     const abort = new AbortController();

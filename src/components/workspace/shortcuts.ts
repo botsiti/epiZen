@@ -4,7 +4,6 @@ import { MARKDOWN_KEYS } from './markdownKeys';
 export const SHORTCUTS = [
   { action: 'collapseFolders', label: 'Collapse all folders', key: '3', control: true, keys: '⌃3' },
   { action: 'toggleLeftSidebar', label: 'Toggle left sidebar', key: '7', keys: '⌘7' },
-  { action: 'toggleAssistant', label: 'Toggle Spike sidebar', key: '8', keys: '⌘8' },
   { action: 'toggleRightSidebar', label: 'Toggle right sidebar', key: '9', keys: '⌘9' },
   { action: 'toggleRightSidebar', label: 'Toggle right sidebar (alternate)', key: 'b', alt: true, keys: '⌥⌘B' },
   { action: 'newNote', label: 'New note', key: 'n', keys: '⌘N' },
@@ -22,14 +21,12 @@ export const SHORTCUTS = [
 export type ShortcutAction = typeof SHORTCUTS[number]['action'];
 
 const shortcutGroup: Record<ShortcutAction, string> = {
-  collapseFolders: 'Workspace', toggleLeftSidebar: 'Workspace', toggleRightSidebar: 'Workspace', toggleAssistant: 'Spike',
+  collapseFolders: 'Workspace', toggleLeftSidebar: 'Workspace', toggleRightSidebar: 'Workspace',
   commands: 'Workspace', newNote: 'Workspace', settings: 'Navigation', home: 'Navigation', library: 'Navigation', today: 'Navigation',
   newTab: 'Tabs', closeTab: 'Tabs', closeOthers: 'Tabs', editNote: 'Markdown',
 };
 export const SHORTCUT_REFERENCE = [
   ...SHORTCUTS.map((item) => ({ ...item, group: shortcutGroup[item.action] })),
-  { group: 'Spike', label: 'Spike quick prompt (global, while plugin enabled)', keys: '⇧⌘Space' },
-  { group: 'Spike', label: 'Spike dictation (global, start / finish)', keys: '⌥⇧⌘Space' },
   { group: 'Tabs', label: 'Previous tab', keys: '⇧⌃Tab / ⇧⌘[' },
   { group: 'Tabs', label: 'Next tab', keys: '⌃Tab / ⇧⌘]' },
   { group: 'Tabs', label: 'Go to tab 1–8', keys: '⌥⌘1–8' },

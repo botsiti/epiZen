@@ -148,23 +148,23 @@ describe('the homepage', () => {
     expect(onOpenNote).toHaveBeenCalledWith('Calendar/28.09.2026.md');
   });
 
-  it('levels the life spheres, and leads with the one with the most XP', () => {
+  it('ranks life spheres and lets the user inspect a milestone', async () => {
+    const user = userEvent.setup();
     render(<Home {...props()} />);
     const spheres = screen.getByTestId('spheres');
     expect(within(spheres).getAllByRole('listitem')).toHaveLength(8);
     // Code's 66 and half of business's 60.
     expect(spheres.querySelector('[data-sphere="Career/Work"]')).toHaveTextContent('96 XP');
-    expect(screen.getByTestId('lead-sphere')).toHaveTextContent('Career/Work');
-    expect(screen.getByTestId('sport-floor')).toHaveTextContent('0 / 150 min');
+    const row = within(spheres).getByRole('button', { name: /Career\/Work/ });
+    await user.click(row);
+    expect(row).toHaveAttribute('aria-pressed','true');
+    expect(within(spheres).getByRole('meter')).toHaveAccessibleName('Career/Work progress to level 2');
   });
 
-  it('names no lead sphere before any time is logged, and still shows the sport floor', () => {
+  it('shows an unranked empty state before any time is logged', () => {
     render(<Home {...props({ days: [], dayOf: (date) => ({ date }) })} />);
-    const lead = screen.getByTestId('lead-sphere');
-    expect(lead).toHaveTextContent('No XP yet.');
-    expect(lead).not.toHaveTextContent('Career/Work');
-    expect(screen.getByTestId('sport-floor')).toHaveTextContent('0 / 150 min');
-    expect(screen.getByTestId('hero-title')).toHaveTextContent('Level 1');
+    expect(screen.getByTestId('spheres')).toHaveTextContent('No XP yet.');
+    expect(screen.queryByRole('meter')).toBeNull();
   });
 
   it('shows at most ten recent library items and opens the library', async () => {
@@ -219,7 +219,6 @@ it('shows a saved zero-XP sphere, exposes previous credit in history, and opens 
   const card = screen.getByTestId('spheres');
   expect(card.querySelector('[data-sphere="Music"]')).toHaveTextContent('0 XP');
   expect(card.querySelector('[data-sphere="Career/Work"]')).toBeNull();
-  expect(screen.getByTestId('lead-sphere')).not.toHaveTextContent('Career/Work');
   await user.click(within(card).getByText('Archived spheres (1)'));
   expect(within(card).getByText('Career/Work')).toBeVisible();
   await user.click(within(card).getByRole('button', { name: 'Edit life spheres' }));

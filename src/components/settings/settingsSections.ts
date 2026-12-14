@@ -1,6 +1,6 @@
 import { CORE_PLUGINS, type PluginId } from '../../lib/pluginCatalog';
 
-export type Section = 'editor' | 'appearance' | 'files' | 'hotkeys' | 'plugins' | PluginId;
+export type Section = 'agents' | 'editor' | 'appearance' | 'files' | 'hotkeys' | 'plugins' | PluginId;
 
 const keywords: Partial<Record<PluginId, string>> = {
   home: 'birth birthday memento lifetime years sections dashboard',
@@ -9,7 +9,6 @@ const keywords: Partial<Record<PluginId, string>> = {
   timer: 'pomodoro stopwatch minutes rest short long break cycle auto start melody sound notification statistics',
   library: 'books podcasts movies films music albums library sources artwork',
   quests: 'task categories life spheres rewards points productivity focus timer',
-  spike: 'assistant voice connection api companion desktop microphone',
   calendar: 'time zone timezone daily note import recurring events tasks categories routine calendar-only iCloud',
   checkins: 'mood energy focus social sleep',
   language: 'english cefr placement grammar vocabulary speaking writing essay study notes folder daily practice goal feedback',
@@ -20,6 +19,7 @@ export const SECTIONS: { id: Section; title: string; group: string; words: strin
   { id: 'editor', title: 'Editor', group: 'Application', words: 'notes reading editing source mode live preview default view' },
   { id: 'hotkeys', title: 'Hotkeys', group: 'Application', words: 'keyboard shortcuts commands' },
   { id: 'files', title: 'Files & links', group: 'Application', words: 'new note create folder location attachments wikilinks markdown move rename' },
+  { id: 'agents', title: 'Agent access', group: 'Application', words: 'connect local vault MCP ChatGPT external agent Codex permissions' },
   { id: 'plugins', title: 'Core Plugins', group: 'Core Plugins', words: 'manage built-in enable disable sidebar shortcuts location placement left right hidden' },
   ...CORE_PLUGINS.map(({ id, name, description }) => ({
     id, title: name, group: 'Core Plugins', words: description + ' ' + (keywords[id] ?? ''),

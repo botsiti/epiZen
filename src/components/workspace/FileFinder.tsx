@@ -96,7 +96,7 @@ function SidebarSearch({ focus, initialQuery = '', folder, history = [], onRemem
     }
     return { files, texts };
   }, [folder, allFiles, allTexts]);
-  const search = useFileSearch({ ...vault, ...candidates }, { query, matchCase, sort, filenameOnly: true });
+  const search = useFileSearch({ ...vault, ...candidates }, { query, matchCase, sort, filenameOnly: !folder, folder });
 
   const { matches } = search;
   useEffect(() => { input.current?.focus(); }, [focus]);
@@ -132,7 +132,7 @@ function SidebarSearch({ focus, initialQuery = '', folder, history = [], onRemem
       if (matches[0] && !search.busy) open(matches[0].path);
       else remember();
     }}>
-      <input ref={input} type="search" aria-label={title} placeholder="Find files…" value={query} onChange={(event) => change(event.target.value)} onKeyDown={(event) => {
+      <input ref={input} type="search" aria-label={title} placeholder={folder ? 'Find filenames and text…' : 'Find files…'} value={query} onChange={(event) => change(event.target.value)} onKeyDown={(event) => {
         if (event.key === 'ArrowDown') { event.preventDefault(); list.current?.querySelector('button')?.focus(); }
       }} />
       {query && <button type="button" aria-label="Clear search" onClick={() => { change(''); input.current?.focus(); }}>×</button>}

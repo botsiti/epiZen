@@ -1,23 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { assistantSpeak, assistantTranscribe } from '../lib/api';
-import { speechChunks } from '../lib/assistant/speech';
+import { assistantTranscribe } from '../lib/api';
 import type { VoiceSettings } from '../lib/assistant/voice';
 import type { AssistantProvider } from '../lib/assistant/types';
 
-export type VoicePhase = 'idle' | 'requesting' | 'recording' | 'transcribing' | 'speaking';
+export type VoicePhase = 'idle' | 'requesting' | 'recording' | 'transcribing';
 const LIMIT = 20 * 1024 * 1024;
 export function useVoice(onTranscript: (text: string) => Promise<void>, provider: AssistantProvider = 'openai', voice?: VoiceSettings, transcriber = assistantTranscribe) {
   const [phase, setPhase] = useState<VoicePhase>('idle'), [error, setError] = useState<string>(), [seconds, setSeconds] = useState(0), [canRetry, setCanRetry] = useState(false);
   const [level, setLevel] = useState(0);
   const meter = useRef<{ context: AudioContext; timer: ReturnType<typeof setInterval> } | undefined>(undefined);
   const voiceProvider = voice?.provider, voiceModel = voice?.model;
-  const callback = useRef(onTranscript), alive = useRef(false), recorder = useRef<MediaRecorder | undefined>(undefined), stream = useRef<MediaStream | undefined>(undefined), saved = useRef<Blob | undefined>(undefined), request = useRef<AbortController | undefined>(undefined), playback = useRef<HTMLAudioElement | undefined>(undefined), objectUrl = useRef<string | undefined>(undefined), timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined), limitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), generation = useRef(0), recording = useRef(false), sendOnStop = useRef(true);
+  const callback = useRef(onTranscript), alive = useRef(false), recorder = useRef<MediaRecorder | undefined>(undefined), stream = useRef<MediaStream | undefined>(undefined), saved = useRef<Blob | undefined>(undefined), request = useRef<AbortController | undefined>(undefined), timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined), limitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), generation = useRef(0), recording = useRef(false), sendOnStop = useRef(true);
   useEffect(() => { callback.current = onTranscript; }, [onTranscript]);
-  const clearAudio = useCallback(() => {
-    playback.current?.pause(); playback.current = undefined;
-    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
-    objectUrl.current = undefined;
-  }, []);
   const clearCapture = useCallback(() => {
     if (meter.current) { clearInterval(meter.current.timer); void meter.current.context.close().catch(() => undefined); meter.current = undefined; }
     setLevel(0);
@@ -31,7 +25,7 @@ export function useVoice(onTranscript: (text: string) => Promise<void>, provider
       const text = await transcriber(new Uint8Array(await blob.arrayBuffer()), blob.type, abort.signal, provider, voiceProvider ? { provider: voiceProvider, model: voiceModel ?? '' } : undefined);
       if (!alive.current || generation.current !== token) return;
       if (!text.trim()) throw new Error('No speech was detected. Try recording again.');
-      // Keep the recording until its transcript has been handed to the persistent controller.
+      // Keep the recording until its transcript has been handed to the lesson.
       await callback.current(text.trim()); saved.current = undefined;
     } catch (error) {
       if (alive.current && generation.current === token && !abort.signal.aborted) { setError(String(error)); setCanRetry(true); }
@@ -40,23 +34,23 @@ export function useVoice(onTranscript: (text: string) => Promise<void>, provider
   const pauseRecording = useCallback(() => {
     setError(undefined); sendOnStop.current = false;
     if (recorder.current?.state === 'recording') recorder.current.stop();
-    else { generation.current++; request.current?.abort(); clearAudio(); setPhase('idle'); setCanRetry(Boolean(saved.current)); }
+    else { generation.current++; request.current?.abort(); setPhase('idle'); setCanRetry(Boolean(saved.current)); }
     clearCapture();
-  }, [clearCapture, clearAudio]);
+  }, [clearCapture]);
   const connection = `${provider}:${voiceProvider ?? ''}:${voiceModel ?? ''}`;
   const previousProvider = useRef(connection);
   useEffect(() => { if (previousProvider.current !== connection) { previousProvider.current = connection; pauseRecording(); } }, [connection, pauseRecording]);
   const cancel = useCallback(() => {
     generation.current++; request.current?.abort(); sendOnStop.current = false; setError(undefined);
     if (recorder.current?.state === 'recording') recorder.current.stop();
-    if (phase !== 'speaking') { saved.current = undefined; setCanRetry(false); }
-    clearCapture(); clearAudio(); setPhase('idle');
-  }, [phase, clearAudio, clearCapture]);
+    saved.current = undefined; setCanRetry(false);
+    clearCapture(); setPhase('idle');
+  }, [clearCapture]);
   const start = useCallback(async () => {
     if (recording.current) return;
-    const token = ++generation.current; request.current?.abort(); clearAudio(); setError(undefined); setCanRetry(false); setPhase('requesting');
+    const token = ++generation.current; request.current?.abort(); setError(undefined); setCanRetry(false); setPhase('requesting');
     try {
-      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') throw new Error('Microphone recording is unavailable in this window. You can still type to Spike.');
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') throw new Error('Microphone recording is unavailable in this window. You can still type your response.');
       const media = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!alive.current || generation.current !== token) { media.getTracks().forEach((track) => track.stop()); return; }
       stream.current = media;
@@ -73,7 +67,7 @@ export function useVoice(onTranscript: (text: string) => Promise<void>, provider
         } catch { /* The recorder remains usable without an audio meter. */ }
       }
       const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find((type) => MediaRecorder.isTypeSupported(type));
-      if (!mime) throw new Error('This microphone format is unsupported. You can still type to Spike.');
+      if (!mime) throw new Error('This microphone format is unsupported. You can still type your response.');
       const device = new MediaRecorder(media, { mimeType: mime }); recorder.current = device;
       const chunks: Blob[] = []; let bytes = 0; sendOnStop.current = true;
       device.ondataavailable = (event) => {
@@ -97,35 +91,10 @@ export function useVoice(onTranscript: (text: string) => Promise<void>, provider
     } catch (error) {
       if (alive.current && generation.current === token) { clearCapture(); setError(error instanceof DOMException && error.name === 'NotAllowedError' ? 'Microphone access was declined. Allow Epizen in macOS Privacy & Security → Microphone, or type your message.' : String(error)); setPhase('idle'); }
     }
-  }, [clearAudio, clearCapture, transcribe]);
+  }, [clearCapture, transcribe]);
   const stop = useCallback(() => { if (recorder.current?.state === 'recording') recorder.current.stop(); }, []);
   const retry = useCallback(() => { if (saved.current) void transcribe(saved.current); }, [transcribe]);
-  const speak = useCallback(async (text: string) => {
-    if (recording.current) return;
-    const token = ++generation.current; request.current?.abort(); clearAudio(); const abort = new AbortController(); request.current = abort;
-    setError(undefined); setPhase('speaking');
-    try {
-      for (const chunk of speechChunks(text).filter((chunk) => chunk.trim())) {
-        abort.signal.throwIfAborted();
-        const bytes = await assistantSpeak(chunk, abort.signal, provider);
-        if (!alive.current || generation.current !== token) return;
-        const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })); objectUrl.current = url;
-        const audio = new Audio(url); playback.current = audio;
-        await new Promise<void>((resolve, reject) => {
-          const cleanup = () => { audio.removeEventListener('ended', ended); audio.removeEventListener('error', failed); abort.signal.removeEventListener('abort', stopped); };
-          const ended = () => { cleanup(); resolve(); };
-          const failed = () => { cleanup(); reject(new Error('Audio playback failed.')); };
-          const stopped = () => { cleanup(); audio.pause(); reject(new DOMException('Stopped', 'AbortError')); };
-          audio.addEventListener('ended', ended, { once: true }); audio.addEventListener('error', failed, { once: true }); abort.signal.addEventListener('abort', stopped, { once: true });
-          void audio.play().catch((error: unknown) => { cleanup(); reject(error instanceof Error ? error : new Error(String(error))); });
-        });
-        clearAudio();
-      }
-      if (alive.current && generation.current === token) setPhase('idle');
-    } catch (error) { if (alive.current && generation.current === token) { clearAudio(); setPhase('idle'); if (!abort.signal.aborted) setError(`Couldn’t read this reply aloud. ${String(error)}`); } }
-  }, [clearAudio, provider]);
-  const dispose = useCallback(() => { alive.current = false; generation.current++; request.current?.abort(); sendOnStop.current = false; if (recorder.current?.state === 'recording') recorder.current.stop(); clearCapture(); clearAudio(); }, [clearCapture, clearAudio]);
+  const dispose = useCallback(() => { alive.current = false; generation.current++; request.current?.abort(); sendOnStop.current = false; if (recorder.current?.state === 'recording') recorder.current.stop(); clearCapture(); }, [clearCapture]);
   useEffect(() => { alive.current = true; return dispose; }, [dispose]);
-  return { level, phase, error, seconds, canRetry, start, stop, pauseRecording, cancel, retry, speak };
+  return { level, phase, error, seconds, canRetry, start, stop, pauseRecording, cancel, retry };
 }
-export type VoiceControls = ReturnType<typeof useVoice>;

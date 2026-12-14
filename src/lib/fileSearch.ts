@@ -5,7 +5,7 @@ import { compileVaultQuery, type SearchData, type SearchFile } from './vaultQuer
 import { excludedFromVault } from './vaultExclusions';
 
 export type SearchSort = 'name-asc' | 'name-desc' | 'modified-desc' | 'modified-asc' | 'created-desc' | 'created-asc';
-export interface SearchOptions { query: string; matchCase: boolean; sort: SearchSort; filenameOnly?: boolean }
+export interface SearchOptions { query: string; matchCase: boolean; sort: SearchSort; filenameOnly?: boolean; folder?: string }
 export interface SearchLocation { line: number; column: number; length: number }
 export interface SearchSnippet { text: string; marks: [number, number][]; location: SearchLocation }
 export interface SearchMatch {
@@ -73,13 +73,17 @@ export function searchFiles(files: IndexedFile[], options: SearchOptions, exclus
   try {
     const query = compileVaultQuery(options.query, options.matchCase, options.filenameOnly);
     const excluded = excludedFromVault(exclusions);
+    const prefix = options.folder ? options.folder + '/' : '';
     const results = new Map<string, SearchMatch>();
     const matches = files.filter((file) => {
-      if (excluded(file.path)) return false;
+      if (!file.path.startsWith(prefix) || excluded(file.path)) return false;
+      // Only plain terms use the path relative to this folder. Explicit path:
+      // filters, exclusions, navigation and result labels keep vault paths.
+      const candidate = prefix ? { ...file, relativePath: file.path.slice(prefix.length) } : file;
       const hit: SearchMatch = { path: file.path, snippet: '', context: '', nameMarks: [], snippets: [] };
       const text = file.search?.text;
       const excerpt = text && previewer(text);
-      const found = query.matches(file, (source, offset, length, target, base) => {
+      const found = query.matches(candidate, (source, offset, length, target, base) => {
         if (target) {
           const from = offset + (target === 'file' ? file.path.length - file.title.length : 0);
           hit.nameMarks.push([from, from + length]);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { graphLabels, graphTimeline, replayCount, zoomAt, type ProjectedNode } from './graphDrawing';
+import { GraphHitIndex, highlightBounds, graphLabels, graphTimeline, replayCount, zoomAt, type ProjectedNode } from './graphDrawing';
 
 const node = (id: string, x: number, y: number, degree = 1): ProjectedNode =>
   ({ id, title: id, radius: 3, degree, group: 0, sx: x, sy: y, sr: 3, order: 0 });
@@ -41,5 +41,34 @@ describe('graph projection', () => {
     const ordered = graphTimeline([item, { ...item, id: 'b', created: 1 }, { ...item, id: 'c', created: 10 }, { ...item, id: 'a', created: 1 }]);
     expect(ordered.map((n) => n.id)).toEqual(['a', 'b', 'c', 'missing']);
     expect([replayCount(4, 0), replayCount(4, .5), replayCount(4, 1), replayCount(4)]).toEqual([0, 2, 4, 4]);
+  });
+});
+
+describe('dense graph interaction', () => {
+  it('retains every possible hit in input order across cell edges, zoom and replay', () => {
+    const nodes = [node('Left', -3, 4), node('Overlap', 31, 32), node('Other', 31, 32),
+      { ...node('Large', 60, 32), sr: 26 }, { ...node('Future', 31, 32), order: 4 }];
+    const index = new GraphHitIndex(nodes, 4, 96, 64);
+    expect(index.candidates({ x: 0, y: 0 })).toContain(nodes[0]);
+    expect(index.candidates({ x: 32, y: 32 }).map(n => n.id)).toEqual(['Overlap', 'Other', 'Large']);
+    expect(index.candidates({ x: 90, y: 32 })).toContain(nodes[3]);
+    expect(index.candidates({ x: 96, y: 64 })).toEqual([]);
+    const moved = new GraphHitIndex([{ ...nodes[1]!, sx: 85 }, nodes[4]!], 5, 96, 64);
+    expect(moved.candidates({ x: 31, y: 32 }).map(n => n.id)).toEqual(['Future']);
+  });
+
+  it('clears the previous highlight, its links and label without invalidating the whole canvas', () => {
+    const active = node('Selected', 110, 160);
+    const other = node('Neighbor', 279, 39);
+    const lookup = new Map([[other.id, other], ['Elsewhere', node('Elsewhere', 900, 600)]]);
+    const bounds = highlightBounds(active, new Set([other.id]), lookup, [
+      { node: active, primary: true, x: 75, y: 186, width: 120, opacity: 1 },
+    ])!;
+    expect(bounds.top).toBeLessThan(36);
+    expect(bounds.left).toBeLessThan(10);
+    expect(bounds.bottom).toBeGreaterThan(202);
+    expect(bounds.right).toBeGreaterThan(282);
+    expect(bounds.right).toBeLessThan(320);
+    expect(highlightBounds(undefined, undefined, lookup, [])).toBeUndefined();
   });
 });

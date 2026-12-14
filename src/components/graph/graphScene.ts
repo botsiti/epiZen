@@ -3,7 +3,7 @@ import { configureLayout, graphSimulation, type LayoutFrame, type LayoutRequest 
 import type { Graph, GraphNode } from '../../lib/graph';
 import type { GraphOptions } from '../../lib/graphOptions';
 import { opensInNewTab } from '../../lib/tabs';
-import { graphLabels, graphTimeline, replayCount, zoomAt, type Camera, type Point, type ProjectedNode } from './graphDrawing';
+import { GraphHitIndex, highlightBounds, graphLabels, graphTimeline, replayCount, zoomAt, type Camera, type Point, type ProjectedNode } from './graphDrawing';
 
 interface Edge extends SimulationLinkDatum<ProjectedNode> { source: ProjectedNode; target: ProjectedNode; reverse?: boolean }
 interface Events {
@@ -53,6 +53,8 @@ export class GraphScene {
   private layoutRevision = 0;
   private dirty = true;
   private overview?: CanvasRenderingContext2D;
+  private hitIndex?: GraphHitIndex;
+  private foreground?: ReturnType<typeof highlightBounds>;
   private edgesDirty = true;
   private measured = new Map<string, { text: string; width: number }>();
   private colors = { dot: '#949b9c', link: '#686f71', text: '#ecece9', faint: '#a6acac', accent: '#8fbcaa', bg: '#141618', font: 'system-ui' };
@@ -288,9 +290,16 @@ export class GraphScene {
     const { ctx, options, camera, colors } = this;
     if (!options) return;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.clearRect(0, 0, this.width, this.height);
+    const prior = this.foreground;
+    this.foreground = undefined;
+    if (!this.overview || this.overview.canvas.hidden || this.edgesDirty) {
+      ctx.clearRect(0, 0, this.width, this.height);
+    } else if (prior) {
+      ctx.clearRect(prior.left, prior.top, prior.right - prior.left, prior.bottom - prior.top);
+    }
     ctx.globalAlpha = 1;
     if (!this.visible) {
+      this.hitIndex = undefined;
       if (this.overview) this.overview.canvas.hidden = true;
       return;
     }
@@ -327,7 +336,10 @@ export class GraphScene {
     // Reuse the projected viewport for hover-only paints. Geometry, replay, resize
     // and camera changes already invalidate the cached overview together.
     const project = !layer || refresh;
-    if (project) this.onscreen = [];
+    if (project) {
+      this.onscreen = [];
+      this.hitIndex = undefined;
+    }
     const onscreen = this.onscreen;
     if (project) {
       for (const node of this.priority) {
@@ -382,6 +394,7 @@ export class GraphScene {
     const labels = graphLabels(onscreen, active, adjacent, onscreen.length, this.width, this.height, camera.k, options.textFade, (node) => {
       return this.label(node.title).width;
     });
+    if (layer) this.foreground = highlightBounds(active, adjacent, this.byId, labels);
     ctx.textBaseline = 'top'; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 3;
     for (const { node, x, y, width, primary, opacity } of labels) {
       ctx.globalAlpha = opacity;
@@ -481,8 +494,14 @@ export class GraphScene {
     const rect = this.canvas.getBoundingClientRect(); return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
   private hit(point: Point) {
+    // A moving projection is cheaper to scan once than to index on every frame.
+    // Build lazily once the map is stationary, including reduced-motion layout.
+    if (this.overview && !this.overview.canvas.hidden && !this.edgesDirty &&
+        (!this.physics || this.motion.matches || document.documentElement.dataset.motion === 'off')) {
+      this.hitIndex ??= new GraphHitIndex(this.nodes, this.visible, this.width, this.height);
+    }
     let best: ProjectedNode | undefined, distance = Infinity;
-    for (const node of this.nodes) {
+    for (const node of this.hitIndex?.candidates(point) ?? this.nodes) {
       if (node.order >= this.visible) continue;
       const dx = point.x - node.sx, dy = point.y - node.sy, d = dx * dx + dy * dy;
       if (d < distance && d <= (node.sr + 4) ** 2) { best = node; distance = d; }

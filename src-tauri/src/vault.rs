@@ -340,15 +340,15 @@ impl Vault {
         self.create(path, FileKind::Note, text.as_bytes())
     }
 
-    /// Create one visible folder. Reuse the guarded creation boundary, without touching notes.
-    /// The parent must already exist; create_dir refuses any existing destination.
+    /// Resolve a visible, existing folder without following aliases.
+    pub(crate) fn folder_path(&self, path: &str) -> Result<PathBuf, VaultError> {
+        self.existing_folder(visible_folder_path(path)?)
+    }
+
+    /// The parent must already exist. Create one visible folder without replacing anything.
     pub fn create_folder(&self, path: &str) -> Result<(), VaultError> {
+        let relative = visible_folder_path(path)?;
         let invalid = || VaultError::InvalidPath(path.to_owned());
-        if path.is_empty() || path.split('/').any(|part| part.is_empty() || part.starts_with('.') || part.contains(['\\', ':', '\0'])) {
-            return Err(invalid());
-        }
-        let relative = Path::new(path);
-        if relative.components().any(|part| !matches!(part, Component::Normal(_))) { return Err(invalid()); }
         let parent = relative.parent().ok_or_else(invalid)?;
         let target = self.existing_folder(parent)?.join(relative.file_name().ok_or_else(invalid)?);
         match fs::create_dir(target) {
@@ -917,6 +917,16 @@ fn plain_relative(path: &str) -> Result<&Path, VaultError> {
             _ => false,
         });
     if !plain {
+        return Err(VaultError::InvalidPath(path.to_owned()));
+    }
+    Ok(relative)
+}
+
+fn visible_folder_path(path: &str) -> Result<&Path, VaultError> {
+    let relative = Path::new(path);
+    if path.split('/').any(|part| part.is_empty() || part.starts_with('.') || part.contains(['\\', ':', '\0']))
+        || relative.components().any(|part| !matches!(part, Component::Normal(_)))
+    {
         return Err(VaultError::InvalidPath(path.to_owned()));
     }
     Ok(relative)
@@ -1747,11 +1757,13 @@ mod tests {
         vault.create_folder("New ideas").unwrap();
         vault.create_folder("New ideas/Мысли").unwrap();
         assert!(vault.list_folders().unwrap().contains(&"New ideas/Мысли".to_owned()));
+        assert_eq!(vault.folder_path("New ideas/Мысли").unwrap(), copy.path().canonicalize().unwrap().join("New ideas/Мысли"));
         assert!(matches!(vault.create_folder("New ideas"), Err(VaultError::Exists(_))));
         assert!(vault.create_folder("Missing/Child").is_err());
         assert!(!copy.path().join("Missing").exists());
         for path in ["", "/outside", "../outside", ".hidden", "New ideas/../outside", "New ideas//Child"] {
             assert!(vault.create_folder(path).is_err(), "accepted {path}");
+            assert!(vault.folder_path(path).is_err(), "revealed {path}");
         }
         assert_eq!(snapshot(copy.path()), before);
         let reloaded = Vault::open(copy.path()).unwrap();
@@ -1767,6 +1779,9 @@ mod tests {
         symlink(outside.path(), dir.path().join("Alias")).unwrap();
         assert!(vault.create_folder("Alias/New").is_err());
         assert!(vault.create_folder("kept.md").is_err());
+        for path in ["Alias", "kept.md", ".hidden", "Missing"] {
+            assert!(vault.folder_path(path).is_err(), "revealed {path}");
+        }
         assert!(vault.list_folders().unwrap().is_empty());
         assert!(fs::read_dir(outside.path()).unwrap().next().is_none());
         assert_eq!(vault.read_note("kept.md").unwrap(), "untouched");

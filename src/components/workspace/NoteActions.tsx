@@ -5,14 +5,13 @@ import { FileMenu } from './FileMenu';
 import { LibraryDialog } from '../library/LibraryDialog';
 
 export type NoteAction = 'rename' | 'move' | 'duplicate' | 'delete' | 'reveal';
+const fileActionsList = [
+  ['duplicate', 'Duplicate'], ['reveal', 'Reveal in Finder'], ['rename', 'Rename…'], ['move', 'Move to folder…'], ['delete', 'Delete…'],
+] as const;
+
 export function NoteMenu({ path, x, y, onPick, onClose, navigation = [], fileActions = true }: { navigation?: { label: string; run: () => void }[]; fileActions?: boolean; path: string; x: number; y: number; onPick: (action: NoteAction) => void; onClose: () => void }) {
-  const items = navigation.map(({ label, run }) => ({ label, run: () => { onClose(); run(); } }));
-  if (fileActions) {
-    for (const [action, label] of [['duplicate', 'Duplicate'], ['reveal', 'Reveal in Finder'], ['rename', 'Rename…'], ['move', 'Move to folder…'], ['delete', 'Delete…']] as const) {
-      items.push({ label, run: () => onPick(action) });
-    }
-  }
-  return <FileMenu label={noteTitle(path)} x={x} y={y} items={items} onClose={onClose} testId="note-menu" />;
+  return <FileMenu label={noteTitle(path)} x={x} y={y} testId="note-menu" onClose={onClose}
+    groups={[navigation, fileActions ? fileActionsList.map(([action, label]) => ({ label, run: () => onPick(action) })) : []]} />;
 }
 
 export function NoteActionDialog({ path, action, folders, updateLinks, onClose, onRun }: { path: string; action: Exclude<NoteAction, 'reveal'>; folders: string[]; updateLinks: boolean; onClose: () => void; onRun: (action: Exclude<NoteAction, 'reveal'>, path: string, name: string) => Promise<void> }) {
