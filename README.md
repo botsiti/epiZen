@@ -7,7 +7,8 @@ Obsidian-compatible vault, write and connect ideas, then enable only the workflo
 Built with Tauri 2, Rust, React and TypeScript.
 
 [Download the latest release](https://github.com/botsiti/epiZen/releases/latest) ·
-[All features & shortcuts](docs/FEATURES.md) · [Changelog](CHANGELOG.md) · [Release process](RELEASING.md)
+[All features & shortcuts](docs/FEATURES.md) · [Changelog](CHANGELOG.md) · [Release process](RELEASING.md) ·
+[Contributor guide](#develop-and-verify)
 
 Ordinary notes open in Live Preview by default. Switch between reading and editing with the book or pencil button. Settings → Editor controls the default view and editing mode.
 
@@ -106,20 +107,37 @@ Access starts off and ends when you switch vaults or quit.
 
 ## Develop and verify
 
-Use the Node version in `.nvmrc` and the Rust toolchain in `rust-toolchain.toml`.
-Try it on a temporary copy of the demo vault:
+Epizen keeps notes, journals, tasks and media records in an Obsidian-compatible vault. Open an
+existing folder, create and edit notes in the workspace, or capture through the optional
+[local agent connector](docs/agent-connector.md). Retrieve notes from Files, sidebar search,
+wikilinks and backlinks.
 
-```sh
-npm ci
-EPIZEN_DEMO=$(mktemp -d /tmp/epizen-demo.XXXXXX)
-cp -R demo-vault "$EPIZEN_DEMO/vault"
-EPIZEN_VAULT="$EPIZEN_DEMO/vault" npm run tauri dev
-```
+Start in [src/main.tsx](src/main.tsx) and [src/App.tsx](src/App.tsx) for the workspace. Search
+rules live in [src/lib/fileSearch.ts](src/lib/fileSearch.ts). The [typed bridge](src/lib/api.ts)
+connects the UI to [Tauri commands](src-tauri/src/lib.rs). The [vault decision record](docs/desktop-workspace-decisions.md#adr-0001--markdown-vault-boundary)
+explains how Rust owns vault I/O and keeps user notes separate from app configuration.
 
-`npm run check:fast` runs without opening windows. After `npm run tauri -- build --bundles app`,
-run `npm run smoke:local` to check the production build on a disposable vault in the background.
-Run visible desktop E2E on a hosted Mac with `gh workflow run full-check.yml --ref <pushed-branch>`.
-In a dedicated test session, `EPIZEN_ISOLATED_DESKTOP=1 npm run check` includes local changes.
-[AGENTS.md](AGENTS.md) describes the working agreement, [DESIGN.md](DESIGN.md) the interface,
-and [REVIEW.md](REVIEW.md) the review priorities. The [Core Plugin guide](docs/module-design.md#add-or-change-a-core-plugin) describes how to add a module, style it and test its dependencies. See [RELEASING.md](RELEASING.md) for versioning,
-production builds and GitHub Releases.
+Use the Node version in `.nvmrc` and Rust toolchain in `rust-toolchain.toml`. Install dependencies once
+with `npm ci`. For a change to note retrieval or saving, run the relevant focused checks on the Mac.
+
+    npm test -- src/lib/fileSearch.test.ts src/lib/linkIndex.test.ts src/lib/saving.test.ts
+    npm run test:rust -- vault::tests
+
+The Vitest fixtures cover search, backlinks and save coordination. Rust uses temporary files
+to check byte-preserving reads, path checks and save conflicts. The first Rust run builds the
+test binaries. `npm run check:fast` runs the wider headless suite and serves as the PR gate.
+
+After `npm run tauri -- build --bundles app`, run `npm run smoke:local` for a hidden Mac check of
+the production app on a disposable vault. Visible desktop journeys belong on a hosted Mac.
+Use the manual workflow for the intended pushed revision.
+
+    gh workflow run full-check.yml --ref main
+
+Use the intended branch in place of `main`. To exercise local changes in a dedicated Mac test
+login or VM, run `EPIZEN_ISOLATED_DESKTOP=1 npm run check`. Both paths run the overnight suite
+with disposable vaults and screenshots in `evidence/`.
+
+See the [working agreement](AGENTS.md) for runner policy and validation details, the
+[Core Plugin guide](docs/module-design.md#add-or-change-a-core-plugin) for feature modules,
+[DESIGN.md](DESIGN.md) and [REVIEW.md](REVIEW.md) for review, and [RELEASING.md](RELEASING.md)
+for production packaging and publishing.
