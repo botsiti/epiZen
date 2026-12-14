@@ -11,6 +11,7 @@ import { rollup, type DayEntry } from '../../lib/rollup';
 import type { PomodoroRecord } from '../../lib/timer';
 import { Donut } from '../periodic/charts';
 import { QuestBoard } from '../periodic/Quests';
+import { Character } from './Character';
 import { FocusActivity } from './FocusActivity';
 import { PomodoroStats } from './PomodoroStats';
 import '../periodic/periodic.css';
@@ -38,10 +39,16 @@ export function QuestPage({ days, rewards, quests, art, today, onToggle, onProgr
   const overdue = entries.map((entry) => ({ ...entry, lost: penalty(entry.quest, iso, entry.period) })).filter((entry) => entry.lost > 0).sort((a, b) => b.lost - a.lost || a.quest.title.localeCompare(b.quest.title));
   const lost = overdue.reduce((sum, entry) => sum + entry.lost, 0);
   return <div className="periodic-frame insights" data-testid="quests-page">
-    <header className="insights-header"><h1>Quests</h1></header>
-    <MonthNavigation month={month} onChange={setMonth} today={today} />
+    <header className="insights-header quest-page-head"><h1>Quests</h1>
+      {display.sections.progress && <button type="button" className="nav-chip" onClick={() => document.getElementById('quest-log')?.scrollIntoView({ block: 'start' })}>Quest log ↓</button>}
+    </header>
+    {display.sections.progress && <Character days={days} rewards={rewards} quests={quests} today={today} />}
+    <div id="quest-log" className="quest-log-head">
+      <h2 className="quest-log-heading">Quest log</h2>
+      <MonthNavigation month={month} onChange={setMonth} today={today} />
+    </div>
     {display.sections.progress && <section className="quest-xp-summary glass" aria-labelledby="quest-xp-heading" data-testid="quest-xp-summary">
-      <div className="quest-xp-heading"><div><h2 id="quest-xp-heading">Quest XP</h2><p>Current progress on quests active in {formatDate(month, 'MMMM YYYY')}.</p></div><span>{done} of {entries.length} complete</span></div>
+      <div className="quest-xp-heading"><div><h2 id="quest-xp-heading">Quest XP</h2></div><span>{done} of {entries.length} complete</span></div>
       <div className="quest-xp-totals"><div><span>Earned</span><strong>{xp ? '+' : ''}{xp.toLocaleString('en-US')} <small>XP</small></strong></div><div><span>Overdue penalty</span><strong>{lost ? '−' : ''}{lost.toLocaleString('en-US')} <small>XP</small></strong></div><div><span>Net</span><strong>{(xp - lost).toLocaleString('en-US')} <small>XP</small></strong></div><div><span>Lifetime net</span><strong>{questXp(quests, iso).toLocaleString('en-US')} <small>XP</small></strong></div></div>
       {monthDays && <TaskSphereCredits days={monthDays} rewards={rewards} />}
       {overdue.length > 0 && <div className="quest-xp-overdue"><h3>Overdue <span>{overdue.length}</span></h3><ul>{overdue.map(({ quest, lost: amount }) => <li key={`${quest.path}:${quest.line}`}><span>{quest.title}</span><strong>−{amount.toLocaleString('en-US')} XP</strong></li>)}</ul></div>}
@@ -52,9 +59,9 @@ export function QuestPage({ days, rewards, quests, art, today, onToggle, onProgr
 
 function TaskSphereCredits({ days, rewards }: { days: DayEntry[]; rewards?: RewardSettings }) {
   const rows = sphereXp(days, undefined, rewards).filter((row) => row.xp > 0);
-  return <div className="quest-xp-overdue" data-testid="task-sphere-credits"><h3>Life sphere XP from tasks</h3>
+  return <details className="quest-xp-overdue" data-testid="task-sphere-credits"><summary>Sphere XP from daily notes</summary>
     {rows.length ? <ul>{rows.map((row) => <li key={row.name}><span>{row.name}</span><strong>{row.xp.toLocaleString(undefined, { maximumFractionDigits: 2 })} XP</strong></li>)}</ul> : <p className="empty-line">Log time on a task to earn sphere XP.</p>}
-  </div>;
+  </details>;
 }
 
 function MonthNavigation({ month, onChange, today }: { month: Date; onChange: (date: Date) => void; today: Date }) {

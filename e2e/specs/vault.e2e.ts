@@ -153,8 +153,12 @@ describe('the demo vault', () => {
   it('opens quests and statistics with period navigation', async () => {
     await $('[data-testid="open-quests"]').click();
     await expect($('[data-testid="quests-page"]')).toBeDisplayed();
-    await $('[aria-label="Previous month"]').click();
+    await expect($('.character-landscape')).toBeDisplayed();
+    await expect($('.sphere-map')).toBeDisplayed();
     await screenshot('100-quests');
+    await $('.quest-page-head .nav-chip').click();
+    await $('[aria-label="Previous month"]').click();
+    await screenshot('100-quest-log');
     await browser.setWindowSize(1024, 820);
     await $('[data-testid="open-statistics"]').click();
     await expect($('[data-testid="statistics-page"]')).toBeDisplayed();
@@ -2198,6 +2202,7 @@ describe('the demo vault', () => {
     await screenshot('121-summaries');
     await $('[data-testid="open-quests"]').click();
     await $('[data-testid="quest-xp-summary"]').waitForDisplayed();
+    await scrollIntoView('[data-testid="quest-xp-summary"]');
     await screenshot('125-quest-xp');
     await $('[data-testid="sidebar-vault"]').click();
     await $('[data-testid="open-summaries"]').click();

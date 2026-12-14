@@ -131,6 +131,10 @@ it('shows earned, overdue and net XP for quests active in the selected month', a
   ].join('\n')).map((quest) => ({ quest, period: { from: day(2026, 8, 1), to: day(2026, 9, 1) } }));
   render(<QuestPage quests={entries} today={today} art={() => undefined} onToggle={vi.fn()} onProgress={vi.fn()} onChange={vi.fn()} />);
   await user.click(screen.getByRole('button', { name: 'Previous month' }));
+  const profile = screen.getByRole('region', { name: 'Character progress' });
+  expect(profile).toHaveTextContent('Quests done1');
+  expect(profile).toHaveTextContent('Life XP275');
+  expect(profile).toHaveTextContent('rare1');
   const summary = screen.getByTestId('quest-xp-summary');
   expect(summary).toHaveTextContent('Earned+500 XP');
   expect(summary).toHaveTextContent('Overdue penalty−225 XP');

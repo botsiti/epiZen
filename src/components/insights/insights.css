@@ -120,3 +120,11 @@
 .quest-xp-overdue li span { overflow-wrap: anywhere; }
 .quest-xp-overdue li strong { flex: none; color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
 @container (max-width: 620px) { .quest-xp-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.quest-page-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; gap: 12px; }
+.quest-page-head h1 { margin: 0; }
+.quest-log-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 40px 0 20px; scroll-margin-top: 20px; }
+.quest-log-heading { font: 500 32px var(--font-display); margin: 0; }
+.quest-log-head .insight-navigation { margin: 0; gap: 8px; }
+.quest-xp-overdue summary { cursor: pointer; color: var(--text-muted); font-size: 13px; }
+.quest-xp-overdue[open] summary { margin-bottom: 12px; }
