@@ -1,6 +1,6 @@
 # Desktop workspace decisions
 
-Recorded 2026-12-12 for the local desktop branch.
+The desktop workspace decisions were first recorded on 2026-12-12. Later records carry their own dates.
 
 ## Vault search
 
@@ -54,3 +54,34 @@ shows history and administration for the selected habit. Daily notes use the per
 note’s Section component for habit check-ins and present streaks beside the rows. This
 supersedes the repeated dashboard cards and hover-only daily streaks. Both views continue
 to read and write the same habit entries in Markdown.
+
+## ADR-0001 · Markdown vault boundary
+
+Recorded 2026-12-14. In effect.
+
+### Context
+
+Epizen opens folders people can edit in Obsidian or a text editor. The workspace and Core
+Plugins need to work with those same files while other apps can save changes independently.
+[The original vault implementation](https://github.com/botsiti/epiZen/commit/b6d117aa5c97c90f38a45edd06f500aeca8e939a)
+shows that Epizen opened, created and edited notes in place. This record describes the boundary
+and rationale in use today.
+
+### Decision
+
+Use the selected folder's Markdown files as the source of truth for notes. The workspace calls
+the [typed bridge](../src/lib/api.ts) and [Tauri commands](../src-tauri/src/lib.rs) to reach the
+[Rust vault](../src-tauri/src/vault.rs). The vault validates paths against the canonical root,
+creates files without replacing existing ones and checks expected contents during atomic saves.
+The local connector's [accepted note changes](../src-tauri/src/assistant_writes.rs) use the same
+vault operations. Epizen-managed preferences live in the separate
+[app configuration directory](../src-tauri/src/settings.rs).
+
+### Consequences
+
+Notes stay readable and editable outside Epizen. Search and backlinks derive from the files.
+Moving the vault carries the notes, while Epizen preferences live with app configuration.
+An external edit can invalidate a pending save. Callers must handle conflicts and preserve
+a recoverable draft. The `writes_a_note_only_over_the_text_it_expects` unit test exercises this
+contract with a temporary note. The [demo-vault tests](../src-tauri/tests/demo_vault.rs) check
+that feature writes touch only intended paths on disposable copies.
