@@ -93,69 +93,6 @@ export function Segments({ value, max, color, onPick, label }: { value?: number;
   );
 }
 
-export interface Series {
-  label: string;
-  color: string;
-  values: (number | undefined)[];
-}
-
-/**
- * Lines over days, drawn in from the left. A day without a value breaks the line; a lone value is a dot.
- * `max` is the top of the scale; the x labels sit under their days.
- */
-export function LineChart({ series, max, labels, height = 180 }: { series: Series[]; max: number; labels: string[]; height?: number }) {
-  const width = 640;
-  const pad = { top: 12, right: 12, bottom: 24, left: 28 };
-  const count = Math.max(1, labels.length);
-  const x = (i: number) => pad.left + (count === 1 ? 0.5 : i / (count - 1)) * (width - pad.left - pad.right);
-  const y = (value: number) => pad.top + (1 - Math.min(1, Math.max(0, value / max))) * (height - pad.top - pad.bottom);
-  const ticks = [0, max / 2, max];
-  // Every few labels, so a month's thirty don't crowd.
-  const every = Math.ceil(count / 10);
-  return (
-    <svg className="line-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={series.map((s) => s.label).join(', ')}>
-      {ticks.map((tick) => (
-        <g key={tick}>
-          <line className="chart-grid" x1={pad.left} x2={width - pad.right} y1={y(tick)} y2={y(tick)} />
-          <text className="chart-tick" x={pad.left - 8} y={y(tick)} textAnchor="end" dominantBaseline="middle">
-            {Math.round(tick * 10) / 10}
-          </text>
-        </g>
-      ))}
-      {labels.map((label, i) =>
-        i % every === 0 || i === count - 1 ? (
-          <text key={i} className="chart-tick" x={x(i)} y={height - 6} textAnchor="middle">
-            {label}
-          </text>
-        ) : null,
-      )}
-      {series.map((line, n) => {
-        const runs: string[] = [];
-        let run = '';
-        line.values.forEach((value, i) => {
-          if (value === undefined) {
-            if (run) runs.push(run);
-            run = '';
-            return;
-          }
-          run += `${run ? 'L' : 'M'}${x(i).toFixed(1)},${y(value).toFixed(1)}`;
-        });
-        if (run) runs.push(run);
-        return (
-          <g key={line.label} style={{ '--i': n, color: line.color } as CSSProperties}>
-            {runs.map((d) => (
-              <path key={d} className="chart-line" d={d} pathLength={1} />
-            ))}
-            {line.values.map((value, i) =>
-              value === undefined ? null : <circle key={i} className="chart-dot" cx={x(i)} cy={y(value)} r={2.5} />,
-            )}
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
 /** A small line under a number: its values across the days, no axes. */
 export function Sparkline({ values, max, color }: { values: (number | undefined)[]; max: number; color: string }) {
   const width = 120;
@@ -168,7 +105,7 @@ export function Sparkline({ values, max, color }: { values: (number | undefined)
   });
   return (
     <svg className="sparkline" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true" style={{ color }}>
-      {d && <path className="chart-line" d={d} pathLength={1} />}
+      {d && <path className="chart-line" d={d} />}
     </svg>
   );
 }

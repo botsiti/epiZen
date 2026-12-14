@@ -1358,6 +1358,7 @@ describe('the demo vault', () => {
     await expect(friday).toHaveText(expect.stringContaining('6h 6m'));
     await screenshot('week-sleep-durations');
     await showTab('Stats');
+    await expect($('.trend-plot')).toBeDisplayed();
     await screenshot('31-week-stats');
 
     // Ticking a weekly quest writes its box, its done date and today's XP stamp into the weekly note.
@@ -1387,6 +1388,7 @@ describe('the demo vault', () => {
     expect(await $$('[data-testid="week-card"]').length).toBe(6);
     await screenshot('32-month-weeks');
     await showTab('Stats');
+    await expect($('.trend-plot')).toBeDisplayed();
     await screenshot('33-month-stats');
     await showTab('Quests');
     await expect($('.mythic-shelf')).toBeDisplayed();
