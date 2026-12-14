@@ -86,6 +86,17 @@ requires a supported language and macOS permission.
 The optional [agent connector](agent-connector.md) gives a local agent scoped access to the
 current vault. Changing vaults ends the session. Check each agent’s privacy settings before sharing notes.
 
+## Character and charts
+
+Open Quests to see your lifetime level, streak and completed quests by tier. Life spheres
+share one scale. Point to an icon or focus a row to see XP remaining to the next level.
+The month selector changes the quest log and leaves the character totals in place.
+
+Choose a tier to set its XP reward. Hover or focus a tier for examples. Saving a new quest clears
+the form for the next one. A failed save keeps the draft. In a weekly or monthly Stats tab,
+point to a day or use the arrow keys to inspect its values. Select a metric to highlight
+its line and select it again to restore the comparison.
+
 ## Reviews, planning and collections
 
 Daily pages combine tasks, habits, check-ins, time by category, quests and CBT. Sleep entry accepts

@@ -14,6 +14,32 @@
 .insight-card-head { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .insight-card-head { align-items: center; margin-bottom: 16px; }
 .insight-range { display: flex; gap: 4px; align-items: start; }
+.recent-focus {
+  display: grid;
+  grid-template-columns: 1fr minmax(245px, 46%);
+  align-items: center;
+  gap: 20px;
+  margin: 0 0 24px;
+  border-bottom: 1px solid var(--hairline-strong);
+  padding: 4px 0 24px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.recent-focus strong { display: block; color: var(--text); font: 500 clamp(30px,4.4cqi,48px)/1.15 var(--font-display); margin: 6px 0; }
+.recent-focus small { color: var(--accent); font: 14px var(--font-ui); }
+.recent-bars { display: flex; gap: 6px; justify-content: space-between; }
+.recent-bars button { display: grid; justify-items: center; flex: 1; padding: 4px; gap: 8px; font-size: 12px; border-radius: var(--radius-sm); }
+.recent-bars button[aria-pressed=true] { color: var(--text); background: var(--surface-interactive); }
+.recent-bars button > span { display: flex; align-items: end; height: 76px; width: min(100%, 24px); background: var(--surface-interactive-hover); border-radius: 6px; }
+.recent-bars i { width: 100%; background: linear-gradient(var(--accent), rgb(var(--accent-rgb) / 28%)); border-radius: 6px; transform-origin: bottom; animation: recent-rise var(--motion-data) var(--settle) both; }
+@keyframes recent-rise { from { transform: scaleY(0); } }
+.recent-bars [aria-pressed=true] i { background: var(--accent); }
+@container (max-width: 560px) {
+  .recent-focus { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .recent-bars { gap: 2px; }
+  .recent-bars button { padding: 3px; }
+}
 .focus-activity { --day-step: 16px; --month-height: 22px; }
 .activity-heading, .activity-records-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .activity-heading { margin-bottom: 18px; }
@@ -126,5 +152,17 @@
 .quest-log-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 40px 0 20px; scroll-margin-top: 20px; }
 .quest-log-heading { font: 500 32px var(--font-display); margin: 0; }
 .quest-log-head .insight-navigation { margin: 0; gap: 8px; }
+.insights .insight-card h2 { font: 500 26px/1.25 var(--font-display); letter-spacing: -.02em; }
+.insight-range { padding: 3px; background: var(--surface-recessed); border-radius: var(--radius-md); flex-wrap: wrap; }
+.insight-range .chip-filter { border-color: transparent; border-radius: var(--radius-sm); padding: 5px 12px; }
+.insight-range .chip-filter.is-on { background: var(--surface-elevated); color: var(--text); box-shadow: var(--shadow-control); }
+.insight-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.insight-controls .insight-period { margin: 0; gap: 8px; }
+@container (max-width: 420px) {
+  .insight-controls .insight-period, .quest-log-head .insight-navigation { gap: 1px; }
+  .insight-period strong, .insight-navigation strong { min-width: 0; font-size: 16px; }
+  .insight-range .chip-filter { padding: 5px 8px; }
+  .insights .insight-card { padding: 14px; }
+}
 .quest-xp-overdue summary { cursor: pointer; color: var(--text-muted); font-size: 13px; }
 .quest-xp-overdue[open] summary { margin-bottom: 12px; }

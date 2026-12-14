@@ -40,6 +40,20 @@ describe('statistics', () => {
     expect(screen.getByRole('button', { name: 'Yearly' })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('compares consecutive seven-day totals and inspects a recent day in the same grid', async () => {
+    const user = userEvent.setup();
+    const days = [16, 17, 24, 30].map((date, index) => ({
+      date: day(2026, 9, date), day: parseDay('- [x] #daily/code — Session ' + date + ' [minutes::' + [300, 60, 25, 5][index] + ']'),
+    }));
+    render(<StatisticsPage days={days} dayOf={date => days.find(d => sameDay(d.date, date)) ?? { date }} today={today} showHabits={false} />);
+    expect(screen.getByText('30m less than the previous 7 days')).toBeVisible();
+    const bars = screen.getByRole('group', { name: 'Last 7 days of focus' });
+    expect(within(bars).getAllByRole('button')).toHaveLength(7);
+    await user.click(within(bars).getByRole('button', { name: 'Oct 24 · 25m' }));
+    expect(screen.getByTestId('activity-detail')).toHaveTextContent('Session 24');
+    expect(screen.getByRole('button', { name: 'Oct 24, 2026: 25m' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('counts completed days through today and uses the full length of a past leap month', () => {
     const habit = parseDay('> [!habits]\n> - [x] Exercise');
     const days = [day(2024, 1, 29), ...[1, 4, 9, 20].map(date => day(2024, 2, date))].map(date => ({ date, day: habit }));

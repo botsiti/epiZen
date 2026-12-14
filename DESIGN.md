@@ -683,6 +683,23 @@ silently replacing an unsaved draft. Reading panes can widen to 1040px for embed
 Older declarative Dataview TABLE queries still render through the same engine. They remain
 queries in their original notes; no DataviewJS or Obsidian plugin code is executed.
 
+### Character progress and weekly charts
+
+The quest page opens with a still mountain landscape. The traveller anchors the right side
+and a dark foreground keeps the serif rank and numeric totals readable. Tier gems have
+distinct silhouettes. Their counts show completed quests across the vault. A separate
+monthly log preserves the date controls and quest actions.
+
+Home and Quests use the same life sphere profile. The axes stay in vault order and share a
+level scale. A ranked list pairs each icon with a name, exact XP and level. Hover or keyboard
+focus connects a row to its axis and shows the next milestone. At narrow widths the list moves
+below the chart. For fewer than three or more than twelve axes the selected level has its own ring.
+
+A single left-to-right reveal draws the chart strokes, fills and samples together over 740 ms.
+Axes remain still. Gaps mark missing entries. The legend shows means until a day is selected,
+then gives the values for that day. One metric can be highlighted at a time. Reduce Motion
+and the app's motion switch show the complete plot immediately.
+
 ### Plugin display configuration and isolation
 
 Every plugin has Configure next to its enable switch. Compact/comfortable layout is saved per

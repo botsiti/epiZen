@@ -48,6 +48,8 @@ Ordinary notes open in Live Preview by default. Switch between reading and editi
   and a focus timer. Focus uses the calendar’s time zone to choose today’s tasks and log their times. The optional menu-bar
   timer shows the active category beside the time. Its panel opens your daily note or calendar
   and plays offline rain, forest birds, white noise or brown noise. Logged time stays in your daily notes.
+- **Follow your character’s progress.** Compare life spheres, see the next level within reach
+  and revisit completed quests by tier. Weekly and monthly charts show the values for each day.
 - **Connect a local agent.** The [connector preview](docs/agent-connector.md) lets you grant
   access to the open vault and review proposed changes.
 
