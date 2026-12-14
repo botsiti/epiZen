@@ -50,7 +50,7 @@ export function useFileSearch({ root, files, texts, exclusions = noExclusions }:
     return () => { live = false; };
   }, [files, loaded, loadExtras, root, extraFiles]);
   const extra = loaded?.texts ?? emptyMap;
-  const optionsKey = useMemo(() => ({ query: options.query, matchCase: options.matchCase, sort: options.sort, filenameOnly: options.filenameOnly }), [options.query, options.matchCase, options.sort, options.filenameOnly]);
+  const optionsKey = useMemo(() => ({ query: options.query, matchCase: options.matchCase, sort: options.sort, filenameOnly: options.filenameOnly, folder: options.folder }), [options.query, options.matchCase, options.sort, options.filenameOnly, options.folder]);
   const background = !!plan && (files.length > 500 || plan.regex || exclusions.some((path) => path.startsWith('/') && path.endsWith('/')));
   const needsIndex = !!plan && !background;
   const index = useMemo(() => needsIndex ? indexSearchFiles(files, texts, extra) : [], [files, texts, extra, needsIndex]);

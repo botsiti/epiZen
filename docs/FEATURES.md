@@ -6,6 +6,9 @@ See the [README](../README.md) for installation and [release notes](../CHANGELOG
 
 ## Markdown workspace
 
+Right-click a folder or press Shift+F10 to create a note, a subfolder or a Base there.
+You can also search that folder, copy its relative path or reveal it in Finder.
+
 The core stays available with every optional plugin disabled:
 
 - Read and edit Markdown with frontmatter, wikilinks, embeds, callouts, tasks, highlights and live preview.
@@ -17,7 +20,7 @@ The core stays available with every optional plugin disabled:
 
 ### Vault search
 
-Press **⌘⇧F** or choose Search in the sidebar. To search a folder and its descendants, right-click its name in Files and choose **Search in folder…**. Select text in a note before pressing the vault search shortcut to start with that selection. Search opens alongside the editor and defaults to filenames. Quoted phrases require exact case, even inside a scope. Use **Aa** for case-sensitive unquoted terms. Enter or opening a result records a query in the vault’s clearable history.
+Press **⌘⇧F** or choose Search in the sidebar. To search a folder and its descendants, right-click its name in Files and choose **Search in folder…**. Select text in a note before pressing the vault search shortcut to start with that selection. Vault-wide search defaults to filenames. Folder search includes text and paths relative to that folder. Use `file:` to limit a search to names. Quoted phrases require exact case, even inside a scope. Use **Aa** for case-sensitive unquoted terms. Enter or opening a result records a query in the vault’s clearable history.
 
 - `path:"Meeting notes/" file:review` finds filenames containing “review” under a matching path. Search covers all visible file paths, including attachments.
 - `content:"weekly review" OR tag:#project` matches a phrase or a tag. Use spaces for AND, parentheses to group terms, and a leading minus to exclude a term.

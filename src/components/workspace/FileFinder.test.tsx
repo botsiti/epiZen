@@ -109,3 +109,32 @@ it('drops the previous worker response after moving on to a new filename query',
     expect(remember).not.toHaveBeenCalled();
   } finally { vi.unstubAllGlobals(); vi.useRealTimers(); }
 });
+
+it('searches descendants by filename and content and reads bases only within the selected folder', async () => {
+  vi.mocked(readBase).mockClear().mockResolvedValueOnce('needle in a base');
+  const files: VaultFile[] = [
+    { kind: 'note', path: 'Study/Nested/Essay.md' },
+    { kind: 'note', path: 'Study/Needle.md' },
+    { kind: 'note', path: 'Study Archive/Needle.md' },
+    { kind: 'base', path: 'Study/Topics.base' },
+    { kind: 'base', path: 'Study Archive/Outside.base' },
+  ];
+  const open = vi.fn();
+  render(<FileFinder mode="search" folder="Study" root="/vault" files={files}
+    texts={new Map([['Study/Nested/Essay.md', 'a needle in the text']])} recent={[]} onOpen={open} onClose={vi.fn()} />);
+  const user = userEvent.setup();
+  const input = screen.getByRole('searchbox', { name: 'Search in “Study”' });
+  expect(input).toHaveFocus();
+  await user.type(input, 'needle');
+  expect(screen.getByText('Study/Nested/Essay.md')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Study/Needle.md' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: /Study\/Topics.base/ })).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Study Archive/ })).not.toBeInTheDocument();
+  expect(readBase).toHaveBeenCalledExactlyOnceWith('/vault', 'Study/Topics.base');
+  await user.clear(input);
+  await user.type(input, 'Study');
+  expect(screen.queryByRole('button', { name: 'Study/Needle.md' })).toBeNull();
+  await user.clear(input);
+  await user.type(input, 'Essay{Enter}');
+  expect(open).toHaveBeenCalledExactlyOnceWith('Study/Nested/Essay.md');
+});

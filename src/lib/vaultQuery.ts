@@ -8,7 +8,7 @@ export interface SearchData {
   properties: Properties;
 }
 
-export interface SearchFile { id: string; title: string; path?: string; search?: SearchData }
+export interface SearchFile { id: string; title: string; path?: string; relativePath?: string; search?: SearchData }
 interface Context {
   file: SearchFile;
   value?: string;
@@ -131,7 +131,7 @@ function term(token: Token): Predicate {
     };
     if (context.value !== undefined) return test(context.value, true);
     if (context.filenameOnly) return test(context.file.title, true);
-    return test(context.file.path ?? context.file.id) || test(context.file.title) || !!context.file.search && test(context.file.search.text, true);
+    return test(context.file.relativePath ?? context.file.path ?? context.file.id) || test(context.file.title) || !!context.file.search && test(context.file.search.text, true);
   };
 }
 
