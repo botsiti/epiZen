@@ -2,7 +2,7 @@ import { addXp, exactXp, sumXp, xpNumber, ZERO_XP, type ExactXp } from './xp';
 import { defaultAreaId, rewardArea, type RewardSettings } from './rewardRules';
 import { metricColor } from './metricStatus';
 import { category, METRICS, SPHERES, type Category, type Sphere } from './categories';
-import { addDays, day, parseDate, startOfMonth, startOfWeek } from './dates';
+import { addDays, day, parseDate, startOfMonth } from './dates';
 import type { MediaItem } from './media';
 import type { DayEntry } from './rollup';
 
@@ -209,23 +209,15 @@ export function sphereXp(days: DayEntry[], extra: ReadonlyMap<string, number> = 
   return [...rows].map(([name, color]) => ({ name, color, archived: settings?.areas.find((area) => area.name === name)?.archived, ...progress(xp.get(name) ?? 0) }));
 }
 
-/** The sphere with the most XP, the first of them on a tie; none while no sphere has any. */
-export const leadSphere = (spheres: SphereState[]) =>
-  spheres.reduce<SphereState | undefined>((lead, sphere) => (!sphere.archived && sphere.xp > (lead?.xp ?? 0) ? sphere : lead), undefined);
-
-/** Minutes logged in one category over some days. */
-export const categoryMinutes = (days: DayEntry[], name: string) =>
-  days.reduce(
-    (sum, { day }) =>
-      sum + (day?.tasks ?? []).reduce((total, task) => total + (task.category?.name.toLowerCase() === name ? (task.minutes ?? 0) : 0), 0),
-    0,
-  );
-
-/** This week's days, Monday to Sunday. */
-export const weekDays = (dayOf: (date: Date) => DayEntry, today: Date) => Array.from({ length: 7 }, (_, i) => dayOf(addDays(startOfWeek(today), i)));
-
-/** How much of the week's sport is done: the floor is 150 minutes, as health guidelines put it. */
-export const SPORT_FLOOR = 150;
+/** Level comparison uses a common radius, including progress within the
+ * current level. The next attainable milestone excludes untouched spheres. */
+export function sphereProfile(spheres: SphereState[]) {
+  const active = spheres.filter(s => !s.archived);
+  const ranked = active.toSorted((a, b) => b.level - a.level || b.xp - a.xp);
+  const nearest = ranked.filter(s => s.xp > 0).toSorted((a, b) => a.left - b.left)[0];
+  const scale = Math.max(2, Math.ceil((ranked[0]?.level ?? 1) + 1));
+  return { active, ranked, nearest, scale, archived: spheres.filter(s => s.archived) };
+}
 
 export const DEFAULT_LIFETIME_YEARS = 80;
 export const validLifetimeYears = (value: unknown): value is number =>

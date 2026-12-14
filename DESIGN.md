@@ -25,8 +25,7 @@ On the daily, weekly and monthly pages, their charts colour each
 task category, daily number and habit, in the jewel set the vault's Obsidian dashboards use
 (`src/lib/categories.ts`), so time and moods can be told apart at a glance. Colour there is data,
 never decoration. The homepage shares that look, and adds one set: each life sphere in its colour
-from the Obsidian homepage (`SPHERES` in the same file), wherever a sphere is meant: its row, the
-lead sphere, and the sport floor (Health/Fitness). The memento mori's bars mean no sphere, so they
+from the Obsidian homepage (`SPHERES` in the same file), wherever a sphere is meant: its icon, chart point and next milestone. The memento mori's bars mean no sphere, so they
 stay sage.
 
 The app mark is the aqua glass brain in `assets/branding/epizen.png`, shared by the macOS app,
@@ -98,11 +97,10 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   with XP to the next level, Streak, Life XP and Today; the vault's name and counts faint at its foot. Then the memento mori
   (the year, the month and, with a birth date from Settings, the percentage of a chosen lifetime already lived);
   a row of three cards: the last seven days' averages, their focus as bars (pointing at a day shows
-  its categories), and today's tasks with Today, Week and Month; the life spheres, a segment per
-  level, beside the lead sphere and the week's sport floor; and one glass shelf with the ten most recently dated library entries, the rating in accent on a
+  its categories), and today's tasks with Today, Week and Month; the life sphere profile with ranked levels; and one glass shelf with the ten most recently dated library entries, the rating in accent on a
   small glass pill in the cover's corner, the maker faint below, and "See all" to the library.
   Quests start with eight cards and lead to a dedicated month-by-month quest page. Statistics has
-  a selectable daily focus grid, a category donut for a chosen period, and habit bars filled by
+  a seven-day focus comparison linked to a selectable daily focus grid, a category donut for a chosen period, and habit bars filled by
   completed days out of days elapsed through today for the current month and all calendar days for completed months. Only tasks within an explicit `[!habits]`
   callout count as habits. The focus detail panel stays 240px high, with long days scrolling inside;
   changing days never moves the grid. When the grid overflows, it starts at the most recent days.

@@ -133,7 +133,10 @@ describe('the demo vault', () => {
     await expect($('[data-testid="tree-folder"][data-path="Templates"]')).not.toBeExisting();
     await screenshot('03-home');
     await scrollIntoView('[data-testid="spheres"]');
-    await expect($('[data-testid="lead-sphere"]')).toHaveText(expect.stringContaining('Personal Growth'));
+    const sphere = $('[data-testid="spheres"] [data-sphere="Personal Growth"] button');
+    await sphere.click();
+    await expect(sphere).toHaveAttribute('aria-pressed', 'true');
+    await expect($('.sphere-milestone')).toHaveText(expect.stringContaining('XP to Lv'));
     await screenshot('34-home-spheres');
     await scrollIntoView('[data-testid="recent-library"]');
     await screenshot('36-home-shelves');

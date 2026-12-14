@@ -12,10 +12,9 @@ import { day, parseDate } from './dates';
 import { parseDay } from './day';
 import {
   averages,
-  categoryMinutes,
   focusWeek,
   lastDays,
-  leadSphere,
+  sphereProfile,
   levelOf,
   lifeXp,
   memento,
@@ -26,7 +25,6 @@ import {
   splitXp,
   streak,
   thisYear,
-  weekDays,
   xpForLevel,
 } from './home';
 import type { DayEntry } from './rollup';
@@ -112,9 +110,8 @@ describe('the demo vault on the homepage', () => {
       Social: 0,
     });
     expect(spheres.reduce((sum, sphere) => sum + sphere.xp, 0)).toBe(lifeXp(days));
-    expect(leadSphere(spheres)).toMatchObject({ name: 'Personal Growth', level: 3, left: 1017 });
-    // A vault with no time logged yet has no lead sphere, rather than the first in the list.
-    expect(leadSphere(sphereXp([]))).toBeUndefined();
+    expect(sphereProfile(spheres).ranked[0]).toMatchObject({ name: 'Personal Growth', level: 3, left: 1017 });
+    expect(sphereProfile(sphereXp([])).nearest).toBeUndefined();
   });
 
   it('keeps a streak of all 60 days, and gives today grace until something is logged', () => {
@@ -165,10 +162,13 @@ describe('the demo vault on the homepage', () => {
     ]);
   });
 
-  it("counts the week's sport, Monday to Sunday, against the floor", () => {
-    expect(categoryMinutes(weekDays(dayOf, day(2026, 7, 14)), 'sport')).toBe(235);
-    expect(categoryMinutes(weekDays(dayOf, day(2026, 8, 27)), 'sport')).toBe(65);
-    expect(categoryMinutes(weekDays(dayOf, SEP_29), 'sport')).toBe(0);
+  it('ranks partial levels and finds the closest milestone without promoting untouched or archived areas', () => {
+    const rows = [0, 1900, 1080, 2999].map((n, i) => ({ name: String(i), color: 'sage', archived: i === 3, ...progress(n) }));
+    const profile = sphereProfile(rows);
+    expect(profile.ranked.map(r => r.name)).toEqual(['1', '2', '0']);
+    expect(profile.nearest?.left).toBe(1100);
+    expect(profile.archived.map(r => r.name)).toEqual(['3']);
+    expect(profile.scale).toBe(3);
   });
 });
 
