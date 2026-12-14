@@ -196,9 +196,9 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   filter the rest. A quest past its time shows its penalty and a rose edge. On a week's and a month's
   Quests tab, "+ New quest" opens a glass composer above the cards: what counts as done in the serif,
   the life spheres as chips (the first pick filled, as the main sphere, each further one outlined with
-  its bonus share, a − / + step for it and the XP it earns), the tiers as chips that set the XP
-  (Common 150, Rare 500, Epic 1000, Legendary 2000), the XP, which lights the tier it falls in, and a
-  target (0 for done or not).
+  its bonus share, a − / + step for it and the XP it earns), a shared tier picker with guidance on hover and focus,
+  editable XP and a target (0 for a single step). The same picker sets the configured reward when
+  editing. Fixed reward rules stay locked. A successful save clears all selections for the next quest.
 - **Quest detail**: a quest's art or title opens it, a glass dialog over the window like the thought
   record's, edged in the quest's sphere colour: the art under its veil with the sphere and tier chips
   and the scope in mono caps, the title in the serif, when it started and when it is due (an edit for

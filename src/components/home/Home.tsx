@@ -108,7 +108,7 @@ export function Home(props: HomeProps) {
         i={7}
         testId="home-quests"
       >
-        <QuestBoard pageSize={8} quests={thisMonth} art={props.art} today={today} onToggle={props.onQuestToggle} onProgress={props.onQuestProgress} onChange={props.onQuestChange} />
+        <QuestBoard presets={props.rewards?.questRewards.presets} pageSize={8} quests={thisMonth} art={props.art} today={today} onToggle={props.onQuestToggle} onProgress={props.onQuestProgress} onChange={props.onQuestChange} />
       </Section>}
       {sections.library && <RecentLibrary items={props.library} onOpen={props.onOpenNote} onSeeAll={props.onSeeLibrary} />}
     </div>

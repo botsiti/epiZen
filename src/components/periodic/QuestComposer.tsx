@@ -1,13 +1,12 @@
+import { QuestTier } from './QuestTier';
 import { useState, type CSSProperties } from 'react';
 import { SPHERES } from '../../lib/categories';
-import { questLine, sphereXp, stepWeight, tierOf, TIERS, toggleSphere, type NewQuest, type Tier } from '../../lib/quests';
+import { TIERS, questLine, sphereXp, stepWeight, tierOf, toggleSphere, type NewQuest, type Tier } from '../../lib/quests';
 
 // "+ New quest", after the vault's weekly and monthly dashboards (rpg-week.js renderQuestComposer,
 // rpg-month.js renderMonthQuestComposer, and the picker parts in rpg-shared.js): what counts as
 // done, the life spheres (the first pick is the main one, each further pick earns a bonus share on
 // top), a tier that sets the XP, the XP itself, and a target for a quest that counts.
-
-const TIER_ORDER: Tier[] = ['common', 'rare', 'epic', 'legendary'];
 
 interface Props {
   scope: 'weekly' | 'monthly';
@@ -76,6 +75,7 @@ export function QuestComposer({ scope, presets, areas = SPHERES, onAdd }: Props)
       }}
       data-testid="quest-composer"
     >
+      <fieldset className="quest-inputs" disabled={busy}>
       <div className="quest-composer-head">
         <p className="kicker">{scope === 'weekly' ? 'A new quest for the week' : 'A new quest for the month'}</p>
         <button type="button" className="wizard-round is-small" onClick={() => setOpen(false)} aria-label="Close" title="Close">
@@ -97,7 +97,7 @@ export function QuestComposer({ scope, presets, areas = SPHERES, onAdd }: Props)
       <div className="quest-field">
         <span className="quest-field-head">
           <span className="tile-label">Life spheres</span>
-          <span className="faint">First pick is the main sphere · add more for bonus XP</span>
+          <span className="faint">First pick earns full XP. Others earn a bonus.</span>
         </span>
         <div className="quest-spheres" role="group" aria-label="Life spheres">
           {areas.map(({ name, color }) => {
@@ -113,7 +113,7 @@ export function QuestComposer({ scope, presets, areas = SPHERES, onAdd }: Props)
                 data-testid="quest-sphere"
                 data-sphere={name}
               >
-                {name}
+                <span className="quest-sphere-name" title={name}>{name}</span>
                 {at === 0 && <span className="quest-sphere-tag">main</span>}
                 {at > 0 && <span className="quest-sphere-tag">+{spheres[at]?.weight}%</span>}
               </button>
@@ -148,31 +148,8 @@ export function QuestComposer({ scope, presets, areas = SPHERES, onAdd }: Props)
         )}
       </div>
 
+      <QuestTier tier={tier} presets={presets} onPick={(name, amount) => { setStatus(undefined); setTier(name); setXp(String(amount)); }} />
       <div className="quest-composer-row">
-        <div className="quest-field is-grow">
-          <span className="tile-label">Tier (quick XP)</span>
-          <div className="quest-tiers" role="radiogroup" aria-label="Quest tier">
-            {TIER_ORDER.map((key) => (
-              <button
-                key={key}
-                type="button"
-                role="radio"
-                aria-checked={tier === key}
-                className={tier === key ? 'quest-tier-chip is-on' : 'quest-tier-chip'}
-                style={{ '--tier': TIERS[key].color } as CSSProperties}
-                onClick={() => {
-                  setTier(key);
-                  setXp(String(presets?.[key] ?? TIERS[key].xp));
-                }}
-                data-testid="quest-tier"
-                data-tier={key}
-              >
-                <span aria-hidden="true">{TIERS[key].glyph}</span> {key}
-                <span className="quest-tier-xp">{presets?.[key] ?? TIERS[key].xp}</span>
-              </button>
-            ))}
-          </div>
-        </div>
         <label className="quest-field is-number">
           <span className="tile-label">XP</span>
           <input
@@ -192,12 +169,10 @@ export function QuestComposer({ scope, presets, areas = SPHERES, onAdd }: Props)
         <label className="quest-field is-number">
           <span className="quest-field-head">
             <span className="tile-label">Target</span>
-            <span className="faint">0 = binary</span>
+            <span className="faint">0 for a single step</span>
           </span>
           <input type="number" min={0} step={1} value={target} onChange={(event) => setTarget(event.target.value)} aria-label="Target, 0 for a done or not done quest" data-testid="quest-target" />
         </label>
-      </div>
-
       <div className="quest-composer-foot">
         <span className={status?.problem ? 'quest-status is-problem' : 'quest-status'} role="status" data-testid="quest-status">
           {status?.text}
@@ -206,6 +181,8 @@ export function QuestComposer({ scope, presets, areas = SPHERES, onAdd }: Props)
           Add quest
         </button>
       </div>
+      </div>
+      </fieldset>
     </form>
   );
 }

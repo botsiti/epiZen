@@ -1430,6 +1430,8 @@ describe('the demo vault', () => {
       field?.dispatchEvent(new Event('input', { bubbles: true }));
     }, '100');
     await expect($('[data-testid="quest-total"]')).toHaveText('Personal Growth 1000 · bonus +300 · 1300 XP in all once done');
+    expect(await browser.execute(() => [...document.querySelectorAll('.quest-sphere-name')].every(el =>
+      el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().height < 24))).toBe(true);
     await screenshot('61-quest-composer');
     await $('[data-testid="quest-add"]').click();
     const quest = '- [ ] #quest/weekly - Read 100 pages [xp::1000] [spheres::Personal Growth, Spiritual:30] [tier::epic] [target::100] [current::0]';
@@ -2340,11 +2342,16 @@ describe('the demo vault', () => {
     await $('button=Edit quest').click();
     await $('[aria-label="Quest title"]').setValue('Revised journey quest');
     await $('[aria-label="Quest description"]').setValue('Keep making time for the things that matter.');
+    const epic = $('[data-testid="quest-detail"] [data-tier="epic"]');
+    const xp = (await epic.$('small').getText()).replace(/\D/g, '');
+    await epic.click();
+    await expect($('[aria-label="XP reward"]')).toHaveValue(xp);
     await screenshot('134-quest-edit');
     await $('[data-testid="quest-detail"]').$('button=Done').click();
     await browser.waitUntil(() => readFileSync(full, 'utf8').includes('Revised journey quest'));
     await expect($('[data-testid="quest-detail"]')).not.toBeExisting();
-    expect(readFileSync(full, 'utf8')).toContain('[current::2]');
+    await browser.waitUntil(() => readFileSync(full, 'utf8').split('\n').some(line =>
+      line.includes('Revised journey quest') && line.includes('[tier::epic]') && line.includes('[xp::' + xp + ']') && line.includes('[current::2]')));
     expect(readFileSync(full, 'utf8')).toContain('Keep this chapter.');
     const priorDeletion = readFileSync(full, 'utf8');
     await $('[aria-label="Details of Revised journey quest"]').click();

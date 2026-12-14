@@ -161,7 +161,7 @@ export function DayPage({ spec, path, text, actions }: Props) {
         {activeTab === 'Tasks' && <TasksTab day={day} spec={spec} actions={taskActions} isToday={canFocus} />}
         {activeTab === 'Habits' && <HabitsTab day={day} spec={spec} actions={actions} />}
         {activeTab === 'Quests' && (
-          <QuestBoard quests={questsIn(spec.quests, date, addDays(date, 1))} art={spec.art} today={today()} onToggle={actions.onQuestToggle} onProgress={actions.onQuestProgress} onChange={actions.onQuestChange} />
+          <QuestBoard presets={spec.questPresets} quests={questsIn(spec.quests, date, addDays(date, 1))} art={spec.art} today={today()} onToggle={actions.onQuestToggle} onProgress={actions.onQuestProgress} onChange={actions.onQuestChange} />
         )}
         {activeTab === 'CBT' && thoughtRecords && <StreamTab day={day} actions={actions} thoughtRecords={thoughtRecords} onOpen={(record) => setWizard({ record })} />}
         {activeTab === 'Language' && language && (

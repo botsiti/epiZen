@@ -4,6 +4,8 @@ import { dueDate, earned, MYTHIC, penalty, progress, sphereColor, TIERS, type Qu
 import { VaultImage } from '../VaultImage';
 import { order, spark } from './effects';
 import { Section } from './parts';
+import { TierGem } from './QuestTier';
+import { tierGuidance } from './questTiers';
 import { QuestDetail } from './QuestDetail';
 import { steps, timeChip } from './questTime';
 
@@ -13,6 +15,7 @@ interface Actions {
 }
 
 interface BoardProps extends Actions {
+  presets?: Record<Quest['tier'], number>;
   quests: QuestEntry[];
   /** The art file for a quest, if the vault has one. */
   art: (quest: Quest) => string | undefined;
@@ -37,7 +40,7 @@ const opened = (quests: QuestEntry[], open?: Opened) => {
 type Filter = 'all' | 'weekly' | 'monthly';
 
 /** Mythic quests pinned on top, then weekly and monthly quests behind filter chips. */
-export function QuestBoard({ quests, art, today, onToggle, onProgress, onChange, pageSize, groups = { weekly: 'This week', monthly: 'This month' } }: BoardProps) {
+export function QuestBoard({ quests, presets, art, today, onToggle, onProgress, onChange, pageSize, groups = { weekly: 'This week', monthly: 'This month' } }: BoardProps) {
   const [filter, setFilter] = useState<Filter>('all');
   const [open, setOpen] = useState<Opened>();
   const [limit, setLimit] = useState(pageSize ?? Infinity);
@@ -55,7 +58,7 @@ export function QuestBoard({ quests, art, today, onToggle, onProgress, onChange,
   const shown = (['weekly', 'monthly'] as const).filter((scope) => filter === 'all' || filter === scope);
   const visible = [...mythic, ...regular.filter(({ quest }) => filter === 'all' || quest.scope === filter)].slice(0, limit);
   const hasMore = mythic.length + regular.filter(({ quest }) => filter === 'all' || quest.scope === filter).length > limit;
-  if (!quests.length) return <p className="empty-line">No quests here. A line like “- [ ] #quest/weekly - Two long runs [xp::300]” in a weekly note shows as a card.</p>;
+  if (!quests.length) return <p className="empty-line">No quests here. Add one from a weekly or monthly note.</p>;
   return (
     <div className="quest-board" data-testid="quest-board">
       {mythic.length > 0 && (
@@ -67,7 +70,7 @@ export function QuestBoard({ quests, art, today, onToggle, onProgress, onChange,
             <span className="section-note">
               {mythic.filter(({ quest }) => !quest.done).length} active · {mythic.filter(({ quest }) => quest.done).length} done
             </span>
-            <span className="section-note mythic-pin">Pinned above every filter</span>
+
           </div>
           <div className="quest-grid">
             {mythic.filter((entry) => visible.includes(entry)).map((entry, i) => (
@@ -102,7 +105,7 @@ export function QuestBoard({ quests, art, today, onToggle, onProgress, onChange,
       )}
       {pageSize && hasMore && <button type="button" className="shelf-all" onClick={() => setLimit((n) => n + pageSize)}>See {pageSize} more</button>}
       {detail && onChange && (
-        <QuestDetail entry={detail} art={art(detail.quest)} today={today} onToggle={onToggle} onProgress={onProgress} onChange={onChange} onClose={() => setOpen(undefined)} />
+        <QuestDetail presets={presets} entry={detail} art={art(detail.quest)} today={today} onToggle={onToggle} onProgress={onProgress} onChange={onChange} onClose={() => setOpen(undefined)} />
       )}
     </div>
   );
@@ -127,13 +130,10 @@ export function QuestCard({ entry, i, art, today, onToggle, onProgress, onOpen }
       data-scope={quest.scope}
     >
       <QuestArt quest={quest} onOpen={onOpen}>
-        {art ? <VaultImage path={art} alt="" className="quest-art-image" /> : <span className="quest-art-blank" aria-hidden="true" />}
+        {art ? <VaultImage path={art} alt="" className="quest-art-image" /> : <span className="quest-art-blank" aria-hidden="true"><TierGem tier={quest.tier} /></span>}
         <span className="quest-veil" aria-hidden="true" />
         {sphere && <span className="quest-sphere">{sphere}</span>}
-        <span className="quest-corner" aria-hidden="true">
-          {quest.done ? '✓' : '◆'}
-        </span>
-        <span className="quest-tier">{mythic ? `${MYTHIC.glyph} Mythic` : `${tier.glyph} ${quest.tier}`}</span>
+        <span className="quest-tier" title={mythic ? undefined : tierGuidance[quest.tier]}>{mythic ? `${MYTHIC.glyph} Mythic` : <><TierGem tier={quest.tier} /> {quest.tier}</>}</span>
         {chip && <span className="quest-when">{chip}</span>}
       </QuestArt>
       <div className="quest-body">

@@ -97,7 +97,7 @@ export function WeekPage({ spec, path, text, actions }: Props) {
         {tab === 'Quests' && (
           <>
             <QuestComposer presets={spec.questPresets} areas={spec.questAreas} scope="weekly" onAdd={actions.onAddQuest} />
-            <QuestBoard
+            <QuestBoard presets={spec.questPresets}
               quests={questsIn(spec.quests, monday, addDays(monday, 7))}
               art={spec.art}
               today={today()}
@@ -178,7 +178,7 @@ export function MonthPage({ spec, path, text, actions, files }: Props) {
         {tab === 'Quests' && (
           <>
             <QuestComposer presets={spec.questPresets} areas={spec.questAreas} scope="monthly" onAdd={actions.onAddQuest} />
-            <QuestBoard
+            <QuestBoard presets={spec.questPresets}
               quests={questsIn(spec.quests, first, next)}
               art={spec.art}
               today={now}
