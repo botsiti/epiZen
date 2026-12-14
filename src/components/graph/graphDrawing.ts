@@ -103,3 +103,56 @@ export function graphLabels(
   }
   return labels;
 }
+
+/** Screen-space buckets for a stable projection. Include each dot's full
+ * pointer tolerance, even where it crosses a cell or a viewport boundary. */
+export class GraphHitIndex {
+  private readonly cells: ProjectedNode[][] = [];
+  private readonly columns: number;
+  private readonly rows: number;
+
+  constructor(nodes: readonly ProjectedNode[], visible: number, width: number, height: number) {
+    this.columns = Math.floor(width / 32) + 1;
+    this.rows = Math.floor(height / 32) + 1;
+    for (const node of nodes) {
+      if (node.order >= visible) continue;
+      const radius = node.sr + 4;
+      const right = Math.min(this.columns - 1, Math.floor((node.sx + radius) / 32));
+      const bottom = Math.min(this.rows - 1, Math.floor((node.sy + radius) / 32));
+      for (let y = Math.max(0, Math.floor((node.sy - radius) / 32)); y <= bottom; y++) {
+        for (let x = Math.max(0, Math.floor((node.sx - radius) / 32)); x <= right; x++) {
+          (this.cells[y * this.columns + x] ??= []).push(node);
+        }
+      }
+    }
+  }
+
+  candidates({ x, y }: Point): readonly ProjectedNode[] {
+    const col = Math.floor(x / 32), row = Math.floor(y / 32);
+    if (col < 0 || row < 0 || col >= this.columns || row >= this.rows) return [];
+    return this.cells[row * this.columns + col] ?? [];
+  }
+}
+
+/** A dense map lives on a separate canvas. Only the previous foreground
+ * ink needs erasing. The bounding box of a link includes both endpoints. */
+export function highlightBounds(active: ProjectedNode | undefined, adjacent: ReadonlySet<string> | undefined,
+  byId: ReadonlyMap<string, ProjectedNode>, labels: readonly GraphLabel[]): Box | undefined {
+  if (!active && !labels.length) return;
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  function include(x: number, y: number, padding: number) {
+    left = Math.min(left, x - padding); right = Math.max(right, x + padding);
+    top = Math.min(top, y - padding); bottom = Math.max(bottom, y + padding);
+  }
+  // Include the selection ring, arrowheads, strokes and antialiasing.
+  if (active) include(active.sx, active.sy, active.sr + 10);
+  for (const id of adjacent ?? []) {
+    const node = byId.get(id);
+    if (node) include(node.sx, node.sy, node.sr + 10);
+  }
+  for (const { x, y, width } of labels) {
+    include(x - width / 2, y + 7, 18);
+    include(x + width / 2, y + 7, 18);
+  }
+  return { left: Math.floor(left), right: Math.ceil(right), top: Math.floor(top), bottom: Math.ceil(bottom) };
+}
