@@ -148,7 +148,7 @@ export function AgentAccess() {
       <button className="primary-button" type="button" disabled={busy} onClick={() => resolve(true)}>Apply</button>
     </section>}
     <h3>Connect an agent</h3>
-    <p>Install the Epizen plugin in your desktop agent, then ask for this week’s review. Other MCP clients can run
-      the plugin’s <code>epizen.py --preview</code> with Python 3 using stdio.</p>
+    <p>Install the bundled Epizen plugin in your desktop agent. For other local MCP clients, use stdio with Python 3
+      and <code>/Applications/Epizen.app/Contents/Resources/connector/plugins/epizen/epizen.py</code>.</p>
   </section>;
 }

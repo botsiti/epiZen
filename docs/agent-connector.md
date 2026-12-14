@@ -1,21 +1,19 @@
 # Epizen agent connector
 
-This separate preview connects a local agent to **one open Epizen vault** on a Mac.
-Use the included Epizen Agent Preview build. The public 0.29.0 app does not contain
-the agent interface. No API key, second AI account or vault copy is required for normal use.
+Epizen 0.30.0 includes a local agent connector for **one open vault** on a Mac.
+The connector requires no additional Epizen account or API key. If you used the separate
+preview, disconnect it first and reinstall the plugin from the regular app.
 
 ## Connect on a Mac
 
-1. Open **Epizen Agent Preview** and choose the vault to share. This separate preview uses
-   its own settings. Start with a copy of the demo vault. Avoid editing the same vault in
-   two apps at once. To build the preview from source, run `npm ci` and `npm run build:connector`.
+1. Open **Epizen** and choose the vault to share.
 2. Open **Settings → Agent access**. Start with **Read only** or choose **Review each action**.
    Click **Connect this vault**. The tab bar shows the current access mode. Click it to review a proposal or disconnect any time.
-3. Install the local Epizen plugin from the preview folder in a compatible agent. Python 3.9 or
-   later runs the included standard-library adapter. In Terminal, open the extracted folder containing `plugins` and run these commands with Codex installed.
+3. Install the bundled plugin in your preferred agent. The adapter uses Python 3.9 or later
+   and its standard library. With Codex installed and Epizen in Applications, run
 
 ```sh
-codex plugin marketplace add "$PWD"
+codex plugin marketplace add "/Applications/Epizen.app/Contents/Resources/connector"
 codex plugin add epizen@epizen-local
 codex mcp list
 ```
@@ -24,12 +22,12 @@ For ChatGPT desktop Work mode or Codex, choose the Epizen source in the Plugins 
 after adding the local marketplace. A restart may be needed to discover a new source.
 See [OpenAI’s local plugin packaging guide](https://developers.openai.com/plugins/build/plugins).
 For any other local MCP host, set transport to stdio, executable to `python3` and arguments
-to `["-I", "/absolute/path/to/plugins/epizen/epizen.py", "--preview"]`.
+to `["-I", "/Applications/Epizen.app/Contents/Resources/connector/plugins/epizen/epizen.py"]`.
 
 For a ChatGPT workspace with [Secure MCP Tunnel](https://developers.openai.com/plugins/deploy/connect-chatgpt),
 the same local stdio command can be the target of a separately configured tunnel. Scope that
 connection to authorized users of this vault. A tunnel, hosted URL, remote login, mobile access
-and public plugin directory publication are outside this preview.
+and public plugin directory publication are outside the local connector.
 
 ## Try it
 
@@ -90,7 +88,7 @@ Those actions always require approval in Epizen, even in direct mode. Source tex
 again before the existing file workflow runs. Moving a vault, permanently deleting data,
 account settings, installing plugins and granting permissions stay outside the connector.
 
-## Verify the preview
+## Verify the connector
 
 Run `npm run check:fast` and `npm run test:connector`. The latter builds the test-only
 desktop app and drives a hidden window with temporary settings and a demo vault copy. It verifies

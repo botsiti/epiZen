@@ -72,7 +72,12 @@ def main():
                    EPIZEN_BACKGROUND_PREVIEW="1", TAURI_WEBDRIVER_PORT=str(port))
         env.pop("EPIZEN_VAULT", None)
         app = cleanup.enter_context(child([str(BINARY), "--vault", str(vault)], env=env))
-        client = cleanup.enter_context(child([sys.executable, "-I", str(ROOT / "plugins/epizen/epizen.py"), "--preview"],
+        plugin = ROOT / "plugins/epizen"
+        manifest = json.loads((plugin / "mcp.json").read_text())["mcpServers"]["epizen"]
+        assert manifest["type"] == "stdio" and manifest["command"] == "python3"
+        args = [arg.replace("${PLUGIN_ROOT}", str(plugin)) for arg in manifest["args"]]
+        assert args == ["-I", str(plugin / "epizen.py")], "The public plugin must target the installed app"
+        client = cleanup.enter_context(child([sys.executable, *args],
             env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
 
         def web(path, data=None):

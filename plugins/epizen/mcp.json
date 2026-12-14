@@ -4,7 +4,7 @@
     "epizen": {
       "type": "stdio",
       "command": "python3",
-      "args": ["-I", "${PLUGIN_ROOT}/epizen.py", "--preview"]
+      "args": ["-I", "${PLUGIN_ROOT}/epizen.py"]
     }
   }
 }

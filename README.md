@@ -50,7 +50,7 @@ Ordinary notes open in Live Preview by default. Switch between reading and editi
   and plays offline rain, forest birds, white noise or brown noise. Logged time stays in your daily notes.
 - **Follow your character’s progress.** Compare life spheres, see the next level within reach
   and revisit completed quests by tier. Weekly and monthly charts show the values for each day.
-- **Connect a local agent.** The [connector preview](docs/agent-connector.md) lets you grant
+- **Connect a local agent.** The [agent connector](docs/agent-connector.md) lets you grant
   access to the open vault and review proposed changes.
 
 ![The mixed library with media-type badges](docs/images/library.png)
@@ -99,10 +99,10 @@ Calendar → Daily note tasks** and choose **Calendar only** for that calendar. 
 start with this choice unless they already have an explicit import preference.
 
 
-## Local agent connector preview
+## Local agent connector
 
-[Connect a desktop agent](docs/agent-connector.md) to the open vault using the optional plugin in
-this branch. Access starts off and ends when you switch vaults or quit.
+[Connect a desktop agent](docs/agent-connector.md) to the open vault using the optional plugin bundled with the app.
+Access starts off and ends when you switch vaults or quit.
 
 ## Develop and verify
 
