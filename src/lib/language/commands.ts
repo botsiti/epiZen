@@ -78,7 +78,7 @@ export function parseCustomExerciseRequest(rawRequest: string): { mode: Practice
 }
 
 /**
- * Parses `/language` and `/english` slash commands from Spike or the Language Studio command bar.
+ * Parses `/language` and `/english` slash commands from the Language Studio command bar.
  * Returns `undefined` when `input` is not a `/language` or `/english` command.
  */
 export function parseLanguageCommand(input: string): LanguageCommandIntent | undefined {

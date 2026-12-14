@@ -86,20 +86,13 @@ export const updateSettings = (patch: Settings) => invoke<Settings>('update_sett
 export const getRewardSettings = (root: string) => invoke<unknown>('reward_settings', { root });
 export const saveRewardSettings = (root: string, expectedRevision: number, value: unknown) => invoke<number>('save_reward_settings', { root, expectedRevision, value });
 
-// Spike's provider boundary. Credentials are stored by the backend in macOS Keychain.
+// Connector writes and Language review. Credentials are stored by the backend in macOS Keychain.
 export const assistantConnection = (provider: 'openai' | 'codex' = 'openai') => invoke<{ configured: boolean }>('assistant_connection', { provider });
-export const assistantShowWorkspace = (root: string) => invoke<void>('assistant_show_workspace', { root });
 export const assistantReadNote = (root: string, path: string) => invoke<string>('assistant_read_note', { root, path });
 export const assistantPrepareCover = (action: { id: string; root: string; note: string; path: string; url: string }) => invoke<string>('assistant_prepare_cover', { action });
 export const assistantApplyNote = (action: { id: string; root: string; path: string; before: string | null; after: string }) => invoke<string>('assistant_apply_note', { action });
-export const assistantAbandonAction = (root: string, id: string) => invoke<void>('assistant_abandon_action', { root, id });
 export const assistantApplyCalendar = (action: { id: string; root: string; calendar: string; title: string; start: number; end: number; notes?: string; timeZone?: string; avoidConflicts?: boolean }) => invoke<string>('assistant_apply_calendar', { action });
-export const assistantHasMessage = (root: string, id: string) => invoke<boolean>('assistant_has_message', { root, id });
-export const assistantListChats = (root: string) => invoke<unknown>('assistant_list_chats', { root });
-export const assistantSearchChats = (root: string, query: string, excludeMessage?: string) => invoke<unknown>('assistant_search_chats', { root, query, excludeMessage });
 export const exportMarkdown = (name: string, text: string) => invoke<string | null>('export_markdown', { name, text });
-export const assistantLoadChat = (root: string, id: string) => invoke<unknown>('assistant_load_chat', { root, id });
-export const assistantSaveChat = (root: string, id: string, state: unknown, expectedRevision: number) => invoke<number>('assistant_save_chat', { root, id, state, expectedRevision });
 export const setAssistantKey = (key: string | null) => invoke<{ configured: boolean }>('assistant_set_key', { key });
 async function assistantRequest<T>(command: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted();
@@ -113,40 +106,6 @@ export const assistantRespond = (request: { provider?: 'openai' | 'codex'; model
 export const assistantTranscribe = (audio: Uint8Array, mime: string, signal?: AbortSignal, provider: 'openai' | 'codex' = 'openai', voice?: VoiceSettings) => assistantRequest<string>('assistant_transcribe', { request: { audio: Array.from(audio), mime, provider, ...(voice ? { voice } : {}) } }, signal);
 export const voiceConnection = (provider: VoiceProvider) => invoke<{ configured: boolean }>('voice_connection', { provider });
 export const setVoiceKey = (provider: VoiceProvider, key: string | null) => invoke<void>('voice_set_key', { provider, key });
-export const assistantSpeak = (text: string, signal?: AbortSignal, provider: 'openai' | 'codex' = 'openai') => assistantRequest<ArrayBuffer>('assistant_speak', { text, provider }, signal);
-export const assistantOpenUrl = (url: string) => invoke<void>('assistant_open_url', { url });
-export interface QuickCapture { id: string; text: string; error: string | null }
-export interface QuickDocument { revision: number; draft: string; pending: QuickCapture | null }
-export interface QuickStatus { replyId?: string; glass?: boolean; connected: boolean; busy: boolean; review: boolean; label: string; reply: string; voice: VoiceSettings }
-export interface QuickSnapshot { shortcuts: { typing: boolean; dictation: boolean }; root: string; visible: boolean; opened: number; dictate: boolean; status: QuickStatus; document: QuickDocument }
-export const enableQuickPrompt = (root: string, enabled: boolean) => invoke<void>('prompt_enable', { root, enabled });
-export const publishQuickPrompt = (root: string, status: QuickStatus) => invoke<void>('prompt_publish', { root, status });
-export const quickPromptState = () => invoke<QuickSnapshot>('prompt_state');
-export const onQuickPrompt = (handler: (snapshot: QuickSnapshot) => void, target: 'main' | 'spike-prompt' = 'spike-prompt') => listen<QuickSnapshot>('epizen://prompt-state', (event) => handler(event.payload), { target });
-export const onQuickCommand = (handler: (command: string) => void, target: 'main' | 'spike-prompt' = 'spike-prompt') => listen<string>('epizen://prompt-command', (event) => handler(event.payload), { target });
-export const saveQuickDraft = (root: string, revision: number, draft: string) => invoke<QuickDocument>('prompt_save', { root, revision, draft });
-export const submitQuickPrompt = (root: string, revision: number, id: string) => invoke<void>('prompt_submit', { root, revision, id });
-export const finishQuickPrompt = (root: string, id: string, error: string | null = null) => invoke<void>('prompt_finish', { root, id, error });
-export const openQuickPrompt = (dictate = false) => invoke<void>('prompt_open', { dictate });
-export const flushQuickPrompt = () => invoke<void>('prompt_flush');
-export const quickPromptFlushed = (error: string | null = null) => invoke<void>('prompt_flushed', { error });
-export const consumeQuickOpen = (opened: number) => invoke<void>('prompt_consumed', { opened });
-export const hideQuickPrompt = (opened: number) => invoke<void>('prompt_hide', { opened });
-export const openQuickConversation = () => invoke<void>('prompt_open_main');
-export const transcribeQuickPrompt = (root: string, audio: Uint8Array, mime: string, signal?: AbortSignal, _provider?: 'codex' | 'openai', voice?: VoiceSettings) => assistantRequest<string>('assistant_transcribe', { request: { root, audio: Array.from(audio), mime, voice } }, signal);
-
-export interface PetStatus { promptOpen?: boolean; animation: string; label: string; motion: boolean }
-export const enablePet = (root: string, enabled: boolean) => invoke<void>('pet_enable', { root, enabled });
-export const publishPet = (root: string, state: PetStatus) => invoke<void>('pet_publish', { root, state });
-export const petState = () => invoke<PetStatus>('pet_state');
-export const onPetState = (handler: (state: PetStatus) => void) => listen<PetStatus>('epizen://pet-state', (event) => handler(event.payload));
-export const onPetCommand = (handler: (command: unknown) => void) => listen<unknown>('epizen://pet-command', (event) => handler(event.payload));
-export const onMainHidden = (handler: () => void) => listen('epizen://main-hidden', handler);
-export const dragPet = (x: number, y: number) => invoke<boolean>('pet_drag', { x, y });
-export const openPetConversation = () => invoke<void>('pet_open_main');
-export const hidePet = () => invoke<void>('pet_hide');
-export const setPetMotion = (motion: boolean) => invoke<void>('pet_motion', { motion });
-
 /**
  * Closing the window or quitting waits for the app: `handler` runs on each attempt and calls
  * `closeNow` when the editor's saves are done. Returns a function that stops listening.
@@ -195,7 +154,7 @@ export const hideTray = () => invoke<void>('tray_hide');
 export const quitApp = () => invoke<void>('tray_quit');
 
 /** An item of the menu bar the page acts on (src-tauri/src/menu.rs). */
-export type MenuItemId = 'open-vault' | 'manage-vaults' | 'new-vault' | `recent-vault:${string}` | 'open-graph' | 'open-local-graph' | 'new-folder' | 'reveal-current' | 'show-explorer' | 'recent-files' | 'search-files' | 'new-tab' | 'close-tab' | 'close-other-tabs' | 'left-sidebar' | 'right-sidebar' | 'spike-sidebar' | 'collapse-folders' | 'new-note' | 'settings' | 'home' | 'library' | 'today';
+export type MenuItemId = 'open-vault' | 'manage-vaults' | 'new-vault' | `recent-vault:${string}` | 'open-graph' | 'open-local-graph' | 'new-folder' | 'reveal-current' | 'show-explorer' | 'recent-files' | 'search-files' | 'new-tab' | 'close-tab' | 'close-other-tabs' | 'left-sidebar' | 'right-sidebar' | 'collapse-folders' | 'new-note' | 'settings' | 'home' | 'library' | 'today';
 
 /** Calls `handler` when one of those items is chosen. Returns a function that stops listening. */
 export async function onMenu(handler: (item: MenuItemId) => void): Promise<() => void> {
@@ -274,9 +233,7 @@ export const deleteEvent = (at: Occurrence, future?: boolean) => invoke<void>('c
 /** System Settings, at Privacy & Security, Calendars. */
 export const openCalendarSettings = (accounts = false) => invoke<void>('calendar_open_settings', { accounts });
 
-export const onPetWake = (handler: () => void) => listen('epizen://pet-wake', handler);
 
-export const resizeQuickPrompt = (height: number) => invoke<void>('prompt_resize', { height });
 
 export const applyAppearance = (background: [number, number, number]) => invoke<void>('apply_appearance', { background });
 export const getAppearance = () => invoke<unknown>('get_appearance');

@@ -1507,7 +1507,7 @@ export function gradeLessonDrills(
 
 /**
  * Deterministic offline grader for Grammar/Vocabulary micro-sets and heuristic + noticing-checklist
- * evaluator for Writing/Speaking submissions when Spike AI is unconnected.
+ * evaluator for Writing/Speaking submissions when Language review is unconnected.
  */
 export function evaluateOfflineSubmission(
   lesson: LanguageLesson,

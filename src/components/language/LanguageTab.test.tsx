@@ -422,9 +422,9 @@ describe('LanguageTab', () => {
     expect(savedLessonPaths).toHaveLength(1);
     expect(vault.files.get(savedLessonPaths[0]!)).toContain(draft);
 
-    // Clicking "Connect AI in Spike Settings" routes to spike settings.
+    // Clicking "Connect AI in Language settings" routes to Language settings.
     await user.click(screen.getByTestId('connect-ai-settings'));
-    expect(onOpenSettings).toHaveBeenCalledWith('spike');
+    expect(onOpenSettings).toHaveBeenCalledWith('language');
   });
 
   it('preserves the learner’s unsaved prose and offers non-destructive copy recovery on a disk conflict', async () => {

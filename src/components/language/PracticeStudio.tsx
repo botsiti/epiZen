@@ -428,10 +428,10 @@ export function PracticeStudio({
                 <button
                   type="button"
                   className="nav-chip"
-                  onClick={() => onOpenSettings('spike')}
+                  onClick={() => onOpenSettings('language')}
                   data-testid="connect-ai-settings"
                 >
-                  Connect AI in Spike Settings
+                  Connect AI in Language settings
                 </button>
               )}
             </div>

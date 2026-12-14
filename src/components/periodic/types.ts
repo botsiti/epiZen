@@ -32,7 +32,6 @@ export interface PeriodicSpec {
     texts: ReadonlyMap<string, string>;
     aiConfig: LanguageAiConfig;
     voiceSettings?: VoiceSettings;
-    spokenReplies?: boolean;
   };
   period: Period;
   features?: PeriodicFeatures;

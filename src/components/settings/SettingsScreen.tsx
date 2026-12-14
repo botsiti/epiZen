@@ -73,9 +73,9 @@ interface Props {
   observedTags?: string[];
   appearance?: Appearance; onSaveAppearance?: (value: Appearance) => Promise<void>; appearanceError?: string;
   habitSettings?: ReactNode;
+  languageReview?: ReactNode;
   timerSettings?: () => ReactNode;
   menuBarNotice?: ReactNode;
-  spikeSettings?: (onBack: () => void) => ReactNode;
   pluginDisplay?: PluginDisplays;
   initialSection?: Section;
   plugins?: PluginSettings;
@@ -95,7 +95,7 @@ interface Props {
   onSave: (settings: SettingsDraft) => Promise<void>;
 }
 
-export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, spikeSettings, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, sources = DEFAULT_SOURCES, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
+export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, sources = DEFAULT_SOURCES, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
   const id = useId();
   const heading = useRef<HTMLElement>(null);
   const [section, setSection] = useState<Section>(initialSection ?? (plugins ? 'plugins' : 'periodic'));
@@ -104,9 +104,6 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
   const [pluginDraft, setPluginDraft] = useState<PluginConfiguration>(() => ({ enabled: plugins ?? ALL_PLUGINS, home: homeSections, checks: checkInSettings(features.checkIns), display: pluginDisplay ?? pluginDisplays(), language: language ?? DEFAULT_LANGUAGE_SETTINGS }));
   const [selectedPeriod, setSelectedPeriod] = useState<Period>('day');
   const [query, setQuery] = useState('');
-  // Keep unsubmitted connection fields in this Settings tab while browsing its sections.
-  const [visitedSpike, setVisitedSpike] = useState(false);
-  if (section === 'spike' && !visitedSpike) setVisitedSpike(true);
   const [draft, setDraft] = useState(periodic);
   const [recognitionDraft, setRecognitionDraft] = useState(recognition ?? DEFAULT_RECOGNITION);
   const [editorDraft, setEditorDraft] = useState<EditorPreferences>();
@@ -246,13 +243,12 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
           </label>}
         </div>
       </header>
-      {visitedSpike && <div hidden={section !== 'spike'}><ErrorBoundary label="Spike settings">{spikeSettings?.(() => { setVisitedSpike(false); navigate('plugins'); }) ?? <p>Open a vault to configure Spike.</p>}</ErrorBoundary></div>}
       <ErrorBoundary key={section} label={active.title + ' settings'}>
       {liveSettings ? <PluginSurface id={section}>{running[section] && (!plugins || effectivePlugins(plugins)[section])
         ? section === 'habits' ? habitSettings : timerSettings?.()
         : <p className="preferences-footnote">Enable {active.title} to use these controls.</p>}</PluginSurface>
         : section === 'agents' ? <AgentAccess />
-        : section === 'appearance' && appearance && onSaveAppearance ? <AppearancePreferences library={wallpaperLibrary} value={appearanceDraft ?? appearance} onChange={setAppearanceDraft} onSave={onSaveAppearance} nativeError={appearanceError} /> : section === 'spike' ? null : section === 'hotkeys' ? <ShortcutReference fileKeys={fileKeys} onSave={onSaveFileKeys} /> : <form id={id} className="preferences-form" onSubmit={(event) => event.preventDefault()}>
+        : section === 'appearance' && appearance && onSaveAppearance ? <AppearancePreferences library={wallpaperLibrary} value={appearanceDraft ?? appearance} onChange={setAppearanceDraft} onSave={onSaveAppearance} nativeError={appearanceError} /> : section === 'hotkeys' ? <ShortcutReference fileKeys={fileKeys} onSave={onSaveFileKeys} /> : <form id={id} className="preferences-form" onSubmit={(event) => event.preventDefault()}>
         <fieldset className="preferences-fields">
           {(section === 'plugins' || section === 'menubar') && menuBarNotice}
           {section === 'editor' && <div className="preferences-card">
@@ -268,6 +264,7 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
             </SettingRow>
           </div>}
           {section === 'plugins' && <PluginPreferences {...pluginControls} />}
+          {section === 'language' && running.language && languageReview}
           {inlinePlugin && <div className="plugin-list"><PluginOptions {...pluginControls} plugin={inlinePlugin} /></div>}
           {period && <>
             <div className="preferences-periods" role="group" aria-label="Periodic note type">

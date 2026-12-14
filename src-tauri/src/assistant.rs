@@ -11,14 +11,14 @@ mod speech;
 pub mod voice;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{Manager, State, ipc::Response};
+use tauri::State;
 use crate::net::Net;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
 fn workspace_only(window: &tauri::WebviewWindow) -> Result<(), String> {
-    if window.label() == "main" { Ok(()) } else { Err("Assistant requests are owned by the main workspace.".to_owned()) }
+    if window.label() == "main" { Ok(()) } else { Err("This action requires the main workspace.".to_owned()) }
 }
 
 #[derive(Default)]
@@ -35,15 +35,6 @@ struct Requests { active: HashMap<String, Arc<Notify>>, cancelled: VecDeque<Stri
 struct RequestGuard<'a> { assistant: &'a Assistant, id: String, cancel: Arc<Notify> }
 impl Drop for RequestGuard<'_> {
     fn drop(&mut self) { self.assistant.requests.lock().unwrap_or_else(|p| p.into_inner()).active.remove(&self.id); }
-}
-#[tauri::command]
-pub async fn assistant_show_workspace(window: tauri::WebviewWindow, state: State<'_, std::sync::RwLock<crate::VaultState>>, root: String) -> Result<(), String> {
-    workspace_only(&window)?;
-    if state.read().unwrap_or_else(|p| p.into_inner()).vault()?.root() != root { return Err("The vault changed.".to_owned()); }
-    window.unminimize().map_err(|error| error.to_string())?;
-    crate::companion_display::show(&window)?;
-    if !cfg!(feature = "e2e") && std::env::var_os("EPIZEN_PREVIEW_DESKTOP_ONLY").is_none() { window.set_focus().map_err(|error| error.to_string())?; }
-    Ok(())
 }
 #[tauri::command]
 pub async fn assistant_read_note(window: tauri::WebviewWindow, state: State<'_, std::sync::RwLock<crate::VaultState>>, root: String, path: String) -> Result<String, String> {
@@ -73,40 +64,6 @@ pub async fn assistant_prepare_cover(window: tauri::WebviewWindow, assistant: St
     let guard = state.read().unwrap_or_else(|p| p.into_inner());
     crate::assistant_writes::apply_cover(guard.vault()?, &settings, &action, &bytes)
 }
-#[tauri::command]
-pub async fn assistant_abandon_action(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, state: State<'_, std::sync::RwLock<crate::VaultState>>, settings: State<'_, crate::Settings>, root: String, id: String) -> Result<(), String> {
-    workspace_only(&window)?;
-    let _write = assistant.writes.lock().unwrap_or_else(|p| p.into_inner());
-    let guard = state.read().unwrap_or_else(|p| p.into_inner());
-    if guard.vault()?.root() != root { return Err("The vault changed.".to_owned()); }
-    crate::assistant_writes::abandon(&settings, &root, &id)
-}
-#[tauri::command]
-pub async fn assistant_list_chats(window: tauri::WebviewWindow, settings: State<'_, crate::Settings>, root: String) -> Result<Vec<Value>, String> {
-    workspace_only(&window)?;
-    settings.assistant_chats(&root).map_err(|error| error.to_string())
-}
-#[tauri::command]
-pub async fn assistant_search_chats(window: tauri::WebviewWindow, settings: State<'_, crate::Settings>, root: String, query: String, exclude_message: Option<String>) -> Result<Vec<Value>, String> {
-    workspace_only(&window)?;
-    settings.search_assistant_chats(&root, &query, exclude_message.as_deref()).map_err(|error| error.to_string())
-}
-#[tauri::command]
-pub async fn assistant_load_chat(window: tauri::WebviewWindow, settings: State<'_, crate::Settings>, root: String, id: String) -> Result<Value, String> {
-    workspace_only(&window)?;
-    settings.assistant_chat(&root, &id).map_err(|error| error.to_string())
-}
-#[tauri::command]
-pub async fn assistant_save_chat(window: tauri::WebviewWindow, settings: State<'_, crate::Settings>, root: String, id: String, state: Value, expected_revision: u64) -> Result<u64, String> {
-    workspace_only(&window)?;
-    settings.save_assistant_chat(&root, &id, state, expected_revision).map_err(|error| error.to_string())
-}
-#[tauri::command]
-pub async fn assistant_has_message(window: tauri::WebviewWindow, settings: State<'_, crate::Settings>, root: String, id: String) -> Result<bool, String> {
-    workspace_only(&window)?;
-    settings.assistant_has_message(&root, &id).map_err(|error| error.to_string())
-}
-
 #[tauri::command]
 pub async fn assistant_apply_calendar(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, state: State<'_, std::sync::RwLock<crate::VaultState>>, settings: State<'_, crate::Settings>, calendars: State<'_, crate::CalendarWorkspace>, action: crate::assistant_writes::CalendarAction) -> Result<String, String> {
     workspace_only(&window)?;
@@ -145,7 +102,7 @@ impl Assistant {
             }
         }
         #[cfg(all(not(any(test, feature = "e2e")), not(target_os = "macos")))]
-        { Err("The assistant requires macOS Keychain.".to_owned()) }
+        { Err("Language review requires macOS Keychain.".to_owned()) }
     }
     fn set_key(&self, key: Option<String>) -> Result<(), String> {
         if let Some(ref value) = key { validate_key(value)?; }
@@ -164,25 +121,17 @@ impl Assistant {
             }
         }
         #[cfg(all(not(any(test, feature = "e2e")), not(target_os = "macos")))]
-        { Err("The assistant requires macOS Keychain.".to_owned()) }
+        { Err("Language review requires macOS Keychain.".to_owned()) }
     }
-    fn required_key(&self) -> Result<String, String> { self.key()?.ok_or_else(|| "Connect your AI account in Spike’s settings first.".to_owned()) }
+    fn required_key(&self) -> Result<String, String> { self.key()?.ok_or_else(|| "Connect your AI account in Language settings first.".to_owned()) }
 }
 #[tauri::command]
 pub fn assistant_cancel(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, request_id: String) -> Result<(), String> {
-    if window.label() == crate::prompt::LABEL { assistant.cancel(format!("prompt:{request_id}")); }
-    else { workspace_only(&window)?; assistant.cancel(request_id); }
+    workspace_only(&window)?;
+    assistant.cancel(request_id);
     Ok(())
 }
 
-#[tauri::command]
-pub async fn assistant_open_url(window: tauri::WebviewWindow, url: String) -> Result<(), String> {
-    workspace_only(&window)?;
-    let parsed = reqwest::Url::parse(&url).map_err(|_| "This link is invalid.".to_owned())?;
-    if !matches!(parsed.scheme(), "https" | "http") || parsed.host_str().is_none() || !parsed.username().is_empty() || parsed.password().is_some() { return Err("Only normal web links can be opened.".to_owned()); }
-    if cfg!(any(test, feature = "e2e")) { return Ok(()); }
-    std::process::Command::new("/usr/bin/open").arg(parsed.as_str()).spawn().map(|_| ()).map_err(|_| "Couldn’t open your browser.".to_owned())
-}
 fn validate_key(value: &str) -> Result<(), String> {
     if !(12..=1024).contains(&value.len()) || !value.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err("Enter a valid API key without spaces or line breaks.".to_owned());
@@ -227,21 +176,25 @@ pub struct AgentRequest {
 fn default_effort() -> String { "default".into() }
 impl AgentRequest {
     fn body(&self) -> Result<Vec<u8>, String> {
+        if self.tools.len() != 1 || self.tools[0]["type"] != "function" ||
+            !matches!(self.tools[0]["name"].as_str(), Some("report_language_evaluation" | "propose_language_curriculum" | "propose_study_note_card")) {
+            return Err("Only structured Language requests are supported.".into());
+        }
         if !matches!(self.effort.as_str(), "default" | "low" | "medium" | "high" | "xhigh") { return Err("Choose a supported reasoning effort.".into()); }
         if self.model.is_empty() || self.model.len() > 128 || !self.model.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b)) {
             return Err("Choose a valid model identifier.".to_owned());
         }
-        if self.instructions.len() > 100_000 || self.input.is_empty() || self.input.len() > 400 || self.tools.len() > 40 {
-            return Err("This conversation is too large. Start a new conversation.".to_owned());
+        if self.instructions.len() > 100_000 || self.input.is_empty() || self.input.len() > 400 {
+            return Err("The Language request is too large.".to_owned());
         }
         let mut body = json!({
             "model": self.model, "instructions": self.instructions, "input": self.input,
             "tools": self.tools, "store": false, "parallel_tool_calls": false, "max_output_tokens": 5000,
-            "include": ["reasoning.encrypted_content"],
+            "tool_choice": {"type":"function","name":self.tools[0]["name"]},
         });
         if self.effort != "default" { body["reasoning"] = json!({"effort": self.effort}); }
-        let bytes = serde_json::to_vec(&body).map_err(|_| "Couldn’t prepare this conversation.".to_owned())?;
-        if bytes.len() > 1_000_000 { return Err("This conversation is too large. Start a new conversation.".to_owned()); }
+        let bytes = serde_json::to_vec(&body).map_err(|_| "Couldn’t prepare this Language request.".to_owned())?;
+        if bytes.len() > 1_000_000 { return Err("The Language request is too large.".to_owned()); }
         Ok(bytes)
     }
 }
@@ -282,16 +235,11 @@ fn audio_body(audio: &[u8], mime: &str, model: &str) -> Result<(String, Vec<u8>)
 }
 #[tauri::command]
 pub async fn assistant_transcribe(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, net: State<'_, Net>, settings: State<'_, crate::Settings>, request: AudioRequest, request_id: String) -> Result<String, String> {
-    let request_id = if window.label() == crate::prompt::LABEL {
-        crate::prompt::authorize_voice(window.app_handle(), request.root.as_deref())?;
-        format!("prompt:{request_id}")
-    } else { workspace_only(&window)?; request_id };
-    let AudioRequest { audio, mime, provider, voice, root: _ } = request;
+    workspace_only(&window)?;
+    let AudioRequest { audio, mime, provider, voice } = request;
     let voice = voice.unwrap_or(voice::VoiceSettings { provider: if provider.unwrap_or_default() == Provider::Codex { voice::VoiceProvider::Local } else { voice::VoiceProvider::Openai }, model: "gpt-transcribe".to_owned() });
     let pending = assistant.begin(request_id)?;
     let (content_type, body) = audio_body(&audio, &mime, if voice.provider == voice::VoiceProvider::Local { "local" } else { &voice.model })?;
-    #[cfg(feature = "e2e")]
-    if audio.starts_with(b"EPIZEN_VOICE_FIXTURE") { return Ok("Remember that I prefer voice notes.".to_owned()); }
     #[cfg(any(test, feature = "e2e"))]
     if audio.starts_with(b"EPIZEN_LANGUAGE_VOICE_FIXTURE") {
         return Ok("Remote work helps creative teams focus deeply, although teams sometimes do a mistake when they replace every discussion with short messages.".to_owned());
@@ -306,7 +254,7 @@ pub async fn assistant_transcribe(window: tauri::WebviewWindow, assistant: State
         return speech::transcribe(audio, mime, &pending.cancel, &settings.assistant_runtime_dir()).await;
     }
     let endpoint = if voice.provider == voice::VoiceProvider::Openrouter { "openrouter/transcriptions" } else { "audio/transcriptions" };
-    let key = voice::key(&assistant, voice.provider)?.ok_or("Connect the selected voice provider in Spike’s settings first.")?;
+    let key = voice::key(&assistant, voice.provider)?.ok_or("Connect the selected voice provider in Language settings first.")?;
     let bytes = net.assistant_post(endpoint, &key, &content_type, body, &pending.cancel).await?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| "The transcription was unreadable.".to_owned())?;
     value["text"].as_str().map(str::to_owned).ok_or_else(|| "No speech was recognized in this recording.".to_owned())
@@ -314,13 +262,12 @@ pub async fn assistant_transcribe(window: tauri::WebviewWindow, assistant: State
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct AudioRequest { audio: Vec<u8>, mime: String, provider: Option<Provider>, voice: Option<voice::VoiceSettings>, root: Option<String> }
+pub struct AudioRequest { audio: Vec<u8>, mime: String, provider: Option<Provider>, voice: Option<voice::VoiceSettings> }
 
 /// Deterministic provider for disposable native journeys. Never compiled into a production app.
 #[cfg(any(test, feature = "e2e"))]
 mod fixtures {
     use super::*;
-    fn message(text: &str) -> Value { json!({ "output": [{ "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": text, "annotations": [] }] }] }) }
     fn find_ascii_ci<'a>(haystack: &'a str, needle: &str) -> Option<&'a str> {
         if needle.is_empty() || haystack.len() < needle.len() { return None; }
         let target = needle.as_bytes();
@@ -352,21 +299,6 @@ mod fixtures {
             }
         }
         trimmed[..end].trim_end_matches(|c: char| c.is_ascii_punctuation() || c.is_whitespace())
-    }
-    fn clean_language_topic(raw: &str) -> String {
-        let mut current = raw.trim();
-        for prefix in [
-            "please ", "let's ", "lets ", "writing: ", "writing ", "speaking: ", "speaking ",
-            "grammar: ", "grammar ", "vocabulary: ", "vocabulary ", "vocab: ", "vocab ",
-            "write an essay about ", "write a short essay about ", "write about ",
-            "essay about ", "talk about ", "practice ",
-        ] {
-            if current.len() >= prefix.len() && current.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes()) {
-                current = current.get(prefix.len()..).unwrap_or("").trim();
-            }
-        }
-        let cleaned = current.trim_end_matches(['.', '?', '!']).trim();
-        if cleaned.is_empty() { "The Future of AI".to_owned() } else { cleaned.to_owned() }
     }
     fn study_note_arguments() -> Value {
         json!({
@@ -585,7 +517,6 @@ mod fixtures {
         })
     }
     pub fn respond(request: &AgentRequest) -> Result<Value, String> {
-        let fixture: Value = serde_json::from_str(include_str!("../../test/fixtures/assistant/scenarios.json")).map_err(|_| "Invalid assistant fixture.".to_owned())?;
         let users: Vec<&str> = request.input.iter().filter(|item| item["role"] == "user").filter_map(|item| item["content"].as_str()).collect();
         let user = users.last().copied().unwrap_or(""); let lower = user.to_lowercase();
         let call = |name: &str, arguments: Value| json!({ "output": [{ "type": "function_call", "call_id": format!("fixture-{name}-{}", request.input.len()), "name": name, "arguments": arguments.to_string() }] });
@@ -597,116 +528,9 @@ mod fixtures {
         if has_tool("propose_language_curriculum") {
             return Ok(call("propose_language_curriculum", curriculum_arguments(user)));
         }
-        if let Some(last) = request.input.last().filter(|item| item["type"] == "function_call_output") {
-            let result: Value = serde_json::from_str(last["output"].as_str().unwrap_or("{}")).unwrap_or(Value::Null);
-            if result["error"].is_string() { return Ok(message(&format!("I couldn’t complete that action: {}", result["error"].as_str().unwrap_or_default()))); }
-            if result["value"]["opened"] == true { return Ok(message("Opened the requested page in Epizen.")); }
-            if result["value"]["saved"] == true { return Ok(message(&format!("Saved. {}", result["value"]["description"].as_str().unwrap_or_default()))); }
-            if lower.contains("with its cover") {
-                let selected = result["value"].as_array().and_then(|items| items.iter().find(|item| item["title"] == "American Fiction")).ok_or("The fixture film was not found.")?;
-                let routing: Value = request.instructions.lines().find_map(|line| line.strip_prefix("Available routing: ")).and_then(|line| serde_json::from_str(line).ok()).ok_or("Missing local routing.")?;
-                return Ok(call("add_lookup_media", json!({ "id": selected["id"], "date": routing["yesterday"], "rating": "90", "thoughts": "I liked the cinematography. It is about identity and storytelling." })));
-            }
-            if lower.contains("previous conversations") {
-                let found = result["value"].as_array().and_then(|items| items.iter().find(|item| item["role"] == "user" && item["excerpt"].as_str().is_some_and(|text| text.contains("missed a deadline"))));
-                return Ok(message(&found.map(|item| format!("In an earlier conversation, you said: {}", item["excerpt"].as_str().unwrap_or_default())).unwrap_or_else(|| "I couldn’t find that earlier conversation.".to_owned())));
-            }
-            if lower.contains("plan two hours") {
-                let calendar = result["value"].as_array().and_then(|items| items.iter().find(|item| item["writable"] == true)).and_then(|item| item["id"].as_str()).ok_or("No fixture calendar.")?;
-                let date = user.split_whitespace().find(|word| word.len() == 10 && word.as_bytes()[4] == b'-' && word.as_bytes()[7] == b'-').ok_or("Missing fixture planning date.")?;
-                return Ok(call("plan_block", json!({ "calendar": calendar, "date": date, "title": "code", "notes": "Feature X for Mr Suit", "minutes": 120, "start": "", "window": "morning" })));
-            }
-            if lower.contains("schedule") {
-                let calendar = result["value"].as_array().and_then(|items| items.iter().find(|item| item["writable"] == true)).and_then(|item| item["id"].as_str()).ok_or("No fixture calendar.")?;
-                let mut event = fixture["calendar"].clone(); event["calendar"] = json!(calendar); return Ok(call("create_event", event));
-            }
-            return Ok(message("The requested change was declined. Your notes are unchanged."));
-        }
-        let trimmed = user.trim();
-        let trim_lower = trimmed.to_lowercase();
-        if trim_lower.starts_with("/language") || trim_lower.starts_with("/english") {
-            let raw_rest = if trim_lower.starts_with("/language") {
-                trimmed.get(9..).unwrap_or("").trim()
-            } else {
-                trimmed.get(8..).unwrap_or("").trim()
-            };
-            let rest = if raw_rest.len() >= 7 && raw_rest.as_bytes()[..7].eq_ignore_ascii_case(b"english") && raw_rest.as_bytes().get(7).is_none_or(|b| b.is_ascii_whitespace()) {
-                raw_rest.get(7..).unwrap_or("").trim()
-            } else {
-                raw_rest
-            };
-            let rest_lower = rest.to_lowercase();
-            if rest.is_empty() || matches!(rest_lower.as_str(), "today" | "curriculum" | "plan" | "daily" | "studio" | "open") {
-                return Ok(call("open_language", json!({ "date": "", "intent": "curriculum", "mode": "", "topic": "" })));
-            }
-            if matches!(rest_lower.as_str(), "test" | "placement" | "placement test" | "level" | "level test" | "level check" | "diagnostic" | "assess" | "assessment") {
-                return Ok(call("open_language", json!({ "date": "", "intent": "placement", "mode": "", "topic": "" })));
-            }
-            if rest_lower == "check" || rest_lower.starts_with("check ") || rest_lower == "review" || rest_lower.starts_with("review ") || rest_lower == "grade" || rest_lower.starts_with("grade ") {
-                if rest_lower.contains("study note") {
-                    return Ok(call("propose_study_note", study_note_arguments()));
-                }
-                return Ok(call("open_language", json!({ "date": "", "intent": "check", "mode": "", "topic": "" })));
-            }
-            let mode = if rest_lower.contains("speak") {
-                "speaking"
-            } else if rest_lower.contains("grammar") {
-                "grammar"
-            } else if rest_lower.contains("vocab") || rest_lower.contains("collocation") {
-                "vocabulary"
-            } else {
-                "writing"
-            };
-            let topic = clean_language_topic(rest);
-            return Ok(call("create_language_exercise", json!({
-                "mode": mode,
-                "topic": topic,
-                "title": "",
-                "cefrLevel": "",
-                "prompt": "",
-                "pushedTargets": []
-            })));
-        }
-        if lower.contains("propose a study note") || lower.contains("create a study note") {
-            return Ok(call("propose_study_note", study_note_arguments()));
-        }
-        if lower.contains("with its cover") { return Ok(call("lookup_media", json!({ "kind": "film", "query": "American Fiction" }))); }
-        if lower.contains("start cbt") || lower.contains("start a cbt") { return Ok(call("start_cbt", json!({}))); }
-        if lower.contains("add my three study tasks") { return Ok(call("add_tasks", json!({ "date": "", "tasks": [{ "category": "business", "title": "Research marketing on X" }, { "category": "biology", "title": "Do the CRISPR course" }, { "category": "code", "title": "Add feature X to Mr Suit" }] }))); }
-        if lower.contains("add a monthly biology quest") { return Ok(call("add_quest", json!({ "period": "month", "date": "", "title": "Finish the CRISPR course", "sphere": "Personal Growth", "tier": "common", "xp": 0, "target": 0 }))); }
-        if lower.contains("save my monthly decisions") { return Ok(call("update_period_section", json!({ "period": "month", "date": "", "section": "decisions", "text": "I chose to focus on biology." }))); }
-        if lower.contains("plan two hours") { return Ok(call("list_calendars", json!({}))); }
-        if lower.contains("previous conversations") { return Ok(call("search_conversations", json!({ "query": "missed deadline" }))); }
-        if lower.starts_with("create a note") { return Ok(call("create_note", fixture["ordinaryNote"].clone())); }
-        if lower.contains("watched") { return Ok(call("add_media", fixture["movie"].clone())); }
-        if lower.starts_with("remember") { return Ok(call("remember", json!({ "text": user.trim_start_matches("Remember ").trim_start_matches("remember ") }))); }
-        if lower.contains("my preferences") {
-            return Ok(message(if request.instructions.contains("short replies") { "You prefer short replies. That preference is in your profile note." } else { "I don’t have a saved preference about that yet." }));
-        }
-        if lower.contains("save this thought record") { return Ok(call("save_thought_record", fixture["thoughtRecord"].clone())); }
-        if lower.contains("thought record") || lower.contains("cbt") { return Ok(message("We can work through this together. What happened, and what thought felt most painful?")); }
-        if lower.contains("missed a deadline") { return Ok(message("That sounds frustrating. What emotions came up, and what evidence supports or challenges the thought that one missed deadline defines your work?")); }
-        if lower.contains("schedule") { return Ok(call("list_calendars", json!({}))); }
-        if lower.contains("save this link") { return Ok(call("capture_link", fixture["link"].clone())); }
-        if user.contains("https://example.com/second-brain") { return Ok(json!({ "output": [{ "type": "message", "content": [{ "type": "output_text", "text": "The article describes keeping small, connected notes and reviewing them regularly.", "annotations": [{ "type": "url_citation", "title": "Connected notes", "url": "https://example.com/second-brain" }] }] }] })); }
-        Ok(message("I’m here. We can capture something, make a plan, or talk through a thought record."))
+        if has_tool("propose_study_note_card") { return Ok(call("propose_study_note_card", study_note_arguments())); }
+        Err("Unsupported Language request.".into())
     }
-}
-#[tauri::command]
-pub async fn assistant_speak(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, net: State<'_, Net>, settings: State<'_, crate::Settings>, text: String, request_id: String, provider: Option<Provider>) -> Result<Response, String> {
-    workspace_only(&window)?;
-    let pending = assistant.begin(request_id)?;
-    if text.trim().is_empty() || text.chars().count() > 1200 || text.len() > 8000 { return Err("This reply is too long to read aloud in one request.".to_owned()); }
-    if provider.unwrap_or_default() == Provider::Codex {
-        #[cfg(any(test, feature = "e2e"))]
-        { let _ = settings; return crate::net::pcm_wav(&vec![0; 48000]).map(Response::new); }
-        #[cfg(not(any(test, feature = "e2e")))]
-        return speech::speak(&text, &pending.cancel, &settings.assistant_runtime_dir()).await.map(Response::new);
-    }
-    let key = assistant.required_key()?;
-    #[cfg(feature = "e2e")]
-    if !key.is_empty() { return crate::net::pcm_wav(&vec![0; 48000]).map(Response::new); }
-    net.assistant_speech(&key, &text, &pending.cancel).await.map(Response::new)
 }
 
 #[cfg(test)]
@@ -722,8 +546,8 @@ mod tests {
         assert_eq!(serde_json::to_string(&ConnectionStatus { configured: true }).unwrap(), "{\"configured\":true}");
     }
     #[test]
-    fn requests_disable_remote_storage_and_bound_conversation_size() {
-        let mut request = AgentRequest { effort: "low".into(), provider: Provider::Openai, model: "gpt-6.1-sol".to_owned(), instructions: "Help with notes".to_owned(), input: vec![json!({"role":"user","content":"Hello"})], tools: vec![] };
+    fn requests_disable_remote_storage_and_bound_language_requests() {
+        let mut request = AgentRequest { effort: "low".into(), provider: Provider::Openai, model: "gpt-6.1-sol".to_owned(), instructions: "Help with notes".to_owned(), input: vec![json!({"role":"user","content":"Hello"})], tools: vec![json!({"type":"function","name":"report_language_evaluation"})] };
         let parsed: Value = serde_json::from_slice(&request.body().unwrap()).unwrap();
         assert_eq!(parsed["store"], false); assert_eq!(parsed["parallel_tool_calls"], false);
         request.model = "bad\nmodel".to_owned(); assert!(request.body().is_err());
@@ -758,7 +582,7 @@ mod tests {
         assert!(assistant.begin("active".to_owned()).is_ok());
     }
     #[test]
-    fn language_fixtures_return_deterministic_evaluations_curricula_and_slash_actions() {
+    fn language_fixtures_return_deterministic_evaluations_curricula() {
         let eval_payload = json!({
             "learnerSubmission": {
                 "response": "Researchers have been studied AI systems, although teams did a breakthrough."
@@ -796,19 +620,5 @@ mod tests {
         assert_eq!(curr_out["output"][0]["name"], "propose_language_curriculum");
         let curr_args: Value = serde_json::from_str(curr_out["output"][0]["arguments"].as_str().unwrap()).unwrap();
         assert_eq!(curr_args["exercise"]["topic"], "the future of AI");
-
-        let slash_req = AgentRequest {
-            effort: "default".into(),
-            provider: Provider::Codex,
-            model: "gpt-6.1-sol".into(),
-            instructions: "Spike".into(),
-            input: vec![json!({ "role": "user", "content": "/english write an essay about the future of AI" })],
-            tools: vec![json!({ "type": "function", "name": "create_language_exercise" })],
-        };
-        let slash_out = fixtures::respond(&slash_req).unwrap();
-        assert_eq!(slash_out["output"][0]["name"], "create_language_exercise");
-        let slash_args: Value = serde_json::from_str(slash_out["output"][0]["arguments"].as_str().unwrap()).unwrap();
-        assert_eq!(slash_args["mode"], "writing");
-        assert_eq!(slash_args["topic"], "the future of AI");
     }
 }

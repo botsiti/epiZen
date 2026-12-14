@@ -1,7 +1,7 @@
 //! Epizen's backend. The frontend reaches the vault only through the commands below.
 //! `create_note`, `write_note` and `trash_note` use `vault.rs`; `fetch_image_into_vault`,
 //! which saves a cover through `Vault::create_file`. The lookups (`lookup_json`, `lookup_image`
-//! and assistant requests use the network boundary in `net.rs`. The `calendar_*` commands reach
+//! and language assessments use the network boundary in `net.rs`. The `calendar_*` commands reach
 //! the local calendar and selected EventKit calendars.
 
 mod assistant;
@@ -16,9 +16,7 @@ mod eventkit;
 mod menu;
 mod net;
 mod photos;
-mod pet;
-mod prompt;
-mod companion_display;
+mod window_display;
 mod appearance;
 mod wallpapers;
 mod rewards;
@@ -458,7 +456,6 @@ struct Closing {
     /// Listeners the page has open; StrictMode and hot reload open and close them out of order.
     guarded: AtomicUsize,
     done: AtomicBool,
-    quit_requested: AtomicBool,
 }
 
 const CLOSE_REQUESTED: &str = "epizen://close-requested";
@@ -483,12 +480,6 @@ fn guard_close(closing: State<'_, Closing>, on: bool) {
 
 #[tauri::command]
 fn close_now(app: tauri::AppHandle, closing: State<'_, Closing>) {
-    if (app.state::<pet::Pet>().enabled() || app.state::<prompt::Prompt>().enabled()) && !closing.quit_requested.load(Ordering::SeqCst) {
-        if let Some(main) = app.get_webview_window(tray::MAIN) { let _ = main.hide(); }
-        let _ = app.emit_to(tray::MAIN, "epizen://main-hidden", ());
-        return;
-    }
-    pet::remember_position(&app);
     closing.done.store(true, Ordering::SeqCst);
     app.exit(0);
 }
@@ -517,8 +508,6 @@ pub fn run() {
         .manage(connector::Connector::default())
         .manage(Closing::default())
         .manage(assistant::Assistant::default())
-        .manage(pet::Pet::default())
-        .manage(prompt::Prompt::default())
 
         .manage(Net::new().expect("couldn't set up the lookups' HTTP client"))
         .manage(tray::Tray::default())
@@ -527,7 +516,6 @@ pub fn run() {
                 if window.label() == tray::MAIN && window.state::<Closing>().hold() =>
             {
                 api.prevent_close();
-                window.state::<Closing>().quit_requested.store(false, Ordering::SeqCst);
                 let _ = window.emit(CLOSE_REQUESTED, ());
             }
             // The menu bar's panel goes when it loses focus, as a menu does.
@@ -535,10 +523,7 @@ pub fn run() {
                 tray::hide(window.app_handle());
             }
             // The panel's window goes with the main one, so closing the main window still quits.
-            WindowEvent::CloseRequested { api, .. } if window.label() == tray::MAIN && (window.state::<pet::Pet>().enabled() || window.state::<prompt::Prompt>().enabled()) => {
-                api.prevent_close(); let _ = window.hide(); let _ = window.emit("epizen://main-hidden", ());
-            }
-            WindowEvent::Destroyed if window.label() == tray::MAIN => { pet::close(window.app_handle()); prompt::close(window.app_handle()); tray::close(window.app_handle()); },
+            WindowEvent::Destroyed if window.label() == tray::MAIN => { tray::close(window.app_handle()); },
             _ => {}
         })
         .setup(move |app| {
@@ -561,33 +546,20 @@ pub fn run() {
             vault_management::refresh_menu(app.handle(), &settings, &state);
             app.manage(RwLock::new(state));
             app.manage(settings);
-            if !background { prompt::install(app.handle())?; }
             Ok(())
         })
         .invoke_handler({
             let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
-            pet::pet_enable, pet::pet_publish, pet::pet_state, pet::pet_position, pet::pet_move, pet::drag::pet_drag,
-            pet::pet_open_main, pet::pet_hide, pet::pet_motion,
-            prompt::prompt_enable, prompt::prompt_publish, prompt::prompt_state, prompt::prompt_save,
-            prompt::prompt_submit, prompt::prompt_finish, prompt::prompt_consumed, prompt::prompt_flush, prompt::prompt_flushed, prompt::prompt_open, prompt::prompt_hide, prompt::prompt_resize, prompt::prompt_open_main,
-            assistant::assistant_has_message,
             assistant::assistant_connection,
             assistant::assistant_cancel,
-            assistant::assistant_open_url,
             assistant::assistant_read_note,
             assistant::assistant_apply_note,
-            assistant::assistant_abandon_action,
-            assistant::assistant_apply_calendar, assistant::assistant_show_workspace, assistant::assistant_prepare_cover,
-            assistant::assistant_list_chats,
-            assistant::assistant_search_chats,
+            assistant::assistant_apply_calendar, assistant::assistant_prepare_cover,
             export::export_markdown,
-            assistant::assistant_load_chat,
-            assistant::assistant_save_chat,
             assistant::assistant_set_key,
             assistant::assistant_respond,
             assistant::assistant_transcribe,
             assistant::voice::voice_connection, assistant::voice::voice_set_key,
-            assistant::assistant_speak,
             vault_status,
             vault_management::pick_vault,
             vault_management::recent_vaults,
@@ -652,10 +624,9 @@ pub fn run() {
             #[cfg(feature = "e2e")]
             let test_dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![tray::tray_test_show];
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
-                // Background checks must not add menu items, global shortcuts,
-                // companion windows or desktop alerts to a live session.
+                // Hidden tests must not add menu items or alerts to a live session.
                 if background && matches!(invoke.message.command(),
-                    "tray_publish" | "pet_enable" | "prompt_enable" | "prepare_timer_notifications" | "timer_notify") {
+                    "tray_publish" | "prepare_timer_notifications" | "timer_notify") {
                     invoke.resolver.resolve(());
                     return true;
                 }
@@ -663,10 +634,7 @@ pub fn run() {
                 if invoke.message.command() == "tray_test_show" {
                     return test_dispatch(invoke);
                 }
-                if !prompt::command_allowed(invoke.message.webview_ref().label(), invoke.message.command()) {
-                    invoke.resolver.reject("This companion window cannot access workspace commands.");
-                    true
-                } else { dispatch(invoke) }
+                dispatch(invoke)
             }
         });
 
@@ -696,7 +664,6 @@ pub fn run() {
         if let RunEvent::ExitRequested { ref api, .. } = event
             && app.state::<Closing>().hold()
         {
-            app.state::<Closing>().quit_requested.store(true, Ordering::SeqCst);
             api.prevent_exit();
             let _ = app.emit(CLOSE_REQUESTED, ());
         }

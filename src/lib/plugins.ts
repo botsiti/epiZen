@@ -45,13 +45,11 @@ export function pluginSettings(settings: Settings, root: string): PluginSettings
   const legacyDefaults = existing && !Object.hasOwn(vault, 'plugins');
   const defaults = legacyDefaults ? ALL_PLUGINS : NO_PLUGINS;
   const legacy = record(settings.periodicFeatures);
-  const assistant = record(vault.assistant);
   return Object.fromEntries(CORE_PLUGINS.map(({ id }) => {
     if (typeof saved[id] === 'boolean') return [id, saved[id]];
     // Vault search was a core command before it had its own switch.
     if (id === 'search') return [id, true];
     if (id === 'editingToolbar') return [id, existing];
-    if (id === 'spike') return [id, assistant.enabled === true || assistant.desktopPet === true];
     if (id === 'language') return [id, false];
     if (id === 'habits' && legacyDefaults) return [id, legacy.habits !== false];
     if (id === 'cbt' && legacyDefaults) return [id, legacy.thoughtRecords !== false];

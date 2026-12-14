@@ -4,7 +4,6 @@ import { homePlugin } from './builtins/home';
 import { basesPlugin } from './builtins/bases';
 import { libraryPlugin } from './builtins/library';
 import { graphPlugin } from './builtins/graph';
-import { spikePlugin } from './builtins/spike';
 import { periodicPlugin } from './builtins/periodic';
 import { checkinsPlugin } from './builtins/checkins';
 import { habitsPlugin } from './builtins/habits';
@@ -25,7 +24,6 @@ const corePlugins = {
   bases: basesPlugin,
   library: libraryPlugin,
   graph: graphPlugin,
-  spike: spikePlugin,
   periodic: periodicPlugin,
   checkins: checkinsPlugin,
   habits: habitsPlugin,

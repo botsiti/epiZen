@@ -19,7 +19,7 @@ describe('a Markdown core with optional workflows', () => {
     await expect($('[data-testid="periodic"]')).not.toBeExisting();
     await $('[data-testid="open-settings"]').click();
     await expect($('.preferences-heading h2')).toHaveText('Core Plugins');
-    await expect($$('.plugin-item[data-plugin]')).toBeElementsArrayOfSize(17);
+    await expect($$('.plugin-item[data-plugin]')).toBeElementsArrayOfSize(16);
     await screenshot('201-plugin-catalog');
     for (const name of ['Homepage', 'Periodic notes', 'Check-ins', 'Habits', 'CBT', 'Statistics']) await toggle(name);
     await $('[aria-label="Configure Check-ins"]').click();
@@ -162,4 +162,23 @@ describe('a Markdown core with optional workflows', () => {
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
   });
 
+  it('persists whole-app glass and restores solid appearance', async () => {
+    await browser.execute(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true, cancelable: true })));
+    await $('[data-testid="settings-nav-appearance"]').click();
+    await $('[aria-label="Liquid glass"]').click();
+    await $('button=Test aurora').click();
+    await $('button=Still').click();
+    await $('.appearance-form .preferences-local-action [role="status"]').waitForDisplayed();
+    await browser.waitUntil(async () => browser.execute(() => document.documentElement.dataset.appearance === 'glass'));
+    await browser.waitUntil(() => browser.execute(() => document.querySelector<HTMLCanvasElement>('.workspace-wallpaper canvas')?.width === 64));
+    await screenshot('228-app-appearance');
+    await browser.refresh(); await prepareWindow();
+    expect(await browser.execute(() => document.documentElement.dataset.appearance)).toBe('glass');
+    await $('[data-testid="settings-nav-appearance"]').click();
+    await expect($('button=Test aurora')).toHaveAttribute('aria-pressed', 'true');
+    await $('button=Window material').click();
+    await $('[aria-label="Solid"]').click();
+    await $('.appearance-form .preferences-local-action [role="status"]').waitForDisplayed();
+    await browser.waitUntil(async () => browser.execute(() => document.documentElement.dataset.appearance === 'solid'));
+  });
 });

@@ -62,7 +62,7 @@ export function PluginOptions({ inCatalog, plugin, folders, calendarZoneControl,
   const onDisplay = (display: PluginDisplays) => update({ ...configuration, display });
   const onLanguage = (language: LanguageSettings) => update({ ...configuration, language });
   return <>
-    {plugin.id !== 'spike' && <div className="plugin-options plugin-display-options" aria-label={`${plugin.name} display settings`}>
+    <div className="plugin-options plugin-display-options" aria-label={`${plugin.name} display settings`}>
       {plugin.requires && <p className="preferences-footnote">Requires {plugin.requires.map((id) => manifests[id].name).join(', ')}.</p>}
       {plugin.integrations?.map((integration) => <p key={integration.plugin} className="preferences-footnote"><strong>With {manifests[integration.plugin].name}</strong> · {integration.description}</p>)}
       {!inCatalog && <SidebarShortcut plugin={plugin} value={configuration} onChange={update} />}
@@ -72,8 +72,7 @@ export function PluginOptions({ inCatalog, plugin, folders, calendarZoneControl,
       {plugin.id === 'calendar' && calendarImportControl}
       <div className="plugin-checks">{plugin.sections?.map(({ key, label }) => <label key={key}><input type="checkbox" checked={display[plugin.id].sections[key]} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], sections: { ...display[plugin.id].sections, [key]: event.target.checked } } })} />{label}</label>)}</div>
       {plugin.setup && onSetup && <button type="button" className="quiet-button" onClick={() => onSetup(plugin.setup!.page)}>{plugin.setup.label}</button>}
-    </div>}
-    {plugin.id === 'spike' && <div className="plugin-options"><p>Set up your connection, desktop companion and voice.</p><button type="button" className="quiet-button" onClick={() => onSetup?.(manifests.spike.setup!.page)}>{manifests.spike.setup!.label}</button><p className="preferences-footnote">⌘8 opens and closes the Spike sidebar. Disabling the plugin keeps your conversations and preferences.</p></div>}
+    </div>
     {plugin.id === 'checkins' && <div className="plugin-options"><p>Show these fields on your daily note. Past entries remain in statistics.</p><div className="plugin-checks">{CHECK_INS.map(({ key, label }) => <label key={key}><input type="checkbox" aria-label={label} checked={checks.metrics.includes(key)} onChange={(event) => onChecks({ ...checks, metrics: event.target.checked ? [...checks.metrics, key] : checks.metrics.filter((item) => item !== key) })} />{label}<small>{key === 'sleep' ? 'Hours & minutes' : 'Daily rating'}</small></label>)}</div></div>}
     {plugin.id === 'home' && <div className="plugin-options"><p>Homepage sections</p><div className="plugin-checks">{HOME_SECTIONS.map(({ key, label }) => <label key={key}><input type="checkbox" checked={home[key]} onChange={(event) => onHome({ ...home, [key]: event.target.checked })} />{label}</label>)}</div><p className="preferences-footnote">Library, Quests and daily sections appear when their corresponding plugins are enabled.</p></div>}
     {plugin.id === 'language' && <LanguagePluginOptions value={language} folders={folders} onChange={onLanguage} />}

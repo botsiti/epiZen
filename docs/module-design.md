@@ -4,18 +4,15 @@ Epizen applies the [Codebase Design principles](https://github.com/mattpocock/sk
 at its existing feature seams. A module owns behavior and its tests; its callers should not need
 to know its internal sequencing or dependencies. Feature modules ship as [Core Plugins](FEATURES.md#core-plugins) in the macOS application.
 
-## Assistant
+## Connector and Language
 
-The workspace talks to `AssistantWorkspace`; original artwork is exposed separately by `Spike`.
-The controller owns conversation state, pending actions and save ordering outside the rendering
-recovery subtree. Pure rules in `src/lib/assistant` prepare changes without performing I/O.
-The typed bridge and native assistant module validate requests before delegating them.
+The external agent connector owns its session and grants. Pure rules under `src/lib/assistant`
+prepare changes without performing I/O. The typed bridge and native write handlers validate
+vault identity, paths, expected contents and receipts before applying a reviewed change.
 
-There are two real model adapters: fixed-endpoint OpenAI API requests and a bounded Codex CLI
-process using its managed ChatGPT login. Both return the same conversation/action contract.
-Neither gets a shortcut around reviewed writes or vault path checks. The process module owns
-bounded I/O, cancellation and child cleanup for Codex and local speech synthesis. Speech owns
-permission handling, on-device recognition and temporary audio cleanup.
+Language review accepts only structured evaluation, curriculum and study-card requests.
+The optional providers are the fixed-endpoint OpenAI API and a bounded Codex CLI process
+using its own ChatGPT login. Dictation has separate provider, permission and cleanup handling.
 
 ## Core Plugin preferences and lifecycle
 
@@ -34,7 +31,7 @@ enable/disable lifecycle guards. Disabling an active timer still requires settli
 ## Enforced seams and verification
 
 `test/module-seams.test.ts` prevents feature UI/native invocation in domain rules, rejects external
-imports into private assistant implementation, and detects runtime cycles among domain modules.
+imports into private connector implementation, and detects runtime cycles among domain modules.
 Behavior tests cover independent vault preferences, disabled dependencies, failed-save drafts,
 provider failure, process cancellation and a failed optional screen beside an unaffected note draft.
 Native journeys prove changes against disposable vault copies and keep all unrelated files identical.

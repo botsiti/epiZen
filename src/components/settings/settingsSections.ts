@@ -9,7 +9,6 @@ const keywords: Partial<Record<PluginId, string>> = {
   timer: 'pomodoro stopwatch minutes rest short long break cycle auto start melody sound notification statistics',
   library: 'books podcasts movies films music albums library sources artwork',
   quests: 'task categories life spheres rewards points productivity focus timer',
-  spike: 'assistant voice connection api companion desktop microphone',
   calendar: 'time zone timezone daily note import recurring events tasks categories routine calendar-only iCloud',
   checkins: 'mood energy focus social sleep',
   language: 'english cefr placement grammar vocabulary speaking writing essay study notes folder daily practice goal feedback',

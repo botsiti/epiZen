@@ -48,17 +48,11 @@ Ordinary notes open in Live Preview by default. Switch between reading and editi
   and a focus timer. Focus uses the calendar’s time zone to choose today’s tasks and log their times. The optional menu-bar
   timer shows the active category beside the time. Its panel opens your daily note or calendar
   and plays offline rain, forest birds, white noise or brown noise. Logged time stays in your daily notes.
-- **Talk to Spike anywhere.** Enable the Spike plugin and click the desktop companion to open
-  a compact text or voice prompt. Drag Spike to move him. The prompt follows and fits above him near the bottom edge. Right-click hides Spike; ⇧⌘Space shows or hides him and the prompt. A separate shortcut opens dictation;
-  **⌘8** opens and closes the full conversation sidebar. Choose on-device, OpenAI or OpenRouter
-  transcription with your own model and Keychain credential. Type or record a voice message to add library entries, create or edit notes, capture links, schedule
-  calendar blocks, or open today’s CBT form. Library captures keep the supplied date, rating and comments and use the catalogue’s cover. Daily tasks, quests and monthly fields use the same Markdown formats as the app’s composers. Spike can recall
-  relevant past conversations and preferences you choose to keep in an editable profile note.
-  Proposed changes can be reviewed or applied automatically when you enable that preference.
+- **Connect a local agent.** The [connector preview](docs/agent-connector.md) lets you grant
+  access to the open vault and review proposed changes.
 
 ![The mixed library with media-type badges](docs/images/library.png)
 
-![Spike’s compact quick prompt, shown with demo content](docs/images/spike-quick-prompt.png)
 
 ## English practice from a terminal
 
@@ -70,41 +64,18 @@ python3 /Applications/Epizen.app/Contents/Resources/scripts/install-english-skil
 
 From a source checkout, run `python3 scripts/install-english-skill.py "/path/to/vault"`. The installer copies the skill and its reference material into the vault and registers the Claude Code command. It preserves existing files and reports naming conflicts.
 
-Start a terminal agent in the vault. In Codex, try `$english grammar past perfect`. In Claude Code or Spike, try `/english grammar past perfect`. For another agent, ask it to read `.agents/skills/english/SKILL.md` and create an exercise. The agent can use the same profile and Markdown lessons as Epizen.
+Start a terminal agent in the vault. In Codex, try `$english grammar past perfect`. In Claude Code, try `/english grammar past perfect`. For another agent, ask it to read `.agents/skills/english/SKILL.md` and create an exercise. The agent can use the same profile and Markdown lessons as Epizen.
 
 ## Your vault stays yours
 
 Notes remain plain Obsidian-compatible Markdown. There is no app-managed account, database,
-sync or execution of Obsidian plugins. Settings and conversation history live outside the vault.
-Network requests are limited to library lookups and optional assistant requests you trigger;
-calendar access uses local EventKit. Spike can use the installed Codex CLI with your existing
-ChatGPT subscription, or an OpenAI API key stored in macOS Keychain. Choose the connection in
-Spike's settings. For a subscription, install Codex CLI and run `codex login` once; normal plan
-limits apply. Messages and relevant context are sent through the selected provider when used.
-Codex owns its login; Epizen does not read or copy its tokens. Dictation is configured separately
-from the assistant connection: use on-device recognition or send recordings to your chosen OpenAI
-or OpenRouter transcription model. API usage is billed by that provider. On-device recognition
-uses Apple’s local speech model on supported macOS 26+ systems. macOS can download the language on first use. Older systems use Keyboard Dictation with Speech Recognition permission. Subscription spoken replies use the macOS
-system voice; API spoken replies are AI-generated.
+sync or execution of Obsidian plugins. Settings live outside the vault.
+Calendar access uses local EventKit. Epizen contacts external services for requested Library lookups,
+Language review and optional transcription. Language practice works offline. In Settings → Language,
+choose a ChatGPT subscription through the installed Codex CLI or a separately billed OpenAI API key
+for review. Choose dictation separately. API credentials stay in macOS Keychain.
 
-Enable **Settings → Core Plugins → Spike**, then choose **Configure → Set up Spike** to connect the
-assistant, choose a profile note, configure dictation and show the desktop companion. The companion can be shown before connecting an AI
-account. Conversation history is scoped to the vault, and Export creates an ordinary Markdown
-transcript, including unsent text and unresolved changes, without replacing an existing file.
-
-The quick prompt keeps unsent drafts when hidden or restarted. Submitted requests enter the same
-conversation and review flow without replacing an unfinished sidebar draft. Closing the main
-window saves and hides it while Spike is enabled; use **Quit Epizen** to exit the app.
-
-| Shortcut | Action |
-| --- | --- |
-| ⌘7 / ⌘9 | Toggle the left / right workspace sidebar |
-| ⌘8 | Toggle the Spike conversation sidebar |
-| ⇧⌘Space | Show or hide Spike and his prompt from any app |
-| ⌥⇧⌘Space | Start or finish Spike dictation from any app |
-
-Spike’s global shortcuts are active while its plugin is enabled. The [feature guide](docs/FEATURES.md)
-contains the complete plugin list, setup details, limits and keyboard reference.
+The [feature guide](docs/FEATURES.md) covers setup, limits and keyboard shortcuts.
 
 Every plugin row has Configure. Display preferences belong to the vault: compact or comfortable
 layout, the initial daily tab, habit collection, calendar view and statistics range, plus optional

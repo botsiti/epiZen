@@ -89,7 +89,7 @@ impl Settings {
             workspaces.insert(target.into(), workspace);
         }
 
-        // Retain the storage namespace for existing XP rules, conversations and prompt drafts.
+        // Retain the storage namespace for existing XP rules and vault settings.
         // If the old path is later reused, assign it a fresh namespace.
         let aliases = settings.entry(STORAGE).or_insert_with(|| Value::Object(Map::new()))
             .as_object_mut().ok_or_else(|| io::Error::other("The vault storage index is invalid."))?;

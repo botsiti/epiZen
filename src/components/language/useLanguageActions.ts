@@ -696,13 +696,13 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
           setAiNotice({
             kind: 'offline',
             message:
-              'Saved to vault with offline pattern check. Connect AI in Spike Settings for full inline discourse review.',
+              'Saved to vault with offline pattern check. Connect AI in Language settings for full inline discourse review.',
             lessonPath: preSaveLesson.path,
           });
         } else if (mounted.current && checkOptions.forceAiRetry) {
           setAiNotice({
             kind: 'offline',
-            message: 'Spike AI is not connected yet. Connect AI in Spike Settings to run AI review.',
+            message: 'Language review is not connected yet. Connect AI in Language settings to run AI review.',
             lessonPath: preSaveLesson.path,
           });
         }
@@ -792,7 +792,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
         ? await isLanguageAiConfigured(state.aiConfig).catch(() => false)
         : false;
       if (!aiReady) {
-        setActionError('Connect AI in Spike Settings to run qualitative AI writing analysis.');
+        setActionError('Connect AI in Language settings to run qualitative AI writing analysis.');
         return undefined;
       }
 

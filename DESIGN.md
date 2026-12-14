@@ -500,7 +500,7 @@ A calm macOS Liquid Glass strip over the matte workspace canvas.
 - **Tab bar**: a 44px strip (`--surface-rail`) across the top of the main pane, a subtle hairline under it
   that illuminates with a soft underside cast shadow as content scrolls beneath (`data-scrolled="true"`,
   no `backdrop-filter`). Recessed glass control capsules group the left sidebar toggle with back/forward
-  on the left, and the Spike (`22px`) and right sidebar switches on the right. Between them sit floating
+  on the left, and the right sidebar switch on the right. Between them sit floating
   30px pill tabs (`10px` radius, up to 188px each, "…" on overflow) and `+` for a new tab. The active tab
   lifts with `--surface-floating`, a top specular rim and a soft control shadow; inactive neighbors carry
   subtle vertical hairlines. Its × shows on the active tab and under the pointer.
@@ -513,7 +513,7 @@ A calm macOS Liquid Glass strip over the matte workspace canvas.
 
 ### Keyboard shortcuts
 
-⌘7 toggles the left sidebar, ⌘8 the Spike sidebar and ⌘9 the right; both have visible switches in the tab bar.
+⌘7 toggles the left sidebar and ⌘9 the right. Both have visible switches in the tab bar.
 ⌃3 collapses every folder in the file explorer, including nested folders and the selected
 note's ancestors, without closing the note. Folder expansion survives hiding the sidebar.
 ⌘N opens New note, ⌘, opens Settings, and ⇧⌘H, ⇧⌘L and ⇧⌘D open Home, Library and today's
@@ -603,7 +603,7 @@ the same grouped directory beside Search settings, with an accent bar marking th
 The directory uses the available pane width, including when both sidebars are open. The section title
 shares a row with save feedback and enablement. A failed save keeps Retry beside the error.
 Daily exclusions and editable category names have separate headings and controls. Shortcut placement
-is visible in plugin rows alongside the enable switch, independent of Configure. Workspace and appearance preferences apply automatically. Assistant connection and voice credentials have explicit setup actions.
+is visible in plugin rows alongside the enable switch, independent of Configure. Workspace and appearance preferences apply automatically. Language review and dictation credentials have explicit setup actions.
 Core Plugins supports search, on/off filtering and inline configuration. Calendar configuration also
 offers the application-wide time zone. Periodic notes uses a Daily / Weekly / Monthly selector.
 Homepage shows lifetime progress while editing. Library owns catalogue sources and podcast
@@ -685,66 +685,6 @@ silently replacing an unsaved draft. Reading panes can widen to 1040px for embed
 Older declarative Dataview TABLE queries still render through the same engine. They remain
 queries in their original notes; no DataviewJS or Obsidian plugin code is executed.
 
-### Spike assistant and desktop companion
-
-The original Spike artwork is an 8×11 transparent sprite atlas, with its original frame timing.
-Spike is an optional per-vault plugin. Existing connected assistants and desktop companions stay
-enabled on upgrade; new vaults opt in from Settings → Core Plugins. Configure leads to Spike settings,
-including the local companion controls, without discarding other preference drafts. Disabling
-Spike first flushes the conversation and refuses to discard a failed save, then removes its
-sidebar, companion and listeners while retaining its settings and history.
-A small Spike button in the tab bar or ⌘8 opens and closes the conversation sidebar. At wide sizes the sidebar
-gets its own 400px column; on smaller windows it overlays the right edge. Messages have clear
-speaker labels, readable Markdown, source links and optional read-aloud controls. Action cards
-sit beside the turn that produced them, with a destination, a preview, and a confirmed result.
-An interrupted turn offers Resume or End this turn. The conversation owner lives outside the
-rendering boundary so a view failure cannot discard a draft.
-
-Settings offers ChatGPT subscription through installed Codex CLI and OpenAI API as distinct
-connections. Subscription login stays with Codex; it never becomes an API-key requirement or
-silently falls back to API billing. Missing CLI/sign-in and exhausted limits remain local errors.
-Codex returns proposed actions through the same review, receipts and conditional-save interface.
-Its worker has a read-only sandbox and no local shell, computer, plugin or child-agent tools;
-only Epizen's typed actions can write notes. The API connection keeps its key in macOS Keychain and offers the
-model, current-note sharing, review/automatic action mode, spoken replies, profile note and
-link-capture folder. These choices belong to the vault. The speaking voice is clearly identified
-as AI-generated. Recording has an explicit listening state, elapsed time, Send voice and Cancel.
-Closing the conversation stops the microphone. Failed transcription retains the recording for
-retry. Spoken replies are played in complete bounded chunks and stop immediately when cancelled.
-Subscription voice uses the Speech framework with on-device recognition required, and the macOS
-system voice for replies. It asks for Speech Recognition permission only when transcribing a
-user recording. Unsupported languages, denied permission and cancellation leave typed chat available.
-Dictation can independently use on-device recognition, OpenAI or OpenRouter. API dictation has
-a native transcription-model picker with a Custom model option and a Keychain credential; OpenRouter's key is separate
-from OpenAI's. Only an explicit voice send uploads a recording to the selected provider. There
-is no fallback between providers. Existing assistant connections retain their prior speech route.
-Voice settings can be saved without connecting the conversation provider.
-
-The desktop companion is optional and works even before connecting an AI account. Its transparent
-window stays above ordinary apps and joins workspaces without taking keyboard focus. Dragging
-moves Spike; clicking him or Talk opens a compact prompt pill, and the small toolbar pauses motion. A right-click hides him and the prompt. `prefers-reduced-motion` always wins. Working, review and error states use the corresponding
-original animations, with short generic labels that expose no note content on the desktop.
-Closing the main window while the Spike plugin is enabled saves and hides it; explicit Quit exits
-the app. The main controller remains the sole owner of agent actions.
-
-Personal context comes from the chosen profile, relevant note excerpts and bounded searches of
-past conversations in the current vault. The user can edit or remove remembered facts in ordinary
-Markdown. The assistant distinguishes self-reports from suggestions and does not invent a
-psychological diagnosis. A supportive CBT conversation uses the existing thought-record format,
-keeps unfinished feelings empty, and opens the saved record in today's note. Ambiguous daily-note
-dates require choosing a note rather than creating a duplicate.
-
-Ordinary note capture uses the configured Inbox unless the user names a destination. The action
-card previews the path and complete Markdown before saving. A successful creation opens the note;
-an existing destination is reported without replacing it or silently changing the title.
-
-Conversation history and action receipts live in isolated app settings, outside the vault. Saves
-are atomic and revision-checked. A successful note/calendar action is not repeated after a failed
-model continuation. Uncertain writes retain recovery text; stopping a retry preserves that text
-and prevents replay. Export creates a new Markdown file through a user-selected destination and
-never replaces an existing file. A complete export permits moving to a new conversation when the
-old conversation cannot be saved.
-
 ### Plugin display configuration and isolation
 
 Every plugin has Configure next to its enable switch. Compact/comfortable layout is saved per
@@ -755,81 +695,7 @@ Shared display context carries validated values; modules read only their own cho
 Library, Calendar, Graph, Habits, Quests and Statistics have independent rendering recovery while
 workspace navigation remains available. Ordinary note drafts live outside these optional screens.
 
-Spike's atlas wakes only at its original frame boundaries and stops while the page is hidden.
-The tab-bar mark is still. Typing in the composer retains the rendered Markdown of earlier
-messages. Vault link indexes reuse normalized filename and folder-suffix lookups, including
-inside epiBase, with the same duplicate-name, explicit-path and Unicode resolution rules.
-
-
-### Spike quick prompt
-
-Clicking the desktop companion opens a small rounded prompt with a quiet status, text field,
-Speak and Send controls. Dragging never opens it. The global shortcuts are ⇧⌘Space for typing
-and ⌥⇧⌘Space for dictation; a second dictation shortcut sends the recording. They are registered
-only while the Spike plugin is enabled. A shortcut-registration failure reports a local error, while clicking
-Spike remains available. The regular ⌘8 sidebar command stays local to Epizen.
-
-The prompt opens at Spike's position and current workspace without bringing the main app
-forward. Preview windows stay with their own workspace in an isolated session. Escape or the close control saves
-the draft and stops recording; a failed save keeps the pill open with its text. Its per-vault
-app-owned draft survives hiding and restarting. A submitted prompt retains a stable identity until
-the main conversation has saved it, so retrying a handoff cannot repeat a request or note action.
-Unsent sidebar drafts remain separate. Proposed changes still require the normal review unless
-the user enabled automatic actions; the pill links directly to the conversation for review.
-Only the main conversation executes tools. The pill has scoped dictation and capture commands.
-
-### Spike capture and appearance
-
-Spike's edge companion offers Speak and Text buttons. Right-click hides him temporarily; ⇧⌘Space summons him with the prompt and hides both on a second press. Hiding retains the startup preference and saves the draft first. Global capture
-uses CoreGraphics screen coordinates to locate the cursor's display on Retina Macs, with a fallback
-for hidden workspace windows. A stale close never hides a later opening. Capture remains on the
-preview's verified display/Space during tests. The prompt appears centered directly below Spike,
-with a brief entrance and a small companion hop; Reduce Motion disables both.
-
-The microphone meter reflects measured audio energy. Listening, transcription, failure and retry
-remain explicit states. Model and reasoning effort use labelled native dropdowns, with a custom
-model escape hatch. Explicit effort reaches both Codex and the API adapter; Connection default preserves legacy routing. App-wide Appearance settings offer Liquid glass, opacity, and optional ambient motion for every vault.
-The workspace and native title bar always have an opaque backing. Glass composites the selected local wallpaper inside the workspace. The compact prompt can use native macOS material. Ambient movement is opt-in and respects Reduce Motion.
-
-
-The default text prompt is a 352px-wide single-row pill, approximately 50px high. It grows with
-multiline text (up to 96px) and actionable feedback rather than reserving a large empty window.
-Old replies stay hidden on a fresh opening. Native bounds follow measured content; Spike and the prompt move together when dragged or when feedback needs more room, staying within the display work area. The companion toolbar disappears while the prompt is open. Appearance is one global app preference, independent of Spike and vaults.
-When local speech reports service failure, guide the user to macOS Keyboard → Dictation and retain
-the recording for retry. Never silently route on-device recordings to a cloud provider.
-
-### Spike opens app workflows
-
-“Start CBT” opens today’s existing five-step thought-record form. Opening an existing day does
-not write; a missing day uses the ordinary reviewed creation action. A repeated request keeps
-any unfinished form text. Saving a conversational record reveals the CBT tab without reopening
-an empty wizard. A requested page can reveal the hidden main window; background checks keep it hidden.
-
-Spike adds categorized daily tasks and weekly/monthly quests through the same Markdown writers
-as their composers. It saves only supplied personal reflections. Planned minutes never become
-completed work. Requested calendar blocks use exact local times or the first free interval in
-morning (09–12), afternoon (12–18), evening (18–22), or the day (09–22). The proposal shows the
-chosen times, and the native writer rechecks a free slot before creation. No fitting interval is
-an explicit error. Successful receipts prevent duplicate events on retry.
-
-The built-in `SPIKE.MD` defines the assistant’s behavior. Root vault `AGENTS.md` and `SPIKE.MD`
-are reread for every model request as bounded, user-maintained preferences. Profile and note
-sharing remain separate. Hidden archives are not loaded automatically. Disabled plugins reject
-their typed actions; an already reviewed action remains recoverable if its plugin is disabled.
-
-
-Selected assistant catalogue entries use the existing Library metadata and cover workflow.
-The proposed note includes the user's watched/read/listened date, 0–100 rating and comments.
-Applying downloads the cover through the network boundary, creates one new attachment, then
-conditionally creates the Markdown note. Durable cover receipts recover only verified image
-bytes after interruption and reuse the attachment on retry. A failed download keeps the note
-proposal; it does not silently omit artwork. A failed note creation keeps any saved cover
-available for recovery. Saved entries open their media page. Saved calendar blocks reveal their
-date once; subsequent calendar navigation remains under the user's control.
-
-### Desktop conversation and wallpapers
-
-Spike keeps a compact Write / Dictate dock below his sprite. Clicking Write or Spike opens the anchored composer. The action menu holds conversation, dictation and close controls. Recording shows a live level meter, elapsed time, cancel and send. Replies to the current request can expand in place. The companion settings show the same dock, visibility, animation and shortcut controls.
+### Wallpapers
 
 Appearance → Liquid glass includes an app-owned library of local pictures, animated GIFs and compatible MP4 or QuickTime movies. Adding makes a copy outside the vault. Save appearance applies the selected background and opacity across vaults. Moving media pauses when the workspace loses focus or is hidden. Still mode and Reduce Motion use a stationary frame, and Reduce Transparency uses the solid workspace. Removing an imported copy leaves the source file intact.
 
@@ -864,7 +730,7 @@ default on both new and upgraded vaults) adds a `Language` tab right after `CBT`
 (`Overview | Tasks | Habits | Quests | CBT | Language`), a read-only `DailyEssayCard` on that day's
 `Overview` tab whenever today has saved or reviewed language practice, visual read-mode pages for
 `language-study-note` and `language-lesson` files (switching cleanly to raw Markdown via `⌘E`), and
-`/language` + `/english` commands in Spike. All state lives in ordinary Obsidian-compatible Markdown
+Language practice settings. All state lives in ordinary Obsidian-compatible Markdown
 under the configured vault folder (`English/` by default, validated against hidden or `..` segments):
 `Profile.md` (CEFR `A1`–`C2` sub-skill indices, Nation's Four Strands balance and the spaced-retrieval
 Error & Concept Ledger), `Assessments/` (the Day-1 adaptive placement diagnostic and periodic

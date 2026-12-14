@@ -463,7 +463,7 @@ pub enum TrayDestination {
 pub async fn tray_open_main(app: AppHandle, destination: Option<TrayDestination>, scope: Option<String>) -> Result<(), String> {
     let main = app.get_webview_window(MAIN).ok_or("Epizen’s workspace is unavailable.")?;
     main.unminimize().map_err(|err| err.to_string())?;
-    crate::companion_display::show(&main)?;
+    crate::window_display::show(&main)?;
     if let Some(destination) = destination {
         app.emit_to(MAIN, COMMAND_EVENT, serde_json::json!({ "kind": "open", "destination": destination, "scope": scope }))
             .map_err(|err| err.to_string())?;
@@ -490,7 +490,7 @@ pub async fn tray_test_show(main: WebviewWindow) -> Result<(), String> {
     let inset = (scale * 38.0).round() as i32;
     panel.set_position(tauri::PhysicalPosition::new(position.x + inset, position.y + inset))
         .map_err(|err| err.to_string())?;
-    crate::companion_display::show(&panel)?;
+    crate::window_display::show(&panel)?;
     notify_shown(app);
     Ok(())
 }

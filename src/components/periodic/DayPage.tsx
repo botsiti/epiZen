@@ -174,7 +174,6 @@ export function DayPage({ spec, path, text, actions }: Props) {
               settings={spec.language?.settings ?? DEFAULT_LANGUAGE_SETTINGS}
               aiConfig={spec.language?.aiConfig ?? DEFAULT_LANGUAGE_AI_CONFIG}
               voiceSettings={spec.language?.voiceSettings}
-              spokenReplies={spec.language?.spokenReplies}
               filePaths={spec.language?.filePaths ?? EMPTY_LANGUAGE_PATHS}
               texts={spec.language?.texts ?? EMPTY_LANGUAGE_TEXTS}
               focus={effectiveLanguageFocus}

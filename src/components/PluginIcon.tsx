@@ -62,10 +62,6 @@ const symbols = {
     <rect x="3" y="4" width="18" height="16" rx="2.3" {...tint} />
     <path d="M3 9h18M3 14.5h18M9 9v11" />
   </>,
-  spike: <>
-    <rect x="3.4" y="6.6" width="17.2" height="13.4" rx="5.2" {...tint} />
-    <path d="M12 6.6V3h2.6M8.5 11.3v2.1m7-2.1v2.1m-6 2.9c1.6 1 3.4 1 5 0" />
-  </>,
   cbt: <>
     <path d="M3 6a2 2 0 0 1 2-2h11.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-1-1.7z" {...tint} />
     <path d="M7 8h7m-7 3h4m10.2-2v7.2a2 2 0 0 1-2 2H18V21l-4.1-2.8h-2.3" />

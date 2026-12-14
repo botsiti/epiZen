@@ -41,7 +41,7 @@ const custom: Record<string, string> = {
   check_in: 'date?, metric, value (number up to the vault’s checkIns maximum, sleep in hours)',
   quest_progress: 'path, title, done (boolean) or value (counter)',
 };
-const hidden = new Set(['search_conversations', 'search_notes', 'add_media', 'remember']);
+const hidden = new Set(['add_media']);
 const controls = ['navigate', 'focus'];
 const requirements: Record<string, PluginId> = {
   find: 'search', search: 'search', base: 'bases', day: 'periodic', library: 'library', links: 'graph',

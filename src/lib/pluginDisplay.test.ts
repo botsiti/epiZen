@@ -10,12 +10,12 @@ it('validates display preferences and keeps each vault independent', () => {
   expect(savedPluginDisplays(settings, 'work')).toEqual(pluginDisplays());
 });
 it('preserves display choices and other module preferences while disabling a dependency', () => {
-  const settings = { vaults: { one: { assistant: { enabled: true }, anotherModule: { retained: true } }, two: { plugins: {} } } };
+  const settings = { vaults: { one: { languageReview: { enabled: true }, anotherModule: { retained: true } }, two: { plugins: {} } } };
   const display = pluginDisplays({ habits: { defaultView: 'History', density: 'compact', placement: 'hidden' }, graph: { placement: 'right' } });
   const patch = pluginPreferencesPatch(settings, 'one', { ...ALL_PLUGINS, periodic: false }, DEFAULT_HOME_SECTIONS, undefined, display);
   expect(savedPluginDisplays(patch, 'one').habits.defaultView).toBe('History');
   expect(savedPluginDisplays(patch, 'one').habits.placement).toBe('hidden');
   expect(savedPluginDisplays(patch, 'one').graph.placement).toBe('right');
   expect(savedPluginDisplays(patch, 'two').graph.placement).toBe('left');
-  expect(patch.vaults).toMatchObject({ one: { assistant: { enabled: true }, anotherModule: { retained: true } }, two: settings.vaults.two });
+  expect(patch.vaults).toMatchObject({ one: { languageReview: { enabled: true }, anotherModule: { retained: true } }, two: settings.vaults.two });
 });

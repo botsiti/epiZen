@@ -33,7 +33,6 @@ function copyDemoVault() {
   cpSync(DEMO_VAULT, join(dirname(copy), 'bases-vault'), { recursive: true });
   addBaseFixtures(join(dirname(copy), 'bases-vault'));
   cpSync(DEMO_VAULT, join(dirname(copy), 'base-files-vault'), { recursive: true });
-  cpSync(DEMO_VAULT, join(dirname(copy), 'assistant-vault'), { recursive: true });
   cpSync(DEMO_VAULT, join(dirname(copy), 'language-vault'), { recursive: true });
   cpSync(DEMO_VAULT, join(dirname(copy), 'filters-vault'), { recursive: true });
   addBaseFixtures(join(dirname(copy), 'base-files-vault'));
@@ -59,7 +58,7 @@ function copyDemoVault() {
   const readingRoom = join(canonicalParent, 'Reading Room');
   mkdirSync(fieldNotes);
   mkdirSync(readingRoom);
-  writeFileSync(join(config, 'settings.json'), JSON.stringify({ recentVaults: [fieldNotes, readingRoom], periodic: PERIODIC, legacyPeriodicVault: join(canonicalParent, 'demo-vault'), vaults: { [join(canonicalParent, 'preferences-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'bases-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'base-files-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'assistant-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'language-vault')]: { complete: true, periodic: rememberPeriodic(DEFAULT_PERIODIC, PERIODIC) }, [join(canonicalParent, 'filters-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'big-vault')]: { complete: true, periodic: DEFAULT_PERIODIC } } }));
+  writeFileSync(join(config, 'settings.json'), JSON.stringify({ recentVaults: [fieldNotes, readingRoom], periodic: PERIODIC, legacyPeriodicVault: join(canonicalParent, 'demo-vault'), vaults: { [join(canonicalParent, 'preferences-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'bases-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'base-files-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'language-vault')]: { complete: true, periodic: rememberPeriodic(DEFAULT_PERIODIC, PERIODIC) }, [join(canonicalParent, 'filters-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'big-vault')]: { complete: true, periodic: DEFAULT_PERIODIC } } }));
   // A generated vault for the graph's 2,000-note check, beside the copy so it goes with it.
   makeBigVault(join(dirname(copy), 'big-vault'));
   mkdirSync(join(dirname(copy), 'starter-vault'));
@@ -90,7 +89,6 @@ export const config: WebdriverIO.Config = {
     launch(4451, './specs/bases.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'bases-vault')]),
     launch(4452, './specs/base-files.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'base-files-vault')]),
     launch(4453, './specs/plugins.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'plugins-vault')]),
-    launch(4454, './specs/assistant.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'assistant-vault')]),
     launch(4455, './specs/library-filters.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'filters-vault')]),
     launch(4449, './specs/setup.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'starter-vault')]),
     launch(4456, './specs/vault-manager.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'Field Notes')]),

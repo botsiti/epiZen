@@ -58,10 +58,10 @@ fn recognize(path: &Path, stopped: &AtomicBool) -> Result<String, String> {
     use std::sync::mpsc;
     use std::time::Instant;
     // Keep the optional system framework loaded for the process lifetime. Older macOS
-    // releases without Speech can still launch Epizen and use typed conversations.
+    // releases without Speech can still launch Epizen and use typed language exercises.
     static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let available = *AVAILABLE.get_or_init(|| unsafe { !libc::dlopen(c"/System/Library/Frameworks/Speech.framework/Speech".as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL).is_null() });
-    if !available { return Err("Local speech is unavailable on this version of macOS. You can still type to Spike.".to_owned()); }
+    if !available { return Err("Local speech is unavailable on this version of macOS. You can still type your response.".to_owned()); }
     let deadline = Instant::now() + Duration::from_secs(120);
     let wait = |receiver: &mpsc::Receiver<Result<String, String>>| -> Result<String, String> {
         loop {
@@ -83,7 +83,7 @@ fn recognize(path: &Path, stopped: &AtomicBool) -> Result<String, String> {
     unsafe { let _: () = msg_send![class!(SFSpeechRecognizer), requestAuthorization: &*authorization]; }
     wait(&auth_rx)?;
     let recognizer: Option<Retained<AnyObject>> = unsafe { msg_send![class!(SFSpeechRecognizer), new] };
-    let recognizer = recognizer.ok_or("macOS speech does not support the current language. You can still type to Spike.")?;
+    let recognizer = recognizer.ok_or("macOS speech does not support the current language. You can still type your response.")?;
     let available: Bool = unsafe { msg_send![&*recognizer, isAvailable] };
     if !available.as_bool() { return Err("macOS speech is temporarily unavailable. Try again or type your message.".to_owned()); }
     let supported: Bool = unsafe { msg_send![&*recognizer, supportsOnDeviceRecognition] };
@@ -122,22 +122,6 @@ fn recognize(path: &Path, stopped: &AtomicBool) -> Result<String, String> {
 }
 #[cfg(not(target_os = "macos"))]
 fn recognize(_: &Path, _: &AtomicBool) -> Result<String, String> { Err("Local speech requires macOS.".to_owned()) }
-
-pub async fn speak(text: &str, cancel: &Notify, runtime: &Path) -> Result<Vec<u8>, String> {
-    use std::process::Stdio;
-    use tokio::process::Command;
-    std::fs::create_dir_all(runtime).map_err(|_| "Couldn’t prepare local speech.".to_owned())?;
-    let scratch = tempfile::Builder::new().prefix("voice-").tempdir_in(runtime).map_err(|_| "Couldn’t prepare local speech.".to_owned())?;
-    let path = scratch.path().join("reply.wav");
-    let mut command = Command::new("/usr/bin/say");
-    command.args(["-f", "-", "--file-format=WAVE", "--data-format=LEI16@24000", "-o"]).arg(&path).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    #[cfg(unix)] { command.process_group(0); }
-    let (success, _, _) = super::process::run(command, text.as_bytes(), cancel, Duration::from_secs(60)).await?;
-    if !success { return Err("macOS couldn’t prepare spoken audio. Check the system voice in Accessibility settings.".to_owned()); }
-    let metadata = std::fs::metadata(&path).map_err(|_| "macOS returned no spoken audio.".to_owned())?;
-    if metadata.len() > 8 * 1024 * 1024 { return Err("The spoken reply is too large.".to_owned()); }
-    std::fs::read(path).map_err(|_| "Couldn’t read the spoken reply.".to_owned())
-}
 
 fn recognition_failure(domain: &str, code: isize, detail: &str) -> String {
     if (domain == "kLSRErrorDomain" && code == 201) || (domain == "kAFAssistantErrorDomain" && code == 1101) {

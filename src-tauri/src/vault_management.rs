@@ -189,8 +189,6 @@ mod tests {
         fs::write(vault.root() + "/.obsidian/daily-notes.json", b"{\"folder\":\"Journal\"}").unwrap();
         settings.update(json!({"vaults":{(&root):{"complete":true}},"workspace":{"vault":root,"tabs":[]},"legacyPeriodicVault":root}).as_object().unwrap().clone()).unwrap();
         settings.save_reward_settings(&root, 0, &json!({"version":1})).unwrap();
-        settings.save_prompt_document(&root, 0, json!({"draft":"keep this"})).unwrap();
-        settings.save_assistant_chat(&root, "chat", json!({"root":root,"id":"chat","title":"Keep","updated":"now","draft":"draft"}), 0).unwrap();
 
         let state = RwLock::new(state);
         let parent = dir.path().join("elsewhere");
@@ -210,11 +208,7 @@ mod tests {
         assert_eq!(data["workspaceByVault"][&target]["vault"], target);
         assert_eq!(data["legacyPeriodicVault"], target);
         assert_eq!(settings.reward_settings(&target).unwrap().unwrap()["revision"], 1);
-        assert_eq!(settings.prompt_document(&target).unwrap()["draft"], "keep this");
-        assert_eq!(settings.assistant_chat(&target, "chat").unwrap()["state"]["root"], target);
         fs::create_dir(&root).unwrap();
-        assert!(settings.assistant_chat(&root, "chat").is_err());
-        assert_eq!(settings.prompt_document(&root).unwrap()["draft"], "");
         assert!(settings.reward_settings(&root).unwrap().is_none());
     }
 
