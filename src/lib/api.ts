@@ -42,6 +42,7 @@ export const writeBase = (root: string, path: string, text: string, expected: st
 export const writeNoteScoped = (root: string, path: string, text: string, expected: string) => invoke<void>('write_note_scoped', { root, path, text, expected });
 export const readImage = (path: string) => invoke<ArrayBuffer>('read_image', { path });
 export const revealFile = (root: string, path: string) => invoke<void>('reveal_file', { root, path });
+export const revealFolder = (root: string, path: string) => invoke<void>('reveal_folder', { root, path });
 /** Saves a selected image without replacing any existing file. */
 export const saveExpensePhoto = (root: string, notePath: string, bytes: Uint8Array, folder?: string) =>
   invoke<string>('save_expense_photo', { root, notePath, bytes: Array.from(bytes), folder });

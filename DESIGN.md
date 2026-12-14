@@ -491,6 +491,12 @@ Letterboxd's film page; their palette is Epizen's. The covers bring the colour.
   page and edition, then star favorites. Stars use the sage accent. The full `tracks` list and `favorite tracks` are
   saved together in the Markdown frontmatter; the free-text Thoughts section stays editable below.
 
+### Folder actions
+
+Right-click a folder or press Shift+F10 to create notes, Bases and subfolders in that location.
+The menu also supports scoped search, copying a vault-relative path and revealing the folder
+in Finder. Arrow keys, Home and End move through actions. Escape returns focus to the folder.
+
 ## Tabs and the right sidebar
 
 A calm macOS Liquid Glass strip over the matte workspace canvas.

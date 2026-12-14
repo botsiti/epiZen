@@ -102,6 +102,7 @@ import {
   type NoteEdit,
   renameNote,
   revealNote,
+  revealFolder,
   getSettings,
   guardClose,
   listFiles,
@@ -1328,12 +1329,13 @@ export function App() {
         onSearchFiles={plugins.search ? (folder) => setFinder({ mode: 'search', folder }) : undefined}
         onOpenNote={openNote}
         onHome={(newTab) => go(HOME, newTab)}
-        onNewNote={newNote}
+        onNewNote={(folder) => folder === undefined ? newNote() : go({ kind: 'new', folder })}
         folderParent={creationFolder(preferences.fileDefaults, 'folder', currentNote)}
         onCreateFolder={createExplorerFolder}
         onRevealFolder={revealExplorerFolder}
+        onRevealInFinder={(path) => revealFolder(status.root, path)}
         onMoveNote={moveFromExplorer}
-        onNewBase={plugins.bases ? () => go({ kind: 'new', item: 'base', folder: creationFolder(preferences.fileDefaults, 'note', view.kind === 'note' ? view.path : undefined) }) : undefined}
+        onNewBase={plugins.bases ? (folder) => go({ kind: 'new', item: 'base', folder: folder ?? creationFolder(preferences.fileDefaults, 'note', view.kind === 'note' ? view.path : undefined) }) : undefined}
         onOpenFolder={() => openVaultManager()}
         onSettings={(newTab) => go({ kind: 'settings' }, newTab)}
         onGraph={(newTab) => go({ kind: 'graph' }, newTab)}

@@ -217,14 +217,23 @@ async fn read_image(state: Shared<'_>, path: String) -> Result<Response, String>
     with_vault(state, |vault| vault.read_image(&path)).map(Response::new)
 }
 
+fn reveal_in_finder(path: PathBuf) -> Result<(), String> {
+    let status = std::process::Command::new("open").arg("-R").arg(path).status().map_err(|error| error.to_string())?;
+    if status.success() { Ok(()) } else { Err("Finder could not reveal this item.".to_owned()) }
+}
+
 #[tauri::command]
 async fn reveal_file(state: Shared<'_>, root: String, path: String) -> Result<(), String> {
     let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let vault = guard.vault()?;
-    if vault.root() != root { return Err("The open vault changed.".to_owned()); }
-    let real = vault.file_path(&path).map_err(|error| error.to_string())?;
-    let status = std::process::Command::new("open").arg("-R").arg(real).status().map_err(|error| error.to_string())?;
-    if status.success() { Ok(()) } else { Err("Finder could not reveal this file.".to_owned()) }
+    let real = guard.vault_for_note(Some(&root))?.file_path(&path).map_err(|error| error.to_string())?;
+    reveal_in_finder(real)
+}
+
+#[tauri::command]
+async fn reveal_folder(state: Shared<'_>, root: String, path: String) -> Result<(), String> {
+    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let real = guard.vault_for_note(Some(&root))?.folder_path(&path).map_err(|error| error.to_string())?;
+    reveal_in_finder(real)
 }
 
 /// Saves only a user-selected local image, into the vault that was open when it was selected.
@@ -293,16 +302,7 @@ async fn rename_note(
 #[tauri::command]
 async fn reveal_note(state: Shared<'_>, path: String) -> Result<(), String> {
     let real = with_vault(state, |vault| vault.note_path(&path))?;
-    let status = std::process::Command::new("open")
-        .arg("-R")
-        .arg(real)
-        .status()
-        .map_err(|err| err.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("Finder couldn't reveal the note.".to_owned())
-    }
+    reveal_in_finder(real)
 }
 
 #[tauri::command]
@@ -577,6 +577,7 @@ pub fn run() {
             read_vault_snapshot,
             read_image,
             reveal_file,
+            reveal_folder,
             save_expense_photo,
             save_media_cover,
             create_note,

@@ -317,3 +317,14 @@
   border-radius: var(--radius-md);
   box-shadow: var(--rim-inset);
 }
+
+.file-context-menu {
+  min-width: min(192px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  background: var(--palette-surface);
+}
+
+.file-context-menu button:disabled { opacity: .55; }
+.file-menu-divider { height: 1px; margin: 4px 8px; background: var(--border); }
