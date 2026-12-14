@@ -16,7 +16,7 @@ vi.mock('./graph/GraphCanvas', () => ({
 it('keeps hover focus, shortcut previews and the underlying search selection in sync', () => {
   const graph = buildGraph(['A.md', 'B.md'], new Map());
   const textOf = vi.fn((id: string) => 'Body of ' + id);
-  render(<GraphView graph={graph} options={DEFAULT_GRAPH_OPTIONS} onChange={vi.fn()} onOpen={vi.fn()}
+  render(<GraphView graph={graph} options={DEFAULT_GRAPH_OPTIONS} onRetry={vi.fn()} onChange={vi.fn()} onOpen={vi.fn()}
     onContextMenu={vi.fn()} onLocal={vi.fn()} onVault={vi.fn()} textOf={textOf} />);
   const view = screen.getByTestId('graph');
   fireEvent.change(screen.getByTestId('graph-search'), { target: { value: 'B' } });
