@@ -22,8 +22,8 @@ export function QuestComposer({ scope, presets, areas = SPHERES, onAdd }: Props)
   const [title, setTitle] = useState('');
   const [spheres, setSpheres] = useState<NewQuest['spheres']>([]);
   const [tier, setTier] = useState<Tier>('rare');
-  // The dashboards start a week's quest at 300 XP and a month's at 500.
-  const [xp, setXp] = useState(String(presets?.rare ?? (scope === 'weekly' ? 300 : 500)));
+  const defaultXp = String(presets?.rare ?? TIERS.rare.xp);
+  const [xp, setXp] = useState(defaultXp);
   const [target, setTarget] = useState('0');
   const [status, setStatus] = useState<{ text: string; problem?: boolean }>();
   const [busy, setBusy] = useState(false);
@@ -41,11 +41,18 @@ export function QuestComposer({ scope, presets, areas = SPHERES, onAdd }: Props)
     }
     setBusy(true);
     setStatus(undefined);
-    void onAdd(line).then((why) => {
+    void Promise.resolve().then(() => onAdd(line)).then((why) => {
       setBusy(false);
       if (why) return setStatus({ text: why, problem: true });
       setTitle('');
+      setSpheres([]);
+      setTier('rare');
+      setXp(defaultXp);
+      setTarget('0');
       setStatus({ text: 'Saved' });
+    }, (error: unknown) => {
+      setBusy(false);
+      setStatus({ text: error instanceof Error ? error.message : String(error), problem: true });
     });
   };
 
@@ -62,6 +69,7 @@ export function QuestComposer({ scope, presets, areas = SPHERES, onAdd }: Props)
   return (
     <form
       className="quest-composer glass rise"
+      onChange={() => setStatus(undefined)}
       onSubmit={(event) => {
         event.preventDefault();
         add();
@@ -101,7 +109,7 @@ export function QuestComposer({ scope, presets, areas = SPHERES, onAdd }: Props)
                 aria-pressed={at >= 0}
                 className={at === 0 ? 'chip is-main' : at > 0 ? 'chip is-bonus' : 'chip'}
                 style={{ '--tone': color } as CSSProperties}
-                onClick={() => setSpheres(toggleSphere(spheres, name))}
+                onClick={() => { setStatus(undefined); setSpheres(toggleSphere(spheres, name)); }}
                 data-testid="quest-sphere"
                 data-sphere={name}
               >

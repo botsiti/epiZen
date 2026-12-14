@@ -1438,6 +1438,9 @@ describe('the demo vault', () => {
     await browser.waitUntil(() => read() === added, { timeout: 5000, timeoutMsg: 'the quest never reached the weekly note' });
     await expect($('[data-testid="quest-status"]')).toHaveText('Saved');
     await scrollIntoView('button[aria-label="Details of Read 100 pages"]');
+    expect(await $$('[data-testid="quest-sphere"][aria-pressed="true"]').length).toBe(0);
+    await expect($('[data-testid="quest-target"]')).toHaveValue('0');
+    await expect($('[data-tier="rare"]')).toHaveAttribute('aria-checked', 'true');
     await screenshot('62-quest-added');
 
     // Its detail, and a chapter for its adventure log, added with ⌘ + Enter.

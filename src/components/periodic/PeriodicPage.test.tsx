@@ -487,6 +487,13 @@ describe('the week page writes', () => {
     );
     expect(await screen.findByText('Saved')).toBeInTheDocument();
     expect(screen.getByTestId('quest-title')).toHaveValue('');
+    expect(screen.getByTestId('quest-target')).toHaveValue(0);
+    expect(screen.getByTestId('quest-xp')).toHaveValue(500);
+    expect(screen.getByRole('radio', { name: /rare/i, checked: true })).toBeVisible();
+    expect(screen.getAllByTestId('quest-sphere').every(b => b.getAttribute('aria-pressed') === 'false')).toBe(true);
+    expect(screen.queryByTestId('quest-total')).toBeNull();
+    await user.click(screen.getByRole('button', { name: /^Spiritual/ }));
+    expect(screen.getByTestId('quest-total')).toHaveTextContent('Spiritual 500');
   });
 
   it('lights the tier a typed XP falls in, and keeps a monthly quest monthly', async () => {
