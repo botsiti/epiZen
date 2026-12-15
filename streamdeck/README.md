@@ -51,3 +51,15 @@ Settings opens the Epizen Stream Deck section when controls are connected.
 Studio references the existing StreamCraft plugin (mode, meditation, display,
 camera and audio). Leave its plugin, OBS scene collection and overlay service
 in place. Tap Home to return or hold it for 650 ms to open Clips.
+
+Clips uses OBS WebSocket v5 on loopback. Enable authentication in OBS, then
+enable Replay Buffer and choose its duration in the intended output profile.
+The plugin reads OBS’s local connection settings at runtime. No credentials
+belong in these profiles. Arm before saving a clip. Record toggles separate
+file recording with elapsed time. Recordings opens the configured folder.
+Open OBS launches the app only. No key starts streaming.
+
+To render a review sheet after packaging, run
+`node scripts/preview.mjs "$HOME/Library/Application Support/com.elgato.StreamDeck/Plugins/com.streamcraft.deck.sdPlugin/assets/keys"`.
+This reads StreamCraft’s installed default icons for the preview only. Generated
+profiles contain references to its actions and no copied studio assets.
