@@ -1,3 +1,4 @@
+import {icon} from './art.mjs';
 const xml = text => String(text).replace(/\p{Cc}/gu,' ').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 export const time = seconds => [Math.floor(seconds/60), seconds%60].map(x => String(x).padStart(2,'0')).join(':');
 export function tile(title, caption='', accent='#94e6c1', art='') {
@@ -8,7 +9,8 @@ export function tile(title, caption='', accent='#94e6c1', art='') {
     '<text x="72" y="106" fill="'+accent+'" font-size="18">'+xml(caption)+'</text></g></svg>';
 }
 export function keyImage({key,slot}, view) {
-  if (key === 'today') return tile('Today','Hold · week');
+  const staticArt = icon(key, key === 'skip' && view?.clock?.phase === 'rest' ? 'End rest' : undefined);
+  if (staticArt) return staticArt;
   if (key === 'complete' && view) {
     if (!view.complete) return tile('Locked','Settings');
     return taskTile(view.rows?.[slot],slot===0 && view.message,true);
@@ -19,8 +21,7 @@ export function keyImage({key,slot}, view) {
   if (!clock) return tile(view?'Disabled':'Offline','Epizen');
   const {phase,seconds,issue} = clock;
   if (key === 'clock' || key === 'focus') return tile(time(seconds),issue || phase,issue?'#ff9078':'#94e6c1');
-  return tile(({stop:'Stop',break:'Break',skip:phase==='rest'?'End rest':'Skip',reset:'Reset'})[key] || 'Epizen',
-    ({stop:'Save time',break:'Start',skip:'Break',reset:'Hold 2s'})[key] || 'Connected');
+  return tile('Epizen','Connected');
 }
 
 export function taskTile(row, message, complete=false) {

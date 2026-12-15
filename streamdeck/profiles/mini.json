@@ -1,0 +1,6 @@
+{
+  "Home": ["tasks", "focus", "today", null, null, null],
+  "Tasks": ["task", "task", "task", "task", "task", "backTasks"],
+  "Focus": ["clock", "stop", "break", "skip", "reset", "home"],
+  "Complete": ["complete", "complete", "complete", "complete", "complete", "backTasks"]
+}
