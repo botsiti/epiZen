@@ -47,3 +47,7 @@ outputs on this Mac, then verify both directions. Device IDs stay on your Mac.
 Check native Multimedia assignments for Play/Pause and Mute before using them.
 The lower left key stays free because no window zoom shortcut was confirmed.
 Settings opens the Epizen Stream Deck section when controls are connected.
+
+Studio references the existing StreamCraft plugin (mode, meditation, display,
+camera and audio). Leave its plugin, OBS scene collection and overlay service
+in place. Tap Home to return or hold it for 650 ms to open Clips.

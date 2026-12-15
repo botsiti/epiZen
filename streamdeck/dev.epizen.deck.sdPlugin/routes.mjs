@@ -1,5 +1,6 @@
 // Profile names are relative to manifest.json, without the extension.
 export const routes = {
+  studio:['Studio'], backStudio:['Home','Clips'],
   apps:['Apps'], system:['System'], home:['Home'], backTasks:['Home'], tasks:['Tasks','Complete'], focus:['Focus']
 };
 export function destination(key, held) {

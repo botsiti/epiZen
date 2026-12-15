@@ -22,3 +22,10 @@ test('launcher allowlist and native media assignments do not persist hardware ID
   assert.equal(action('System','play',1).Settings.actionIdx,1);
   assert.equal(action('System','mute',2).Settings.actionIdx,4);
 });
+test('Studio delegates five live actions intact and has a reversible Clips shortcut',()=>{
+  for (const key of ['mode','meditation','display','camera','audio']) {
+    assert.equal(action('Studio',key,0).UUID,'com.streamcraft.deck.'+key);
+  }
+  assert.equal(destination('backStudio',649),'Home');
+  assert.equal(destination('backStudio',650),'Clips');
+});
