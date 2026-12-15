@@ -10,3 +10,8 @@ break. Hold Reset for two seconds to reset the cycle count. Check Epizen if a sa
 Today opens the existing daily note. Hold for 650 ms for this week. Missing
 notes are never created. Tasks shows five unfinished Daily tasks per page.
 Hold Home for 650 ms for the next five. A border marks the active task.
+
+Tap a task to run a stopwatch or hold two seconds and release for the configured
+Pomodoro. Tap the active row to save and stop. Selecting another saves and
+switches. Finish any break and resolve pending write errors first. If the list
+changes during a press, refresh and choose again.
