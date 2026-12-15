@@ -1,8 +1,10 @@
+import { deckNotes, type Notes } from './notes';
 import { clockView, fresh, timerCommand, type Fields } from '../../lib/deck/protocol';
 import type { TimerApi } from '../calendar/useTimer';
 
 export interface DeckHost {
   root: string;
+  notes?: Notes;
   timer: TimerApi;
   enabled: boolean;
 }
@@ -22,24 +24,28 @@ function inspect(host: DeckHost) {
 }
 
 export function createDeck(get: () => DeckHost, rights: Rights) {
+  const notes = deckNotes(get);
   const seen = new Map<string, number>();
-  const handle = (tool: string, args: Fields): Fields => {
+  return async (tool: string, args: Fields): Promise<Fields> => {
     if (args.version !== 1) return { error: 'Unsupported' };
     if (tool === 'hello') return { version: 1, status: 'Connected' };
     const host = get();
     const clock = inspect(host);
-    if (tool === 'snapshot') return { version: 1, clock, ...rights };
+    if (tool === 'snapshot') {
+      const page = args.tasks === true ? await notes.page(args.page).catch(() => ({ rows: [], message: 'Refresh' })) : {};
+      return { version: 1, clock: inspect(get()), ...page, ...rights };
+    }
     if (tool !== 'press' || !rights.control) return { error: 'Locked' };
     const now = Date.now();
     for (const [id, expires] of seen) if (expires <= now) seen.delete(id);
     const id = String(args.id);
     if (!fresh(args, now) || seen.has(id) || seen.size >= 128) return { error: 'Expired' };
     seen.set(id, now + 5000);
+    if (args.action === 'today') return notes.open(Number(args.held) >= 650 ? 'week' : 'day', () => fresh(args, Date.now()));
     if (!clock || args.generation !== clock.generation) return { error: 'Refresh' };
     const command = timerCommand(args, clock.phase);
     if (!command || (clock.issue && command !== 'pause' && command !== 'stop')) return { error: 'Unavailable' };
     host.timer[command]();
     return { ok: true };
   };
-  return (tool: string, args: Fields) => Promise.resolve().then(() => handle(tool, args));
 }

@@ -1275,7 +1275,15 @@ export function App() {
     else if (plugins.periodic) openPeriodicOrSay('day', targetDate);
   };
   return (
-    <DeckProvider key={status.root} host={{ root: status.root, timer, enabled: plugins.timer }}>
+    <DeckProvider key={status.root} host={{
+      root: status.root, timer, enabled: plugins.timer,
+      notes: plugins.periodic ? {
+        zone: calendarTimeZone, hidden: importRules.calendarOnlyCategories ?? [], editing: editingPath,
+        path: (period, date) => periodicNotes.get(periodKey(period, date)),
+        validate: (period, date, path, text) => assertPeriodicNote(path, text, period, date, periodic, recognition),
+        color: taskColor, open: openNote, known: texts, saved: noteSaved, refresh,
+      } : undefined,
+    }}>
     <AgentAccessProvider key={status.root} host={{
       context: agentContext, plugins, dayOf, links, library, habits: habitCatalog.habits, quests, categories,
       metrics: features.checkIns.metrics, scales: dailyFacts.scales, exclusions: inheritedExclusions, timer: timer.state, clock: timer, editing: editingPath, newDayText,

@@ -16,3 +16,11 @@ test('one bounded frame per request and no silent vault change', async t => {
   assert.equal((await request('hello',{},undefined,path)).scope,'demo');
   await assert.rejects(request('snapshot',{},'old',path), /Reconnect/);
 });
+
+import {taskTile} from '../dev.epizen.deck.sdPlugin/keys.mjs';
+test('task tiles escape titles, validate colors and mark active keys', () => {
+  const image = taskTile({label:'A & <B>', color:'url(bad)', active:true});
+  assert.match(image,/A &amp; &lt;B&gt;/);
+  assert.match(image,/stroke="white"/);
+  assert.doesNotMatch(image,/url\(/);
+});

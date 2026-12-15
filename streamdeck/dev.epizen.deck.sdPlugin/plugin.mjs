@@ -4,7 +4,7 @@ import {keyImage} from './keys.mjs';
 const args = Object.fromEntries(process.argv.slice(2).flatMap((s,i,a) => i%2 ? [] : [[s.slice(1).toLowerCase(),a[i+1]]]));
 const socket = new WebSocket('ws://127.0.0.1:'+args.port);
 const keys = new Map();
-let view, polling = false, queue = Promise.resolve();
+let page = 0, view, polling = false, queue = Promise.resolve();
 const send = msg => { if (socket.readyState === 1) socket.send(JSON.stringify(msg)); };
 function draw() {
   for (const [context,k] of keys) {
@@ -20,13 +20,19 @@ async function refresh() {
   polling = true;
   try {
     const scope = view?.scope ?? (await request('hello')).scope;
-    view = await request('snapshot',{},scope);
+    const tasks = [...keys.values()].some(k => k.settings.key === 'task');
+    view = await request('snapshot',{tasks,page},scope);
+    if (tasks) page = view.page ?? 0;
   } catch { view = undefined; }
   finally { polling = false; draw(); }
 }
 async function press(k, down, at) {
   const {shown, started} = down;
   if (!shown?.scope || Date.now()-at >= 5000) throw new Error('Refresh');
+  if (k.settings.key === 'backTasks' && at-started >= 650) {
+    page = ((shown.page ?? 0)+1)%(shown.pages || 1);
+    return;
+  }
   const result = await request('press',{action:k.settings.key,held:at-started,at,id:crypto.randomUUID(),
     generation:shown.clock?.generation},shown.scope);
   if (!result.ok) throw new Error('Rejected');
