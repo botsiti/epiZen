@@ -29,7 +29,7 @@ import {
 
 // Local times on 27 October 2026, so the tests read the same in any time zone.
 const at = (h: number, m: number, s = 0, day = 27) => new Date(2026, 9, day, h, m, s).getTime();
-const TASK: TimerTask = { path: 'Calendar/27.10.2026.md', day: '2026-10-27', line: 7, label: 'mrSuit skills', category: 'code' };
+const TASK: TimerTask = { path: 'Calendar/27.10.2026.md', day: '2026-10-27', line: 7, label: 'project skills', category: 'code' };
 const begin = (mode: 'pomodoro' | 'stopwatch', when = at(10, 0), minutes?: number) => start(initialTimer(), when, { id: 's1', task: TASK, mode, minutes });
 const blocks = (state: TimerState) => state.pending.map((p) => [p.day, p.start, p.end]);
 const min = (h: number, m: number) => h * 60 + m;
@@ -95,7 +95,7 @@ describe('the timer', () => {
     expect(done.state.pendingBreak).toMatchObject({ kind: 'short', seconds: 300, minutes: 25, cycleCompleted: 1, cycleTarget: 4 });
     expect(done.state.cycleCount).toBe(1);
     expect(done.state.history).toHaveLength(1);
-    expect(done.state.history[0]).toMatchObject({ day: '2026-10-27', start: min(10, 0), end: min(10, 25), minutes: 25, category: 'code', taskLabel: 'mrSuit skills' });
+    expect(done.state.history[0]).toMatchObject({ day: '2026-10-27', start: min(10, 0), end: min(10, 25), minutes: 25, category: 'code', taskLabel: 'project skills' });
     expect(blocks(done.state)).toEqual([['2026-10-27', min(10, 0), min(10, 25)]]);
 
     // Clicking Relax starts the earned rest; clicking Skip starts the next round immediately.
@@ -259,11 +259,11 @@ describe('the timer', () => {
     const owed = pause(begin('stopwatch'), at(10, 30));
     const running = resume(owed, at(10, 40));
     expect(running.pending).toHaveLength(1);
-    const renamed = retask(running, TASK.path, { label: 'mrSuit skills', category: 'CODE' }, { label: 'mrSuit skills v2', category: 'business' });
-    expect(renamed.session?.task).toEqual({ ...TASK, label: 'mrSuit skills v2', category: 'business' });
-    expect(renamed.pending.map((block) => block.task.label)).toEqual(['mrSuit skills v2']);
+    const renamed = retask(running, TASK.path, { label: 'project skills', category: 'CODE' }, { label: 'project skills v2', category: 'business' });
+    expect(renamed.session?.task).toEqual({ ...TASK, label: 'project skills v2', category: 'business' });
+    expect(renamed.pending.map((block) => block.task.label)).toEqual(['project skills v2']);
     // Another task, or the same words in another note, stay as they were.
     expect(retask(running, TASK.path, { label: 'gym', category: 'code' }, { label: 'swim' })).toBe(running);
-    expect(retask(running, 'Calendar/28.10.2026.md', { label: 'mrSuit skills', category: 'code' }, { label: 'x' })).toBe(running);
+    expect(retask(running, 'Calendar/28.10.2026.md', { label: 'project skills', category: 'code' }, { label: 'x' })).toBe(running);
   });
 });

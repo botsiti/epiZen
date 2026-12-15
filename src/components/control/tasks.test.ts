@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { readNote, writeNoteScoped } from '../../lib/api';
 import { dayKey, initialTimer, start } from '../../lib/timer';
-import { createDeck, type DeckHost } from './ports';
+import { createControl, type ControlHost } from './ports';
 
 vi.mock('../../lib/api', () => ({ readNote: vi.fn(), writeNoteScoped: vi.fn() }));
 const path = 'today.md';
@@ -12,8 +12,8 @@ function setup(complete = false) {
   const timer = { state, failures: new Map(), start: vi.fn(), stop: vi.fn() };
   const host = { timer, root: 'demo', enabled: true, notes: {
     hidden: [], path: () => path, known: new Map([[path, source]]), color: () => '#ffffff', saved: vi.fn(), validate: vi.fn(),
-  } } as unknown as DeckHost;
-  const run = createDeck(() => host, { control: true, complete });
+  } } as unknown as ControlHost;
+  const run = createControl(() => host, { control: true, complete });
   const snapshot = async () => await run('snapshot', { version: 1, tasks: true }) as { rows: { token: string }[]; clock: { generation: string } };
   const press = (view: Awaited<ReturnType<typeof snapshot>>, slot: number, held = 0, action = 'task') => run('press', {
     version: 1, id: crypto.randomUUID(), action, held, token: view.rows[slot]?.token, generation: view.clock.generation, at: Date.now(),
@@ -31,7 +31,7 @@ it('stops the same task and uses configured duration on hold', async () => {
   await press(view, 1, 2000);
   expect(timer.start).toHaveBeenLastCalledWith(expect.objectContaining({ label: 'Review' }), 'pomodoro', 42);
 });
-it('rejects a row moved after key-down and blocks switching with a failed save', async () => {
+it('rejects a row moved after the initial snapshot and blocks switching with a failed save', async () => {
   const { snapshot, timer, press, host } = setup();
   const view = await snapshot();
   vi.mocked(readNote).mockResolvedValueOnce('- [ ] Different\n' + source);

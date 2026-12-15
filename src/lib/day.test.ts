@@ -158,7 +158,7 @@ describe('parseDay', () => {
 
 describe('taskLabel', () => {
   it('leaves the words: no tag, fields or comments', () => {
-    expect(taskLabel('#daily/code — mrSuit skills [minutes::100] <!-- focus-id: 20261027-02 -->')).toBe('mrSuit skills');
+    expect(taskLabel('#daily/code — project skills [minutes::100] <!-- focus-id: 20261027-02 -->')).toBe('project skills');
     expect(taskLabel('#daily/sport — [minutes::0] [event::gym]')).toBe('');
   });
 });

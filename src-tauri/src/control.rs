@@ -1,11 +1,11 @@
 use crate::{Settings, Shared, local_socket};
 use serde_json::Value;
 use tauri::{State, WebviewWindow};
-pub type Deck = local_socket::Socket<true>;
+pub type Control = local_socket::Socket<true>;
 #[tauri::command]
-pub async fn deck_start(
+pub async fn control_start(
     window: WebviewWindow,
-    state: State<'_, Deck>,
+    state: State<'_, Control>,
     vault: Shared<'_>,
     settings: State<'_, Settings>,
     root: String,
@@ -14,17 +14,17 @@ pub async fn deck_start(
     local_socket::start(window, state, vault, settings, root, scope).await
 }
 #[tauri::command]
-pub fn deck_stop(
+pub fn control_stop(
     window: WebviewWindow,
-    state: State<'_, Deck>,
+    state: State<'_, Control>,
     scope: String,
 ) -> Result<(), String> {
     local_socket::stop(window, state, scope)
 }
 #[tauri::command]
-pub fn deck_reply(
+pub fn control_reply(
     window: WebviewWindow,
-    state: State<'_, Deck>,
+    state: State<'_, Control>,
     scope: String,
     serial: u64,
     result: Value,

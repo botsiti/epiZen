@@ -1,4 +1,4 @@
-import { DeckProvider } from './components/deck/DeckAccess';
+import { ControlBridge } from './components/control/useControlBridge';
 import { AgentAccessProvider, AgentStatus } from './components/connector/AgentAccess';
 import type { AssistantContext, OpenLanguageRequest } from './lib/assistant/types';
 import { parseNote } from './lib/frontmatter';
@@ -363,7 +363,7 @@ export function App() {
       rawSection === 'plugins' ||
       rawSection === 'files' ||
       rawSection === 'hotkeys' ||
-      rawSection === 'deck' || rawSection === 'agents' ||
+      rawSection === 'agents' ||
       rawSection === 'appearance'
         ? rawSection
         : 'plugins';
@@ -1275,15 +1275,16 @@ export function App() {
     else if (plugins.periodic) openPeriodicOrSay('day', targetDate);
   };
   return (
-    <DeckProvider key={status.root} host={{
-      root: status.root, timer, enabled: plugins.timer, settings: () => openSettingsSection('deck'),
+    <>
+    <ControlBridge host={{
+      root: status.root, timer, enabled: plugins.timer, settings: () => openSettingsSection('timer'),
       notes: plugins.periodic ? {
         zone: calendarTimeZone, hidden: importRules.calendarOnlyCategories ?? [], editing: editingPath,
         path: (period, date) => periodicNotes.get(periodKey(period, date)),
         validate: (period, date, path, text) => assertPeriodicNote(path, text, period, date, periodic, recognition),
         color: taskColor, open: openNote, known: texts, saved: noteSaved, refresh,
       } : undefined,
-    }}>
+    }} />
     <AgentAccessProvider key={status.root} host={{
       context: agentContext, plugins, dayOf, links, library, habits: habitCatalog.habits, quests, categories,
       metrics: features.checkIns.metrics, scales: dailyFacts.scales, exclusions: inheritedExclusions, timer: timer.state, clock: timer, editing: editingPath, newDayText,
@@ -1611,6 +1612,6 @@ export function App() {
       )}
     </div></CategoryColors.Provider></PluginDisplayProvider>
     </AgentAccessProvider>
-    </DeckProvider>
+    </>
   );
 }

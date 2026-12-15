@@ -46,8 +46,8 @@ impl Drop for Endpoint {
     }
 }
 
-fn bind<const DECK: bool>(config: &Path) -> io::Result<(Endpoint, UnixListener)> {
-    let path = config.join(if DECK { "deck.sock" } else { "agent.sock" });
+fn bind<const CONTROL: bool>(config: &Path) -> io::Result<(Endpoint, UnixListener)> {
+    let path = config.join(if CONTROL { "control.sock" } else { "agent.sock" });
     if let Ok(meta) = fs::symlink_metadata(&path) {
         // A former run may have exited without cleaning up. Never evict a live
         // instance or replace a file, symlink, or another user's socket.
@@ -87,7 +87,15 @@ impl Drop for Link {
 }
 
 #[derive(Default)]
-pub struct Socket<const DECK: bool>(Mutex<Option<Link>>);
+pub struct Socket<const CONTROL: bool>(Mutex<Option<Link>>);
+
+impl Socket<true> {
+    pub fn shutdown(&self) {
+        if let Ok(mut slot) = self.0.lock() {
+            slot.take();
+        }
+    }
+}
 
 fn same_user(stream: &UnixStream) -> bool {
     stream
@@ -109,9 +117,9 @@ fn workspace(window: &WebviewWindow) -> Result<(), String> {
     }
 }
 
-pub async fn start<const DECK: bool>(
+pub async fn start<const CONTROL: bool>(
     window: WebviewWindow,
-    state: State<'_, Socket<DECK>>,
+    state: State<'_, Socket<CONTROL>>,
     vault: Shared<'_>,
     settings: State<'_, Settings>,
     root: String,
@@ -132,7 +140,7 @@ pub async fn start<const DECK: bool>(
     if slot.is_some() {
         return Err("Disconnect the previous vault first.".into());
     }
-    let (endpoint, listener) = bind::<DECK>(&config)
+    let (endpoint, listener) = bind::<CONTROL>(&config)
         .map_err(|e| format!("Couldn't open the local client connection. {e}"))?;
     let app = window.app_handle().clone();
     let session = scope.clone();
@@ -143,18 +151,20 @@ pub async fn start<const DECK: bool>(
                 continue;
             }
             let reply = match timeout(Duration::from_secs(3), receive(&mut stream)).await {
-                Ok(Ok(request)) => dispatch::<DECK>(&app, &session, request).await,
+                Ok(Ok(request)) => dispatch::<CONTROL>(&app, &session, request).await,
                 _ => Err("Invalid or oversized local request."),
             };
             let value = match reply {
                 Ok(result) => json!({"scope":session,"result":result}),
                 Err(message) => json!({"error":message}),
             };
-            let _ = timeout(
-                Duration::from_secs(5),
-                stream.write_all(value.to_string().as_bytes()),
-            )
-            .await;
+            let frame = value.to_string();
+            let payload = if CONTROL && frame.len() > MAX_FRAME as usize {
+                r#"{"error":"Local response too large."}"#
+            } else {
+                &frame
+            };
+            let _ = timeout(Duration::from_secs(5), stream.write_all(payload.as_bytes())).await;
         }
     });
     *slot = Some(Link {
@@ -182,20 +192,20 @@ async fn receive(stream: &mut UnixStream) -> io::Result<Request> {
     Ok(message)
 }
 
-async fn dispatch<const DECK: bool>(
+async fn dispatch<const CONTROL: bool>(
     app: &AppHandle,
     scope: &str,
     request: Request,
 ) -> Result<Value, &'static str> {
-    if DECK && request.tool != "hello" && request.scope.as_deref() != Some(scope) {
-        return Err("Reconnect your Stream Deck.");
+    if CONTROL && request.tool != "hello" && request.scope.as_deref() != Some(scope) {
+        return Err("Reconnect to local control.");
     }
     if request.scope.as_deref().is_some_and(|s| s != scope) {
         return Err("The vault session changed. Reconnect explicitly before continuing.");
     }
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = oneshot::channel();
-    let state = app.state::<Socket<DECK>>();
+    let state = app.state::<Socket<CONTROL>>();
     let vault = app.state::<RwLock<VaultState>>();
     {
         let mut slot = state.0.lock().map_err(|_| "Local access is unavailable.")?;
@@ -209,15 +219,15 @@ async fn dispatch<const DECK: bool>(
         json!({"scope":scope,"serial":serial,"tool":request.tool,"arguments":request.arguments});
     app.emit_to(
         "main",
-        if DECK {
-            "epizen://deck-request"
+        if CONTROL {
+            "epizen://control-request"
         } else {
             "epizen://agent-request"
         },
         event,
     )
     .map_err(|_| "Workspace unavailable.")?;
-    let result = timeout(Duration::from_secs(if DECK { 5 } else { 45 }), rx)
+    let result = timeout(Duration::from_secs(if CONTROL { 5 } else { 45 }), rx)
         .await
         .map_err(|_| "Request timed out. Check status before repeating a change.")?
         .map_err(|_| "Disconnected.")?;
@@ -231,9 +241,9 @@ async fn dispatch<const DECK: bool>(
     Ok(result)
 }
 
-pub fn reply<const DECK: bool>(
+pub fn reply<const CONTROL: bool>(
     window: WebviewWindow,
-    state: State<'_, Socket<DECK>>,
+    state: State<'_, Socket<CONTROL>>,
     scope: String,
     serial: u64,
     result: Value,
@@ -251,9 +261,9 @@ pub fn reply<const DECK: bool>(
     tx.send(result).map_err(|_| "Local request expired.".into())
 }
 
-pub fn stop<const DECK: bool>(
+pub fn stop<const CONTROL: bool>(
     window: WebviewWindow,
-    state: State<'_, Socket<DECK>>,
+    state: State<'_, Socket<CONTROL>>,
     scope: String,
 ) -> Result<(), String> {
     workspace(&window)?;
@@ -270,12 +280,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deck_peer_uid_and_socket_isolation() {
+    fn control_peer_uid_and_socket_isolation() {
         tauri::async_runtime::block_on(async {
             let temp = tempfile::tempdir().unwrap();
             let (_agent, _a) = bind::<false>(temp.path()).unwrap();
-            let (_deck, listener) = bind::<true>(temp.path()).unwrap();
-            let path = temp.path().join("deck.sock");
+            let (_control, listener) = bind::<true>(temp.path()).unwrap();
+            let path = temp.path().join("control.sock");
             let _client = UnixStream::connect(&path).await.unwrap();
             let (peer, _) = listener.accept().await.unwrap();
             assert!(same_user(&peer));
