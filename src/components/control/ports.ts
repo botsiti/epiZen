@@ -1,3 +1,4 @@
+import { taskGesture } from '../../lib/control/commands';
 import { openMainWindow, writeNoteScoped } from '../../lib/api';
 import { dayKey } from '../../lib/timer';
 import { confirmedTaskLine, editTask, focusIdOf } from '../../lib/timeblocks';
@@ -56,7 +57,7 @@ export function createControl(get: () => ControlHost, rights: Rights) {
       const live = get();
       const current = inspect(live);
       if (!data || !current || current.generation !== args.generation || !fresh(args, Date.now()) ||
-          current.phase === 'ready' || current.phase === 'rest' || current.issue ||
+          current.issue || (args.action === 'complete' && (current.phase === 'ready' || current.phase === 'rest')) ||
           typeof args.held !== 'number' || args.held < 0 || args.held > 30_000) return { error: 'Unavailable' };
       const target = data.rows.find((_, index) => args.token === data.revision + '/' + index);
       if (!target) return { error: 'Refresh' };
@@ -70,12 +71,16 @@ export function createControl(get: () => ControlHost, rights: Rights) {
         if (notesNow && notesNow.editing !== data.path) notesNow.saved(data.path, next);
         return { ok: true };
       }
-      const mode = args.held >= 2000 ? 'pomodoro' : 'stopwatch';
-      if (active && mode === 'stopwatch') live.timer.stop();
-      else live.timer.start({
-        vault: live.root, timeZone: data.zone, day: dayKey(data.date), path: data.path,
-        line: task.line, label: task.label, category: task.category?.name, focusId: focusIdOf(ref.text),
-      }, mode, current.minutes);
+      const gesture = taskGesture(active, current.mode, current.phase, args.held);
+      if (gesture === 'pause' || gesture === 'resume' || gesture === 'stop') {
+        live.timer[gesture]();
+      } else {
+        // The timer seals any previous stretch and clears an offer or rest atomically.
+        live.timer.start({
+          vault: live.root, timeZone: data.zone, day: dayKey(data.date), path: data.path,
+          line: task.line, label: task.label, category: task.category?.name, focusId: focusIdOf(ref.text),
+        }, gesture, current.minutes);
+      }
       return { ok: true };
     }
     const command = timerCommand(args, clock.phase);

@@ -161,15 +161,27 @@ Preserve [[links]] and unrelated bytes.
         wait(lambda: snapshot()["clock"]["phase"] == "pomodoro", "Timer did not start")
         assert "error" in press(snapshot(), "complete", 2000)
         js("window.nowMs+=65000;return true;")
-        assert press(snapshot(), "clock").get("ok")
+        assert press(snapshot(), "task").get("ok")
         wait(lambda: snapshot()["clock"]["phase"] == "paused", "Did not pause")
         assert "error" in press(snapshot(), "complete", 2000)
-        assert press(snapshot(), "stop").get("ok")
+        frozen = snapshot()["clock"]["seconds"]
+        js("window.nowMs+=5000;return true;")
+        assert snapshot()["clock"]["seconds"] == frozen
+        assert press(snapshot(), "task").get("ok")
+        wait(lambda: snapshot()["clock"]["phase"] == "pomodoro", "Did not resume")
+        assert press(snapshot(), "task", 2000).get("ok")
         wait(lambda: "[minutes::1]" in note.read_text(), "Timer block missing")
         wait(lambda: not snapshot()["clock"].get("issue"), "Pending write")
+        js("window.nowMs+=110000;return true;")
+        assert press(snapshot(), "task").get("ok")
+        wait(lambda: snapshot()["clock"]["phase"] == "stopwatch", "Stopwatch did not start")
+        js("window.nowMs+=65000;return true;")
+        assert press(snapshot(), "task").get("ok")
+        wait(lambda: "[minutes::2]" in note.read_text(), "Stopwatch block missing")
+        wait(lambda: not snapshot()["clock"].get("issue"), "Pending stopwatch write")
         assert press(snapshot(), "complete", 2000).get("ok")
         expected = original.replace("done: 0", "done: 50").replace("[ ] #daily/code", "[x] #daily/code").replace(
-            "Draft [minutes::0]", "Draft [minutes::1]\n    - 12:00–12:01")
+            "Draft [minutes::0]", "Draft [minutes::2]\n    - 12:00–12:01\n    - 12:03–12:04")
         assert note.read_bytes() == expected.encode(), repr(note.read_text())
         assert len(snapshot()["rows"]) == 1
         assert not js("return window.__TAURI__.window.getCurrentWindow().isVisible()")
@@ -179,7 +191,7 @@ Preserve [[links]] and unrelated bytes.
         before[str(note.relative_to(vault))] = hashlib.sha256(expected.encode()).digest()
         assert digest(vault) == before
         print("PASS hidden Control, automatic controls, mode 0600, expiry, stale note, short hold, "
-              "Pomodoro, pause, stop, one block, checkbox, 50% progress, disconnect and vault byte integrity")
+              "Pomodoro, pause, resume, hold stop, stopwatch, two blocks, checkbox, 50% progress, disconnect and vault byte integrity")
 
 
 if __name__ == "__main__":
