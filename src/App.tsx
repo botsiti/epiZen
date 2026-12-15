@@ -1,3 +1,4 @@
+import { DeckProvider } from './components/deck/DeckAccess';
 import { AgentAccessProvider, AgentStatus } from './components/connector/AgentAccess';
 import type { AssistantContext, OpenLanguageRequest } from './lib/assistant/types';
 import { parseNote } from './lib/frontmatter';
@@ -362,7 +363,7 @@ export function App() {
       rawSection === 'plugins' ||
       rawSection === 'files' ||
       rawSection === 'hotkeys' ||
-      rawSection === 'agents' ||
+      rawSection === 'deck' || rawSection === 'agents' ||
       rawSection === 'appearance'
         ? rawSection
         : 'plugins';
@@ -1274,6 +1275,7 @@ export function App() {
     else if (plugins.periodic) openPeriodicOrSay('day', targetDate);
   };
   return (
+    <DeckProvider key={status.root} host={{ root: status.root }}>
     <AgentAccessProvider key={status.root} host={{
       context: agentContext, plugins, dayOf, links, library, habits: habitCatalog.habits, quests, categories,
       metrics: features.checkIns.metrics, scales: dailyFacts.scales, exclusions: inheritedExclusions, timer: timer.state, clock: timer, editing: editingPath, newDayText,
@@ -1601,5 +1603,6 @@ export function App() {
       )}
     </div></CategoryColors.Provider></PluginDisplayProvider>
     </AgentAccessProvider>
+    </DeckProvider>
   );
 }

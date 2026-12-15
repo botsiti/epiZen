@@ -9,7 +9,7 @@ export type View =
   | { kind: 'missing'; target: string }
   | { kind: 'new'; folder: string; name?: string; item?: 'base' }
   | { kind: 'unsaved'; path: string; text: string; message: string }
-  | { kind: 'settings'; section?: PluginId | 'agents' | 'editor' | 'plugins' | 'files' | 'hotkeys' | 'appearance' }
+  | { kind: 'settings'; section?: PluginId | 'deck' | 'agents' | 'editor' | 'plugins' | 'files' | 'hotkeys' | 'appearance' }
   | { kind: 'graph'; center?: string }
   | { kind: 'calendar' }
   | { kind: 'quests' }

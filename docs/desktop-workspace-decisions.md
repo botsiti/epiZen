@@ -85,3 +85,20 @@ An external edit can invalidate a pending save. Callers must handle conflicts an
 a recoverable draft. The `writes_a_note_only_over_the_text_it_expects` unit test exercises this
 contract with a temporary note. The [demo-vault tests](../src-tauri/tests/demo_vault.rs) check
 that feature writes touch only intended paths on disposable copies.
+
+## ADR-0002 · Local Stream Deck access
+
+Recorded 2026-12-15. A six-key display needs a narrow, low-latency view of
+today and focus controls. Giving every local agent direct editing privileges
+to support a physical button would broaden the grant unnecessarily.
+
+Offer a separate, off-by-default session for the open vault. The main webview
+owns permissions and dispatch. Share the agent connector's bounded same-user
+Unix socket transport but use a distinct deck.sock, event, scope and handlers.
+Any program running as the user can exercise the enabled rights. Disconnect on
+vault change or quit. An already submitted conditional save can still finish.
+
+Keep the timer and Markdown rules in Epizen. Send display data and opaque
+identities to the plugin. Never expose note paths, raw note text, arbitrary
+Tauri commands or generic edits. Preserve ADR-0001 on every write. No network
+listener, vault watcher in the plugin, background service or persisted grant.
