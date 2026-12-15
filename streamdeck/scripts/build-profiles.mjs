@@ -1,3 +1,4 @@
+import {icon} from '../dev.epizen.deck.sdPlugin/art.mjs';
 import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,copyFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -24,6 +25,16 @@ export function action(name,key,slot) {
     ActionID:id(name+'/'+slot),LinkedTitle:true,Name:key,Resources:null,State:0,
     States:[{}],Settings:settings,UUID:plugin+'.key',Plugin:{Name:'Epizen Mini',UUID:plugin,Version:'1.0.0.0'}
   };
+  const native = (uuid,plugin,version,settings) => ({
+    ...base,UUID:uuid,Plugin:{Name:key,UUID:plugin,Version:version},Settings:settings,
+    States:[{Image:key+'.png',Title:''},{Image:key+'.png',Title:''}]
+  });
+  if (key === 'output') return native('com.fredemmott.audiooutputswitch.toggle','com.fredemmott.audiooutputswitch','3.2.0.90',
+    {direction:'output',matchStrategy:'ID'});
+  if (key === 'play' || key === 'mute') {
+    const uuid = 'com.elgato.streamdeck.system.multimedia';
+    return native(uuid,uuid,'1.0',{actionIdx:key==='play'?1:4});
+  }
   return base;
 }
 export function archive(name) {
@@ -40,6 +51,10 @@ export function archive(name) {
     [prefix+'Profiles/'+page.toUpperCase()+'/manifest.json']:layout(actions),
     [prefix+'Profiles/'+pinned.toUpperCase()+'/manifest.json']:layout(null),
   };
+  for (const action of Object.values(actions)) {
+    const file = action.States[0].Image;
+    if (file) files[prefix+'Profiles/'+page.toUpperCase()+'/Images/'+file] = new Resvg(icon(action.Name)).render().asPng();
+  }
   return zip(files);
 }
 export function build() {

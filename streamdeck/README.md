@@ -39,3 +39,11 @@ Use the installer inside `dist/epizen-streamdeck-mini-bundle.zip`.
 4. To undo, disconnect, select the prior profile, remove only the new Epizen
    profiles and plugin through Stream Deck, and return to the previous Epizen build.
    Never restore vault data as part of a profile rollback.
+
+Apps launches Talking Head, Mr. Suit, Orca, Epizen and Obsidian by bundle ID.
+System uses Fred Emmott Audio Switcher 3.2 for output. Select the Output key
+after installation, choose MacBook Pro Speakers and WH-1000XM6 as the two
+outputs on this Mac, then verify both directions. Device IDs stay on your Mac.
+Check native Multimedia assignments for Play/Pause and Mute before using them.
+The lower left key stays free because no window zoom shortcut was confirmed.
+Settings opens the Epizen Stream Deck section when controls are connected.

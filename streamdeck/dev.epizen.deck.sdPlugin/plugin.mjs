@@ -1,4 +1,4 @@
-import {destination} from './routes.mjs';
+import {applications,destination} from './routes.mjs';
 import {execFile} from 'node:child_process';
 import {request} from './client.mjs';
 import {keyImage} from './keys.mjs';
@@ -39,6 +39,10 @@ async function press(k, down, at) {
   if (target) {
     page = 0;
     send({event:'switchToProfile',context:args.pluginuuid,device:k.device,payload:{profile:'profiles/'+target}});
+    return;
+  }
+  if (Object.hasOwn(applications,k.settings.key)) {
+    await new Promise((resolve,reject)=>execFile('/usr/bin/open',['-b',applications[k.settings.key]],error=>error?reject(error):resolve()));
     return;
   }
   if (!shown?.scope) {

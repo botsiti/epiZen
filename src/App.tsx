@@ -1276,7 +1276,7 @@ export function App() {
   };
   return (
     <DeckProvider key={status.root} host={{
-      root: status.root, timer, enabled: plugins.timer,
+      root: status.root, timer, enabled: plugins.timer, settings: () => openSettingsSection('deck'),
       notes: plugins.periodic ? {
         zone: calendarTimeZone, hidden: importRules.calendarOnlyCategories ?? [], editing: editingPath,
         path: (period, date) => periodicNotes.get(periodKey(period, date)),

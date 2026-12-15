@@ -1,6 +1,8 @@
 {
-  "Home": ["tasks", "focus", "today", null, null, null],
+  "Home": ["tasks", "focus", "today", null, "apps", "system"],
   "Tasks": ["task", "task", "task", "task", "task", "backTasks"],
   "Focus": ["clock", "stop", "break", "skip", "reset", "home"],
-  "Complete": ["complete", "complete", "complete", "complete", "complete", "backTasks"]
+  "Complete": ["complete", "complete", "complete", "complete", "complete", "backTasks"],
+  "Apps": ["talk", "suit", "orca", "epizen", "obsidian", "home"],
+  "System": ["output", "play", "mute", null, "settings", "home"]
 }
