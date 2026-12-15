@@ -10,7 +10,7 @@ import { metricColor, metricStatus } from '../../lib/metricStatus';
 import { useTaskColor } from '../CategoryColors';
 import { habitColor, METRICS } from '../../lib/categories';
 import { noteTitle } from '../../lib/links';
-import { textIdentity } from '../../lib/text';
+import { visibleTasks } from '../../lib/dailyVisibility';
 import { addDays, formatDate, isoWeek, sameDay, startOfMonth, startOfWeek, today } from '../../lib/dates';
 import { sessionTaskLine, type SessionTime } from '../../lib/timer';
 import { formatMinutes, parseDay, type Day, type DayTask } from '../../lib/day';
@@ -55,8 +55,7 @@ export function DayPage({ spec, path, text, actions }: Props) {
   const sourceDay = useMemo(() => withHabits(spec.scoredDay?.text === text ? spec.scoredDay.day : parseDay(text), spec.habits ?? [], spec.date, today()), [text, spec.scoredDay, spec.habits, spec.date]);
   const day = useMemo(() => {
     if (!spec.calendarOnlyCategories?.length) return sourceDay;
-    const hidden = new Set(spec.calendarOnlyCategories);
-    return { ...sourceDay, tasks: sourceDay.tasks.filter((task) => !task.category || !hidden.has(textIdentity(task.category.name))) };
+    return { ...sourceDay, tasks: visibleTasks(sourceDay.tasks, spec.calendarOnlyCategories) };
   }, [sourceDay, spec.calendarOnlyCategories]);
   const display = usePluginDisplay('periodic');
   const [tab, setTab] = useState<Tab>(display.defaultView === 'Remember last tab' ? lastTab : display.defaultView as Tab);

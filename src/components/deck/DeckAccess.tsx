@@ -59,7 +59,7 @@ export function DeckProvider({ host, children }: { host: DeckHost; children: Rea
   const panel = <section className="preferences-section deck-access">
     <h3>Stream Deck Mini</h3>
     <div className="preferences-card">
-      <SettingRow title="Allow controls" description="Display only when off. Controls can log focus time to tasks.">
+      <SettingRow title="Allow controls" description="Show today’s task titles and the clock. Controls also open notes and log time.">
         <input type="checkbox" className="preference-switch" checked={control} disabled={status !== 'off'}
           data-testid="deck-control" onChange={e => setControl(e.target.checked)} />
       </SettingRow>
