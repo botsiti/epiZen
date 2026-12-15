@@ -1,4 +1,6 @@
 const shapes = {
+  recordings:['Recordings','M3 7h10l3 4h13v16H3ZM3 15h26','#ecbc7c'],
+  obs:['Open OBS','M30 16a14 14 0 1 1-28 0 14 14 0 0 1 28 0ZM9 7a8 8 0 0 0 14 7m-1-5a8 8 0 0 0-2 16M11 25a8 8 0 0 0-4-13','#a4bcf8'],
   studio:['Studio','M3 8h17v16H3ZM20 13l9-5v16l-9-5Z','#fa947f'],
   apps:['Apps','M4 4h9v9H4ZM19 4h9v9h-9ZM4 19h9v9H4ZM19 19h9v9h-9Z','#b8a3ff'],
   system:['System','M4 7h8m5 0h11M4 16h15m5 0h4M4 25h4m5 0h15M12 4v6m7 3v6M8 22v6','#95c6ff'],

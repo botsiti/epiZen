@@ -8,7 +8,11 @@ export function tile(title, caption='', accent='#94e6c1', art='') {
     art+'<text x="72" y="'+(art?116:73)+'" fill="#f4f6fa" font-size="'+size+'">'+xml(title)+'</text>'+
     '<text x="72" y="106" fill="'+accent+'" font-size="18">'+xml(caption)+'</text></g></svg>';
 }
-export function keyImage({key,slot}, view) {
+export function keyImage({key,slot}, view, obs) {
+  if (['replay','save','record'].includes(key) && !obs) return tile('Offline','Open OBS');
+  if (key === 'replay') return tile(obs.replay?'Disarm':obs.enabled?'Arm':'Disabled','Replay buffer');
+  if (key === 'save') return tile('Save clip',obs.replay?(obs.length?'Last '+obs.length+'s':'Replay'):'Arm first');
+  if (key === 'record') return tile(obs.record?'Stop REC':'Record',obs.record?time(obs.seconds):'Ready','#ff937e');
   const staticArt = icon(key === 'backStudio' ? 'home' : key, key === 'skip' && view?.clock?.phase === 'rest' ? 'End rest' : undefined);
   if (staticArt) return staticArt;
   if (key === 'complete' && view) {
