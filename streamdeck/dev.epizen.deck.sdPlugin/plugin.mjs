@@ -1,3 +1,5 @@
+import {destination} from './routes.mjs';
+import {execFile} from 'node:child_process';
 import {request} from './client.mjs';
 import {keyImage} from './keys.mjs';
 
@@ -28,9 +30,19 @@ async function refresh() {
 }
 async function press(k, down, at) {
   const {shown, started} = down;
-  if (!shown?.scope || Date.now()-at >= 5000) throw new Error('Refresh');
+  if (Date.now()-at >= 5000) throw new Error('Refresh');
   if (k.settings.key === 'backTasks' && at-started >= 650) {
-    page = ((shown.page ?? 0)+1)%(shown.pages || 1);
+    page = ((shown?.page ?? 0)+1)%(shown?.pages || 1);
+    return;
+  }
+  const target = destination(k.settings.key,at-started);
+  if (target) {
+    page = 0;
+    send({event:'switchToProfile',context:args.pluginuuid,device:k.device,payload:{profile:'profiles/'+target}});
+    return;
+  }
+  if (!shown?.scope) {
+    execFile('/usr/bin/open',['-b','dev.epizen.desktop'],()=>{});
     return;
   }
   const result = await request('press',{action:k.settings.key,held:at-started,at,id:crypto.randomUUID(),
@@ -45,7 +57,10 @@ socket.onmessage = ({data}) => {
     keys.set(context,{device,settings:payload.settings ?? {}});
     draw(); void refresh();
   }
-  if (event === 'willDisappear') keys.delete(context);
+  if (event === 'willDisappear') {
+    keys.delete(context);
+    if (!keys.size) view = undefined;
+  }
   const k = keys.get(context);
   if (!k) return;
   if (event === 'keyDown') k.down = {started:Date.now(),shown:k.shown};

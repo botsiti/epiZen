@@ -19,3 +19,23 @@ changes during a press, refresh and choose again.
 Task completion requires its own opt-in. Hold Tasks on Home to enter Complete.
 Hold a check-marked tile for two seconds to complete it. Stop and save an
 active or paused task before checking it off.
+
+## Build and install side by side
+
+With Node 24.22 or newer, run `npm ci`, `npm test`, then
+`npm run package -- "$HOME/Library/Application Support/com.elgato.StreamDeck/ProfilesV3"`
+from this folder. The last argument is read only and optional for CI. The
+Elgato CLI validates and packs the staged plugin. See [bundled profiles](https://docs.elgato.com/streamdeck/sdk/guides/profiles/).
+Use the installer inside `dist/epizen-streamdeck-mini-bundle.zip`.
+
+1. Export all existing profiles in Stream Deck and record the selected profile.
+   Keep a dated local backup. Stop if the plugin ID or an Epizen profile already exists.
+2. Install a compatible Epizen build separately. Open the .streamDeckPlugin
+   in Stream Deck 7.4+ and accept the bundled Mini profiles. Select Epizen · Home
+   manually. The separate profile files are copies for inspection or recovery.
+   Do not import a second copy. Navigation relies on the plugin-owned profiles.
+3. Select a disposable test vault in Epizen and connect in Settings → Stream Deck.
+   Verify display-only first, then disconnect and opt into controls as needed.
+4. To undo, disconnect, select the prior profile, remove only the new Epizen
+   profiles and plugin through Stream Deck, and return to the previous Epizen build.
+   Never restore vault data as part of a profile rollback.
