@@ -14,3 +14,11 @@ test('Home buttons distinguish navigation from holds',()=>{
   assert.equal(destination('tasks',650),'Complete');
   assert.equal(destination('focus',0),'Focus');
 });
+import {action} from '../scripts/build-profiles.mjs';
+import {applications} from '../dev.epizen.deck.sdPlugin/routes.mjs';
+test('launcher allowlist and native media assignments do not persist hardware IDs',()=>{
+  assert.equal(Object.keys(applications).length,5);
+  assert.deepEqual(action('System','output',0).Settings,{direction:'output',matchStrategy:'ID'});
+  assert.equal(action('System','play',1).Settings.actionIdx,1);
+  assert.equal(action('System','mute',2).Settings.actionIdx,4);
+});

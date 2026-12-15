@@ -1,4 +1,4 @@
-import { writeNoteScoped } from '../../lib/api';
+import { openMainWindow, writeNoteScoped } from '../../lib/api';
 import { dayKey } from '../../lib/timer';
 import { confirmedTaskLine, editTask, focusIdOf } from '../../lib/timeblocks';
 import { deckNotes, type Notes } from './notes';
@@ -8,6 +8,7 @@ import type { TimerApi } from '../calendar/useTimer';
 export interface DeckHost {
   root: string;
   notes?: Notes;
+  settings: () => void;
   timer: TimerApi;
   enabled: boolean;
 }
@@ -44,6 +45,11 @@ export function createDeck(get: () => DeckHost, rights: Rights) {
     const id = String(args.id);
     if (!fresh(args, now) || seen.has(id) || seen.size >= 128) return { error: 'Expired' };
     seen.set(id, now + 5000);
+    if (args.action === 'settings') {
+      host.settings();
+      await openMainWindow();
+      return { ok: true };
+    }
     if (args.action === 'today') return notes.open(Number(args.held) >= 650 ? 'week' : 'day', () => fresh(args, Date.now()));
     if (!clock || args.generation !== clock.generation) return { error: 'Refresh' };
     if (args.action === 'task' || args.action === 'complete') {
