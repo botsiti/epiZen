@@ -1,6 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { onDeck, replyDeck, startDeck, stopDeck } from '../../lib/api';
 import { createDeck, type DeckHost } from './ports';
+import { SettingRow } from '../settings/SettingRow';
 import './deck.css';
 
 const Access = createContext<ReactNode>(null);
@@ -12,6 +13,7 @@ export function DeckAccess() {
 export function DeckProvider({ host, children }: { host: DeckHost; children: ReactNode }) {
   const latest = useRef(host);
   const link = useRef<{ scope: string; off?: () => void } | undefined>(undefined);
+  const [control, setControl] = useState(false);
   const [status, setStatus] = useState<'off' | 'busy' | 'on'>('off');
   const [error, setError] = useState('');
   useLayoutEffect(() => { latest.current = host; });
@@ -32,7 +34,7 @@ export function DeckProvider({ host, children }: { host: DeckHost; children: Rea
     const handle = createDeck(() => {
       if (link.current !== session) throw new Error('Disconnected');
       return latest.current;
-    });
+    }, { control });
     try {
       session.off = await onDeck(request => {
         if (link.current !== session || scope !== request.scope) return;
@@ -57,6 +59,10 @@ export function DeckProvider({ host, children }: { host: DeckHost; children: Rea
   const panel = <section className="preferences-section deck-access">
     <h3>Stream Deck Mini</h3>
     <div className="preferences-card">
+      <SettingRow title="Allow controls" description="Display only when off. Controls can log focus time to tasks.">
+        <input type="checkbox" className="preference-switch" checked={control} disabled={status !== 'off'}
+          data-testid="deck-control" onChange={e => setControl(e.target.checked)} />
+      </SettingRow>
       <div className="deck-session"><div className="preference-copy">
         <strong>{enabled ? 'Connected' : status === 'busy' ? 'Connecting…' : 'Disconnected'}</strong>
         <small>Applies to this vault until you disconnect, switch vaults or quit. Local programs running as you can use this access.</small>
