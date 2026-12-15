@@ -34,7 +34,7 @@ async function press(k, down, at) {
     return;
   }
   const result = await request('press',{action:k.settings.key,held:at-started,at,id:crypto.randomUUID(),
-    generation:shown.clock?.generation},shown.scope);
+    token:shown.rows?.[k.settings.slot]?.token,generation:shown.clock?.generation},shown.scope);
   if (!result.ok) throw new Error('Rejected');
 }
 socket.onopen = () => send({event:args.registerevent,uuid:args.pluginuuid});

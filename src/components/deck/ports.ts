@@ -1,3 +1,5 @@
+import { dayKey } from '../../lib/timer';
+import { confirmedTaskLine, focusIdOf } from '../../lib/timeblocks';
 import { deckNotes, type Notes } from './notes';
 import { clockView, fresh, timerCommand, type Fields } from '../../lib/deck/protocol';
 import type { TimerApi } from '../calendar/useTimer';
@@ -43,6 +45,25 @@ export function createDeck(get: () => DeckHost, rights: Rights) {
     seen.set(id, now + 5000);
     if (args.action === 'today') return notes.open(Number(args.held) >= 650 ? 'week' : 'day', () => fresh(args, Date.now()));
     if (!clock || args.generation !== clock.generation) return { error: 'Refresh' };
+    if (args.action === 'task') {
+      const data = await notes.today();
+      const live = get();
+      const current = inspect(live);
+      if (!data || !current || current.generation !== args.generation || !fresh(args, Date.now()) ||
+          current.phase === 'ready' || current.phase === 'rest' || current.issue ||
+          typeof args.held !== 'number' || args.held < 0 || args.held > 30_000) return { error: 'Unavailable' };
+      const target = data.rows.find((_, index) => args.token === data.revision + '/' + index);
+      if (!target) return { error: 'Refresh' };
+      const { task, active } = target;
+      const ref = confirmedTaskLine(data.text, task);
+      const mode = args.held >= 2000 ? 'pomodoro' : 'stopwatch';
+      if (active && mode === 'stopwatch') live.timer.stop();
+      else live.timer.start({
+        vault: live.root, timeZone: data.zone, day: dayKey(data.date), path: data.path,
+        line: task.line, label: task.label, category: task.category?.name, focusId: focusIdOf(ref.text),
+      }, mode, current.minutes);
+      return { ok: true };
+    }
     const command = timerCommand(args, clock.phase);
     if (!command || (clock.issue && command !== 'pause' && command !== 'stop')) return { error: 'Unavailable' };
     host.timer[command]();
