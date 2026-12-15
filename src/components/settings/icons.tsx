@@ -16,6 +16,7 @@ export function PreferenceIcon({ name }: { name: string }) {
     restore: 'M4 5v5h5M4 10a6 6 0 1 1 1 5',
     remove: 'm5.5 5.5 9 9m0-9-9 9',
     appearance: 'M10 2a8 8 0 1 0 8 8c0-1-1-2-2-2h-2a2 2 0 0 1-2-2V4c0-1-1-2-2-2M5 9h.1M7 5h.1M5 13h.1M9 16h.1',
+    deck: 'M2 4h16v12H2zM5 8h1m3 0h1m3 0h1M5 12h1m3 0h1m3 0h1',
     agents: 'M4 7h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zm6 0V3m-2 0h4M7 11v2m6-2v2',
     plugins: 'M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z',
     day: 'M5 3v4m10-4v4M3 9h14M5 5h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M7 12h2v2H7z',

@@ -257,3 +257,10 @@ export const replyToAgent = (scope: string, serial: number, result: Record<strin
 export interface AgentRequest { scope: string; serial: number; tool: string; arguments: Record<string, unknown> }
 export const onAgentRequest = (fn: (request: AgentRequest) => void) =>
   listen<AgentRequest>('epizen://agent-request', ({ payload }) => fn(payload));
+
+// Separate permission and socket for the Mini. Only the envelope is shared.
+export const startDeck = (root: string, scope: string) => invoke<void>('deck_start', { root, scope });
+export const stopDeck = (scope: string) => invoke<void>('deck_stop', { scope });
+export const replyDeck = (scope: string, serial: number, result: Record<string, unknown>) => invoke<void>('deck_reply', { scope, serial, result });
+export const onDeck = (fn: (request: AgentRequest) => void) =>
+  listen<AgentRequest>('epizen://deck-request', ({ payload }) => fn(payload));

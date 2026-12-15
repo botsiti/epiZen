@@ -1,0 +1,7 @@
+{
+  "Name":"Epizen Mini","UUID":"dev.epizen.deck","Version":"1.0.0.0","Author":"Epizen",
+  "Description":"Focus and daily tasks on Stream Deck Mini","Icon":"assets/icon",
+  "CodePath":"plugin.mjs","Nodejs":{"Version":"24"},"SDKVersion":2,
+  "OS":[{"Platform":"mac","MinimumVersion":"13"}],"Software":{"MinimumVersion":"7.4"},
+  "Actions":[{"UUID":"dev.epizen.deck.key","Name":"Epizen","Icon":"assets/icon","Controllers":["Keypad"],"States":[{"Image":"assets/icon"}],"SupportedInMultiActions":false}]
+}
