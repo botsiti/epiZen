@@ -25,6 +25,10 @@ export function action(name,key,slot) {
     ActionID:id(name+'/'+slot),LinkedTitle:true,Name:key,Resources:null,State:0,
     States:[{}],Settings:settings,UUID:plugin+'.key',Plugin:{Name:'Epizen Mini',UUID:plugin,Version:'1.0.0.0'}
   };
+  if (name === 'Studio' && key !== 'backStudio') {
+    return {...base, UUID:'com.streamcraft.deck.'+key, Settings:{},
+      Plugin:{Name:'StreamCraft',UUID:'com.streamcraft.deck',Version:'1.0.0.0'}};
+  }
   const native = (uuid,plugin,version,settings) => ({
     ...base,UUID:uuid,Plugin:{Name:key,UUID:plugin,Version:version},Settings:settings,
     States:[{Image:key+'.png',Title:''},{Image:key+'.png',Title:''}]

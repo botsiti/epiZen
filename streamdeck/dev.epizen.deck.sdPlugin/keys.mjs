@@ -9,7 +9,7 @@ export function tile(title, caption='', accent='#94e6c1', art='') {
     '<text x="72" y="106" fill="'+accent+'" font-size="18">'+xml(caption)+'</text></g></svg>';
 }
 export function keyImage({key,slot}, view) {
-  const staticArt = icon(key, key === 'skip' && view?.clock?.phase === 'rest' ? 'End rest' : undefined);
+  const staticArt = icon(key === 'backStudio' ? 'home' : key, key === 'skip' && view?.clock?.phase === 'rest' ? 'End rest' : undefined);
   if (staticArt) return staticArt;
   if (key === 'complete' && view) {
     if (!view.complete) return tile('Locked','Settings');

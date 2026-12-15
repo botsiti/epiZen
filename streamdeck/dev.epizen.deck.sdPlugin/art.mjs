@@ -1,4 +1,5 @@
 const shapes = {
+  studio:['Studio','M3 8h17v16H3ZM20 13l9-5v16l-9-5Z','#fa947f'],
   apps:['Apps','M4 4h9v9H4ZM19 4h9v9h-9ZM4 19h9v9H4ZM19 19h9v9h-9Z','#b8a3ff'],
   system:['System','M4 7h8m5 0h11M4 16h15m5 0h4M4 25h4m5 0h15M12 4v6m7 3v6M8 22v6','#95c6ff'],
   talk:['Talking Head','M12 7a4 4 0 0 1 8 0v9a4 4 0 0 1-8 0ZM6 14v2a10 10 0 0 0 20 0v-2M16 26v4','#f5ad72'],
