@@ -13,6 +13,7 @@ export function DeckAccess() {
 export function DeckProvider({ host, children }: { host: DeckHost; children: ReactNode }) {
   const latest = useRef(host);
   const link = useRef<{ scope: string; off?: () => void } | undefined>(undefined);
+  const [complete, setComplete] = useState(false);
   const [control, setControl] = useState(false);
   const [status, setStatus] = useState<'off' | 'busy' | 'on'>('off');
   const [error, setError] = useState('');
@@ -34,7 +35,7 @@ export function DeckProvider({ host, children }: { host: DeckHost; children: Rea
     const handle = createDeck(() => {
       if (link.current !== session) throw new Error('Disconnected');
       return latest.current;
-    }, { control });
+    }, { control, complete: control && complete });
     try {
       session.off = await onDeck(request => {
         if (link.current !== session || scope !== request.scope) return;
@@ -61,7 +62,11 @@ export function DeckProvider({ host, children }: { host: DeckHost; children: Rea
     <div className="preferences-card">
       <SettingRow title="Allow controls" description="Show today’s task titles and the clock. Controls also open notes and log time.">
         <input type="checkbox" className="preference-switch" checked={control} disabled={status !== 'off'}
-          data-testid="deck-control" onChange={e => setControl(e.target.checked)} />
+          data-testid="deck-control" onChange={e => { setControl(e.target.checked); setComplete(false); }} />
+      </SettingRow>
+      <SettingRow title="Allow task completion" description="Hold a key on Complete for two seconds to check off an open task.">
+        <input type="checkbox" className="preference-switch" checked={complete} disabled={status !== 'off' || !control}
+          data-testid="deck-complete" onChange={e => setComplete(e.target.checked)} />
       </SettingRow>
       <div className="deck-session"><div className="preference-copy">
         <strong>{enabled ? 'Connected' : status === 'busy' ? 'Connecting…' : 'Disconnected'}</strong>

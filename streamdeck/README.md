@@ -15,3 +15,7 @@ Tap a task to run a stopwatch or hold two seconds and release for the configured
 Pomodoro. Tap the active row to save and stop. Selecting another saves and
 switches. Finish any break and resolve pending write errors first. If the list
 changes during a press, refresh and choose again.
+
+Task completion requires its own opt-in. Hold Tasks on Home to enter Complete.
+Hold a check-marked tile for two seconds to complete it. Stop and save an
+active or paused task before checking it off.

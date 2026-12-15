@@ -9,6 +9,10 @@ export function tile(title, caption='', accent='#94e6c1', art='') {
 }
 export function keyImage({key,slot}, view) {
   if (key === 'today') return tile('Today','Hold · week');
+  if (key === 'complete' && view) {
+    if (!view.complete) return tile('Locked','Settings');
+    return taskTile(view.rows?.[slot],slot===0 && view.message,true);
+  }
   if (key === 'task' && view) return taskTile(view.rows?.[slot],slot===0 && view.message);
   if (key === 'backTasks') return tile('Home', (1+(view?.page??0))+' / '+(view?.pages??1));
   const clock = view?.clock;
@@ -19,7 +23,7 @@ export function keyImage({key,slot}, view) {
     ({stop:'Save time',break:'Start',skip:'Break',reset:'Hold 2s'})[key] || 'Connected');
 }
 
-export function taskTile(row, message) {
+export function taskTile(row, message, complete=false) {
   if (!row) return message ? tile(message,'Today') : tile('');
   const color = /^#[0-9a-f]{6}$/i.test(row.color) ? row.color : '#94e6c1';
   const brightness = [1,3,5].reduce((v,i,k)=>v+parseInt(color.slice(i,i+2),16)*[.299,.587,.114][k],0);
@@ -33,6 +37,7 @@ export function taskTile(row, message) {
   const visible = lines.slice(0,3);
   return '<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144"><rect width="144" height="144" fill="'+color+'"/>'+
     (row.active?'<rect x="5" y="5" width="134" height="134" rx="17" fill="none" stroke="white" stroke-width="7"/>':'')+
-    '<g font-family="Helvetica Neue,Arial,sans-serif" font-weight="700" text-anchor="middle" fill="'+(brightness>140?'#101923':'#fff')+'">'+
-    visible.map((s,i)=>'<text x="72" y="'+(81+(i-(visible.length-1)/2)*32)+'" font-size="'+Math.min(30,Math.floor(146/[...s].length))+'">'+xml(s)+'</text>').join('')+'</g></svg>';
+    (complete?'<circle cx="72" cy="21" r="14" fill="#13262e"/><path d="M65 21l5 5 9-10" stroke="white" stroke-width="4" fill="none"/>':'')+
+    '<g transform="translate(0 '+(complete?10:0)+')" font-family="Helvetica Neue,Arial,sans-serif" font-weight="700" text-anchor="middle" fill="'+(brightness>140?'#101923':'#fff')+'">'+
+    visible.map((s,i)=>'<text x="72" y="'+(81+(i-(visible.length-1)/2)*32)+'" font-size="'+Math.min(30,Math.floor(120/[...s].reduce((width,c)=>width+(/[^ -~]|[WM@]/u.test(c)?1:.7),0)))+'">'+xml(s)+'</text>').join('')+'</g></svg>';
 }

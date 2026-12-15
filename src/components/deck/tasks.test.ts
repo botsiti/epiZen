@@ -1,22 +1,22 @@
 import { expect, it, vi } from 'vitest';
-import { readNote } from '../../lib/api';
+import { readNote, writeNoteScoped } from '../../lib/api';
 import { dayKey, initialTimer, start } from '../../lib/timer';
 import { createDeck, type DeckHost } from './ports';
 
-vi.mock('../../lib/api', () => ({ readNote: vi.fn() }));
+vi.mock('../../lib/api', () => ({ readNote: vi.fn(), writeNoteScoped: vi.fn() }));
 const path = 'today.md';
 const source = '- [ ] Draft\n- [ ] Review <!-- focus-id: 20261027-02 -->';
-function setup() {
+function setup(complete = false) {
   vi.mocked(readNote).mockResolvedValue(source);
   const state = start(initialTimer(), Date.now(), { id: 's', task: { vault: 'demo', day: dayKey(new Date()), path, line: 0, label: 'Draft' }, mode: 'pomodoro', minutes: 42 });
   const timer = { state, failures: new Map(), start: vi.fn(), stop: vi.fn() };
   const host = { timer, root: 'demo', enabled: true, notes: {
     hidden: [], path: () => path, known: new Map([[path, source]]), color: () => '#ffffff', saved: vi.fn(), validate: vi.fn(),
   } } as unknown as DeckHost;
-  const run = createDeck(() => host, { control: true });
+  const run = createDeck(() => host, { control: true, complete });
   const snapshot = async () => await run('snapshot', { version: 1, tasks: true }) as { rows: { token: string }[]; clock: { generation: string } };
-  const press = (view: Awaited<ReturnType<typeof snapshot>>, slot: number, held = 0) => run('press', {
-    version: 1, id: crypto.randomUUID(), action: 'task', held, token: view.rows[slot]?.token, generation: view.clock.generation, at: Date.now(),
+  const press = (view: Awaited<ReturnType<typeof snapshot>>, slot: number, held = 0, action = 'task') => run('press', {
+    version: 1, id: crypto.randomUUID(), action, held, token: view.rows[slot]?.token, generation: view.clock.generation, at: Date.now(),
   });
   return { timer, host, snapshot, press };
 }
@@ -40,4 +40,17 @@ it('rejects a row moved after key-down and blocks switching with a failed save',
   expect(await press(await snapshot(), 0)).toHaveProperty('error');
   expect(timer.start).not.toHaveBeenCalled();
   expect(timer.stop).not.toHaveBeenCalled();
+});
+it('requires a separate grant and a hold, refuses the running task and writes only over the exact source', async () => {
+  const locked = setup();
+  await locked.press(await locked.snapshot(), 1, 2000, 'complete');
+  const { press, snapshot, host } = setup(true);
+  const view = await snapshot();
+  await press(view, 0, 2000, 'complete');
+  await press(view, 1, 1999, 'complete');
+  expect(writeNoteScoped).not.toHaveBeenCalled();
+  expect(await press(view, 1, 2000, 'complete')).toEqual({ ok: true });
+  const changed = source.replace('[ ] Review', '[x] Review');
+  expect(writeNoteScoped).toHaveBeenCalledWith('demo', path, changed, source);
+  expect(host.notes?.saved).toHaveBeenCalledWith(path, changed);
 });

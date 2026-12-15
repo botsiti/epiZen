@@ -20,7 +20,7 @@ async function refresh() {
   polling = true;
   try {
     const scope = view?.scope ?? (await request('hello')).scope;
-    const tasks = [...keys.values()].some(k => k.settings.key === 'task');
+    const tasks = [...keys.values()].some(k => ['task','complete'].includes(k.settings.key));
     view = await request('snapshot',{tasks,page},scope);
     if (tasks) page = view.page ?? 0;
   } catch { view = undefined; }
