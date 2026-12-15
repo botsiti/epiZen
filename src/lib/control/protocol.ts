@@ -8,7 +8,7 @@ export function clockView(state: TimerState, now: number) {
   const seconds = session ? shownSeconds(session, now) : rest ? restLeft(rest, now) : pendingBreak?.seconds ?? prefs.minutes * 60;
   const generation = [session?.id, session?.segmentStartedAt, session?.pausedAt, rest?.startedAt, rest?.seconds,
     pendingBreak?.completedAt, cycleCount, prefs.minutes].join('/');
-  return { phase, seconds, generation, cycle: cycleCount, minutes: prefs.minutes };
+  return { phase, mode: session?.mode, seconds, generation, cycle: cycleCount, minutes: prefs.minutes };
 }
 
 // An expired press cannot become fresh while waiting for another operation.
