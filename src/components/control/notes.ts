@@ -1,8 +1,8 @@
 import { openMainWindow, readNote } from '../../lib/api';
 import { calendarDay, systemCalendarZone } from '../../lib/calendarZone';
-import { taskRows } from '../../lib/deck/snapshot';
+import { taskRows } from '../../lib/control/snapshot';
 import { dayKey } from '../../lib/timer';
-import type { DeckHost } from './ports';
+import type { ControlHost } from './ports';
 
 export interface Notes {
   zone?: string;
@@ -17,7 +17,7 @@ export interface Notes {
   refresh: () => Promise<void>;
 }
 
-export function deckNotes(get: () => DeckHost) {
+export function controlNotes(get: () => ControlHost) {
   let lastScan = 0;
   let prior: { identity: string; text: string; revision: string } | undefined;
   async function read(period: 'day' | 'week') {

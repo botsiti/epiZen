@@ -1,11 +1,11 @@
 import { openMainWindow, writeNoteScoped } from '../../lib/api';
 import { dayKey } from '../../lib/timer';
 import { confirmedTaskLine, editTask, focusIdOf } from '../../lib/timeblocks';
-import { deckNotes, type Notes } from './notes';
-import { clockView, fresh, timerCommand, type Fields } from '../../lib/deck/protocol';
+import { controlNotes, type Notes } from './notes';
+import { clockView, fresh, timerCommand, type Fields } from '../../lib/control/protocol';
 import type { TimerApi } from '../calendar/useTimer';
 
-export interface DeckHost {
+export interface ControlHost {
   root: string;
   notes?: Notes;
   settings: () => void;
@@ -14,21 +14,20 @@ export interface DeckHost {
 }
 export interface Rights { control: boolean; complete?: boolean }
 
-function inspect(host: DeckHost) {
+function inspect(host: ControlHost) {
   const { timer, root } = host;
   const { state, failures, saveError } = timer;
   const owner = state.session?.task.vault ?? state.pendingBreak?.task.vault ?? (state.rest ? state.lastTask?.vault : undefined);
   if (!host.enabled || (owner && owner !== root)) return undefined;
   const view = clockView(state, Date.now());
   if (view.seconds === 0 && (view.phase === 'pomodoro' || view.phase === 'rest')) {
-    timer.tick();
     return undefined;
   }
   return { ...view, issue: saveError ? 'Save failed' : failures.size ? 'Write failed' : state.pending.length ? 'Saving' : undefined };
 }
 
-export function createDeck(get: () => DeckHost, rights: Rights) {
-  const notes = deckNotes(get);
+export function createControl(get: () => ControlHost, rights: Rights) {
+  const notes = controlNotes(get);
   const seen = new Map<string, number>();
   return async (tool: string, args: Fields): Promise<Fields> => {
     if (args.version !== 1) return { error: 'Unsupported' };

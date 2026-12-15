@@ -12,7 +12,7 @@ mood: 4
 ### Tasks
 - [x] #daily/kaizen — planning [minutes::13] <!-- focus-id: 20261027-01 -->
     - 10:56–11:09
-- [ ] #daily/code — mrSuit skills [minutes::100] <!-- focus-id: 20261027-02 -->
+- [ ] #daily/code — project skills [minutes::100] <!-- focus-id: 20261027-02 -->
     - 16:02–17:42
 - [ ] #daily/sport — gym [minutes::40]
 - [ ] #daily/book — read
@@ -34,7 +34,7 @@ describe('addBlock', () => {
   it('adds the block after the task’s blocks and adds its minutes, keeping the focus-id', () => {
     const after = addBlock(DAY, ref(DAY, 7), min(18, 0), min(18, 25));
     const out = lines(after);
-    expect(out[7]).toBe('- [ ] #daily/code — mrSuit skills [minutes::125] <!-- focus-id: 20261027-02 -->');
+    expect(out[7]).toBe('- [ ] #daily/code — project skills [minutes::125] <!-- focus-id: 20261027-02 -->');
     expect(out[9]).toBe('    - 18:00–18:25');
     // Only the task line changed, and one line came in under its last block.
     expect(out.filter((_, i) => i !== 7 && i !== 9)).toEqual(lines(DAY).filter((_, i) => i !== 7));
@@ -166,8 +166,8 @@ describe('subtasks', () => {
 
 describe('findTask and addTaskWithBlock', () => {
   it('finds a task by focus-id after it changed, else by words and category', () => {
-    const later = DAY.replace('mrSuit skills [minutes::100]', 'mrSuit skills, renamed [minutes::130]');
-    expect(findTask(later, { label: 'mrSuit skills', category: 'code', focusId: '20261027-02' }).line).toBe(7);
+    const later = DAY.replace('project skills [minutes::100]', 'project skills, renamed [minutes::130]');
+    expect(findTask(later, { label: 'project skills', category: 'code', focusId: '20261027-02' }).line).toBe(7);
     expect(findTask(DAY, { label: 'gym', category: 'sport' })).toEqual({ line: 9, text: '- [ ] #daily/sport — gym [minutes::40]' });
     expect(() => findTask(DAY, { label: 'gym', category: 'code' })).toThrow(/no longer in the note/);
   });
@@ -217,7 +217,7 @@ describe('setMinutes', () => {
 
   it('adds the field to a task without one, before a trailing comment, and leaves blocks alone', () => {
     expect(changed(DAY, setMinutes(DAY, ref(DAY, 10), 30))).toEqual([[10, '- [ ] #daily/book — read [minutes::30]']]);
-    expect(changed(DAY, setMinutes(DAY, ref(DAY, 7), 120))).toEqual([[7, '- [ ] #daily/code — mrSuit skills [minutes::120] <!-- focus-id: 20261027-02 -->']]);
+    expect(changed(DAY, setMinutes(DAY, ref(DAY, 7), 120))).toEqual([[7, '- [ ] #daily/code — project skills [minutes::120] <!-- focus-id: 20261027-02 -->']]);
   });
 
   it('refuses a task that changed, and minutes that are not a whole number of a day', () => {
@@ -239,13 +239,13 @@ const REAL = `### Tasks
 
 describe('editTask', () => {
   it('rewrites the words, category and minutes on that one line, keeping the tick, the focus-id and the blocks', () => {
-    const after = editTask(DAY, ref(DAY, 7), { words: 'mrSuit skills v2', category: 'business', minutes: 90 });
-    expect(changed(DAY, after)).toEqual([[7, '- [ ] #daily/business — mrSuit skills v2 [minutes::90] <!-- focus-id: 20261027-02 -->']]);
+    const after = editTask(DAY, ref(DAY, 7), { words: 'project skills v2', category: 'business', minutes: 90 });
+    expect(changed(DAY, after)).toEqual([[7, '- [ ] #daily/business — project skills v2 [minutes::90] <!-- focus-id: 20261027-02 -->']]);
     expect(changed(REAL, editTask(REAL, ref(REAL, 3), { words: 'fix the logout bug', category: 'code', minutes: 42 }))).toEqual([[3, '- [x] #daily/code — fix the logout bug [minutes::42]']]);
   });
 
   it('changes nothing when nothing changed, and writes no minutes a task never had', () => {
-    expect(editTask(DAY, ref(DAY, 7), { words: ' mrSuit  skills ', category: 'CODE', minutes: 100 })).toBe(DAY);
+    expect(editTask(DAY, ref(DAY, 7), { words: ' project  skills ', category: 'CODE', minutes: 100 })).toBe(DAY);
     expect(changed(DAY, editTask(DAY, ref(DAY, 10), { words: 'read a book', category: 'book', minutes: 0 }))).toEqual([[10, '- [ ] #daily/book — read a book']]);
     expect(changed(DAY, editTask(DAY, ref(DAY, 10), { words: 'read', category: 'book', minutes: 25 }))).toEqual([[10, '- [ ] #daily/book — read [minutes::25]']]);
     expect(changed(DAY, editTask(DAY, ref(DAY, 9), { words: 'gym', category: 'sport', minutes: 0 }))).toEqual([[9, '- [ ] #daily/sport — gym [minutes::0]']]);
@@ -316,6 +316,6 @@ describe('focus-ids, for a task planned in Calendar', () => {
     expect(added.focusId).toBe('20261027-03');
     expect(lines(added.text)[11]).toBe('- [ ] #daily/sport — evening run <!-- focus-id: 20261027-03 -->');
     expect(addTaskWithFocusId(added.text, 'sport', 'evening run', OCT27)).toEqual(added);
-    expect(addTaskWithFocusId(DAY, 'code', 'mrSuit skills', OCT27)).toEqual({ text: DAY, focusId: '20261027-02' });
+    expect(addTaskWithFocusId(DAY, 'code', 'project skills', OCT27)).toEqual({ text: DAY, focusId: '20261027-02' });
   });
 });

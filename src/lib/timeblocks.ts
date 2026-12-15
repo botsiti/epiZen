@@ -8,7 +8,7 @@ import { lineEnding, textIdentity } from './text';
 // byte for byte as it was, or throws and changes nothing. They write what Senioro writes
 // (SenioroCore's appendBlock):
 //
-//   - [ ] #daily/code — mrSuit skills [minutes::100] <!-- focus-id: 20261027-02 -->
+//   - [ ] #daily/code — project skills [minutes::100] <!-- focus-id: 20261027-02 -->
 //       - 16:02–17:42
 //
 // A block is `<the task's indent>    - HH:MM–HH:MM` with an en dash, after the task's other

@@ -25,7 +25,7 @@ mod tray;
 mod timer_notifications;
 mod connector;
 mod local_socket;
-mod deck;
+mod control;
 mod vault;
 mod vault_management;
 
@@ -507,7 +507,7 @@ pub fn run() {
     }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(deck::Deck::default())
+        .manage(control::Control::default())
         .manage(connector::Connector::default())
         .manage(Closing::default())
         .manage(assistant::Assistant::default())
@@ -614,7 +614,7 @@ pub fn run() {
             calendar_update,
             calendar_delete,
             calendar_open_settings,
-            deck::deck_start, deck::deck_reply, deck::deck_stop,
+            control::control_start, control::control_reply, control::control_stop,
             connector::connector_start, connector::connector_stop, connector::connector_reply,
             timer_notifications::prepare_timer_notifications, timer_notifications::open_notification_settings,
             timer_notifications::timer_notify, timer_notifications::take_break_response,
@@ -665,6 +665,9 @@ pub fn run() {
         eventkit::observe_changes(move || { let _ = handle.emit("epizen://calendar-changed", ()); })
     });
     app.run(move |app, event| {
+        if let RunEvent::Exit = event {
+            app.state::<control::Control>().shutdown();
+        }
         // Cmd+Q and the app menu's Quit come here, not through the window.
         if let RunEvent::ExitRequested { ref api, .. } = event
             && app.state::<Closing>().hold()

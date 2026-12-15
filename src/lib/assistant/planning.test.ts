@@ -30,7 +30,7 @@ it('opens today’s existing CBT form without writing, and proposes only a missi
 });
 it('adds business, biology and code tasks without rewriting existing text or claiming time was worked', async () => {
   const { call, ports } = setup();
-  const args = { date: '', tasks: [{ category: 'business', title: 'Research marketing on X' }, { category: 'biology', title: 'Do the CRISPR course' }, { category: 'code', title: 'Add feature X to Mr Suit' }] };
+  const args = { date: '', tasks: [{ category: 'business', title: 'Research marketing on X' }, { category: 'biology', title: 'Do the CRISPR course' }, { category: 'code', title: 'Add feature X to the editor' }] };
   const result = await call('add_tasks', args);
   if (result.change?.kind !== 'note') throw new Error('Expected a note proposal');
   const tasks = parseDay(result.change.after).tasks;
@@ -70,7 +70,7 @@ it('contains disabled-feature and failed calendar lookups without blocking ordin
 });
 it('plans an exact 09:30–11:00 block and requires a known writable calendar', async () => {
   const { call, ports } = setup();
-  const args = { calendar: 'work', date: '', title: 'code', notes: 'Add feature X to Mr Suit', minutes: 90, start: '09:30', window: 'morning' };
+  const args = { calendar: 'work', date: '', title: 'code', notes: 'Add feature X to the editor', minutes: 90, start: '09:30', window: 'morning' };
   await expect(call('plan_block', args)).rejects.toThrow('List calendars');
   await call('list_calendars');
   const result = await call('plan_block', args);

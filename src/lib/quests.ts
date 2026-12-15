@@ -7,7 +7,7 @@ import { addXp, compareXp, exactXp, xpNumber, ZERO_XP, type ExactXp } from './xp
 
 // Quests, as the vault's Obsidian RPG scripts keep them (Templates/Scripts/rpg-shared.js):
 //
-//   - [ ] #quest/monthly - 13 kefir videos public [xp::1000] [spheres::Career/Work, Personal Growth:30] [tier::epic] [target::13] [current::2]
+//   - [ ] #quest/monthly - publish 13 articles [xp::1000] [spheres::Career/Work, Personal Growth:30] [tier::epic] [target::13] [current::2]
 //       - 03.10.2026 :: First video up.
 //       - 03.10.2026 :: +77 XP
 //

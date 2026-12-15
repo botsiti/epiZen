@@ -1,4 +1,4 @@
-"""Hidden macOS WebKit integration check for the Mini socket and a disposable vault."""
+"""Hidden macOS WebKit integration check for the local control socket and a disposable vault."""
 import uuid
 import contextlib
 import datetime
@@ -117,21 +117,9 @@ Preserve [[links]] and unrelated bytes.
         def js(script):
             return web(session + "/execute/sync", {"script": script, "args": []})
 
-        def click(selector):
-            el = 'document.querySelector(' + json.dumps(selector) + ')'
-            wait(lambda: js('return Boolean(' + el + ' && !' + el + '.disabled)'), selector)
-            js(el + '.click(); return true;')
-
         assert js("return window.__TAURI__.core.invoke('vault_status').then(v => v.root)") == str(vault)
         assert not js("return window.__TAURI__.window.getCurrentWindow().isVisible()")
-        click('[data-testid=open-settings]')
-        click('[data-testid=settings-nav-deck]')
-        wait(lambda: js("return !!document.querySelector('.deck-access')"), "No settings")
-        assert js("""const card = document.querySelector('.deck-access');
-          card.style.width = '280px';
-          const fits = card.scrollWidth <= card.clientWidth;
-          card.style.width = ''; return fits;"""), "Overflow at 280px"
-        endpoint = config / "deck.sock"
+        endpoint = config / "control.sock"
 
         def call(tool, **fields):
             message = {"tool": tool, "arguments": {"version": 1, **fields}}
@@ -143,16 +131,6 @@ Preserve [[links]] and unrelated bytes.
                 peer.sendall(json.dumps(message).encode() + b"\n")
                 return json.loads(peer.makefile().read())
 
-        def connect():
-            click('[data-testid=deck-connect]')
-            wait(endpoint.exists, "Missing socket")
-            wait(lambda: js("return document.querySelector('[data-testid=deck-connect]').textContent === 'Disconnect'"), "Connect not ready")
-            return call("hello")["scope"]
-
-        def disconnect():
-            click('[data-testid=deck-connect]')
-            wait(lambda: not endpoint.exists(), "Still connected")
-
         def snapshot():
             return call("snapshot", tasks=True)["result"]
 
@@ -161,22 +139,14 @@ Preserve [[links]] and unrelated bytes.
                         generation=view["clock"]["generation"], action=action,
                         token=view["rows"][0]["token"], held=held)["result"]
 
-        scope = connect()
+        wait(endpoint.exists, "Automatic socket missing")
+        assert endpoint.stat().st_mode & 0o777 == 0o600
+        scope = call("hello")["scope"]
         view = snapshot()
+        assert view["control"] and view["complete"]
         assert len(view.get("rows", [])) == 2, view
-        assert "error" in press(view, "task")
-        assert digest(vault) == before
-        disconnect()
-        click('[data-testid=deck-control]')
-        scope = connect()
-        view = snapshot()
-        assert "error" in press(view, "complete", 2000)
         assert "error" in press(view, "task", age=6000)
         assert digest(vault) == before
-        disconnect()
-        click('[data-testid=deck-complete]')
-        scope = connect()
-        view = snapshot()
         external = original.replace("Draft", "New draft")
         note.write_text(external)
         assert "error" in press(view, "complete", 2000)
@@ -202,11 +172,13 @@ Preserve [[links]] and unrelated bytes.
             "Draft [minutes::0]", "Draft [minutes::1]\n    - 12:00–12:01")
         assert note.read_bytes() == expected.encode(), repr(note.read_text())
         assert len(snapshot()["rows"]) == 1
-        disconnect()
         assert not js("return window.__TAURI__.window.getCurrentWindow().isVisible()")
+        js("setTimeout(() => window.__TAURI__.core.invoke('close_now'), 200); return true;")
+        assert app.wait(timeout=10) == 0
+        assert not endpoint.exists(), "Socket survived quit"
         before[str(note.relative_to(vault))] = hashlib.sha256(expected.encode()).digest()
         assert digest(vault) == before
-        print("PASS hidden Deck, 280px settings, read-only, completion grant, expiry, stale note, short hold, "
+        print("PASS hidden Control, automatic controls, mode 0600, expiry, stale note, short hold, "
               "Pomodoro, pause, stop, one block, checkbox, 50% progress, disconnect and vault byte integrity")
 
 

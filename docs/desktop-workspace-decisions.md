@@ -86,19 +86,24 @@ a recoverable draft. The `writes_a_note_only_over_the_text_it_expects` unit test
 contract with a temporary note. The [demo-vault tests](../src-tauri/tests/demo_vault.rs) check
 that feature writes touch only intended paths on disposable copies.
 
-## ADR-0002 · Local Stream Deck access
+## ADR-0002 · Local automation control socket
 
-Recorded 2026-12-15. A six-key display needs a narrow, low-latency view of
-today and focus controls. Giving every local agent direct editing privileges
-to support a physical button would broaden the grant unnecessarily.
+Recorded 2026-12-15. Local scripts need access to a small set of workspace
+actions without general note editing privileges. Opening a vault starts
+`~/Library/Application Support/dev.epizen.desktop/control.sock` automatically.
+There is no settings switch. The socket uses mode 0600, checks the peer UID
+and bounds request and response sizes. It has its own scope, handlers and
+`epizen://control-request` event, independent of `agent.sock`.
 
-Offer a separate, off-by-default session for the open vault. The main webview
-owns permissions and dispatch. Share the agent connector's bounded same-user
-Unix socket transport but use a distinct deck.sock, event, scope and handlers.
-Any program running as the user can exercise the enabled rights. Disconnect on
-vault change or quit. An already submitted conditional save can still finish.
+Each connection carries one newline-terminated JSON request. Send
+`{"tool":"hello","arguments":{"version":1}}` and pass the returned scope
+with subsequent `snapshot` and `press` requests. Switching vaults or quitting
+ends the session. A conditional save already submitted may still finish.
 
-Keep the timer and Markdown rules in Epizen. Send display data and opaque
-identities to the plugin. Never expose note paths, raw note text, arbitrary
-Tauri commands or generic edits. Preserve ADR-0001 on every write. No network
-listener, vault watcher in the plugin, background service or persisted grant.
+Any process running as the same user can read displayed tasks, navigate
+to Today, Week or Timer settings, operate timers and complete tasks.
+Task actions use opaque revision tokens and fresh request IDs. Completion
+also requires a two-second hold and an inactive task. The hold guards
+against mistakes and provides no authentication. The workspace checks the
+note contents before saving as in ADR-0001. The protocol exposes no note
+paths, raw Markdown, arbitrary edits or general command execution.
