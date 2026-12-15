@@ -1,5 +1,6 @@
+import { writeNoteScoped } from '../../lib/api';
 import { dayKey } from '../../lib/timer';
-import { confirmedTaskLine, focusIdOf } from '../../lib/timeblocks';
+import { confirmedTaskLine, editTask, focusIdOf } from '../../lib/timeblocks';
 import { deckNotes, type Notes } from './notes';
 import { clockView, fresh, timerCommand, type Fields } from '../../lib/deck/protocol';
 import type { TimerApi } from '../calendar/useTimer';
@@ -10,7 +11,7 @@ export interface DeckHost {
   timer: TimerApi;
   enabled: boolean;
 }
-export interface Rights { control: boolean }
+export interface Rights { control: boolean; complete?: boolean }
 
 function inspect(host: DeckHost) {
   const { timer, root } = host;
@@ -45,7 +46,7 @@ export function createDeck(get: () => DeckHost, rights: Rights) {
     seen.set(id, now + 5000);
     if (args.action === 'today') return notes.open(Number(args.held) >= 650 ? 'week' : 'day', () => fresh(args, Date.now()));
     if (!clock || args.generation !== clock.generation) return { error: 'Refresh' };
-    if (args.action === 'task') {
+    if (args.action === 'task' || args.action === 'complete') {
       const data = await notes.today();
       const live = get();
       const current = inspect(live);
@@ -56,6 +57,14 @@ export function createDeck(get: () => DeckHost, rights: Rights) {
       if (!target) return { error: 'Refresh' };
       const { task, active } = target;
       const ref = confirmedTaskLine(data.text, task);
+      if (args.action === 'complete') {
+        if (!rights.complete || active || args.held < 2000) return { error: 'Locked' };
+        const next = editTask(data.text, ref, undefined, true);
+        await writeNoteScoped(live.root, data.path, next, data.text);
+        const notesNow = get().notes;
+        if (notesNow && notesNow.editing !== data.path) notesNow.saved(data.path, next);
+        return { ok: true };
+      }
       const mode = args.held >= 2000 ? 'pomodoro' : 'stopwatch';
       if (active && mode === 'stopwatch') live.timer.stop();
       else live.timer.start({
