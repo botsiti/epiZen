@@ -1275,7 +1275,7 @@ export function App() {
     else if (plugins.periodic) openPeriodicOrSay('day', targetDate);
   };
   return (
-    <DeckProvider key={status.root} host={{ root: status.root }}>
+    <DeckProvider key={status.root} host={{ root: status.root, timer, enabled: plugins.timer }}>
     <AgentAccessProvider key={status.root} host={{
       context: agentContext, plugins, dayOf, links, library, habits: habitCatalog.habits, quests, categories,
       metrics: features.checkIns.metrics, scales: dailyFacts.scales, exclusions: inheritedExclusions, timer: timer.state, clock: timer, editing: editingPath, newDayText,
