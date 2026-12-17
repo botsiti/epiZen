@@ -56,6 +56,23 @@ export function noteTags(properties: Record<string, unknown>, inline: string[]) 
   return [...new Set([...tags.filter((tag): tag is string => typeof tag === 'string').map((tag) => tag.trim().replace(/^#/, '')).filter(validTag), ...inline])];
 }
 
+/** Lightweight markdown/tag extraction for search without linkResolver, line splitting, or backlink construction. */
+export function extractSearchFacts(text: string): { markdown: string; tags: string[] } {
+  const hasComplex = /[`<]|~{3}|^[ \t]*(?: {4}|\t)|\][ \t]*[:(]/m.test(text);
+  const structural = hasComplex ? linkSpans(text) : { blocked: [], wikiBlocked: [], urls: [] };
+  const source = (structural.blocked.length ? masked(text, structural.blocked) : text).replace(/%%[\s\S]*?(?:%%|$)/g, blank);
+  const front = /^---\r?\n[\s\S]*?^---[ \t]*\r?(?:\n|$)/m.exec(source);
+  const bodyStart = front?.index === 0 ? front[0].length : 0;
+  const markdown = source.slice(bodyStart);
+  if (!markdown.includes('#')) return { markdown, tags: [] };
+  const wikiText = structural.wikiBlocked.length ? masked(source, structural.wikiBlocked) : source;
+  const wikiSpans = findWikilinks(wikiText).filter((link) => !escaped(text, link.index)).map(({ index, length }) => ({ from: index, to: index + length }));
+  const maskedSpans = structural.urls.length ? wikiSpans.concat(structural.urls) : wikiSpans;
+  const tagText = (maskedSpans.length ? masked(source, maskedSpans) : source).slice(bodyStart);
+  const tags = [...new Set(Array.from(tagText.matchAll(inlineTag), (match) => match[1]!).filter(validTag))];
+  return { markdown, tags };
+}
+
 /** A line as it reads: links by their label, without Markdown's marks. */
 export function plainLine(line: string): string {
   return line
