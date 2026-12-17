@@ -35,7 +35,7 @@ use std::path::PathBuf;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::ipc::Response;
 use tauri::{Emitter, Manager, RunEvent, State, WindowEvent};
@@ -258,13 +258,50 @@ async fn reveal_folder(state: Shared<'_>, root: String, path: String) -> Result<
     reveal_in_finder(real)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExpensePhotoMeta {
+    root: String,
+    note_path: String,
+    folder: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MediaCoverMeta {
+    root: String,
+    path: String,
+}
+
+pub(crate) fn extract_raw_ipc<'a, T: serde::de::DeserializeOwned>(
+    request: &'a tauri::ipc::Request<'_>,
+) -> Result<(T, &'a [u8]), String> {
+    let raw_meta = request
+        .headers()
+        .get("x-epizen-meta")
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| "Missing upload metadata.".to_owned())?;
+    let decoded = media::percent_decode(raw_meta)
+        .map_err(|_| "Invalid upload metadata encoding.".to_owned())?;
+    let meta: T = serde_json::from_str(&decoded)
+        .map_err(|_| "Invalid upload metadata.".to_owned())?;
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.as_slice(),
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err("Expected raw binary upload body.".to_owned());
+        }
+    };
+    Ok((meta, bytes))
+}
+
 /// Saves only a user-selected local image, into the vault that was open when it was selected.
 #[tauri::command]
-async fn save_expense_photo(state: Shared<'_>, root: String, note_path: String, bytes: Vec<u8>, folder: Option<String>) -> Result<String, String> {
+async fn save_expense_photo(state: Shared<'_>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let (meta, bytes): (ExpensePhotoMeta, &[u8]) = extract_raw_ipc(&request)?;
     let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
     let vault = guard.vault()?;
-    if vault.root() != root { return Err("The open vault changed. Choose the photo again.".to_owned()); }
-    photos::store_expense_photo(vault, &note_path, &bytes, folder.as_deref())
+    if vault.root() != meta.root { return Err("The open vault changed. Choose the photo again.".to_owned()); }
+    photos::store_expense_photo(vault, &meta.note_path, bytes, meta.folder.as_deref())
 }
 
 #[tauri::command]
@@ -352,9 +389,10 @@ async fn lookup_image(net: State<'_, Net>, url: String) -> Result<Response, Stri
 }
 
 #[tauri::command]
-async fn save_media_cover(state: Shared<'_>, root: String, path: String, bytes: Vec<u8>) -> Result<String, String> {
+async fn save_media_cover(state: Shared<'_>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let (meta, bytes): (MediaCoverMeta, &[u8]) = extract_raw_ipc(&request)?;
     let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    photos::store_media_cover(guard.vault_for_note(Some(&root))?, &path, &bytes)
+    photos::store_media_cover(guard.vault_for_note(Some(&meta.root))?, &meta.path, bytes)
 }
 
 /// Downloads a cover and saves it as a new file at `path` (its extension set by what the image
@@ -782,5 +820,28 @@ mod tests {
         };
         assert!(message.contains("/no/such/vault"), "{message}");
         assert_eq!(state.vault().unwrap_err(), *message);
+    }
+}
+
+#[cfg(test)]
+mod raw_ipc_tests {
+    use super::*;
+
+    #[test]
+    fn extract_raw_ipc_parses_unicode_meta_and_rejects_json_body() {
+        let mut headers = tauri::http::HeaderMap::new();
+        let meta_json = r#"{"root":"/vault/Заметки","path":"Rating/kino/Cover #1.jpg"}"#;
+        let encoded: String = meta_json
+            .bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+                _ => format!("%{b:02X}"),
+            })
+            .collect();
+        headers.insert("x-epizen-meta", encoded.parse().unwrap());
+        let decoded = media::percent_decode(headers.get("x-epizen-meta").unwrap().to_str().unwrap()).unwrap();
+        let parsed: MediaCoverMeta = serde_json::from_str(&decoded).unwrap();
+        assert_eq!(parsed.root, "/vault/Заметки");
+        assert_eq!(parsed.path, "Rating/kino/Cover #1.jpg");
     }
 }

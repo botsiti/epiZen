@@ -52,8 +52,10 @@ pub fn store_expense_photo(vault: &Vault, note_path: &str, bytes: &[u8], folder:
     {
         return Err("This folder's name cannot be used in a photo link. Move the note to a folder with a simpler name first.".to_owned());
     }
+    let start = next_expense_index(vault, &folder);
     let prefix = if folder.is_empty() { folder } else { format!("{folder}/") };
-    for number in 1..=10_000 {
+    // Start at max_existing + 1 for O(1) creation, wrapping to 1..start if a gap exists near 10_000.
+    for number in (start..=10_000).chain(1..start) {
         let candidate = format!("{prefix}expense-{number}.jpg");
         match net::store_image(vault, &candidate, bytes) {
             Ok(path) => return Ok(path),
@@ -62,6 +64,34 @@ pub fn store_expense_photo(vault: &Vault, note_path: &str, bytes: &[u8], folder:
         }
     }
     Err("Couldn't find an available photo name.".to_owned())
+}
+
+
+fn next_expense_index(vault: &Vault, folder: &str) -> u32 {
+    let dir = if folder.is_empty() {
+        Path::new(&vault.root()).to_path_buf()
+    } else {
+        let Ok(resolved) = vault.folder_path(folder) else {
+            return 1;
+        };
+        resolved
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 1;
+    };
+    let mut max_seen: u32 = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(rest) = name.strip_prefix("expense-") else { continue };
+        let Some((num_str, _ext)) = rest.split_once('.') else { continue };
+        if let Ok(num) = num_str.parse::<u32>()
+            && (1..=10_000).contains(&num)
+        {
+            max_seen = max_seen.max(num);
+        }
+    }
+    if max_seen >= 10_000 { 1 } else { max_seen + 1 }
 }
 
 #[cfg(test)]
@@ -123,5 +153,19 @@ mod tests {
         assert!(store_expense_photo(&vault, "September.md", b"\x89PNG\r\n\x1a\nphoto", None).is_err());
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
         assert_eq!(vault.read_note("September.md").unwrap(), "Original");
+    }
+
+    #[test]
+    fn expense_photo_starts_at_max_existing_plus_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        vault.create_note("months/May.md", "Original
+").unwrap();
+        fs::create_dir_all(dir.path().join("months/_attachments")).unwrap();
+        let png = b"\x89PNG\r\n\x1a\nphoto";
+        fs::write(dir.path().join("months/_attachments/expense-42.png"), png).unwrap();
+        fs::write(dir.path().join("months/_attachments/expense-7.jpg"), png).unwrap();
+        let saved = store_expense_photo(&vault, "months/May.md", png, None).unwrap();
+        assert_eq!(saved, "months/_attachments/expense-43.png");
     }
 }
