@@ -3,6 +3,18 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.31.0 — 2026-12-17
+
+Cross-midnight focus sessions credit cleanly to their starting day, Daily Note Markdown is
+the sole authority for logged focus hours (eliminating phantom hours), Stopwatches add
+sleep-gap pause and runaway-stop trim/discard UX, and typing in Daily Notes is instant.
+Full-stack frontend and Rust/Tauri backend 10× speedups add incremental single-file vault
+indexes and deltas, native `epizen-media://` macOS thumbnails cached outside the vault, raw
+binary IPC uploads, two-phase lazy startup with binary snapshot framing, `spawn_blocking`
+offload with `F_BARRIERFSYNC` and per-path write locks, cached settings/calendar, debounced
+EventKit, bundled focus sound resources, and a 56% smaller release binary.
+[Release notes](releases/0.31.0.md).
+
 ## 0.30.0 — 2026-12-14
 
 Compare life spheres and character achievements, edit tier rewards, inspect weekly charts
