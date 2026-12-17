@@ -37,40 +37,71 @@ impl Drop for RequestGuard<'_> {
     fn drop(&mut self) { self.assistant.requests.lock().unwrap_or_else(|p| p.into_inner()).active.remove(&self.id); }
 }
 #[tauri::command]
-pub async fn assistant_read_note(window: tauri::WebviewWindow, state: State<'_, std::sync::RwLock<crate::VaultState>>, root: String, path: String) -> Result<String, String> {
+pub async fn assistant_read_note(window: tauri::WebviewWindow, state: crate::Shared<'_>, root: String, path: String) -> Result<String, String> {
     workspace_only(&window)?;
-    let guard = state.read().unwrap_or_else(|p| p.into_inner());
-    let vault = guard.vault()?;
-    if vault.root() != root { return Err("The vault changed.".to_owned()); }
-    vault.read_note(&path).map_err(|error| error.to_string())
+    let state = Arc::clone(&*state);
+    crate::run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|p| p.into_inner());
+        let vault = guard.vault()?;
+        if vault.root() != root { return Err("The vault changed.".to_owned()); }
+        vault.read_note(&path).map_err(|error| error.to_string())
+    })
+    .await
 }
 #[tauri::command]
-pub async fn assistant_apply_note(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, state: State<'_, std::sync::RwLock<crate::VaultState>>, settings: State<'_, crate::Settings>, action: crate::assistant_writes::NoteAction) -> Result<String, String> {
+pub async fn assistant_apply_note(window: tauri::WebviewWindow, assistant: crate::SharedAssistant<'_>, state: crate::Shared<'_>, settings: crate::SharedSettings<'_>, action: crate::assistant_writes::NoteAction) -> Result<String, String> {
     workspace_only(&window)?;
-    let _write = assistant.writes.lock().unwrap_or_else(|p| p.into_inner());
-    let guard = state.read().unwrap_or_else(|p| p.into_inner());
-    crate::assistant_writes::apply_note(guard.vault()?, &settings, &action)
-}
-#[tauri::command]
-pub async fn assistant_prepare_cover(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, state: State<'_, std::sync::RwLock<crate::VaultState>>, settings: State<'_, crate::Settings>, net: State<'_, Net>, action: crate::assistant_writes::CoverAction) -> Result<String, String> {
-    workspace_only(&window)?;
-    {
+    let assistant = Arc::clone(&*assistant);
+    let state = Arc::clone(&*state);
+    let settings = Arc::clone(&*settings);
+    crate::run_blocking_result(move || {
         let _write = assistant.writes.lock().unwrap_or_else(|p| p.into_inner());
         let guard = state.read().unwrap_or_else(|p| p.into_inner());
-        if let Some(path) = crate::assistant_writes::cover_status(guard.vault()?, &settings, &action)? { return Ok(path); }
-    }
-    let bytes = net.image(&action.url).await.map_err(|error| format!("The cover could not be downloaded: {error}. Retry this save when the catalogue is available; no note was created."))?;
-    let _write = assistant.writes.lock().unwrap_or_else(|p| p.into_inner());
-    let guard = state.read().unwrap_or_else(|p| p.into_inner());
-    crate::assistant_writes::apply_cover(guard.vault()?, &settings, &action, &bytes)
+        crate::assistant_writes::apply_note(guard.vault()?, &settings, &action)
+    })
+    .await
 }
 #[tauri::command]
-pub async fn assistant_apply_calendar(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, state: State<'_, std::sync::RwLock<crate::VaultState>>, settings: State<'_, crate::Settings>, calendars: State<'_, crate::CalendarWorkspace>, action: crate::assistant_writes::CalendarAction) -> Result<String, String> {
+pub async fn assistant_prepare_cover(window: tauri::WebviewWindow, assistant: crate::SharedAssistant<'_>, state: crate::Shared<'_>, settings: crate::SharedSettings<'_>, net: State<'_, Net>, action: crate::assistant_writes::CoverAction) -> Result<String, String> {
     workspace_only(&window)?;
-    let _write = assistant.writes.lock().unwrap_or_else(|p| p.into_inner());
-    let guard = state.read().unwrap_or_else(|p| p.into_inner());
-    if guard.vault()?.root() != action.root { return Err("The vault changed. This event was not created.".to_owned()); }
-    crate::assistant_writes::apply_calendar(calendars.inner(), &settings, &action)
+    let existing = {
+        let assistant = Arc::clone(&*assistant);
+        let state = Arc::clone(&*state);
+        let settings = Arc::clone(&*settings);
+        let action_check = action.clone();
+        crate::run_blocking_result(move || {
+            let _write = assistant.writes.lock().unwrap_or_else(|p| p.into_inner());
+            let guard = state.read().unwrap_or_else(|p| p.into_inner());
+            crate::assistant_writes::cover_status(guard.vault()?, &settings, &action_check)
+        })
+        .await?
+    };
+    if let Some(path) = existing { return Ok(path); }
+    let bytes = net.image(&action.url).await.map_err(|error| format!("The cover could not be downloaded: {error}. Retry this save when the catalogue is available; no note was created."))?;
+    let assistant = Arc::clone(&*assistant);
+    let state = Arc::clone(&*state);
+    let settings = Arc::clone(&*settings);
+    crate::run_blocking_result(move || {
+        let _write = assistant.writes.lock().unwrap_or_else(|p| p.into_inner());
+        let guard = state.read().unwrap_or_else(|p| p.into_inner());
+        crate::assistant_writes::apply_cover(guard.vault()?, &settings, &action, &bytes)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn assistant_apply_calendar(window: tauri::WebviewWindow, assistant: crate::SharedAssistant<'_>, state: crate::Shared<'_>, settings: crate::SharedSettings<'_>, calendars: State<'_, Arc<crate::CalendarWorkspace>>, action: crate::assistant_writes::CalendarAction) -> Result<String, String> {
+    workspace_only(&window)?;
+    let assistant = Arc::clone(&*assistant);
+    let state = Arc::clone(&*state);
+    let settings = Arc::clone(&*settings);
+    let calendars = Arc::clone(&*calendars);
+    crate::run_blocking_result(move || {
+        let _write = assistant.writes.lock().unwrap_or_else(|p| p.into_inner());
+        let guard = state.read().unwrap_or_else(|p| p.into_inner());
+        if guard.vault()?.root() != action.root { return Err("The vault changed. This event was not created.".to_owned()); }
+        crate::assistant_writes::apply_calendar(calendars.as_ref(), &settings, &action)
+    })
+    .await
 }
 #[derive(Serialize)]
 pub struct ConnectionStatus { configured: bool }
@@ -126,7 +157,7 @@ impl Assistant {
     fn required_key(&self) -> Result<String, String> { self.key()?.ok_or_else(|| "Connect your AI account in Language settings first.".to_owned()) }
 }
 #[tauri::command]
-pub fn assistant_cancel(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, request_id: String) -> Result<(), String> {
+pub fn assistant_cancel(window: tauri::WebviewWindow, assistant: crate::SharedAssistant<'_>, request_id: String) -> Result<(), String> {
     workspace_only(&window)?;
     assistant.cancel(request_id);
     Ok(())
@@ -144,7 +175,7 @@ fn validate_key(value: &str) -> Result<(), String> {
 pub enum Provider { #[default] Openai, Codex }
 
 #[tauri::command]
-pub async fn assistant_connection(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, provider: Option<Provider>) -> Result<ConnectionStatus, String> {
+pub async fn assistant_connection(window: tauri::WebviewWindow, assistant: crate::SharedAssistant<'_>, provider: Option<Provider>) -> Result<ConnectionStatus, String> {
     workspace_only(&window)?;
     if provider.unwrap_or_default() == Provider::Codex {
         #[cfg(any(test, feature = "e2e"))]
@@ -155,7 +186,7 @@ pub async fn assistant_connection(window: tauri::WebviewWindow, assistant: State
     Ok(ConnectionStatus { configured: assistant.key()?.is_some() })
 }
 #[tauri::command]
-pub async fn assistant_set_key(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, key: Option<String>) -> Result<ConnectionStatus, String> {
+pub async fn assistant_set_key(window: tauri::WebviewWindow, assistant: crate::SharedAssistant<'_>, key: Option<String>) -> Result<ConnectionStatus, String> {
     workspace_only(&window)?;
     assistant.set_key(key.map(|value| value.trim().to_owned()))?;
     Ok(ConnectionStatus { configured: assistant.key()?.is_some() })
@@ -199,7 +230,7 @@ impl AgentRequest {
     }
 }
 #[tauri::command]
-pub async fn assistant_respond(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, net: State<'_, Net>, settings: State<'_, crate::Settings>, request: AgentRequest, request_id: String) -> Result<Value, String> {
+pub async fn assistant_respond(window: tauri::WebviewWindow, assistant: crate::SharedAssistant<'_>, net: State<'_, Net>, settings: crate::SharedSettings<'_>, request: AgentRequest, request_id: String) -> Result<Value, String> {
     workspace_only(&window)?;
     let pending = assistant.begin(request_id.clone())?;
     let body = request.body()?;
@@ -248,7 +279,7 @@ pub struct AudioMeta {
 }
 
 #[tauri::command]
-pub async fn assistant_transcribe(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, net: State<'_, Net>, settings: State<'_, crate::Settings>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+pub async fn assistant_transcribe(window: tauri::WebviewWindow, assistant: crate::SharedAssistant<'_>, net: State<'_, Net>, settings: crate::SharedSettings<'_>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     workspace_only(&window)?;
     let (meta, audio_slice): (AudioMeta, &[u8]) = crate::extract_raw_ipc(&request)?;
     let AudioMeta { request_id, mime, provider, voice } = meta;

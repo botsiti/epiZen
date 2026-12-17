@@ -1,6 +1,6 @@
 //! Local, session-scoped workspace transport. Only the workspace can grant access and
 //! answer requests. The external client cannot invoke a Tauri command directly.
-use crate::{Settings, Shared, VaultState};
+use crate::{Shared, SharedSettings, SharedVault, VaultState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -46,7 +46,7 @@ impl Drop for Endpoint {
     }
 }
 
-fn bind<const CONTROL: bool>(config: &Path) -> io::Result<(Endpoint, UnixListener)> {
+fn bind_std<const CONTROL: bool>(config: &Path) -> io::Result<(Endpoint, std::os::unix::net::UnixListener)> {
     let path = config.join(if CONTROL { "control.sock" } else { "agent.sock" });
     if let Ok(meta) = fs::symlink_metadata(&path) {
         // A former run may have exited without cleaning up. Never evict a live
@@ -63,13 +63,20 @@ fn bind<const CONTROL: bool>(config: &Path) -> io::Result<(Endpoint, UnixListene
         }
         fs::remove_file(&path)?;
     }
-    let listener = UnixListener::bind(&path)?;
+    let listener = std::os::unix::net::UnixListener::bind(&path)?;
+    listener.set_nonblocking(true)?;
     let endpoint = Endpoint {
         inode: fs::symlink_metadata(&path)?.ino(),
         path,
     };
     fs::set_permissions(&endpoint.path, fs::Permissions::from_mode(0o600))?;
     Ok((endpoint, listener))
+}
+
+#[cfg(test)]
+fn bind<const CONTROL: bool>(config: &Path) -> io::Result<(Endpoint, UnixListener)> {
+    let (endpoint, std_listener) = bind_std::<CONTROL>(config)?;
+    Ok((endpoint, UnixListener::from_std(std_listener)?))
 }
 
 type Pending = (u64, oneshot::Sender<Value>);
@@ -121,7 +128,7 @@ pub async fn start<const CONTROL: bool>(
     window: WebviewWindow,
     state: State<'_, Socket<CONTROL>>,
     vault: Shared<'_>,
-    settings: State<'_, Settings>,
+    settings: SharedSettings<'_>,
     root: String,
     scope: String,
 ) -> Result<(), String> {
@@ -132,16 +139,33 @@ pub async fn start<const CONTROL: bool>(
     {
         return Err("Open a vault to connect a local client.".into());
     }
-    let config = settings
-        .directory_outside_vault(&root)
-        .map_err(|e| e.to_string())?;
-    fs::create_dir_all(&config).map_err(|e| e.to_string())?;
+    let settings_arc = std::sync::Arc::clone(&*settings);
+    let root_for_dir = root.clone();
+    let config = crate::run_blocking_result(move || {
+        let config = settings_arc
+            .directory_outside_vault(&root_for_dir)
+            .map_err(|e| e.to_string())?;
+        fs::create_dir_all(&config).map_err(|e| e.to_string())?;
+        Ok(config)
+    })
+    .await?;
+    {
+        let slot = state.0.lock().map_err(|_| "Local access is unavailable.")?;
+        if slot.is_some() {
+            return Err("Disconnect the previous vault first.".into());
+        }
+    }
+    let (endpoint, std_listener) = crate::run_blocking_result(move || {
+        bind_std::<CONTROL>(&config)
+            .map_err(|e| format!("Couldn't open the local client connection. {e}"))
+    })
+    .await?;
+    let listener = UnixListener::from_std(std_listener)
+        .map_err(|e| format!("Couldn't open the local client connection. {e}"))?;
     let mut slot = state.0.lock().map_err(|_| "Local access is unavailable.")?;
     if slot.is_some() {
         return Err("Disconnect the previous vault first.".into());
     }
-    let (endpoint, listener) = bind::<CONTROL>(&config)
-        .map_err(|e| format!("Couldn't open the local client connection. {e}"))?;
     let app = window.app_handle().clone();
     let session = scope.clone();
     let worker = tauri::async_runtime::spawn(async move {
@@ -206,7 +230,7 @@ async fn dispatch<const CONTROL: bool>(
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = oneshot::channel();
     let state = app.state::<Socket<CONTROL>>();
-    let vault = app.state::<RwLock<VaultState>>();
+    let vault = app.state::<SharedVault>();
     {
         let mut slot = state.0.lock().map_err(|_| "Local access is unavailable.")?;
         let link = slot

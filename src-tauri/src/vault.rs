@@ -7,7 +7,8 @@
 //! over it whole and only while the note still holds what the app read. Deleting a note moves
 //! it to a unique hidden trash folder, with the same expected-content check.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
@@ -23,6 +24,9 @@ const IMAGE_EXTENSIONS: &[&str] = &["svg", "png", "jpg", "jpeg", "gif", "webp"];
 pub struct Vault {
     /// Canonical path, so symlinks can't hide where a file really lives.
     root: PathBuf,
+    /// Per-path write locks so multi-file renames/deletes serialize overlapping writes without
+    /// acquiring the global `VaultState` writer lock or blocking concurrent readers.
+    path_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -135,7 +139,7 @@ impl Vault {
         if !root.is_dir() {
             return Err(not_a_folder());
         }
-        Ok(Self { root })
+        Ok(Self { root, path_locks: Mutex::new(HashMap::new()) })
     }
 
     pub(crate) fn create_in(parent: &Path, name: &str) -> Result<Self, VaultError> {
@@ -643,6 +647,16 @@ impl Vault {
         self.edit_before_move(&source, None, expected, edits, before_step, || self.trash_note(path, expected))
     }
 
+    fn lock_paths(&self, paths: &[String]) -> Vec<Arc<Mutex<()>>> {
+        let mut keys: Vec<String> = paths.iter().map(|p| p.to_ascii_lowercase()).collect();
+        keys.sort();
+        keys.dedup();
+        let mut table = self.path_locks.lock().unwrap_or_else(|p| p.into_inner());
+        keys.into_iter()
+            .map(|key| Arc::clone(table.entry(key).or_insert_with(|| Arc::new(Mutex::new(())))))
+            .collect()
+    }
+
     fn edit_before_move<T>(
         &self,
         source: &Path,
@@ -652,10 +666,24 @@ impl Vault {
         mut before_step: impl FnMut(usize),
         move_source: impl FnOnce() -> Result<T, VaultError>,
     ) -> Result<T, VaultError> {
+        let mut lock_keys = Vec::with_capacity(edits.len() + 1);
+        if let Some(rel) = self.relative(source) {
+            lock_keys.push(rel);
+        }
+        for edit in edits {
+            lock_keys.push(edit.path.clone());
+        }
+        let locked_arcs = self.lock_paths(&lock_keys);
+        let _guards: Vec<MutexGuard<'_, ()>> = locked_arcs
+            .iter()
+            .map(|mutex| mutex.lock().unwrap_or_else(|p| p.into_inner()))
+            .collect();
+
         if fs::read(source)? != expected.as_bytes() {
             return Err(VaultError::Changed(self.relative(source).unwrap_or_default()));
         }
         let mut seen = std::collections::HashSet::new();
+        let mut resolved: Vec<PathBuf> = Vec::with_capacity(edits.len());
         for edit in edits {
             let real = self.resolve(&edit.path, FileKind::Note)?;
             if !seen.insert(real.clone()) || (real == source && (Some(edit.path.as_str()) != allowed_source_edit || edit.expected != expected)) {
@@ -667,7 +695,89 @@ impl Vault {
                 if fs::symlink_metadata(&checked)?.file_type().is_symlink() { return Err(VaultError::InvalidPath(edit.path.clone())); }
             }
             if fs::read(&real)? != edit.expected.as_bytes() { return Err(VaultError::Changed(edit.path.clone())); }
+            resolved.push(real);
         }
+
+        // For multi-file renames (4+ edits), stage temp files, metadata copies and F_BARRIERFSYNC
+        // in parallel across worker threads, then run atomic conditional RENAME_SWAPs with full rollback.
+        if edits.len() >= 4 {
+            let staged_results: Vec<io::Result<Option<PathBuf>>> = std::thread::scope(|scope| {
+                let workers = std::thread::available_parallelism()
+                    .map_or(1, usize::from)
+                    .min(6)
+                    .min(edits.len());
+                let chunk_size = edits.len().div_ceil(workers);
+                let mut jobs = Vec::with_capacity(workers);
+                for (edit_chunk, real_chunk) in edits.chunks(chunk_size).zip(resolved.chunks(chunk_size)) {
+                    let handle = std::thread::Builder::new().spawn_scoped(scope, move || {
+                        edit_chunk
+                            .iter()
+                            .zip(real_chunk.iter())
+                            .map(|(edit, real)| {
+                                if edit.text == edit.expected {
+                                    return Ok(None);
+                                }
+                                let (temp, mut file) = create_temp(real)?;
+                                let res = (|| {
+                                    file.write_all(edit.text.as_bytes())?;
+                                    copy_metadata(real, &temp, &file)?;
+                                    barrier_sync(&file)
+                                })();
+                                if let Err(err) = res {
+                                    drop(file);
+                                    let _ = fs::remove_file(&temp);
+                                    return Err(err);
+                                }
+                                Ok(Some(temp))
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    jobs.push(handle);
+                }
+                let mut out = Vec::with_capacity(edits.len());
+                for job in jobs {
+                    out.extend(job.expect("stage worker spawn").join().expect("stage worker panicked"));
+                }
+                out
+            });
+
+            let mut staged: Vec<Option<PathBuf>> = Vec::with_capacity(edits.len());
+            let mut stage_err: Option<io::Error> = None;
+            for item in staged_results {
+                match item {
+                    Ok(opt) => staged.push(opt),
+                    Err(err) => {
+                        if stage_err.is_none() { stage_err = Some(err); }
+                        staged.push(None);
+                    }
+                }
+            }
+            if let Some(err) = stage_err {
+                for temp in staged.into_iter().flatten() {
+                    let _ = fs::remove_file(temp);
+                }
+                return Err(err.into());
+            }
+
+            let mut applied: Vec<&NoteEdit> = Vec::new();
+            for (index, ((edit, real), temp_opt)) in edits.iter().zip(resolved.iter()).zip(staged.iter_mut()).enumerate() {
+                before_step(index);
+                let Some(temp) = temp_opt.take() else {
+                    applied.push(edit);
+                    continue;
+                };
+                if let Err(error) = commit_staged_swap(&edit.path, real, temp, &edit.text, &edit.expected) {
+                    for leftover in staged.into_iter().flatten() {
+                        let _ = fs::remove_file(leftover);
+                    }
+                    return Err(self.rollback_note_edits(&applied, error));
+                }
+                applied.push(edit);
+            }
+            before_step(edits.len());
+            return move_source().map_err(|error| self.rollback_note_edits(&applied, error));
+        }
+
         let mut applied: Vec<&NoteEdit> = Vec::new();
         for (index, edit) in edits.iter().enumerate() {
             before_step(index);
@@ -713,7 +823,7 @@ impl Vault {
                 _ => err.into(),
             })?;
         // A file this call created and couldn't finish is removed rather than left half written.
-        if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        if let Err(err) = file.write_all(bytes).and_then(|()| barrier_sync(&file)) {
             drop(file);
             let _ = fs::remove_file(&target);
             return Err(err.into());
@@ -765,7 +875,7 @@ impl Vault {
         let prepared = (|| {
             file.write_all(text.as_bytes())?;
             copy_metadata(&real, &temp, &file)?;
-            file.sync_all()
+            barrier_sync(&file)
         })()
         .and_then(|()| {
             before(Step::Swap);
@@ -1236,6 +1346,61 @@ fn read_verified_note_entries(entries: &[(String, PathBuf)]) -> Vec<NoteText> {
             })
             .collect()
     })
+}
+
+
+/// Crash-ordered APFS write barrier before `renamex_np(RENAME_SWAP)` / `rename`.
+/// Uses `F_BARRIERFSYNC` on macOS (~1-3 ms vs ~15-60 ms `F_FULLFSYNC`), falling back to `sync_all`
+/// on filesystems that do not support `F_BARRIERFSYNC`.
+#[cfg(target_os = "macos")]
+pub(crate) fn barrier_sync(file: &fs::File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: `F_BARRIERFSYNC` takes no extra arguments and validates the fd in the kernel.
+    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) };
+    if rc == 0 {
+        return Ok(());
+    }
+    file.sync_all()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn barrier_sync(file: &fs::File) -> io::Result<()> {
+    file.sync_all()
+}
+
+fn commit_staged_swap(
+    path: &str,
+    real: &Path,
+    temp: PathBuf,
+    text: &str,
+    expected: &str,
+) -> Result<(), VaultError> {
+    let changed = || VaultError::Changed(path.to_owned());
+    if let Err(err) = swap(&temp, real) {
+        let _ = fs::remove_file(&temp);
+        return Err(err.into());
+    }
+    if fs::read(&temp).is_ok_and(|replaced| replaced == expected.as_bytes()) {
+        fs::remove_file(&temp)?;
+        return Ok(());
+    }
+    let kept = |detail: String| {
+        VaultError::Io(io::Error::other(format!(
+            "the note changed on disk while saving; another version of it is kept as {}{detail}",
+            temp.display()
+        )))
+    };
+    if !fs::read(real).is_ok_and(|now| now == text.as_bytes()) {
+        return Err(kept(String::new()));
+    }
+    if let Err(err) = swap(&temp, real) {
+        return Err(kept(format!(": {err}")));
+    }
+    if fs::read(&temp).is_ok_and(|ours| ours == text.as_bytes()) {
+        fs::remove_file(&temp)?;
+        return Err(changed());
+    }
+    Err(kept(String::new()))
 }
 
 #[cfg(test)]
@@ -2256,6 +2421,53 @@ mod tests {
         assert_eq!(decoded[1].text, "Строка с эмодзи ✨
 ");
         assert_eq!(decoded[2].text, large);
+    }
+
+
+    #[test]
+    fn concurrent_reads_are_not_blocked_during_multi_file_rename() {
+        use std::sync::{Arc, Barrier, RwLock};
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        vault.create_note("Hub.md", "# Hub").unwrap();
+        vault.create_note("Unrelated.md", "Always readable").unwrap();
+        let mut edits = Vec::new();
+        for i in 0..6 {
+            let p = format!("Backlink-{i}.md");
+            let before = format!("See [[Hub]] ({i})");
+            let after = format!("See [[Renamed]] ({i})");
+            vault.create_note(&p, &before).unwrap();
+            edits.push(NoteEdit { path: p, expected: before, text: after });
+        }
+        let shared = Arc::new(RwLock::new(crate::VaultState::Open(vault)));
+        let entered = Arc::new(Barrier::new(2));
+        let proceed = Arc::new(Barrier::new(2));
+
+        let writer_state = Arc::clone(&shared);
+        let writer_entered = Arc::clone(&entered);
+        let writer_proceed = Arc::clone(&proceed);
+        let writer = std::thread::spawn(move || {
+            let guard = writer_state.read().unwrap();
+            let v = guard.vault().unwrap();
+            v.rename_note_and_links_with("Hub.md", "Renamed.md", "# Hub", &edits, |step| {
+                if step == 2 {
+                    writer_entered.wait();
+                    writer_proceed.wait();
+                }
+            })
+            .unwrap();
+        });
+
+        entered.wait();
+        let reader_guard = shared.try_read().expect("reader must not be blocked during multi-file rename");
+        assert_eq!(reader_guard.vault().unwrap().read_note("Unrelated.md").unwrap(), "Always readable");
+        drop(reader_guard);
+        proceed.wait();
+
+        writer.join().unwrap();
+        let final_guard = shared.read().unwrap();
+        assert_eq!(final_guard.vault().unwrap().read_note("Renamed.md").unwrap(), "# Hub");
+        assert_eq!(final_guard.vault().unwrap().read_note("Backlink-5.md").unwrap(), "See [[Renamed]] (5)");
     }
 
 }

@@ -18,8 +18,25 @@ struct Receipt { id: String, fingerprint: String, path: String, done: bool, draf
 fn fingerprint(action: &impl Serialize) -> Result<String, String> {
     serde_json::to_vec(action).map(|bytes| format!("{:x}", Sha256::digest(bytes))).map_err(|_| "Couldn’t identify this action.".to_owned())
 }
+const MAX_COMPLETED_RECEIPTS: usize = 200;
+
+fn compact_receipts(receipts: &[Receipt]) -> Vec<&Receipt> {
+    let completed = receipts.iter().filter(|r| r.done && !r.abandoned).count();
+    let mut drop_completed = completed.saturating_sub(MAX_COMPLETED_RECEIPTS);
+    let mut kept = Vec::with_capacity(receipts.len().saturating_sub(drop_completed));
+    for receipt in receipts {
+        if receipt.done && !receipt.abandoned && drop_completed > 0 {
+            drop_completed -= 1;
+            continue;
+        }
+        kept.push(receipt);
+    }
+    kept
+}
+
 fn save(settings: &Settings, receipts: &[Receipt]) -> Result<(), String> {
-    let value = serde_json::to_value(receipts).map_err(|_| "Couldn’t prepare the action history.".to_owned())?;
+    let compacted = compact_receipts(receipts);
+    let value = serde_json::to_value(compacted).map_err(|_| "Couldn’t prepare the action history.".to_owned())?;
     settings.save_assistant_actions(&value).map_err(|_| "Couldn’t save the action history. Your draft is retained; do not repeat this action until storage is available.".to_owned())
 }
 /// Caller serializes this operation with every other assistant note write.
@@ -324,5 +341,45 @@ mod tests {
         assert_eq!(settings.assistant_actions().unwrap()[0]["abandoned"], true);
         assert!(apply_note(&vault, &settings, &action).unwrap_err().contains("stopped"));
         assert!(vault.read_note(&action.path).is_err());
+    }
+
+    #[test]
+    fn compacts_old_completed_receipts_while_preserving_pending_and_recent_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = tempfile::tempdir().unwrap();
+        let settings = Settings::new(dir.path());
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let mut receipts = Vec::new();
+        receipts.push(Receipt {
+            id: "pending-0".into(),
+            fingerprint: "fp-pending".into(),
+            path: "Pending.md".into(),
+            done: false,
+            draft: Some("draft".into()),
+            result: None,
+            abandoned: false,
+            root: vault.root(),
+            cover_hash: None,
+        });
+        for i in 0..220 {
+            receipts.push(Receipt {
+                id: format!("done-{i}"),
+                fingerprint: format!("fp-{i}"),
+                path: format!("Note-{i}.md"),
+                done: true,
+                draft: None,
+                result: None,
+                abandoned: false,
+                root: vault.root(),
+                cover_hash: None,
+            });
+        }
+        save(&settings, &receipts).unwrap();
+        let reloaded: Vec<Receipt> = serde_json::from_value(settings.assistant_actions().unwrap()).unwrap();
+        assert_eq!(reloaded.len(), MAX_COMPLETED_RECEIPTS + 1);
+        assert_eq!(reloaded[0].id, "pending-0");
+        assert!(!reloaded[0].done);
+        assert_eq!(reloaded[1].id, "done-20");
+        assert_eq!(reloaded.last().unwrap().id, "done-219");
     }
 }

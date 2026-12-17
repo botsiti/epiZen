@@ -2,7 +2,7 @@
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{fs::{self, File}, io::{Read, Write}, path::{Path, PathBuf}, sync::{Mutex, RwLock}};
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tempfile::NamedTempFile;
 
@@ -90,13 +90,12 @@ fn import(dir: &Path, source: &Path) -> Result<Wallpaper, String> {
     if let Some(known) = items.into_iter().find(|item| item.id.starts_with(&digest)) { return Ok(known); }
     let name = safe_name(&source.file_stem().unwrap_or_default().to_string_lossy());
     let path = dir.join(format!("{digest}--{name}.{ext}"));
-    copy.as_file().sync_all().map_err(|e| e.to_string())?;
+    crate::vault::barrier_sync(copy.as_file()).map_err(|e| e.to_string())?;
     copy.persist_noclobber(&path).map_err(|e| e.error.to_string())?;
     entry(path).ok_or_else(|| "Unable to open the imported wallpaper.".into())
 }
 
-fn directory(window: &WebviewWindow, settings: &crate::Settings, vault: &RwLock<crate::VaultState>) -> Result<PathBuf, String> {
-    if window.label() != "main" { return Err("Wallpaper controls belong to the workspace.".into()); }
+fn directory_for_main(settings: &crate::Settings, vault: &RwLock<crate::VaultState>) -> Result<PathBuf, String> {
     let root = vault.read().unwrap_or_else(|e| e.into_inner()).vault()?.root();
     let dir = settings.directory_outside_vault(&root).map_err(|e| e.to_string())?.join("wallpapers");
     if dir.starts_with(&root) { return Err("The wallpaper library must be outside the open vault.".into()); }
@@ -104,27 +103,54 @@ fn directory(window: &WebviewWindow, settings: &crate::Settings, vault: &RwLock<
 }
 
 #[tauri::command]
-pub async fn list_wallpapers(app: AppHandle, window: WebviewWindow, settings: State<'_, crate::Settings>, vault: State<'_, RwLock<crate::VaultState>>) -> Result<Vec<Wallpaper>, String> {
-    let items = library(&directory(&window, &settings, &vault)?)?;
+pub async fn list_wallpapers(app: AppHandle, window: WebviewWindow, settings: crate::SharedSettings<'_>, vault: crate::Shared<'_>) -> Result<Vec<Wallpaper>, String> {
+    if window.label() != "main" { return Err("Wallpaper controls belong to the workspace.".into()); }
+    let settings = std::sync::Arc::clone(&*settings);
+    let vault = std::sync::Arc::clone(&*vault);
+    let items = crate::run_blocking_result(move || {
+        let dir = directory_for_main(&settings, &vault)?;
+        library(&dir)
+    })
+    .await?;
     for item in &items { app.asset_protocol_scope().allow_file(&item.path).map_err(|e| e.to_string())?; }
     Ok(items)
 }
 
 #[tauri::command]
-pub async fn choose_wallpaper(app: AppHandle, window: WebviewWindow, settings: State<'_, crate::Settings>, vault: State<'_, RwLock<crate::VaultState>>) -> Result<Option<Wallpaper>, String> {
-    directory(&window, &settings, &vault)?;
-    let dialog = app.dialog().file().set_title("Add wallpaper").add_filter("Wallpaper", &["gif", "jpg", "jpeg", "png", "webp", "mp4", "mov", "m4v"]);
-    let Some(selected) = dialog.blocking_pick_file() else { return Ok(None) };
-    let dir = directory(&window, &settings, &vault)?;
+pub async fn choose_wallpaper(app: AppHandle, window: WebviewWindow, settings: crate::SharedSettings<'_>, vault: crate::Shared<'_>) -> Result<Option<Wallpaper>, String> {
+    if window.label() != "main" { return Err("Wallpaper controls belong to the workspace.".into()); }
+    let s1 = std::sync::Arc::clone(&*settings);
+    let v1 = std::sync::Arc::clone(&*vault);
+    crate::run_blocking_result(move || directory_for_main(&s1, &v1).map(|_| ())).await?;
+    let app_for_dialog = app.clone();
+    let selected = crate::run_blocking(move || {
+        let dialog = app_for_dialog.dialog().file().set_title("Add wallpaper").add_filter("Wallpaper", &["gif", "jpg", "jpeg", "png", "webp", "mp4", "mov", "m4v"]);
+        dialog.blocking_pick_file()
+    })
+    .await?;
+    let Some(selected) = selected else { return Ok(None) };
     let path = selected.into_path().map_err(|e| e.to_string())?;
-    let item = tauri::async_runtime::spawn_blocking(move || import(&dir, &path)).await.map_err(|e| e.to_string())??;
+    let s2 = std::sync::Arc::clone(&*settings);
+    let v2 = std::sync::Arc::clone(&*vault);
+    let item = crate::run_blocking_result(move || {
+        let dir = directory_for_main(&s2, &v2)?;
+        import(&dir, &path)
+    })
+    .await?;
     app.asset_protocol_scope().allow_file(&item.path).map_err(|e| e.to_string())?;
     Ok(Some(item))
 }
 
 #[tauri::command]
-pub fn remove_wallpaper(window: WebviewWindow, settings: State<'_, crate::Settings>, vault: State<'_, RwLock<crate::VaultState>>, id: String) -> Result<(), String> {
-    remove(&directory(&window, &settings, &vault)?, &settings, &id)
+pub async fn remove_wallpaper(window: WebviewWindow, settings: crate::SharedSettings<'_>, vault: crate::Shared<'_>, id: String) -> Result<(), String> {
+    if window.label() != "main" { return Err("Wallpaper controls belong to the workspace.".into()); }
+    let settings = std::sync::Arc::clone(&*settings);
+    let vault = std::sync::Arc::clone(&*vault);
+    crate::run_blocking_result(move || {
+        let dir = directory_for_main(&settings, &vault)?;
+        remove(&dir, &settings, &id)
+    })
+    .await
 }
 
 fn remove(dir: &Path, settings: &crate::Settings, id: &str) -> Result<(), String> {

@@ -1,6 +1,5 @@
 //! Dictation is independent of the assistant connection. Never fall back to another provider.
 use serde::{Deserialize, Serialize};
-use tauri::State;
 use super::{Assistant, ConnectionStatus, workspace_only};
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq)]
@@ -48,12 +47,12 @@ fn set_key(assistant: &Assistant, provider: VoiceProvider, key: Option<String>) 
     { Err("Voice credentials require macOS Keychain.".to_owned()) }
 }
 #[tauri::command]
-pub async fn voice_connection(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, provider: VoiceProvider) -> Result<ConnectionStatus, String> {
+pub async fn voice_connection(window: tauri::WebviewWindow, assistant: crate::SharedAssistant<'_>, provider: VoiceProvider) -> Result<ConnectionStatus, String> {
     workspace_only(&window)?;
     Ok(ConnectionStatus { configured: provider == VoiceProvider::Local || key(&assistant, provider)?.is_some() })
 }
 #[tauri::command]
-pub async fn voice_set_key(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, provider: VoiceProvider, key: Option<String>) -> Result<(), String> {
+pub async fn voice_set_key(window: tauri::WebviewWindow, assistant: crate::SharedAssistant<'_>, provider: VoiceProvider, key: Option<String>) -> Result<(), String> {
     workspace_only(&window)?;
     set_key(&assistant, provider, key.map(|key| key.trim().to_owned()))
 }

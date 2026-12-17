@@ -1,7 +1,7 @@
 //! A user-selected Markdown destination for habit reports.
 
 #[tauri::command]
-pub async fn export_markdown(app: tauri::AppHandle, window: tauri::WebviewWindow, settings: tauri::State<'_, crate::Settings>, name: String, text: String) -> Result<Option<String>, String> {
+pub async fn export_markdown(app: tauri::AppHandle, window: tauri::WebviewWindow, settings: crate::SharedSettings<'_>, name: String, text: String) -> Result<Option<String>, String> {
     if window.label() != "main" { return Err("Export from the main workspace.".to_owned()); }
     if name.len() > 240 || !name.ends_with(".md") || std::path::Path::new(&name).components().count() != 1 || text.len() > 40 * 1024 * 1024 { return Err("This Markdown export is invalid or too large.".to_owned()); }
     #[cfg(not(feature = "e2e"))]

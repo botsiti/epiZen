@@ -32,7 +32,7 @@ mod vault_management;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
@@ -134,74 +134,125 @@ impl From<&VaultState> for VaultStatus {
     }
 }
 
-type Shared<'a> = State<'a, RwLock<VaultState>>;
+pub(crate) type SharedVault = Arc<RwLock<VaultState>>;
+pub(crate) type Shared<'a> = State<'a, SharedVault>;
+pub(crate) type SharedSettings<'a> = State<'a, Arc<Settings>>;
+pub(crate) type SharedAssistant<'a> = State<'a, Arc<assistant::Assistant>>;
 
-/// Runs `f` on the open vault. A poisoned lock still holds a whole `VaultState`.
-fn with_vault<T>(
-    state: Shared<'_>,
-    f: impl FnOnce(&Vault) -> Result<T, VaultError>,
+pub(crate) async fn run_blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, String> {
-    let guard = state
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    f(guard.vault()?).map_err(|err| err.to_string())
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|err| err.to_string())
+}
+
+pub(crate) async fn run_blocking_result<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+/// Runs `f` on the open vault off the Tokio async worker pool via `spawn_blocking`.
+async fn with_vault<T: Send + 'static>(
+    state: Shared<'_>,
+    f: impl FnOnce(&Vault) -> Result<T, VaultError> + Send + 'static,
+) -> Result<T, String> {
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(guard.vault()?).map_err(|err| err.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-fn vault_status(state: Shared<'_>) -> VaultStatus {
-    VaultStatus::from(
-        &*state
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    )
+async fn vault_status(state: Shared<'_>) -> Result<VaultStatus, String> {
+    let state = Arc::clone(&*state);
+    run_blocking(move || {
+        VaultStatus::from(
+            &*state
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
 async fn list_files(state: Shared<'_>) -> Result<Vec<VaultFile>, String> {
-    with_vault(state, Vault::list_files)
+    with_vault(state, Vault::list_files).await
 }
 
 #[tauri::command]
 async fn read_note(state: Shared<'_>, path: String, root: Option<String>) -> Result<String, String> {
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard.vault_for_note(root.as_deref())?.read_note(&path).map_err(|error| error.to_string())
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.vault_for_note(root.as_deref())?.read_note(&path).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn read_base(state: Shared<'_>, root: String, path: String) -> Result<String, String> {
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let vault = guard.vault()?;
-    if vault.root() != root { return Err("The open vault changed. Reopen this base.".to_owned()); }
-    vault.read_base(&path).map_err(|error| error.to_string())
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let vault = guard.vault()?;
+        if vault.root() != root { return Err("The open vault changed. Reopen this base.".to_owned()); }
+        vault.read_base(&path).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn read_canvas_text(state: Shared<'_>, root: String, path: String) -> Result<String, String> {
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard.vault_for_note(Some(&root))?.read_canvas_text(&path).map_err(|error| error.to_string())
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.vault_for_note(Some(&root))?.read_canvas_text(&path).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn create_base(state: Shared<'_>, root: String, path: String, text: String) -> Result<(), String> {
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let vault = guard.vault()?;
-    if vault.root() != root { return Err("The open vault changed. Create the base in the current vault.".to_owned()); }
-    vault.create_base(&path, &text).map_err(|error| error.to_string())
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let vault = guard.vault()?;
+        if vault.root() != root { return Err("The open vault changed. Create the base in the current vault.".to_owned()); }
+        vault.create_base(&path, &text).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn write_base(state: Shared<'_>, root: String, path: String, text: String, expected: String) -> Result<(), String> {
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let vault = guard.vault()?;
-    if vault.root() != root { return Err("The open vault changed. Your base draft has not been saved.".to_owned()); }
-    vault.write_base(&path, &text, &expected).map_err(|error| error.to_string())
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let vault = guard.vault()?;
+        if vault.root() != root { return Err("The open vault changed. Your base draft has not been saved.".to_owned()); }
+        vault.write_base(&path, &text, &expected).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn write_note_scoped(state: Shared<'_>, root: String, path: String, text: String, expected: String) -> Result<(), String> {
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let vault = guard.vault_for_note(Some(&root))?;
-    vault.write_note(&path, &text, &expected).map_err(|error| error.to_string())
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let vault = guard.vault_for_note(Some(&root))?;
+        vault.write_note(&path, &text, &expected).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -255,36 +306,39 @@ fn active_tab_note_paths(settings: &Map<String, Value>, root: &str, max_paths: u
 #[tauri::command]
 async fn bootstrap_workspace(
     state: Shared<'_>,
-    settings: State<'_, Settings>,
+    settings: SharedSettings<'_>,
 ) -> Result<Response, String> {
-    let saved = settings.load();
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let status = VaultStatus::from(&*guard);
-    let (files, folders, notes, hydrated) = match guard.vault() {
-        Ok(vault) => {
-            let root = vault.root();
-            let (files, folders) = vault.list_files_and_folders().map_err(|err| err.to_string())?;
-            let note_count = files.iter().filter(|f| f.kind == vault::FileKind::Note).count();
-            // Small vaults (<= 64 notes) hydrate completely in Phase A in <5ms;
-            // larger vaults return only active tab notes first for fast first paint.
-            if note_count <= 64 {
-                let notes = vault.read_notes_excluding(&std::collections::HashSet::new()).map_err(|err| err.to_string())?;
-                (files, folders, notes, true)
-            } else {
-                let active_paths = active_tab_note_paths(&saved, &root, 8);
-                let notes = if active_paths.is_empty() {
-                    Vec::new()
+    let state = Arc::clone(&*state);
+    let settings = Arc::clone(&*settings);
+    run_blocking_result(move || {
+        let saved = settings.load();
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let status = VaultStatus::from(&*guard);
+        let (files, folders, notes, hydrated) = match guard.vault() {
+            Ok(vault) => {
+                let root = vault.root();
+                let (files, folders) = vault.list_files_and_folders().map_err(|err| err.to_string())?;
+                let note_count = files.iter().filter(|f| f.kind == vault::FileKind::Note).count();
+                if note_count <= 64 {
+                    let notes = vault.read_notes_excluding(&std::collections::HashSet::new()).map_err(|err| err.to_string())?;
+                    (files, folders, notes, true)
                 } else {
-                    vault.read_notes_batch(&active_paths, &[], &[]).map_err(|err| err.to_string())?
-                };
-                (files, folders, notes, false)
+                    let active_paths = active_tab_note_paths(&saved, &root, 8);
+                    let notes = if active_paths.is_empty() {
+                        Vec::new()
+                    } else {
+                        vault.read_notes_batch(&active_paths, &[], &[]).map_err(|err| err.to_string())?
+                    };
+                    (files, folders, notes, false)
+                }
             }
-        }
-        Err(_) => (Vec::new(), Vec::new(), Vec::new(), true),
-    };
-    let meta = serde_json::to_vec(&BootstrapMeta { status, settings: saved, files, folders, hydrated })
-        .map_err(|err| err.to_string())?;
-    Ok(Response::new(vault::encode_snapshot_frame(&meta, &notes)))
+            Err(_) => (Vec::new(), Vec::new(), Vec::new(), true),
+        };
+        let meta = serde_json::to_vec(&BootstrapMeta { status, settings: saved, files, folders, hydrated })
+            .map_err(|err| err.to_string())?;
+        Ok(Response::new(vault::encode_snapshot_frame(&meta, &notes)))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -293,26 +347,34 @@ async fn read_vault_notes_binary(
     root: String,
     exclude: Option<Vec<String>>,
 ) -> Result<Response, String> {
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let vault = guard.vault_for_note(Some(&root))?;
-    let exclude_list = exclude.unwrap_or_default();
-    let excluded: std::collections::HashSet<&str> = exclude_list.iter().map(String::as_str).collect();
-    let notes = vault.read_notes_excluding(&excluded).map_err(|err| err.to_string())?;
-    Ok(Response::new(vault::encode_snapshot_frame(b"{}", &notes)))
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let vault = guard.vault_for_note(Some(&root))?;
+        let exclude_list = exclude.unwrap_or_default();
+        let excluded: std::collections::HashSet<&str> = exclude_list.iter().map(String::as_str).collect();
+        let notes = vault.read_notes_excluding(&excluded).map_err(|err| err.to_string())?;
+        Ok(Response::new(vault::encode_snapshot_frame(b"{}", &notes)))
+    })
+    .await
 }
 
 #[tauri::command]
 async fn read_vault_snapshot(state: Shared<'_>, root: String) -> Result<Response, String> {
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let snapshot = guard.vault_for_note(Some(&root))?.snapshot().map_err(|error| error.to_string())?;
-    let meta = serde_json::to_vec(&SnapshotMeta { files: snapshot.files, folders: snapshot.folders })
-        .map_err(|err| err.to_string())?;
-    Ok(Response::new(vault::encode_snapshot_frame(&meta, &snapshot.notes)))
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let snapshot = guard.vault_for_note(Some(&root))?.snapshot().map_err(|error| error.to_string())?;
+        let meta = serde_json::to_vec(&SnapshotMeta { files: snapshot.files, folders: snapshot.folders })
+            .map_err(|err| err.to_string())?;
+        Ok(Response::new(vault::encode_snapshot_frame(&meta, &snapshot.notes)))
+    })
+    .await
 }
 
 #[tauri::command]
 async fn read_all_notes(state: Shared<'_>) -> Result<Vec<NoteText>, String> {
-    with_vault(state, Vault::read_all_notes)
+    with_vault(state, Vault::read_all_notes).await
 }
 
 #[tauri::command]
@@ -323,20 +385,24 @@ async fn read_notes_batch(
     needles: Option<Vec<String>>,
     always_include: Option<Vec<String>>,
 ) -> Result<Vec<NoteText>, String> {
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard
-        .vault_for_note(root.as_deref())?
-        .read_notes_batch(
-            &paths,
-            needles.as_deref().unwrap_or(&[]),
-            always_include.as_deref().unwrap_or(&[]),
-        )
-        .map_err(|error| error.to_string())
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .vault_for_note(root.as_deref())?
+            .read_notes_batch(
+                &paths,
+                needles.as_deref().unwrap_or(&[]),
+                always_include.as_deref().unwrap_or(&[]),
+            )
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn read_image(state: Shared<'_>, path: String) -> Result<Response, String> {
-    with_vault(state, |vault| vault.read_image(&path)).map(Response::new)
+    with_vault(state, move |vault| vault.read_image(&path)).await.map(Response::new)
 }
 
 fn reveal_in_finder(path: PathBuf) -> Result<(), String> {
@@ -346,16 +412,26 @@ fn reveal_in_finder(path: PathBuf) -> Result<(), String> {
 
 #[tauri::command]
 async fn reveal_file(state: Shared<'_>, root: String, path: String) -> Result<(), String> {
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let real = guard.vault_for_note(Some(&root))?.file_path(&path).map_err(|error| error.to_string())?;
-    reveal_in_finder(real)
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let real = guard.vault_for_note(Some(&root))?.file_path(&path).map_err(|error| error.to_string())?;
+        drop(guard);
+        reveal_in_finder(real)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn reveal_folder(state: Shared<'_>, root: String, path: String) -> Result<(), String> {
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let real = guard.vault_for_note(Some(&root))?.folder_path(&path).map_err(|error| error.to_string())?;
-    reveal_in_finder(real)
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let real = guard.vault_for_note(Some(&root))?.folder_path(&path).map_err(|error| error.to_string())?;
+        drop(guard);
+        reveal_in_finder(real)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -398,34 +474,51 @@ pub(crate) fn extract_raw_ipc<'a, T: serde::de::DeserializeOwned>(
 #[tauri::command]
 async fn save_expense_photo(state: Shared<'_>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let (meta, bytes): (ExpensePhotoMeta, &[u8]) = extract_raw_ipc(&request)?;
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let vault = guard.vault()?;
-    if vault.root() != meta.root { return Err("The open vault changed. Choose the photo again.".to_owned()); }
-    photos::store_expense_photo(vault, &meta.note_path, bytes, meta.folder.as_deref())
+    let bytes = bytes.to_vec();
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let vault = guard.vault()?;
+        if vault.root() != meta.root { return Err("The open vault changed. Choose the photo again.".to_owned()); }
+        photos::store_expense_photo(vault, &meta.note_path, &bytes, meta.folder.as_deref())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn create_note(state: Shared<'_>, path: String, text: String, root: Option<String>) -> Result<(), String> {
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let vault = guard.vault_for_note(root.as_deref())?;
-    vault.create_note(&path, &text).map_err(|error| error.to_string())
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let vault = guard.vault_for_note(root.as_deref())?;
+        vault.create_note(&path, &text).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn create_folder(state: Shared<'_>, path: String, root: String) -> Result<(), String> {
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard.vault_for_note(Some(&root))?.create_folder(&path).map_err(|err| err.to_string())
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.vault_for_note(Some(&root))?.create_folder(&path).map_err(|err| err.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn list_folders(state: Shared<'_>) -> Result<Vec<String>, String> {
-    with_vault(state, Vault::list_folders)
+    with_vault(state, Vault::list_folders).await
 }
 
 #[tauri::command]
 async fn trash_note(state: Shared<'_>, path: String, expected: String, root: Option<String>) -> Result<String, String> {
-    let guard = state.read().unwrap_or_else(|error| error.into_inner());
-    guard.vault_for_note(root.as_deref())?.trash_note(&path, &expected).map_err(|error| error.to_string())
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|error| error.into_inner());
+        guard.vault_for_note(root.as_deref())?.trash_note(&path, &expected).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -440,8 +533,13 @@ async fn trash_note_with_edits(
     if window.label() != tray::MAIN {
         return Err("Delete habits from the main workspace.".to_owned());
     }
-    let guard = state.write().unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard.vault_for_note(Some(&root))?.trash_note_with_edits(&path, &expected, &edits).map_err(|error| error.to_string())
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        // Hold `read()` to pin the active vault while `Vault`'s per-path write locks serialize mutations.
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.vault_for_note(Some(&root))?.trash_note_with_edits(&path, &expected, &edits).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -453,15 +551,19 @@ async fn rename_note(
     expected: String,
     edits: Vec<NoteEdit>,
 ) -> Result<(), String> {
-    // Keep other Epizen commands out until the rename and its link updates settle.
-    let guard = state.write().unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard.vault_for_note(Some(&root))?.rename_note_and_links(&path, &destination, &expected, &edits).map_err(|err| err.to_string())
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        // Hold `read()` to pin the active vault while `Vault`'s per-path write locks serialize overlapping edits.
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.vault_for_note(Some(&root))?.rename_note_and_links(&path, &destination, &expected, &edits).map_err(|err| err.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn reveal_note(state: Shared<'_>, path: String) -> Result<(), String> {
-    let real = with_vault(state, |vault| vault.note_path(&path))?;
-    reveal_in_finder(real)
+    let real = with_vault(state, move |vault| vault.note_path(&path)).await?;
+    run_blocking_result(move || reveal_in_finder(real)).await
 }
 
 #[tauri::command]
@@ -472,8 +574,12 @@ async fn write_note(
     expected: String,
     root: Option<String>,
 ) -> Result<(), String> {
-    let guard = state.read().unwrap_or_else(|error| error.into_inner());
-    guard.vault_for_note(root.as_deref())?.write_note(&path, &text, &expected).map_err(|error| error.to_string())
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|error| error.into_inner());
+        guard.vault_for_note(root.as_deref())?.write_note(&path, &text, &expected).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 /// A search or a details page from one of the lookup services, as JSON.
@@ -491,8 +597,13 @@ async fn lookup_image(net: State<'_, Net>, url: String) -> Result<Response, Stri
 #[tauri::command]
 async fn save_media_cover(state: Shared<'_>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let (meta, bytes): (MediaCoverMeta, &[u8]) = extract_raw_ipc(&request)?;
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    photos::store_media_cover(guard.vault_for_note(Some(&meta.root))?, &meta.path, bytes)
+    let bytes = bytes.to_vec();
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        photos::store_media_cover(guard.vault_for_note(Some(&meta.root))?, &meta.path, &bytes)
+    })
+    .await
 }
 
 /// Downloads a cover and saves it as a new file at `path` (its extension set by what the image
@@ -506,28 +617,34 @@ async fn fetch_image_into_vault(
     root: Option<String>,
 ) -> Result<String, String> {
     let bytes = net.image(&url).await.map_err(|err| err.to_string())?;
-    let guard = state
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    net::store_image(guard.vault_for_note(root.as_deref())?, &path, &bytes).map_err(|err| err.to_string())
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        net::store_image(guard.vault_for_note(root.as_deref())?, &path, &bytes).map_err(|err| err.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-fn get_settings(settings: State<'_, Settings>) -> Map<String, Value> {
-    settings.load()
+async fn get_settings(settings: SharedSettings<'_>) -> Result<Map<String, Value>, String> {
+    let settings = Arc::clone(&*settings);
+    run_blocking(move || settings.load()).await
 }
 
 #[tauri::command]
 async fn update_settings(
     app: tauri::AppHandle,
-    settings: State<'_, Settings>,
+    settings: SharedSettings<'_>,
     patch: Map<String, Value>,
 ) -> Result<Map<String, Value>, String> {
     if patch.keys().any(|key| Settings::is_private(key)) {
         return Err("Manage vault locations through the Vaults panel.".to_owned());
     }
     let appearance_changed = patch.contains_key("appearance");
-    let saved = settings.update(patch).map_err(|err| err.to_string())?;
+    let settings = Arc::clone(&*settings);
+    let saved = run_blocking_result(move || settings.update(patch).map_err(|err| err.to_string())).await?;
     if appearance_changed {
         let _ = app.emit("epizen://appearance", saved.get("appearance"));
     }
@@ -535,7 +652,7 @@ async fn update_settings(
 }
 
 /// Apple Calendar, or the e2e build's calendars in memory, so a test never reaches the real ones.
-type Calendar<'a> = State<'a, CalendarWorkspace>;
+type Calendar<'a> = State<'a, Arc<CalendarWorkspace>>;
 
 fn calendars() -> Box<dyn Calendars> {
     if cfg!(feature = "e2e") {
@@ -550,63 +667,83 @@ fn calendars() -> Box<dyn Calendars> {
 
 #[tauri::command]
 async fn calendar_access(calendar: Calendar<'_>) -> Result<Access, String> {
-    Ok(calendar.access())
+    let calendar = Arc::clone(&*calendar);
+    run_blocking(move || calendar.access()).await
 }
 
 /// Shows the system's prompt the first time, and waits for the answer.
 #[tauri::command]
 async fn calendar_request_access(calendar: Calendar<'_>) -> Result<Access, String> {
-    calendar.ask()
+    let calendar = Arc::clone(&*calendar);
+    run_blocking_result(move || calendar.ask()).await
 }
 
 #[tauri::command]
 async fn calendar_list(calendar: Calendar<'_>, local_only: Option<bool>) -> Result<Vec<CalendarInfo>, String> {
     if local_only == Some(true) { return Ok(vec![calendar_workspace::personal()]); }
-    calendar.calendars()
+    let calendar = Arc::clone(&*calendar);
+    run_blocking_result(move || calendar.calendars()).await
 }
 
 #[tauri::command]
 async fn calendar_events(calendar: Calendar<'_>, from: i64, to: i64, local_only: Option<bool>) -> Result<Vec<Event>, String> {
-    if local_only == Some(true) { return calendar.local_events(from, to); }
-    calendar.events(from, to)
+    let calendar = Arc::clone(&*calendar);
+    run_blocking_result(move || {
+        if local_only == Some(true) { return calendar.local_events(from, to); }
+        calendar.events(from, to)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn calendar_import_events(calendar: Calendar<'_>, from: i64, to: i64, calendar_ids: Vec<String>) -> Result<Vec<Event>, String> {
-    calendar.import_events(from, to, calendar_ids)
+    let calendar = Arc::clone(&*calendar);
+    run_blocking_result(move || calendar.import_events(from, to, calendar_ids)).await
 }
 
 #[tauri::command]
 async fn calendar_create(calendar: Calendar<'_>, event: NewEvent) -> Result<Event, String> {
-    calendar.create(&event)
+    let calendar = Arc::clone(&*calendar);
+    run_blocking_result(move || calendar.create(&event)).await
 }
 
 #[tauri::command]
 async fn calendar_update(calendar: Calendar<'_>, at: Occurrence, change: EventChange) -> Result<Event, String> {
-    calendar.update(&at, &change)
+    let calendar = Arc::clone(&*calendar);
+    run_blocking_result(move || calendar.update(&at, &change)).await
 }
 
 #[tauri::command]
 async fn calendar_delete(calendar: Calendar<'_>, at: Occurrence) -> Result<(), String> {
-    calendar.delete(&at)
+    let calendar = Arc::clone(&*calendar);
+    run_blocking_result(move || calendar.delete(&at)).await
 }
 
 #[tauri::command]
-async fn calendar_catalog(calendar: Calendar<'_>) -> Result<Vec<CalendarInfo>, String> { calendar.catalog() }
+async fn calendar_catalog(calendar: Calendar<'_>) -> Result<Vec<CalendarInfo>, String> {
+    let calendar = Arc::clone(&*calendar);
+    run_blocking_result(move || calendar.catalog()).await
+}
 
 #[tauri::command]
-async fn calendar_connect(calendar: Calendar<'_>, id: String, enabled: bool) -> Result<(), String> { calendar.connect(&id, enabled) }
+async fn calendar_connect(calendar: Calendar<'_>, id: String, enabled: bool) -> Result<(), String> {
+    let calendar = Arc::clone(&*calendar);
+    run_blocking_result(move || calendar.connect(&id, enabled)).await
+}
 
 /// Opens System Settings at Privacy & Security, Calendars: the only place a refusal is undone.
 #[tauri::command]
-fn calendar_open_settings(accounts: Option<bool>) -> Result<(), String> {
+async fn calendar_open_settings(accounts: Option<bool>) -> Result<(), String> {
     if cfg!(feature = "e2e") { return Ok(()); }
-    #[cfg(target_os = "macos")]
-    std::process::Command::new("open")
-        .arg(if accounts == Some(true) { "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension" } else { "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars" })
-        .spawn()
-        .map_err(|err| err.to_string())?;
-    Ok(())
+    run_blocking_result(move || {
+        #[cfg(target_os = "macos")]
+        std::process::Command::new("open")
+            .arg(if accounts == Some(true) { "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension" } else { "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars" })
+            .spawn()
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    })
+    .await
 }
 
 /// Closing waits for the editor's last save. Once the frontend can listen (`guarded`), a close or
@@ -668,7 +805,7 @@ pub fn run() {
         .manage(control::Control::default())
         .manage(connector::Connector::default())
         .manage(Closing::default())
-        .manage(assistant::Assistant::default())
+        .manage(Arc::new(assistant::Assistant::default()))
 
         .manage(Net::new().expect("couldn't set up the lookups' HTTP client"))
         .manage(tray::Tray::default())
@@ -703,7 +840,7 @@ pub fn run() {
             let provider = if background {
                 Box::new(MemoryCalendars::new(Access::Denied, vec![], vec![])) as Box<dyn Calendars>
             } else { calendars() };
-            app.manage(CalendarWorkspace::new(provider, dir.clone()));
+            app.manage(Arc::new(CalendarWorkspace::new(provider, dir.clone())));
             let settings = Settings::new(dir);
             let state = VaultState::from_startup(
                 std::env::args_os(),
@@ -716,8 +853,8 @@ pub fn run() {
                 None => app.path().app_cache_dir()?.join("thumbs"),
             };
             app.manage(media::MediaCache::new(thumbs_dir));
-            app.manage(RwLock::new(state));
-            app.manage(settings);
+            app.manage(Arc::new(RwLock::new(state)));
+            app.manage(Arc::new(settings));
             Ok(())
         })
         .invoke_handler({

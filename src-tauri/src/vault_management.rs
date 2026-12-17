@@ -1,9 +1,9 @@
 //! The main workspace can open user-picked folders and manage its own recent vaults.
-use crate::{Settings, Shared, Vault, VaultState, VaultStatus};
+use crate::{Settings, Shared, SharedSettings, Vault, VaultState, VaultStatus, run_blocking, run_blocking_result};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
-use tauri::{AppHandle, Manager, State};
+use std::sync::{Arc, RwLock};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Serialize)]
@@ -13,9 +13,14 @@ pub(crate) struct RecentVault {
 }
 
 #[tauri::command]
-pub(crate) fn recent_vaults(state: Shared<'_>, settings: State<'_, Settings>) -> Vec<RecentVault> {
-    let guard = state.read().unwrap_or_else(|error| error.into_inner());
-    recent_entries(&settings, guard.vault().ok())
+pub(crate) async fn recent_vaults(state: Shared<'_>, settings: SharedSettings<'_>) -> Result<Vec<RecentVault>, String> {
+    let state = Arc::clone(&*state);
+    let settings = Arc::clone(&*settings);
+    run_blocking(move || {
+        let guard = state.read().unwrap_or_else(|error| error.into_inner());
+        recent_entries(&settings, guard.vault().ok())
+    })
+    .await
 }
 
 pub(crate) fn recent_entries(settings: &Settings, current: Option<&Vault>) -> Vec<RecentVault> {
@@ -46,23 +51,33 @@ fn pick_folder(app: &AppHandle, title: &str) -> Result<Option<PathBuf>, String> 
 }
 
 #[tauri::command]
-pub(crate) async fn pick_vault(app: AppHandle, state: Shared<'_>, settings: State<'_, Settings>) -> Result<Option<VaultStatus>, String> {
-    let Some(path) = pick_folder(&app, "Open a vault")? else { return Ok(None) };
-    let vault = Vault::open(path).map_err(|err| format!("Couldn’t open the vault: {err}"))?;
-    let mut guard = state.write().unwrap_or_else(|error| error.into_inner());
-    let status = activate(&mut guard, &settings, vault)?;
-    refresh_menu(&app, &settings, &guard);
-    Ok(Some(status))
+pub(crate) async fn pick_vault(app: AppHandle, state: Shared<'_>, settings: SharedSettings<'_>) -> Result<Option<VaultStatus>, String> {
+    let state = Arc::clone(&*state);
+    let settings = Arc::clone(&*settings);
+    run_blocking_result(move || {
+        let Some(path) = pick_folder(&app, "Open a vault")? else { return Ok(None) };
+        let vault = Vault::open(path).map_err(|err| format!("Couldn’t open the vault: {err}"))?;
+        let mut guard = state.write().unwrap_or_else(|error| error.into_inner());
+        let status = activate(&mut guard, &settings, vault)?;
+        refresh_menu(&app, &settings, &guard);
+        Ok(Some(status))
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) async fn open_recent_vault(app: AppHandle, state: Shared<'_>, settings: State<'_, Settings>, root: String) -> Result<VaultStatus, String> {
-    let mut guard = state.write().unwrap_or_else(|error| error.into_inner());
-    allowed(&root, &guard, &settings)?;
-    let vault = known_folder(&root)?;
-    let status = activate(&mut guard, &settings, vault)?;
-    refresh_menu(&app, &settings, &guard);
-    Ok(status)
+pub(crate) async fn open_recent_vault(app: AppHandle, state: Shared<'_>, settings: SharedSettings<'_>, root: String) -> Result<VaultStatus, String> {
+    let state = Arc::clone(&*state);
+    let settings = Arc::clone(&*settings);
+    run_blocking_result(move || {
+        let mut guard = state.write().unwrap_or_else(|error| error.into_inner());
+        allowed(&root, &guard, &settings)?;
+        let vault = known_folder(&root)?;
+        let status = activate(&mut guard, &settings, vault)?;
+        refresh_menu(&app, &settings, &guard);
+        Ok(status)
+    })
+    .await
 }
 
 pub(crate) fn refresh_menu<R: tauri::Runtime>(app: &AppHandle<R>, settings: &Settings, state: &VaultState) {
@@ -82,13 +97,18 @@ fn activate(state: &mut VaultState, settings: &Settings, vault: Vault) -> Result
 }
 
 #[tauri::command]
-pub(crate) async fn create_vault(app: AppHandle, state: Shared<'_>, settings: State<'_, Settings>, name: String) -> Result<Option<VaultStatus>, String> {
-    let name = crate::vault::vault_folder_name(&name).map_err(|err| err.to_string())?;
-    let Some(parent) = pick_folder(&app, "Choose where to create the vault")? else { return Ok(None) };
-    let mut guard = state.write().unwrap_or_else(|error| error.into_inner());
-    let status = create_at(&mut guard, &settings, &parent, name)?;
-    refresh_menu(&app, &settings, &guard);
-    Ok(Some(status))
+pub(crate) async fn create_vault(app: AppHandle, state: Shared<'_>, settings: SharedSettings<'_>, name: String) -> Result<Option<VaultStatus>, String> {
+    let state = Arc::clone(&*state);
+    let settings = Arc::clone(&*settings);
+    run_blocking_result(move || {
+        let name = crate::vault::vault_folder_name(&name).map_err(|err| err.to_string())?;
+        let Some(parent) = pick_folder(&app, "Choose where to create the vault")? else { return Ok(None) };
+        let mut guard = state.write().unwrap_or_else(|error| error.into_inner());
+        let status = create_at(&mut guard, &settings, &parent, name)?;
+        refresh_menu(&app, &settings, &guard);
+        Ok(Some(status))
+    })
+    .await
 }
 
 fn create_at(state: &mut VaultState, settings: &Settings, parent: &Path, name: &str) -> Result<VaultStatus, String> {
@@ -108,19 +128,24 @@ fn known_folder(root: &str) -> Result<Vault, String> {
 
 #[tauri::command]
 pub(crate) async fn relocate_vault(
-    app: AppHandle, state: Shared<'_>, settings: State<'_, Settings>, root: String, name: Option<String>,
+    app: AppHandle, state: Shared<'_>, settings: SharedSettings<'_>, root: String, name: Option<String>,
 ) -> Result<bool, String> {
-    let parent = if name.is_some() {
-        Path::new(&root).parent().ok_or("This vault has no parent folder.")?.to_owned()
-    } else {
-        // Do not show a picker for an arbitrary path supplied by the webview.
-        allowed(&root, &state.read().unwrap_or_else(|error| error.into_inner()), &settings)?;
-        let Some(parent) = pick_folder(&app, "Choose where to move the vault")? else { return Ok(false) };
-        parent
-    };
-    let changed = relocate_to(&state, &settings, &root, &parent, name.as_deref())?;
-    if changed { refresh_menu(&app, &settings, &state.read().unwrap_or_else(|error| error.into_inner())); }
-    Ok(changed)
+    let state = Arc::clone(&*state);
+    let settings = Arc::clone(&*settings);
+    run_blocking_result(move || {
+        let parent = if name.is_some() {
+            Path::new(&root).parent().ok_or("This vault has no parent folder.")?.to_owned()
+        } else {
+            // Do not show a picker for an arbitrary path supplied by the webview.
+            allowed(&root, &state.read().unwrap_or_else(|error| error.into_inner()), &settings)?;
+            let Some(parent) = pick_folder(&app, "Choose where to move the vault")? else { return Ok(false) };
+            parent
+        };
+        let changed = relocate_to(&state, &settings, &root, &parent, name.as_deref())?;
+        if changed { refresh_menu(&app, &settings, &state.read().unwrap_or_else(|error| error.into_inner())); }
+        Ok(changed)
+    })
+    .await
 }
 
 fn relocate_to(

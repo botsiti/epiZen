@@ -5,11 +5,16 @@ use tokio::sync::Notify;
 struct StopOnDrop(Arc<AtomicBool>);
 impl Drop for StopOnDrop { fn drop(&mut self) { self.0.store(true, Ordering::SeqCst); } }
 pub async fn transcribe(audio: Vec<u8>, mime: String, cancel: &Notify, runtime: &Path) -> Result<String, String> {
-    std::fs::create_dir_all(runtime).map_err(|_| "Couldn’t prepare local speech.".to_owned())?;
-    let scratch = tempfile::Builder::new().prefix("speech-").tempdir_in(runtime).map_err(|_| "Couldn’t prepare local speech.".to_owned())?;
     let extension = match mime.split(';').next().unwrap_or("") { "audio/mp4" | "video/mp4" => "m4a", "audio/webm" | "video/webm" => "webm", "audio/ogg" => "ogg", "audio/wav" | "audio/x-wav" => "wav", _ => return Err("This audio format is unsupported.".to_owned()) };
-    let path = scratch.path().join(format!("recording.{extension}"));
-    std::fs::write(&path, audio).map_err(|_| "Couldn’t prepare the recording.".to_owned())?;
+    let runtime_buf = runtime.to_path_buf();
+    let (scratch, path) = crate::run_blocking_result(move || {
+        std::fs::create_dir_all(&runtime_buf).map_err(|_| "Couldn’t prepare local speech.".to_owned())?;
+        let scratch = tempfile::Builder::new().prefix("speech-").tempdir_in(&runtime_buf).map_err(|_| "Couldn’t prepare local speech.".to_owned())?;
+        let path = scratch.path().join(format!("recording.{extension}"));
+        std::fs::write(&path, audio).map_err(|_| "Couldn’t prepare the recording.".to_owned())?;
+        Ok((scratch, path))
+    })
+    .await?;
     #[cfg(target_os = "macos")]
     if objc2::available!(macos = 26.0)
         && let Some(transcript) = analyze_recording(&path, cancel).await? {

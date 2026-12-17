@@ -1,4 +1,4 @@
-use crate::{Settings, Shared, local_socket};
+use crate::{Shared, SharedSettings, local_socket};
 use serde_json::Value;
 use tauri::{State, WebviewWindow};
 pub type Control = local_socket::Socket<true>;
@@ -7,7 +7,7 @@ pub async fn control_start(
     window: WebviewWindow,
     state: State<'_, Control>,
     vault: Shared<'_>,
-    settings: State<'_, Settings>,
+    settings: SharedSettings<'_>,
     root: String,
     scope: String,
 ) -> Result<(), String> {
