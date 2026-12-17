@@ -5,9 +5,8 @@ import { safeNotePath } from '../assistant/changes';
 import { excludedFromVault } from '../vaultExclusions';
 import { calendarDay, systemCalendarZone } from '../calendarZone';
 import { CORE_PLUGINS, type PluginId } from '../pluginCatalog';
-import { baseRows, parseBase, queryBase } from '../bases/bases';
-import { textValue } from '../bases/values';
 import { changeDaily, editFields, exact, logMedia, organize, propertyChange, type FilePlan } from './changes';
+import { CursorStore, dailyDigest, queryBaseCollection, queryLibraryCollection } from './collections';
 import { ConnectorError, sanitizeMessage, toErrorPayload } from './errors';
 import { readNoteTarget, type ReadNoteTargetArgs } from './notes';
 import { formatOperationHelp } from './registry';
@@ -27,16 +26,17 @@ export interface Ports extends AssistantToolPorts {
   review: (proposal?: Review) => void;
 }
 
-const queries = ['find', 'search', 'base', 'note', 'read_note', 'day', 'quests', 'links', 'library', 'timer', 'list_calendars', 'list_events', 'lookup_media', 'status'];
+const queries = ['find', 'search', 'base', 'note', 'read_note', 'day', 'daily_digest', 'quests', 'links', 'library', 'timer', 'list_calendars', 'list_events', 'lookup_media', 'status'];
 const custom: Record<string, string> = {
   search: 'query (vault syntax: path:, file:, content:, tag:, task-todo:, [property:value], OR), fields?, context_chars?, offset?, limit?',
   find: 'query, fields?, context_chars?, offset?, limit? (all words, titles first)',
   note: 'path, section?|line_range?|block_id?|offset?, max_chars?, if_rev?, include_heading?',
   read_note: 'path, offset? in characters, limit? up to 6000',
-  base: 'path, view? (name), offset?, limit?',
+  base: 'path, view? (name), filter?, fields?, format?, from?, through?, offset?, limit?, cursor?',
+  daily_digest: 'date?, include?, limit?, cursor?',
   organize_note: 'path, command (move, duplicate, rename, trash), name (new title or destination folder, empty for root, omit for trash). Always reviewed.',
   set_property: 'path, key, before (null if absent), after (scalar or list)',
-  links: 'path, offset?, limit?', library: 'kind?, query?, offset?, limit?', day: 'date?, offset?, limit?',
+  links: 'path, offset?, limit?', library: 'kind?, query?, from?, through?, date_scope?, filter?, fields?, format?, offset?, limit?, cursor?', day: 'date?, offset?, limit?',
   timer: 'No fields', quests: 'offset?, limit?', status: 'requestId',
   navigate: 'plugin (enabled destination ID)', focus: 'command (start, pause, resume, stop, start-break, skip-break, end-break), label? category? line? minutes? (start only)',
   log_media: 'kind, title, maker?, year?, genres?, date?, rating? (0–100), comments?, path? (existing entry only)',
@@ -48,7 +48,7 @@ const custom: Record<string, string> = {
 const hidden = new Set(['add_media']);
 const controls = ['navigate', 'focus'];
 const requirements: Record<string, PluginId> = {
-  find: 'search', search: 'search', base: 'bases', day: 'periodic', library: 'library', links: 'graph',
+  find: 'search', search: 'search', base: 'bases', day: 'periodic', daily_digest: 'periodic', library: 'library', links: 'graph',
   quests: 'quests', timer: 'timer', focus: 'timer', log_media: 'library', check_in: 'checkins',
   create_habit: 'habits', log_habit: 'habits', quest_progress: 'quests',
   complete_task: 'periodic', task_minutes: 'periodic', add_step: 'periodic',
@@ -88,6 +88,7 @@ export function createSession(ports: Ports, access: Access) {
   const root = ports.context().root;
   const abort = new AbortController();
   const index = new VaultIndex();
+  const cursors = new CursorStore();
   // The local reader needs arbitrary offsets, but only the requested page
   // crosses the agent boundary. The same snapshot protects later edits.
   const handler = createToolHandler(root, { ...ports, notePreviewLimit: 1_000_000, readNote: (vault, path) => {
@@ -191,13 +192,13 @@ export function createSession(ports: Ports, access: Access) {
         }
         const source = await ports.readBase(root, path);
         active();
-        const rows = baseRows(context.files.filter(f => !excluded(f.path)), context.texts);
-        const base = parseBase(source, { path, rows });
-        const view = fields.view ? base.views.find(v => v.name === fields.view) : base.views[0];
-        if (!view || view.unavailable) throw new ConnectorError('not_found', 'Choose a supported Base view.');
-        const columns = view.columns.slice(0, 10);
-        return { views: base.views.map(v => v.name), columns: columns.map(c => c.label),
-          ...page(queryBase(rows, view), fields, row => [row.path, ...columns.map(c => textValue(view.value(row, c.property)).slice(0, 180))]) };
+        return queryBaseCollection(work, path, source, fields, cursors);
+      }
+      if (operation === 'library') {
+        return queryLibraryCollection(work, fields, cursors);
+      }
+      if (operation === 'daily_digest') {
+        return dailyDigest(work, fields, cursors);
       }
       if (operation === 'note') {
         const parsedArgs = parseNoteArgs(fields);
@@ -333,7 +334,7 @@ export function createSession(ports: Ports, access: Access) {
 
   return {
     resolve,
-    close() { abort.abort(); pending = undefined; receipts.clear(); },
+    close() { abort.abort(); pending = undefined; receipts.clear(); cursors.clear(); },
     async request(tool: string, args: Fields): Promise<Fields> {
       try {
         const value = await handle(tool, args);
