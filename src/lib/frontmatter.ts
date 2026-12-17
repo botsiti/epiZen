@@ -17,6 +17,7 @@ const FRONTMATTER = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
  * When the frontmatter can't be parsed the body keeps the whole text, so nothing is hidden.
  */
 export function parseNote(text: string): ParsedNote {
+  if (!text.startsWith('---\n') && !text.startsWith('---\r\n')) return { properties: {}, body: text };
   const match = FRONTMATTER.exec(text);
   if (!match) return { properties: {}, body: text };
 

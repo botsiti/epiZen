@@ -212,8 +212,7 @@ export function readEntry(path: string, note: string, resolve: (target: string, 
 }
 
 /** Every library entry in the vault, by kind. */
-export function collectLibrary(notes: NoteText[], files: VaultFile[]): Map<MediaKind, MediaEntry[]> {
-  const resolve = linkResolver(files);
+export function collectLibrary(notes: NoteText[], files: VaultFile[], resolve: (target: string, from: string) => VaultFile | undefined = linkResolver(files)): Map<MediaKind, MediaEntry[]> {
   const library = new Map<MediaKind, MediaEntry[]>(KINDS.map((spec) => [spec.kind, []]));
   for (const { path, text: note } of notes) {
     const entry = readEntry(path, note, resolve);
