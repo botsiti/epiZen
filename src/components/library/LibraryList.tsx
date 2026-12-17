@@ -175,7 +175,7 @@ export function LibraryList({ entries, spec, sort, direction = sortDirection(sor
     switch (column) {
       case 'cover':
         return entry.cover ? (
-          <VaultImage path={entry.cover} alt={entry.title} className="row-cover-image" lazy />
+          <VaultImage path={entry.cover} alt={entry.title} thumbWidth={128} className="row-cover-image" lazy />
         ) : (
           <span className="row-cover-blank" aria-hidden="true">
             {[...entry.title][0]}

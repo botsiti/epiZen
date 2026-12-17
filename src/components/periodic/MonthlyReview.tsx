@@ -261,7 +261,7 @@ function ExpenseImages({ text, path, files, disabled, onRemove }: { text: string
   return <div className="money-photo-grid" aria-label="Expense photos">{expensePhotos(text).map(({ target }, i) => {
     const file = resolveLink(target, files, path);
     return <figure className="money-photo" key={`${target}:${i}`}>
-      {file?.kind === 'image' ? <VaultImage path={file.path} alt={target} className="money-photo-image" /> : <span className="money-photo-missing">Photo unavailable</span>}
+      {file?.kind === 'image' ? <VaultImage path={file.path} alt={target} thumbWidth={640} className="money-photo-image" /> : <span className="money-photo-missing">Photo unavailable</span>}
       <figcaption><span title={target}>Photo {i + 1}</span><button type="button" aria-label={`Remove photo ${i + 1}`} title="Remove from this month; keep the file" disabled={disabled} onClick={() => onRemove(i)}>Remove</button></figcaption>
     </figure>;
   })}</div>;

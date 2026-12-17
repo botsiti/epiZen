@@ -25,6 +25,7 @@ mod tray;
 mod timer_notifications;
 mod connector;
 mod local_socket;
+mod media;
 mod control;
 mod vault;
 mod vault_management;
@@ -533,6 +534,12 @@ pub fn run() {
 
         .manage(Net::new().expect("couldn't set up the lookups' HTTP client"))
         .manage(tray::Tray::default())
+        .register_asynchronous_uri_scheme_protocol("epizen-media", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(media::handle_protocol_request(&app, &request));
+            });
+        })
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. }
                 if window.label() == tray::MAIN && window.state::<Closing>().hold() =>
@@ -566,6 +573,11 @@ pub fn run() {
                 settings.last_vault(),
             );
             vault_management::refresh_menu(app.handle(), &settings, &state);
+            let thumbs_dir = match std::env::var_os("EPIZEN_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
+                Some(dir) => PathBuf::from(dir).join("thumbs"),
+                None => app.path().app_cache_dir()?.join("thumbs"),
+            };
+            app.manage(media::MediaCache::new(thumbs_dir));
             app.manage(RwLock::new(state));
             app.manage(settings);
             Ok(())

@@ -168,7 +168,7 @@ export function Covers({ items, onOpen }: { items: { item?: MediaItem; title: st
       {items.map(({ item, title, kind }, i) => (
         <li key={`${kind}-${title}-${i}`} className="rise" style={order(i)}>
           <button type="button" className="mini-cover" disabled={!item} onClick={() => item && onOpen(item.path)} title={`${kind}: ${title}`}>
-            {item?.cover ? <VaultImage path={item.cover} alt={title} className="mini-cover-image" /> : <span className="mini-cover-blank">{title}</span>}
+            {item?.cover ? <VaultImage path={item.cover} alt={title} thumbWidth={96} className="mini-cover-image" /> : <span className="mini-cover-blank">{title}</span>}
             <span className="mini-cover-caption">
               <span className="mini-cover-title">{title}</span>
               {item && <span className="mini-cover-rating">{item.rating}</span>}

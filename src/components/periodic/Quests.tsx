@@ -130,7 +130,7 @@ export function QuestCard({ entry, i, art, today, onToggle, onProgress, onOpen }
       data-scope={quest.scope}
     >
       <QuestArt quest={quest} onOpen={onOpen}>
-        {art ? <VaultImage path={art} alt="" className="quest-art-image" /> : <span className="quest-art-blank" aria-hidden="true"><TierGem tier={quest.tier} /></span>}
+        {art ? <VaultImage path={art} alt="" thumbWidth={256} className="quest-art-image" /> : <span className="quest-art-blank" aria-hidden="true"><TierGem tier={quest.tier} /></span>}
         <span className="quest-veil" aria-hidden="true" />
         {sphere && <span className="quest-sphere">{sphere}</span>}
         <span className="quest-tier" title={mythic ? undefined : tierGuidance[quest.tier]}>{mythic ? `${MYTHIC.glyph} Mythic` : <><TierGem tier={quest.tier} /> {quest.tier}</>}</span>
