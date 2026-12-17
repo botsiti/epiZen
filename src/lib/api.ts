@@ -44,6 +44,47 @@ export const writeNoteScoped = (root: string, path: string, text: string, expect
 export const readImage = (path: string) => invoke<ArrayBuffer>('read_image', { path });
 export const revealFile = (root: string, path: string) => invoke<void>('reveal_file', { root, path });
 export const openExternalUrl = (url: string) => invoke<void>('open_external_url', { url });
+
+export interface StagedFileToken {
+  id: string;
+  batchId: string;
+  originalName: string;
+  size: number;
+  sha256: string;
+}
+
+export interface CopiedAttachment {
+  itemId: string;
+  vaultPath: string;
+  label: string;
+  kind: VaultFile['kind'];
+  size: number;
+  sha256: string;
+}
+
+export interface CommitAttachmentsRequest {
+  requestId: string;
+  batchId: string;
+  root: string;
+  attachmentFolder: string;
+  timestampPrefix: string;
+  items: StagedFileToken[];
+}
+
+export const capturePickFiles = (batchId: string) => invoke<StagedFileToken[]>('capture_pick_files', { batchId });
+export const captureStageFile = (batchId: string, name: string, bytes: Uint8Array) =>
+  invoke<StagedFileToken>('capture_stage_file', { batchId, name, bytes: Array.from(bytes) });
+export const captureDiscardBatch = (batchId: string) => invoke<void>('capture_discard_batch', { batchId });
+export const captureCommitAttachments = (request: CommitAttachmentsRequest) =>
+  invoke<CopiedAttachment[]>('capture_commit_attachments', { request });
+export const captureMarkCommitted = (
+  requestId: string,
+  destinationPath: string,
+  resultText: string,
+  batchId?: string,
+) => invoke<void>('capture_mark_committed', { requestId, batchId, destinationPath, resultText });
+export const captureMarkFailed = (requestId: string, error: string) =>
+  invoke<CopiedAttachment[]>('capture_mark_failed', { requestId, error });
 export const revealFolder = (root: string, path: string) => invoke<void>('reveal_folder', { root, path });
 const encodeIpcMeta = (value: unknown) => encodeURIComponent(JSON.stringify(value));
 

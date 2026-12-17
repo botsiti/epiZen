@@ -78,7 +78,7 @@ export function resolveLink(target: string, files: VaultFile[], fromPath?: strin
       ?? files.find((file) => normalize(file.path) === withExtension(path, false));
   }
 
-  const exactFile = files.some((file) => normalize(file.path) === normalize(target) || normalize(baseName(file.path)) === normalize(target));
+  const exactFile = files.some((file) => { const p = normalize(file.path); const t = normalize(target); return p === t || baseName(p) === t || p.endsWith(`/${t}`); });
   const wanted = normalize(KNOWN_EXTENSION.test(target) || exactFile ? target : `${target}.md`);
   const byPath = wanted.includes('/');
   const matches = files.filter((file) => {
@@ -124,7 +124,7 @@ export function linkResolver(files: VaultFile[]): (target: string, fromPath: str
       return path ? byPath.get(normalize(path)) ?? byPath.get(withExtension(path, false)) : undefined;
     }
     const normalized = normalize(target);
-    const wanted = KNOWN_EXTENSION.test(target) || byPath.has(normalized) || byName.has(normalized) ? normalized : `${normalized}.md`;
+    const wanted = KNOWN_EXTENSION.test(target) || byPath.has(normalized) || byName.has(normalized) || bySuffix.has(normalized) ? normalized : `${normalized}.md`;
     if (wanted.includes('/') && byPath.has(wanted)) return byPath.get(wanted);
     const candidates = (wanted.includes('/') ? bySuffix : byName).get(wanted) ?? [];
     if (candidates.length <= 1) return candidates[0];

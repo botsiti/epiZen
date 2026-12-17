@@ -7,6 +7,7 @@
 mod assistant;
 mod export;
 mod assistant_writes;
+pub mod capture;
 mod calendar;
 mod calendar_workspace;
 use calendar_workspace::CalendarWorkspace;
@@ -491,22 +492,112 @@ pub(crate) fn validate_external_url(raw: &str) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn open_external_url(url: String) -> Result<(), String> {
-    let safe = validate_external_url(&url)?;
-    if cfg!(feature = "e2e") {
-        return Ok(());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let status = std::process::Command::new("open")
-            .arg(&safe)
-            .status()
-            .map_err(|error| error.to_string())?;
-        if !status.success() {
-            return Err("Could not open this link in your browser.".to_owned());
+async fn capture_pick_files(
+    app: tauri::AppHandle,
+    settings: SharedSettings<'_>,
+    batch_id: String,
+) -> Result<Vec<capture::StagedFileToken>, String> {
+    let dir = settings.config_dir();
+    run_blocking_result(move || {
+        use tauri_plugin_dialog::DialogExt;
+        let picked = app.dialog().file().blocking_pick_files();
+        let Some(files) = picked else { return Ok(Vec::new()); };
+        let mut paths = Vec::with_capacity(files.len());
+        for file in files {
+            let path = file.into_path().map_err(|_| "Only local files can be attached.".to_owned())?;
+            paths.push(path);
         }
-    }
-    Ok(())
+        capture::stage_native_paths(&dir, &batch_id, &paths)
+    }).await
+}
+
+#[tauri::command]
+async fn capture_stage_file(
+    settings: SharedSettings<'_>,
+    batch_id: String,
+    name: String,
+    bytes: Vec<u8>,
+) -> Result<capture::StagedFileToken, String> {
+    let dir = settings.config_dir();
+    run_blocking_result(move || {
+        capture::stage_file_bytes(&dir, &batch_id, &name, &bytes)
+    }).await
+}
+
+#[tauri::command]
+async fn capture_discard_batch(settings: SharedSettings<'_>, batch_id: String) -> Result<(), String> {
+    let dir = settings.config_dir();
+    run_blocking_result(move || {
+        capture::discard_staged_batch(&dir, &batch_id)
+    }).await
+}
+
+#[tauri::command]
+async fn capture_commit_attachments(
+    state: Shared<'_>,
+    settings: SharedSettings<'_>,
+    request: capture::CommitAttachmentsRequest,
+) -> Result<Vec<capture::CopiedAttachment>, String> {
+    let dir = settings.config_dir();
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let vault = guard.vault_for_note(Some(&request.root))?;
+        capture::copy_staged_attachments_to_vault(&dir, vault, &request)
+    }).await
+}
+
+#[tauri::command]
+async fn capture_mark_committed(
+    settings: SharedSettings<'_>,
+    request_id: String,
+    batch_id: Option<String>,
+    destination_path: String,
+    result_text: String,
+) -> Result<(), String> {
+    let dir = settings.config_dir();
+    run_blocking_result(move || {
+        capture::mark_capture_committed(
+            &dir,
+            &request_id,
+            batch_id.as_deref(),
+            &destination_path,
+            &result_text,
+        )
+    }).await
+}
+
+#[tauri::command]
+async fn capture_mark_failed(
+    settings: SharedSettings<'_>,
+    request_id: String,
+    error: String,
+) -> Result<Vec<capture::CopiedAttachment>, String> {
+    let dir = settings.config_dir();
+    run_blocking_result(move || {
+        capture::mark_capture_failed(&dir, &request_id, &error)
+    }).await
+}
+
+#[tauri::command]
+async fn open_external_url(url: String) -> Result<(), String> {
+    run_blocking_result(move || {
+        let safe = validate_external_url(&url)?;
+        if cfg!(feature = "e2e") {
+            return Ok(());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let status = std::process::Command::new("open")
+                .arg(&safe)
+                .status()
+                .map_err(|error| error.to_string())?;
+            if !status.success() {
+                return Err("Could not open this link in your browser.".to_owned());
+            }
+        }
+        Ok(())
+    }).await
 }
 
 /// Saves only a user-selected local image, into the vault that was open when it was selected.
@@ -954,6 +1045,12 @@ pub fn run() {
             reveal_file,
             reveal_folder,
             open_external_url,
+            capture_pick_files,
+            capture_stage_file,
+            capture_discard_batch,
+            capture_commit_attachments,
+            capture_mark_committed,
+            capture_mark_failed,
             save_expense_photo,
             save_media_cover,
             create_note,

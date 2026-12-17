@@ -74,3 +74,24 @@ it('indexed links preserve direct resolution for paths, duplicate names, attachm
     }
   }
 });
+
+describe('general attachment resolution outside KNOWN_EXTENSION', () => {
+  it('resolves PDF and office attachments by full path, folder suffix, relative path, and filename', () => {
+    const files: VaultFile[] = [
+      { path: 'Calendar/2026/days/2026-12-17.md', kind: 'note' },
+      { path: 'Calendar/2026/days/_attachments/2026-12-17-1725-field-notes.pdf', kind: 'attachment' },
+      { path: 'Calendar/2026/days/_attachments/2026-12-17-1725-budget.xlsx', kind: 'attachment' },
+    ];
+    const resolve = linkResolver(files);
+    expect(resolve('Calendar/2026/days/_attachments/2026-12-17-1725-field-notes.pdf', 'Calendar/2026/days/2026-12-17.md')?.path)
+      .toBe('Calendar/2026/days/_attachments/2026-12-17-1725-field-notes.pdf');
+    expect(resolve('_attachments/2026-12-17-1725-field-notes.pdf', 'Calendar/2026/days/2026-12-17.md')?.path)
+      .toBe('Calendar/2026/days/_attachments/2026-12-17-1725-field-notes.pdf');
+    expect(resolve('./_attachments/2026-12-17-1725-budget.xlsx', 'Calendar/2026/days/2026-12-17.md')?.path)
+      .toBe('Calendar/2026/days/_attachments/2026-12-17-1725-budget.xlsx');
+    expect(resolve('2026-12-17-1725-budget.xlsx', 'Calendar/2026/days/2026-12-17.md')?.path)
+      .toBe('Calendar/2026/days/_attachments/2026-12-17-1725-budget.xlsx');
+    expect(resolveLink('_attachments/2026-12-17-1725-field-notes.pdf', files, 'Calendar/2026/days/2026-12-17.md')?.path)
+      .toBe('Calendar/2026/days/_attachments/2026-12-17-1725-field-notes.pdf');
+  });
+});

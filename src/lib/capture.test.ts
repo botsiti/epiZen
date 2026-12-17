@@ -146,3 +146,34 @@ describe('capture Markdown formatting and insertion', () => {
     ]);
   });
 });
+
+describe('multi-file attachment captures', () => {
+  it('formats multi-file PDF and image batches and round-trips through parseCapturesSection', () => {
+    const files: VaultFile[] = [
+      { path: 'Calendar/2026/days/_attachments/2026-12-17-1725-notes.pdf', kind: 'attachment' },
+      { path: 'Calendar/2026/days/_attachments/2026-12-17-1725-sketch.png', kind: 'image' },
+    ];
+    const next = appendCaptureToNote(
+      STARTER_DAY,
+      {
+        text: 'Field recordings and sketch',
+        attachments: [
+          { vaultPath: files[0]!.path, label: 'notes.pdf' },
+          { vaultPath: files[1]!.path, label: 'sketch.png' },
+        ],
+        capturedAt: TS,
+        timeZone: 'America/New_York',
+        blockId: 'cap-batch1',
+      },
+      { fromPath: 'Calendar/2026/days/2026-12-17.md', fileDefaults: { linkFormat: 'shortest', wikilinks: true } },
+    );
+    expect(next.text).toContain('[[Calendar/2026/days/_attachments/2026-12-17-1725-notes.pdf|notes.pdf]] · [[Calendar/2026/days/_attachments/2026-12-17-1725-sketch.png|sketch.png]]');
+    expect(next.text).toContain('\n  Field recordings and sketch\n');
+
+    const parsed = parseCapturesSection(next.text, 'Calendar/2026/days/2026-12-17.md', files, 'America/New_York');
+    expect(parsed.items).toHaveLength(1);
+    expect(parsed.items[0]!.title).toBe('notes.pdf + 1 more');
+    expect(parsed.items[0]!.attachments).toHaveLength(2);
+    expect(parsed.items[0]!.caption).toBe('Field recordings and sketch');
+  });
+});
