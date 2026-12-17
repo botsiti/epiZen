@@ -127,6 +127,11 @@ import {
   captureMarkFailed,
   capturePickFiles,
   captureStageFile,
+  captureListPending,
+  onQuickEntrySubmit,
+  quickEntryPublish,
+  showQuickEntry,
+  type QuickEntrySubmissionPayload,
   updateSettings,
   vaultStatus,
   type Settings,
@@ -1406,19 +1411,23 @@ export function App() {
       setCaptureDraft((prev) => ({ ...prev, files: [...prev.files, ...added] }));
     }
   }, [captureDraft.batchId]);
-  const submitQuickEntry = useCallback(async () => {
-    if (!vault || captureBusy) return;
-    setCaptureBusy(true);
-    setCaptureError(undefined);
+  const commitQuickEntryPayload = useCallback(async (payload: {
+    requestId: string;
+    batchId: string;
+    text: string;
+    url: string;
+    urlTitle: string;
+    mentions: { handle: string; path: string }[];
+    destination: { kind: 'day'; dateIso: string } | { kind: 'note'; path: string };
+    stagedTokens: Awaited<ReturnType<typeof capturePickFiles>>;
+  }) => {
+    if (!vault) throw new Error('No vault is open.');
     let copiedPaths: string[] = [];
     try {
       const capturedAt = Date.now();
       const zone = systemCalendarZone();
       const { dayIso, clock: frozenClock } = formatOffsetIso(capturedAt, zone);
       const timestampPrefix = `${dayIso}-${frozenClock.replace(':', '')}`;
-      const stagedTokens = captureDraft.files
-        .map((f) => f.staged)
-        .filter((token): token is NonNullable<typeof token> => Boolean(token));
       const unsaved = await flushAll();
 
       const resolveAttachmentFolder = (notePath: string) => {
@@ -1429,45 +1438,44 @@ export function App() {
       };
 
       const buildDraftInput = (attachments: { vaultPath: string; label: string }[]) => ({
-        text: captureDraft.text,
-        url: captureDraft.url || undefined,
-        urlTitle: captureDraft.urlTitle || undefined,
-        mentions: captureDraft.mentions,
+        text: payload.text,
+        url: payload.url || undefined,
+        urlTitle: payload.urlTitle || undefined,
+        mentions: payload.mentions,
         attachments,
         capturedAt,
         timeZone: zone,
-        blockId: captureDraft.requestId,
+        blockId: payload.requestId,
       });
 
-      if (captureDraft.destination.kind === 'day') {
-        const targetDate = parseDate(captureDraft.destination.dateIso, 'YYYY-MM-DD');
+      const stageIntoVault = async (notePath: string) => {
+        if (!payload.stagedTokens.length) return [] as { vaultPath: string; label: string }[];
+        const copied = await captureCommitAttachments({
+          requestId: payload.requestId,
+          batchId: payload.batchId,
+          root: vault,
+          attachmentFolder: resolveAttachmentFolder(notePath),
+          timestampPrefix,
+          items: payload.stagedTokens,
+        });
+        copiedPaths = copied.map((item) => item.vaultPath);
+        for (const item of copied) upsertVaultFile({ path: item.vaultPath, kind: item.kind, size: item.size });
+        return copied.map((item) => ({ vaultPath: item.vaultPath, label: item.label }));
+      };
+
+      if (payload.destination.kind === 'day') {
+        const targetDate = parseDate(payload.destination.dateIso, 'YYYY-MM-DD');
         if (!targetDate) throw new Error('Choose a valid YYYY-MM-DD date before saving.');
         const existingPath = periodicNotes.get(periodKey('day', targetDate));
         if (existingPath && unsaved.includes(existingPath)) {
           throw new Error('Save or finish editing that daily note before capturing to it. Your draft is preserved.');
         }
         const expectedPath = existingPath ?? periodicPath('day', targetDate, periodic);
-        // Validate capture draft before copying files or creating a new daily note.
-        appendCaptureToNote('', buildDraftInput(stagedTokens.map((t) => ({ vaultPath: `_attachments/${t.originalName}`, label: t.originalName }))), {
+        appendCaptureToNote('', buildDraftInput(payload.stagedTokens.map((t) => ({ vaultPath: `_attachments/${t.originalName}`, label: t.originalName }))), {
           fromPath: expectedPath,
           fileDefaults: preferences.fileDefaults,
         });
-
-        let attachments: { vaultPath: string; label: string }[] = [];
-        if (stagedTokens.length > 0) {
-          const copied = await captureCommitAttachments({
-            requestId: captureDraft.requestId,
-            batchId: captureDraft.batchId,
-            root: vault,
-            attachmentFolder: resolveAttachmentFolder(expectedPath),
-            timestampPrefix,
-            items: stagedTokens,
-          });
-          copiedPaths = copied.map((item) => item.vaultPath);
-          attachments = copied.map((item) => ({ vaultPath: item.vaultPath, label: item.label }));
-          for (const item of copied) upsertVaultFile({ path: item.vaultPath, kind: item.kind, size: item.size });
-        }
-
+        const attachments = await stageIntoVault(expectedPath);
         const draftInput = buildDraftInput(attachments);
         let clock = '';
         const { path: savedPath, text: savedText } = await changeDay(targetDate, (current) => {
@@ -1475,10 +1483,8 @@ export function App() {
           clock = result.clock;
           return result.text;
         });
-        await captureMarkCommitted(captureDraft.requestId, savedPath, savedText, captureDraft.batchId).catch(() => undefined);
+        await captureMarkCommitted(payload.requestId, savedPath, savedText, payload.batchId).catch(() => undefined);
         const label = sameDay(targetDate, now) ? 'Today' : formatDate(targetDate, 'D MMM');
-        setCaptureDraft(createEmptyQuickEntryDraft(now));
-        setCaptureOpen(false);
         setCaptureNotice({
           message: `Saved to ${label}${clock ? ` · ${clock}` : ''}`,
           actionLabel: 'Show in day',
@@ -1489,27 +1495,14 @@ export function App() {
           },
         });
       } else {
-        const targetPath = captureDraft.destination.path;
+        const targetPath = payload.destination.path;
         if (!files.some((file) => file.path === targetPath && file.kind === 'note')) {
           throw new Error('Choose an existing note in this vault.');
         }
         if (unsaved.includes(targetPath)) {
           throw new Error('Save or finish editing that note before capturing to it. Your draft is preserved.');
         }
-        let attachments: { vaultPath: string; label: string }[] = [];
-        if (stagedTokens.length > 0) {
-          const copied = await captureCommitAttachments({
-            requestId: captureDraft.requestId,
-            batchId: captureDraft.batchId,
-            root: vault,
-            attachmentFolder: resolveAttachmentFolder(targetPath),
-            timestampPrefix,
-            items: stagedTokens,
-          });
-          copiedPaths = copied.map((item) => item.vaultPath);
-          attachments = copied.map((item) => ({ vaultPath: item.vaultPath, label: item.label }));
-          for (const item of copied) upsertVaultFile({ path: item.vaultPath, kind: item.kind, size: item.size });
-        }
+        const attachments = await stageIntoVault(targetPath);
         const draftInput = buildDraftInput(attachments);
         let clock = '';
         const savedText = await changeNote(targetPath, (current) => {
@@ -1517,9 +1510,7 @@ export function App() {
           clock = result.clock;
           return result.text;
         });
-        await captureMarkCommitted(captureDraft.requestId, targetPath, savedText, captureDraft.batchId).catch(() => undefined);
-        setCaptureDraft(createEmptyQuickEntryDraft(now));
-        setCaptureOpen(false);
+        await captureMarkCommitted(payload.requestId, targetPath, savedText, payload.batchId).catch(() => undefined);
         setCaptureNotice({
           message: `Saved to ${noteTitle(targetPath)}${clock ? ` · ${clock}` : ''}`,
           actionLabel: 'Open',
@@ -1532,16 +1523,86 @@ export function App() {
     } catch (err) {
       const msg = reason(err);
       if (copiedPaths.length > 0) {
-        await captureMarkFailed(captureDraft.requestId, msg).catch(() => undefined);
-        setCaptureError(`${msg} Attached files were kept in your vault (${copiedPaths.join(', ')}); retry to link them without copying again.`);
-      } else {
-        setCaptureError(msg);
+        await captureMarkFailed(payload.requestId, msg).catch(() => undefined);
+        throw new Error(`${msg} Attached files were kept in your vault (${copiedPaths.join(', ')}); retry to link them without copying again.`, { cause: err });
       }
+      throw new Error(msg, { cause: err });
+    }
+  }, [vault, periodicNotes, periodic, preferences.fileDefaults, changeDay, now, openNote, files, changeNote, upsertVaultFile]);
+
+  const submitQuickEntry = useCallback(async () => {
+    if (!vault || captureBusy) return;
+    setCaptureBusy(true);
+    setCaptureError(undefined);
+    try {
+      const stagedTokens = captureDraft.files
+        .map((f) => f.staged)
+        .filter((token): token is NonNullable<typeof token> => Boolean(token));
+      await commitQuickEntryPayload({
+        requestId: captureDraft.requestId,
+        batchId: captureDraft.batchId,
+        text: captureDraft.text,
+        url: captureDraft.url,
+        urlTitle: captureDraft.urlTitle,
+        mentions: captureDraft.mentions,
+        destination: captureDraft.destination,
+        stagedTokens,
+      });
+      setCaptureDraft(createEmptyQuickEntryDraft(now));
+      setCaptureOpen(false);
+    } catch (err) {
+      setCaptureError(reason(err));
     } finally {
       setCaptureBusy(false);
     }
-  }, [vault, captureBusy, captureDraft, periodicNotes, periodic, preferences.fileDefaults, changeDay, now, openNote, files, changeNote, upsertVaultFile]);
+  }, [vault, captureBusy, captureDraft, commitQuickEntryPayload, now]);
 
+  // Publish vault metadata to the standalone floating Quick Entry window without exposing raw vault writes.
+  useEffect(() => {
+    if (!vault) return;
+    const publicNotes = files.filter((file) => file.kind === 'note' && !isExcludedPath(file.path));
+    void Promise.resolve(quickEntryPublish({
+      vaultName,
+      vaultRoot: vault,
+      vaultTags,
+      files: publicNotes,
+      todayIso: formatDate(now, 'YYYY-MM-DD'),
+    })).catch(() => undefined);
+  }, [vault, vaultName, vaultTags, files, isExcludedPath, now]);
+
+  // Drain cold-start pending captures from macOS Services or epizen://capture once a vault is open.
+  useEffect(() => {
+    if (!vault) return;
+    void Promise.resolve(captureListPending()).then((batches) => {
+      if (Array.isArray(batches) && batches.length > 0) void Promise.resolve(showQuickEntry()).catch(() => undefined);
+    }, () => undefined);
+  }, [vault]);
+
+  // Receive submissions from the floating Quick Entry window and commit via the guarded writer.
+  const commitQuickEntryRef = useRef(commitQuickEntryPayload);
+  useEffect(() => { commitQuickEntryRef.current = commitQuickEntryPayload; }, [commitQuickEntryPayload]);
+  useEffect(() => {
+    let active = true;
+    const listener = onQuickEntrySubmit((payload: QuickEntrySubmissionPayload) => {
+      if (!active) return;
+      void commitQuickEntryRef.current({
+        requestId: payload.requestId,
+        batchId: payload.batchId,
+        text: payload.text,
+        url: payload.url,
+        urlTitle: payload.urlTitle,
+        mentions: payload.mentions,
+        destination: payload.destination,
+        stagedTokens: payload.files,
+      }).catch((err: unknown) => {
+        setCaptureNotice({ message: `Quick Entry could not save: ${reason(err)}` });
+      });
+    });
+    return () => {
+      active = false;
+      void Promise.resolve(listener).then((unlisten) => { if (typeof unlisten === 'function') unlisten(); }, () => undefined);
+    };
+  }, []);
   const openLocal = useCallback((path: string) => go({ kind: 'graph', center: path }, true), [go]);
   const openNode = useCallback((node: GraphNode, newTab: boolean) => {
     if (node.kind === 'missing') {

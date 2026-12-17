@@ -11,5 +11,38 @@
 	<string>Epizen shows your calendar beside the time you log, and puts the tasks you plan into it.</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>Epizen shows your calendar beside the time you log, and puts the tasks you plan into it.</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Save to Epizen Today</string>
+			</dict>
+			<key>NSPortName</key>
+			<string>Epizen</string>
+			<key>NSMessage</key>
+			<string>saveToEpizen</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.file-url</string>
+				<string>public.url</string>
+				<string>public.utf8-plain-text</string>
+				<string>NSFilenamesPboardType</string>
+				<string>NSStringPboardType</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>dev.epizen.desktop.capture</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>epizen</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

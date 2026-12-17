@@ -20,6 +20,10 @@ fn main() {
                 println!("cargo:rustc-link-lib=static=clang_rt.osx");
             }
         }
+        println!("cargo:rerun-if-changed=native/MacCapture.m");
+        cc::Build::new().file("native/MacCapture.m").flag("-fobjc-arc").compile("epizen_mac_capture");
+        println!("cargo:rustc-link-lib=framework=AppKit");
+        println!("cargo:rustc-link-lib=framework=Carbon");
         let source = "native/LocalSpeech.swift";
         println!("cargo:rerun-if-changed={source}");
         println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
