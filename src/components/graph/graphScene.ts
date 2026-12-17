@@ -21,6 +21,8 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 
 /** One scene per canvas. Simulated coordinates, gesture state and the camera stay out of React
  * so moving the pointer never rebuilds the layout or mutates a shared vault graph. */
+export const GRAPH_WORKER_NODE_THRESHOLD = 300;
+
 export class GraphScene {
   private readonly simulation = graphSimulation<ProjectedNode>();
   private readonly listeners = new AbortController();
@@ -207,7 +209,7 @@ export class GraphScene {
     this.worker?.terminate();
     this.worker = undefined;
     this.awaitingLayout = false;
-    if (this.nodes.length < 1000 || typeof Worker === 'undefined') return;
+    if (this.nodes.length < GRAPH_WORKER_NODE_THRESHOLD || typeof Worker === 'undefined') return;
     // Pass only geometry. The UI owns the camera, hit testing and the dragged position.
     try {
       const worker = new Worker(new URL('./graphLayout.worker.ts', import.meta.url), { type: 'module' });

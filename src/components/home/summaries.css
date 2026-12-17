@@ -7,7 +7,7 @@
 .summaries-eyebrow { color: var(--text-faint); font-size: 10px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; }
 .summaries-year { display: flex; flex-wrap: wrap; gap: 6px; }
 .summaries-list { display: grid; gap: 12px; }
-.summaries-month { padding: 20px 24px; }
+.summaries-month { padding: 20px 24px; content-visibility: auto; contain-intrinsic-size: auto 220px; }
 .summaries-month-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .summaries-month-head > div { display: flex; align-items: baseline; gap: 12px; }
 .summaries-month-number { color: var(--text-faint); font: 11px var(--font-mono); }

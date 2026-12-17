@@ -23,20 +23,27 @@ describe('the CSS', () => {
     expect(sheets.length).toBeGreaterThan(3);
   });
 
-  // Small, strictly bounded surfaces (<= 520px): cover badges, chips, and compact floating
-  // popovers/toolbars. Never a backdrop, overlay, sidebar, tray window, or anything that can
-  // approach WebKit's 4096-device-pixel limit on 5K displays.
+  // Small, strictly bounded non-repeating surfaces (<= 520px): compact floating popovers,
+  // toolbars, and single-instance dialog chips. Never a backdrop, overlay, sidebar, tray window,
+  // or repeating scrolling grid badge (which stacks dozens of live WKWebView backdrop surfaces).
   const SMALL = [
-    '.cover-rating', '.quest-sphere', '.quest-tier', '.quest-when', '.quest-dialog-chip', '.quest-dialog-close', '.library-badge', '.media-kind-badge', '.media-genre',
+    '.quest-dialog-chip', '.quest-dialog-close', '.media-genre',
     '.tab-menu', '.tool-menu', '.date-picker.glass', '.note-format-tools', '.format-palette', '.base-popover', '.composer-category-menu',
   ];
 
-  it('blurs behind small things only, never behind something as big as the window', () => {
+  it('blurs behind small non-repeating floating surfaces only, never windows or scrolling grids', () => {
     const offenders = sheets.flatMap((file) =>
       rules(readFileSync(file, 'utf8'))
         .filter(({ selector, body }) => /backdrop-filter\s*:\s*(?!none)/.test(body) && !selector.split(',').every((part) => SMALL.includes(part.trim())))
         .map(({ selector }) => `${relative(src, file)}: ${selector}`),
     );
     expect(offenders).toEqual([]);
+  });
+
+  it('animates the ambient gradient via GPU-composited transform instead of background-position', () => {
+    const styles = readFileSync(join(src, 'styles.css'), 'utf8');
+    const ambient = /@keyframes\s+epizen-ambient\s*\{([\s\S]*?)\}\s*\}/.exec(styles)?.[1] ?? '';
+    expect(ambient).toContain('transform');
+    expect(ambient).not.toContain('background-position');
   });
 });

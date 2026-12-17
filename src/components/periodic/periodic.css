@@ -2412,6 +2412,8 @@ button.heatmap-cell:hover {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
   border-color: color-mix(in srgb, var(--tier) 22%, transparent);
   transition:
     transform var(--motion-state) var(--snap),
@@ -2480,8 +2482,7 @@ button.heatmap-cell:hover {
   padding: 3px 9px;
   border: 1px solid rgb(255 255 255 / 14%);
   border-radius: 999px;
-  background: rgb(12 14 16 / 55%);
-  backdrop-filter: blur(6px);
+  background: rgb(12 14 16 / 78%);
   font: 600 10px var(--font-mono);
   letter-spacing: 0.08em;
   text-transform: uppercase;

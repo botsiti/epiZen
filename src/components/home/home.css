@@ -437,8 +437,7 @@
   padding: 2px 8px;
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--palette-bg) 68%, transparent);
-  backdrop-filter: var(--glass-blur-chip);
+  background: color-mix(in srgb, var(--palette-bg) 82%, transparent);
   box-shadow: var(--rim-specular-soft), var(--shadow-control);
   color: var(--accent);
   font: 600 12.5px/1.25 var(--numbers);

@@ -694,6 +694,11 @@
   min-width: 0;
 }
 
+.library-grid > li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 260px;
+}
+
 .library-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -770,8 +775,7 @@
   padding: 3px 8px;
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--palette-bg) 68%, transparent);
-  backdrop-filter: var(--glass-blur-chip);
+  background: color-mix(in srgb, var(--palette-bg) 82%, transparent);
   color: var(--accent);
   font: 600 12.5px/1.2 var(--numbers);
   font-variant-numeric: tabular-nums;
@@ -1116,9 +1120,9 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  filter: blur(64px) saturate(1.35) brightness(0.85);
+  filter: blur(20px) saturate(1.35) brightness(0.85);
   opacity: 0.7;
-  transform: scale(1.1);
+  transform: scale(1.12);
 }
 
 .media-veil {
@@ -2334,6 +2338,8 @@
 .library-row {
   position: relative;
   height: 64px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
   border-radius: 10px;
   color: var(--text-muted);
   cursor: pointer;

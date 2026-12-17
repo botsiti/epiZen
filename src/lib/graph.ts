@@ -131,7 +131,57 @@ export function localGraph(graph: Graph, center: string, depth = 1): Graph {
 
 export const endOf = (end: string | GraphNode) => (typeof end === 'string' ? end : end.id);
 
+function mixInt(h: number, v: number): number {
+  return Math.imul(h ^ v, 16777619) >>> 0;
+}
+
+function mixStr(h: number, value: string | undefined): number {
+  let out = mixInt(h, 0xff);
+  if (!value) return out;
+  for (let i = 0; i < value.length; i++) {
+    out = Math.imul(out ^ value.charCodeAt(i), 16777619) >>> 0;
+  }
+  return out;
+}
+
 /** Changes only when the graph's notes, colours, sizes or links do, so a graph that is the same isn't laid out again. */
 export function graphKey(graph: Graph): string {
-  return JSON.stringify([graph.nodes.map((node) => [node.id, node.group, node.radius, node.degree, node.title, node.color, node.kind, node.path, node.created]), graph.links.map((link) => [endOf(link.source), endOf(link.target), link.reverse])]);
+  // Dual 32-bit FNV-1a (64-bit structural fingerprint) avoids allocating massive nested JSON arrays.
+  let h1 = 2166136261 >>> 0;
+  let h2 = 374761393 >>> 0;
+  for (let i = 0; i < graph.nodes.length; i++) {
+    const node = graph.nodes[i]!;
+    h1 = mixStr(h1, node.id);
+    h1 = mixInt(h1, node.group);
+    h1 = mixInt(h1, Math.round(node.radius * 100));
+    h1 = mixInt(h1, node.degree);
+    h1 = mixStr(h1, node.title);
+    h1 = mixStr(h1, node.color);
+    h1 = mixStr(h1, node.kind);
+    h1 = mixStr(h1, node.path);
+    h1 = mixInt(h1, node.created ?? -1);
+
+    h2 = mixInt(h2, i + 1);
+    h2 = mixStr(h2, node.id);
+    h2 = mixStr(h2, node.color);
+    h2 = mixStr(h2, node.title);
+    h2 = mixInt(h2, (node.group << 16) ^ node.degree ^ Math.round(node.radius * 10));
+    h2 = mixInt(h2, node.created ?? 0);
+  }
+  h1 = mixInt(h1, 0x7fffffff);
+  h2 = mixInt(h2, 0x5f3759df);
+  for (let i = 0; i < graph.links.length; i++) {
+    const link = graph.links[i]!;
+    const s = endOf(link.source);
+    const t = endOf(link.target);
+    const rev = link.reverse ? 1 : 0;
+    h1 = mixStr(h1, s);
+    h1 = mixStr(h1, t);
+    h1 = mixInt(h1, rev);
+    h2 = mixInt(h2, i + 1);
+    h2 = mixStr(h2, t);
+    h2 = mixStr(h2, s);
+    h2 = mixInt(h2, rev ^ 0x55);
+  }
+  return `${graph.nodes.length}:${graph.links.length}:${h1.toString(36)}:${h2.toString(36)}`;
 }
