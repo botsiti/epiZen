@@ -1,5 +1,6 @@
 import { memo, useEffect, useState, useSyncExternalStore } from 'react';
-import { fetchImageIntoVault, readNote, writeNote, type VaultFile } from '../../lib/api';
+import { fetchImageIntoVault, readNote, writeNote, type NoteText, type VaultFile } from '../../lib/api';
+import type { VaultDelta } from '../../lib/vaultDelta';
 import { coverFills } from '../../lib/coverEdits';
 import { CoverRun, foundOf, type Row, type RowStatus } from '../../lib/coverRun';
 import { describe } from '../../lib/covers';
@@ -18,7 +19,7 @@ interface Props {
   scope: string;
   onClose: () => void;
   /** Covers were saved: read the vault again. */
-  onSaved: () => Promise<void>;
+  onSaved: (delta?: VaultDelta) => Promise<void> | void;
 }
 
 type Filter = 'all' | 'sure' | 'unsure' | 'none' | 'failed';
@@ -48,12 +49,32 @@ const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
  * the sheet is open, and stops when it closes.
  */
 export function FindCovers({ entries, files, vaultRoot, scope, onClose, onSaved }: Props) {
-  const [run] = useState(() => new CoverRun(entries, files, {
-    ask: coverAsk(), hasImage: hasRemoteImage,
-    readNote: (path) => readNote(path, vaultRoot),
-    fetchImageIntoVault: (url, path) => fetchImageIntoVault(url, path, vaultRoot),
-    writeNote: (path, text, expected) => writeNote(path, text, expected, vaultRoot),
-  }));
+  const [{ run, saveWithDelta }] = useState(() => {
+    const savedFiles: VaultFile[] = [];
+    const savedNotes: NoteText[] = [];
+    const instance = new CoverRun(entries, files, {
+      ask: coverAsk(), hasImage: hasRemoteImage,
+      readNote: (path) => readNote(path, vaultRoot),
+      fetchImageIntoVault: async (url, path) => {
+        const savedPath = await fetchImageIntoVault(url, path, vaultRoot);
+        savedFiles.push({ path: savedPath, kind: 'image', modified: Date.now() });
+        return savedPath;
+      },
+      writeNote: async (path, text, expected) => {
+        await writeNote(path, text, expected, vaultRoot);
+        savedNotes.push({ path, text });
+      },
+    });
+    return {
+      run: instance,
+      saveWithDelta: async () => {
+        savedFiles.length = 0;
+        savedNotes.length = 0;
+        const count = await instance.save();
+        return { count, delta: { files: [...savedFiles], notes: [...savedNotes] } };
+      },
+    };
+  });
   // The files as they are now, for naming each new cover: saving reads the vault again.
   useEffect(() => run.setFiles(files), [run, files]);
   useEffect(() => {
@@ -98,9 +119,9 @@ export function FindCovers({ entries, files, vaultRoot, scope, onClose, onSaved 
   useEscape(close);
   const save = async () => {
     setLeaving(false);
-    const count = await run.save();
+    const { count, delta } = await saveWithDelta();
     setSaved(count);
-    if (count) await onSaved();
+    if (count) await onSaved(delta);
   };
   const shown = rows.filter((row) => shows(filter, row));
 

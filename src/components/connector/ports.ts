@@ -24,6 +24,7 @@ export interface Host extends Workspace {
   navigate: (plugin: string) => void;
   refresh: () => Promise<void>;
   saved: (path: string, text: string) => void;
+  upsertFile?: (file: api.VaultFile, text?: string) => void;
   newDayText: (date: Date) => Promise<string>;
 }
 
@@ -85,20 +86,26 @@ export function agentPorts(get: () => Host, review: (item?: Review) => void): Po
         signal.throwIfAborted();
         const { root } = change;
         if (root !== get().context.root) throw new Error('Vault changed.');
+        let savedCover: string | undefined;
         if (change.kind === 'note') {
           const { path, before, artwork } = change;
-          const after = artwork ? withSavedCover(change, await api.assistantPrepareCover({ id, root, note: path, path: artwork.path, url: artwork.url })) : change.after;
+          if (artwork) {
+            savedCover = await api.assistantPrepareCover({ id, root, note: path, path: artwork.path, url: artwork.url });
+          }
+          const after = savedCover ? withSavedCover(change, savedCover) : change.after;
           signal.throwIfAborted();
           if (get().editing === path || get().context.root !== root || (artwork && !get().plugins.library)) throw new Error('Workspace changed. Review before saving.');
           await api.assistantApplyNote({ id, root, path, before, after });
-          if (!signal.aborted) get().saved(path, after);
+          if (!signal.aborted) {
+            get().saved(path, after);
+            if (savedCover) get().upsertFile?.({ path: savedCover, kind: 'image', modified: Date.now() });
+          }
         } else {
           const { calendar, title, start, end, notes, timeZone, avoidConflicts } = change;
           await api.assistantApplyCalendar({ id, root, calendar, title, start, end, notes, timeZone, avoidConflicts });
         }
-        // The workspace already indexes the exact text we saved. A new folder
-        // or cover also changes the file inventory.
-        if (!signal.aborted && change.kind === 'note' && (change.artwork ||
+        // Fallback refresh only if caller did not supply incremental file upsert and a cover/folder was added.
+        if (!signal.aborted && change.kind === 'note' && !get().upsertFile && (change.artwork ||
           (change.before === null && noteFolder(change.path) && !get().folders.includes(noteFolder(change.path))))) {
           try { await get().refresh(); }
           catch { return { warning: 'Saved. Refresh Epizen to reload the workspace.' }; }

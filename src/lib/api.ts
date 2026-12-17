@@ -57,6 +57,17 @@ export const readVaultSnapshot = (root: string) => invoke<VaultSnapshot>('read_v
 
 /** Every note's text in one call. A note that isn't UTF-8 text is left out. */
 export const readAllNotes = () => invoke<NoteText[]>('read_all_notes');
+/** Reads only requested paths (or notes matching case-insensitive needles) without full-vault IPC. */
+export const readNotesBatch = (
+  paths: string[],
+  root?: string,
+  options?: { needles?: string[]; alwaysInclude?: string[] },
+) => invoke<NoteText[]>('read_notes_batch', {
+  paths,
+  root,
+  needles: options?.needles,
+  alwaysInclude: options?.alwaysInclude,
+});
 
 // The note writes go through src-tauri/src/vault.rs: a new note never replaces a file, and
 // a note's text is replaced only while it still holds `expected`. Covers are saved separately below.

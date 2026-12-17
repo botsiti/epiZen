@@ -1,3 +1,4 @@
+import type { VaultDelta } from '../lib/vaultDelta';
 import { hasPeriodicDashboard } from '../lib/periodic';
 import { setMediaLists } from '../lib/mediaProperties';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -68,7 +69,7 @@ interface ViewProps extends NoteProps {
   periodic?: PeriodicSpec;
   /** For a note in one of the library's folders: its kind. A rated one opens as a media page. */
   genreSuggestions?: string[];
-  media?: { spec: KindSpec; onOpenLibrary: () => void; onCoverSaved: () => Promise<void> };
+  media?: { spec: KindSpec; onOpenLibrary: () => void; onCoverSaved: (delta?: VaultDelta) => Promise<void> | void };
   onOpenNote: (path: string) => void;
   /** Opens a day, week or month, creating its note from the template if it has none. */
   onOpenPeriod: PeriodicActions['onOpenPeriod'];

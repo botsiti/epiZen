@@ -387,9 +387,6 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
         await serializeWrite(normalized.path, async () => {
           const openRoot = await verifyOpenRoot();
           await writeLessonToDisk(normalized, openRoot);
-          if (current.current.vaultRoot === vaultRoot) {
-            await current.current.onRefreshVault();
-          }
         });
         return { ok: true, lesson: normalized };
       } catch (error) {
@@ -409,7 +406,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
         if (mounted.current) setBusyAction(undefined);
       }
     },
-    [serializeWrite, verifyOpenRoot, writeLessonToDisk, vaultRoot],
+    [serializeWrite, verifyOpenRoot, writeLessonToDisk],
   );
 
   const recoverConflictAsCopy = useCallback(
@@ -443,7 +440,6 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
           knownLessonBaselines.current.set(recoveredLesson.path, markdown);
           if (current.current.vaultRoot === vaultRoot) {
             state.onNoteSaved(recoveredLesson.path, markdown);
-            await state.onRefreshVault();
           }
         });
         if (mounted.current) setConflict(undefined);
@@ -506,9 +502,6 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
           const openRoot = await verifyOpenRoot();
           await writeLessonToDisk(preSaveLesson, openRoot);
           await linkDailyNoteActivity(openRoot, preSaveLesson.path, preSaveLesson.title);
-          if (current.current.vaultRoot === vaultRoot) {
-            await current.current.onRefreshVault();
-          }
         });
       } catch (error) {
         if (mounted.current) {
@@ -545,9 +538,6 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
               () => serializeProfile(updatedProfile, current.current.cleanFolder),
               (existing) => updateProfileMarkdown(existing, updatedProfile, current.current.cleanFolder),
             );
-            if (current.current.vaultRoot === vaultRoot) {
-              await current.current.onRefreshVault();
-            }
           }).catch(() => undefined);
         }
         if (mounted.current) setBusyAction(undefined);
@@ -602,9 +592,6 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
               () => serializeProfile(nextProfile, current.current.cleanFolder),
               (existing) => updateProfileMarkdown(existing, nextProfile, current.current.cleanFolder),
             );
-          }
-          if (current.current.vaultRoot === vaultRoot) {
-            await current.current.onRefreshVault();
           }
         });
 
@@ -717,7 +704,6 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
       writeLessonToDisk,
       linkDailyNoteActivity,
       upsertManagedNote,
-      vaultRoot,
     ],
   );
 
@@ -766,9 +752,6 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
             () => serializeProfile(profileToSave, state.cleanFolder),
             (existing) => updateProfileMarkdown(existing, profileToSave, state.cleanFolder),
           );
-          if (current.current.vaultRoot === vaultRoot) {
-            await current.current.onRefreshVault();
-          }
         });
         if (mounted.current) {
           setLastSavedAssessmentPath(assessmentPath);
@@ -910,9 +893,6 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
             () => serializeProfile(upgradedProfile, current.current.cleanFolder),
             (existing) => updateProfileMarkdown(existing, upgradedProfile, current.current.cleanFolder),
           );
-          if (current.current.vaultRoot === vaultRoot) {
-            await current.current.onRefreshVault();
-          }
         });
 
         return upgradedResult;
@@ -946,9 +926,6 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
             () => serializeProfile(manualProfile, state.cleanFolder),
             (existing) => updateProfileMarkdown(existing, manualProfile, state.cleanFolder),
           );
-          if (current.current.vaultRoot === vaultRoot) {
-            await current.current.onRefreshVault();
-          }
         });
         return true;
       } catch (error) {
@@ -958,7 +935,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
         if (mounted.current) setBusyAction(undefined);
       }
     },
-    [serializeWrite, verifyOpenRoot, upsertManagedNote, vaultRoot],
+    [serializeWrite, verifyOpenRoot, upsertManagedNote],
   );
 
   /**
@@ -1011,9 +988,6 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
             }
           }
 
-          if (current.current.vaultRoot === vaultRoot) {
-            await current.current.onRefreshVault();
-          }
         });
         return { ok: true, path: notePath };
       } catch (error) {
@@ -1043,7 +1017,6 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
             await writeNoteScoped(openRoot, studyNotePath, next, source);
             if (current.current.vaultRoot === vaultRoot) {
               current.current.onNoteSaved(studyNotePath, next);
-              await current.current.onRefreshVault();
             }
           }
         });
@@ -1079,7 +1052,6 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
         await createNote(guidePath, markdown, openRoot);
         if (current.current.vaultRoot === vaultRoot) {
           state.onNoteSaved(guidePath, markdown);
-          await state.onRefreshVault();
         }
       });
       return guidePath;

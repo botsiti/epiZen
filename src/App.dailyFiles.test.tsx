@@ -33,12 +33,27 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
     } };
   }
   let panel: PanelView | undefined;
+  let snapshotReads = 0;
   mockIPC((command, args) => {
     const { path, text, expected, patch } = args as { path: string; text: string; expected: string; patch: Settings };
     switch (command) {
       case 'tray_publish': panel = (args as { status: { panel?: PanelView } }).status.panel; return;
       case 'vault_status': return { state: 'open', root, name: 'Test', dailyNaming: { folder: 'Calendar', format: 'YYYY/[days ]YYYY/DD.MM.YYYY' } };
-      case 'read_vault_snapshot': return { files: [...notes.keys()].map((path) => ({ path, kind: 'note' })), folders: ['Notes', 'Notes/Projects'], notes: [...notes].map(([path, text]) => ({ path, text })) };
+      case 'read_vault_snapshot': snapshotReads += 1; return { files: [...notes.keys()].map((path) => ({ path, kind: 'note' })), folders: ['Notes', 'Notes/Projects'], notes: [...notes].map(([path, text]) => ({ path, text })) };
+      case 'read_notes_batch': {
+        const { paths = [], needles = [], alwaysInclude = [] } = args as { paths?: string[]; needles?: string[]; alwaysInclude?: string[] };
+        const lowered = needles.filter(Boolean).map((n) => n.toLowerCase());
+        const always = new Set(alwaysInclude);
+        const candidates = lowered.length && !paths.length
+          ? [...new Set([...notes.keys(), ...alwaysInclude])]
+          : [...new Set([...paths, ...alwaysInclude])];
+        return candidates.flatMap((notePath) => {
+          const content = notes.get(notePath);
+          if (content === undefined) return [];
+          if (lowered.length && !always.has(notePath) && !lowered.some((needle) => content.toLowerCase().includes(needle))) return [];
+          return [{ path: notePath, text: content }];
+        });
+      }
       case 'list_files': return [...notes.keys()].map((path) => ({ path, kind: 'note' }));
       case 'read_all_notes': return [...notes].map(([path, text]) => ({ path, text }));
       case 'list_folders': return ['Notes', 'Notes/Projects'];
@@ -72,7 +87,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
   Element.prototype.scrollTo = vi.fn();
   const user = userEvent.setup();
   render(<App />);
-  return { notes, settings, user, panel: () => panel };
+  return { notes, settings, user, panel: () => panel, snapshotReads: () => snapshotReads };
 }
 
 afterEach(async () => {
@@ -352,4 +367,16 @@ it('includes enabled Language and Search in Commands with the explorer closed', 
   expect(within(picker).getByRole('button', { name: 'Language' })).toBeVisible();
   await user.click(within(picker).getByRole('button', { name: 'Search' }));
   expect(await screen.findByRole('searchbox', { name: 'Search in all files' })).toHaveFocus();
+});
+
+it('applies incremental deltas for periodic note creation without triggering full read_vault_snapshot reloads', async () => {
+  const { user, notes, snapshotReads } = workspace();
+  await screen.findByTestId('markdown-home');
+  expect(snapshotReads()).toBe(1);
+  command('p', true);
+  const picker = await screen.findByRole('dialog', { name: 'Commands' });
+  await user.click(within(picker).getByRole('button', { name: 'Periodic notes' }));
+  await screen.findByTestId('periodic');
+  expect(notes.size).toBeGreaterThan(4);
+  expect(snapshotReads()).toBe(1);
 });

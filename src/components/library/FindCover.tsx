@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react';
 import { fetchImageIntoVault, readNote, writeNote, type VaultFile } from '../../lib/api';
+import type { VaultDelta } from '../../lib/vaultDelta';
 import { coverFills } from '../../lib/coverEdits';
 import { foundOf, saveFound } from '../../lib/coverRun';
 import { findCover, rankResults, searchTitle, wantedOf, type Candidate } from '../../lib/covers';
@@ -23,7 +24,7 @@ interface Props {
   change: boolean;
   onClose: () => void;
   /** The cover was saved: read the vault again. */
-  onSaved: () => Promise<void>;
+  onSaved: (delta?: VaultDelta) => Promise<void> | void;
 }
 
 /** At most this many found covers are offered at once. */
@@ -126,12 +127,18 @@ export function FindCover({ spec, path, vaultRoot, text, files, change, onClose,
     setSaving(true);
     setError(undefined);
     try {
-      await saveFound({ path, expected: text, candidate: chosen, files, change }, {
-        readNote: (path) => readNote(path, vaultRoot),
-        fetchImageIntoVault: (url, path) => fetchImageIntoVault(url, path, vaultRoot),
-        writeNote: (path, text, expected) => writeNote(path, text, expected, vaultRoot),
+      let savedText: string | undefined;
+      const image = await saveFound({ path, expected: text, candidate: chosen, files, change }, {
+        readNote: (notePath) => readNote(notePath, vaultRoot),
+        fetchImageIntoVault: (url, imagePath) => fetchImageIntoVault(url, imagePath, vaultRoot),
+        writeNote: async (notePath, nextText, expected) => {
+          await writeNote(notePath, nextText, expected, vaultRoot);
+          savedText = nextText;
+        },
       });
-      await onSaved();
+      const addedFiles: VaultFile[] = [{ path: image, kind: 'image', modified: Date.now() }];
+      const updatedNotes = savedText !== undefined ? [{ path, text: savedText }] : [];
+      await onSaved({ files: addedFiles, notes: updatedNotes });
       onClose();
     } catch (err) {
       setSaving(false);

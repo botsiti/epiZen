@@ -7,6 +7,7 @@
 //! over it whole and only while the note still holds what the app read. Deleting a note moves
 //! it to a unique hidden trash folder, with the same expected-content check.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
@@ -288,14 +289,84 @@ impl Vault {
         Ok(self.read_listed_notes(&self.list_files()?))
     }
 
+    /// Reads a targeted set of notes without transferring unrelated notes over IPC.
+    ///
+    /// - When `needles` is empty, reads only `paths` + `always_include` (no vault directory walk).
+    /// - When `needles` is non-empty, reads `paths` (or walks the vault once if `paths` is empty)
+    ///   and returns every note whose path is in `always_include` or whose UTF-8 text contains at
+    ///   least one needle (case-insensitive).
+    pub fn read_notes_batch(
+        &self,
+        paths: &[String],
+        needles: &[String],
+        always_include: &[String],
+    ) -> Result<Vec<NoteText>, VaultError> {
+        let lowered: Vec<String> = needles
+            .iter()
+            .filter(|needle| !needle.is_empty())
+            .map(|needle| needle.to_lowercase())
+            .collect();
+        let always: HashSet<&str> = always_include.iter().map(String::as_str).collect();
+        let owned_candidates: Vec<String>;
+        let candidate_refs: Vec<&str> = if lowered.is_empty() {
+            let mut seen = HashSet::new();
+            paths
+                .iter()
+                .chain(always_include.iter())
+                .map(String::as_str)
+                .filter(|path| seen.insert(*path))
+                .collect()
+        } else if !paths.is_empty() {
+            let mut seen = HashSet::new();
+            paths
+                .iter()
+                .chain(always_include.iter())
+                .map(String::as_str)
+                .filter(|path| seen.insert(*path))
+                .collect()
+        } else {
+            owned_candidates = self
+                .list_files()?
+                .into_iter()
+                .filter(|file| file.kind == FileKind::Note)
+                .map(|file| file.path)
+                .collect();
+            let mut seen = HashSet::new();
+            owned_candidates
+                .iter()
+                .chain(always_include.iter())
+                .map(String::as_str)
+                .filter(|path| seen.insert(*path))
+                .collect()
+        };
+
+        Ok(self.read_note_paths_filtered(&candidate_refs, &lowered, &always))
+    }
+
     fn read_listed_notes(&self, files: &[VaultFile]) -> Vec<NoteText> {
         let paths: Vec<&str> = files.iter()
             .filter(|file| file.kind == FileKind::Note)
             .map(|file| file.path.as_str())
             .collect();
+        let empty = HashSet::new();
+        self.read_note_paths_filtered(&paths, &[], &empty)
+    }
+
+    fn read_note_paths_filtered(
+        &self,
+        paths: &[&str],
+        lowered_needles: &[String],
+        always_include: &HashSet<&str>,
+    ) -> Vec<NoteText> {
         let read = |chunk: &[&str]| -> Vec<NoteText> {
             chunk.iter().filter_map(|&path| {
                 let text = self.read_note(path).ok()?;
+                if !lowered_needles.is_empty() && !always_include.contains(path) {
+                    let hay = text.to_lowercase();
+                    if !lowered_needles.iter().any(|needle| hay.contains(needle.as_str())) {
+                        return None;
+                    }
+                }
                 Some(NoteText { path: path.to_owned(), text })
             }).collect()
         };
@@ -306,7 +377,7 @@ impl Vault {
         let workers = if budget < 2 { 1 } else {
             std::thread::available_parallelism().map_or(1, usize::from).min(budget)
         };
-        if workers == 1 { return read(&paths); }
+        if workers == 1 { return read(paths); }
 
         std::thread::scope(|scope| {
             let jobs: Vec<_> = paths.chunks(paths.len().div_ceil(workers)).map(|chunk| {
@@ -1872,6 +1943,50 @@ mod tests {
         assert_eq!(vault.read_note("day-2.md").unwrap(), "outside edit");
         assert_eq!(vault.read_note("habit.md").unwrap(), "definition");
         assert!(!dir.path().join(".trash").exists());
+    }
+
+    #[test]
+    fn read_notes_batch_reads_only_requested_or_matching_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        vault.create_note("Target.md", "Primary note").unwrap();
+        vault.create_note("Backlink.md", "References [[Target]] here").unwrap();
+        vault.create_note("HabitDay.md", "Check-in [habit::h-1]").unwrap();
+        vault.create_note("Unrelated.md", "Nothing relevant here").unwrap();
+
+        // Direct path batch: no vault walk, deduplicated in order, skips missing/traversal.
+        let direct = vault
+            .read_notes_batch(
+                &[
+                    "Target.md".into(),
+                    "Missing.md".into(),
+                    "../escape.md".into(),
+                    "Target.md".into(),
+                ],
+                &[],
+                &[],
+            )
+            .unwrap();
+        assert_eq!(direct.len(), 1);
+        assert_eq!(direct[0].path, "Target.md");
+
+        // Filtered batch over provided path list: includes always_include + case-insensitive needle matches.
+        let filtered = vault
+            .read_notes_batch(
+                &["Target.md".into(), "Backlink.md".into(), "Unrelated.md".into()],
+                &["target".into()],
+                &["Target.md".into()],
+            )
+            .unwrap();
+        let filtered_paths: Vec<&str> = filtered.iter().map(|n| n.path.as_str()).collect();
+        assert_eq!(filtered_paths, vec!["Target.md", "Backlink.md"]);
+
+        // Vault scan with needle + always_include (used for habit deletion).
+        let scanned = vault
+            .read_notes_batch(&[], &["[habit::h-1]".into()], &["Target.md".into()])
+            .unwrap();
+        let scanned_paths: Vec<&str> = scanned.iter().map(|n| n.path.as_str()).collect();
+        assert_eq!(scanned_paths, vec!["HabitDay.md", "Target.md"]);
     }
 
 }
