@@ -1,6 +1,6 @@
 import { addDays, addMonths, day as makeDay, formatDate, startOfMonth, startOfWeek } from './dates';
+import { effectiveTaskMinutes } from './day';
 import type { DayEntry } from './rollup';
-import type { PomodoroRecord } from './timer';
 
 export type PomodoroPeriod = 'today' | 'week' | 'month' | 'year';
 
@@ -64,49 +64,36 @@ export interface PomodoroDashboardStats {
 const isoOf = (date: Date) => formatDate(date, 'YYYY-MM-DD');
 
 /**
- * Combines completed Pomodoro records from settings with logged focus time blocks from daily
- * notes, deduplicating exact `(day, start, end)` intervals so nothing is ever counted twice.
+ * Collects focus sessions solely from daily-note Markdown time blocks, bounded by each task's
+ * authoritative `effectiveTaskMinutes`. Deleted or zeroed tasks and trimmed blocks never leave
+ * phantom hours behind.
  */
-export function collectPomodoroSessions(
-  days: readonly DayEntry[],
-  history: readonly PomodoroRecord[] = [],
-  vault?: string,
-): PomodoroSession[] {
+export function collectPomodoroSessions(days: readonly DayEntry[]): PomodoroSession[] {
   const seen = new Set<string>();
   const sessions: PomodoroSession[] = [];
-
-  for (const record of history) {
-    if (vault && record.vault && record.vault !== vault) continue;
-    const key = `${record.day}@${record.start}-${record.end}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    sessions.push({
-      id: record.id,
-      day: record.day,
-      start: record.start,
-      end: record.end,
-      minutes: Math.max(1, Math.round(record.minutes)),
-      category: (record.category?.trim() || 'other').toLowerCase(),
-      taskLabel: record.taskLabel,
-      source: 'pomodoro',
-    });
-  }
 
   for (const entry of days) {
     if (!entry.day) continue;
     const dayIso = isoOf(entry.date);
     for (const task of entry.day.tasks) {
+      let remaining = effectiveTaskMinutes(task);
+      if (remaining <= 0) continue;
       const cat = (task.category?.name.trim() || 'other').toLowerCase();
       for (const block of task.blocks) {
-        const duration = Math.max(1, block.end - block.start);
-        const key = `${dayIso}@${block.start}-${block.end}`;
+        if (remaining <= 0) break;
+        const rawDuration = block.end - block.start;
+        if (rawDuration < 1) continue;
+        const duration = Math.min(remaining, rawDuration);
+        const end = block.start + duration;
+        remaining -= duration;
+        const key = `${dayIso}@${block.start}-${end}`;
         if (seen.has(key)) continue;
         seen.add(key);
         sessions.push({
           id: `${dayIso}:${task.line}:${block.line}`,
           day: dayIso,
           start: block.start,
-          end: block.end,
+          end,
           minutes: duration,
           category: cat,
           taskLabel: task.label,
@@ -172,12 +159,10 @@ function summarizePeriod(
 /** Computes Today, This week, This month and This year Pomodoro counts, buckets and categories. */
 export function buildPomodoroStats(
   days: readonly DayEntry[],
-  history: readonly PomodoroRecord[] = [],
   today: Date = new Date(),
-  vault?: string,
   currentHour?: number,
 ): PomodoroDashboardStats {
-  const all = collectPomodoroSessions(days, history, vault);
+  const all = collectPomodoroSessions(days);
   const todayIso = isoOf(today);
 
   // 1. Today (hourly buckets, at least 07..22, expanding if sessions exist earlier/later).

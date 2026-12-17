@@ -6,7 +6,7 @@ import { addDays, formatDate, isoWeek, parseDate, sameDay, startOfWeek } from '.
 import { parseTasks, toggleTask } from '../../lib/dashboard';
 import { calendarOnlySource, occurrenceFocusId, occurrenceTask, dailyCalendarTasks, trackOccurrence, NO_CALENDAR_IMPORT, type DailyCalendarImport } from '../../lib/dailyCalendarImport';
 import { textIdentity } from '../../lib/text';
-import { formatMinutes, parseDay, type DaySubtask } from '../../lib/day';
+import { formatMinutes, parseDay, type DaySubtask, type TimeBlock } from '../../lib/day';
 import type { CalendarEvent, CalendarEventChange } from '../../lib/api';
 import { allDayOn, calendarFor, parseTaskUrl, planText, planTimes, plansOn, taskUrl, type PlanBlock, type TaskLink } from '../../lib/plans';
 import { rollup, type DayEntry } from '../../lib/rollup';
@@ -17,7 +17,7 @@ import { useNow } from './useNow';
 import { DEFAULT_HOURS, shownHours, type Hours } from '../../lib/schedule';
 import { CalendarActivity, CalendarDayHours } from './CalendarDetails';
 import { addTask, syncPlanDone } from '../../lib/edits';
-import { addSubtask, addTaskWithFocusId, confirmedStepLine, deleteSubtask, editSubtask, editTask, findTask, focusIdOf, newTaskLabel, withFocusId, type TaskEdit } from '../../lib/timeblocks';
+import { addSubtask, addTaskWithFocusId, confirmedStepLine, deleteBlock, deleteSubtask, editBlock, editSubtask, editTask, findTask, focusIdOf, newTaskLabel, withFocusId, type TaskEdit } from '../../lib/timeblocks';
 import { dayKey } from '../../lib/timer';
 import { CountUp } from '../periodic/motion';
 import { primeChime } from './chime';
@@ -377,6 +377,22 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
       onDeleteSubtask: (step: DaySubtask) => writeStep(path, (text) => deleteSubtask(text, confirmedStepLine(text, step))),
     };
   };
+  const mutateBlockOn = (path: string, initial: DayTaskRef, mutate: (text: string, ref: DayTaskRef['ref']) => string) =>
+    writeStep(path, (text) => {
+      const current = activeTaskRef.current ?? initial;
+      const next = mutate(text, current.ref);
+      const nextLines = next.split('\n').map((line) => line.replace(/\r$/, ''));
+      const id = focusIdOf(current.ref.text);
+      const parsed = parseDay(next).tasks;
+      const updated = (id ? parsed.find((item) => focusIdOf(nextLines[item.line] ?? '') === id) : undefined)
+        ?? parsed.find((item) => item.line === current.ref.line);
+      if (updated) activeTaskRef.current = { task: updated, ref: { line: updated.line, text: nextLines[updated.line] ?? '' } };
+      return next;
+    });
+  const editBlockOn = (path: string, initial: DayTaskRef, block: TimeBlock, start: number, end: number) =>
+    mutateBlockOn(path, initial, (text, ref) => editBlock(text, ref, block.line, start, end));
+  const deleteBlockOn = (path: string, initial: DayTaskRef, block: TimeBlock) =>
+    mutateBlockOn(path, initial, (text, ref) => deleteBlock(text, ref, block.line));
   const planRange = editingPlan?.event.allDay ? `${formatDate(occurrenceDay(editingPlan.event, zone), 'D MMM YYYY')} · All day` : editingPlan && new Intl.DateTimeFormat('en-GB', {
     timeZone: zone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).formatRange(editingPlan.event.start, editingPlan.event.end);
@@ -585,6 +601,8 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
           onCancel={closeDialog}
           onSave={(edit, done) => editOn(dialog.date, dialog.item, edit, done)}
           {...subtaskHandlers(editPath)}
+          onEditBlock={editPath ? (block, start, end) => editBlockOn(editPath, dialog.item, block, start, end) : undefined}
+          onDeleteBlock={editPath ? (block) => deleteBlockOn(editPath, dialog.item, block) : undefined}
           onAddSubtask={editPath ? (words) => addStepTo(editPath, dialog.item, words) : undefined}
           onDeleteTask={editPath ? () => deleteTaskNow({ path: editPath, date: dialog.date, ref: (activeTaskRef.current ?? dialog.item).ref }) : undefined}
         />
@@ -602,6 +620,8 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
           onCancel={closeDialog}
           onSave={(edit, done) => editOn(occurrenceDay(editingPlan.event, zone), linkedTask, edit, done, taskLink, editingPlan.event)}
           {...subtaskHandlers(taskLink.note)}
+          onEditBlock={(block, start, end) => editBlockOn(taskLink.note, linkedTask, block, start, end)}
+          onDeleteBlock={(block) => deleteBlockOn(taskLink.note, linkedTask, block)}
           onAddSubtask={(words) => addStepTo(taskLink.note, linkedTask, words)}
           onRemoveFromCalendar={editingPlan.event.writable ? () => removeEventNow() : undefined}
           onDeleteTask={editingPlan.canTrack || editingPlan.event.writable ? () => deleteTaskNow({

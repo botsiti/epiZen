@@ -8,7 +8,6 @@ import { formatMinutes } from '../../lib/day';
 import { addDays, addMonths, day, formatDate, startOfMonth, startOfWeek } from '../../lib/dates';
 import { earned, penalty, questsIn, questXp, type Quest, type QuestChange, type QuestEntry } from '../../lib/quests';
 import { rollup, type DayEntry } from '../../lib/rollup';
-import type { PomodoroRecord } from '../../lib/timer';
 import { Donut } from '../periodic/charts';
 import { QuestBoard } from '../periodic/Quests';
 import { Character } from './Character';
@@ -76,8 +75,6 @@ export function StatisticsPage({
   showHabits,
   showQuestXp,
   rewards,
-  pomodoroHistory,
-  vault,
 }: {
   showQuestXp?: boolean;
   rewards?: RewardSettings;
@@ -85,8 +82,6 @@ export function StatisticsPage({
   dayOf: (date: Date) => DayEntry;
   today: Date;
   showHabits: boolean;
-  pomodoroHistory?: readonly PomodoroRecord[];
-  vault?: string;
 }) {
   const display = usePluginDisplay('statistics');
   const taskColor = useTaskColor();
@@ -108,7 +103,7 @@ export function StatisticsPage({
         {(['Focus time', 'Pomodoro'] as const).map((view) => <button key={view} className={focusView === view ? 'chip-filter is-on' : 'chip-filter'} aria-pressed={focusView === view} onClick={() => setFocusView(view)}>{view}</button>)}
       </div>
     </div>
-    {focusView === 'Pomodoro' ? <PomodoroStats embedded days={days} history={pomodoroHistory} today={today} vault={vault} /> : <>
+    {focusView === 'Pomodoro' ? <PomodoroStats embedded days={days} today={today} /> : <>
       <div className="insight-controls">
       <div className="insight-range" role="group" aria-label="Focus period">{(['Weekly', 'Monthly', 'Yearly'] as const).map((item) => <button key={item} className={range === item ? 'chip-filter is-on' : 'chip-filter'} aria-pressed={range === item} onClick={() => setRange(item)}>{item}</button>)}</div>
       <div className="insight-period"><button className="shelf-all" onClick={() => changePeriod(-1)} aria-label="Previous focus period">←</button><strong>{periodLabel}</strong><button className="shelf-all" onClick={() => changePeriod(1)} aria-label="Next focus period">→</button></div>

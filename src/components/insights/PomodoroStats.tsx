@@ -2,7 +2,6 @@ import { useMemo, useState, type CSSProperties, type KeyboardEvent } from 'react
 import { formatMinutes } from '../../lib/day';
 import { buildPomodoroStats, type PomodoroBucket, type PomodoroPeriod } from '../../lib/pomodoroStats';
 import type { DayEntry } from '../../lib/rollup';
-import type { PomodoroRecord } from '../../lib/timer';
 import { useTaskColor } from '../CategoryColors';
 import { Donut } from '../periodic/charts';
 import { CountUp } from '../periodic/motion';
@@ -20,15 +19,13 @@ const pomoShort = (count: number) => (count === 1 ? '1 pomo' : `${count} pomos`)
 
 interface Props {
   days: readonly DayEntry[];
-  history?: readonly PomodoroRecord[];
   today: Date;
-  vault?: string;
   embedded?: boolean;
   onOpenStatistics?: () => void;
 }
 
 /** Visual Pomodoro statistics across Today, Week, Month and Year with category breakdown. */
-export function PomodoroStats({ days, history, today, vault, embedded, onOpenStatistics }: Props) {
+export function PomodoroStats({ days, today, embedded, onOpenStatistics }: Props) {
   const taskColor = useTaskColor();
   const [period, setPeriod] = useState<PomodoroPeriod>('today');
   const [inspectedKey, setInspectedKey] = useState<string>();
@@ -36,7 +33,7 @@ export function PomodoroStats({ days, history, today, vault, embedded, onOpenSta
   const [lockedCategory, setLockedCategory] = useState<string>();
   const [showAllCategories, setShowAllCategories] = useState(false);
 
-  const stats = useMemo(() => buildPomodoroStats(days, history, today, vault), [days, history, today, vault]);
+  const stats = useMemo(() => buildPomodoroStats(days, today), [days, today]);
   const active = stats.periods[period];
   const activeCategory = lockedCategory ?? hoveredCategory;
 

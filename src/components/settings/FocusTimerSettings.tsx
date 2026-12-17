@@ -31,7 +31,6 @@ interface Props {
   startProblem?: string;
   days: readonly DayEntry[];
   today: Date;
-  vault?: string;
   onTestNotification?: () => void;
   onOpenStatistics?: () => void;
 }
@@ -150,7 +149,6 @@ export function FocusTimerSettings({
   startProblem,
   days,
   today,
-  vault,
   onTestNotification,
   onOpenStatistics,
 }: Props) {
@@ -442,7 +440,7 @@ export function FocusTimerSettings({
       </section>
 
       {/* Band 3: Visual Pomodoro Statistics */}
-      <PomodoroStats days={days} history={timer.state.history} today={today} vault={vault} onOpenStatistics={onOpenStatistics} />
+      <PomodoroStats days={days} today={today} onOpenStatistics={onOpenStatistics} />
     </div>
   );
 }

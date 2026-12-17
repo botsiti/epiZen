@@ -49,6 +49,7 @@ function Harness({ initial = initialTimer(), onTestNotification }: { initial?: T
     retryAll: vi.fn(),
     discard: vi.fn(),
     retask: vi.fn(),
+    clearTask: vi.fn(),
     tick: vi.fn(),
   };
   return (

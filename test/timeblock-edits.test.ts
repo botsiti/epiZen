@@ -76,12 +76,18 @@ describe('time block writes on a copy of the demo vault', () => {
     }
   });
 
-  it('editing a task rewrites its line only', () => {
+  it('editing a task rewrites its line and reconciles its blocks without touching other lines', () => {
     for (const { path, text, task } of trackedTasks()) {
       const { differ, old, now } = run(path, (t) => editTask(t, ref(text, task.line), { words: 'renamed', category: 'study', minutes: 5 }));
       expect(differ).toEqual([path]);
       const box = (old[task.line] ?? '').slice(0, 6);
-      expect(now.flatMap((line, i) => (line === old[i] ? [] : [[i, line]]))).toEqual([[task.line, `${box}#daily/study — renamed [minutes::5]`]]);
+      expect(now[task.line]).toBe(`${box}#daily/study — renamed [minutes::5]`);
+      const editedTask = parseDay(now.join('\n')).tasks.find((item) => item.line === task.line)!;
+      expect(editedTask.blocks.reduce((sum, block) => sum + block.end - block.start, 0)).toBe(5);
+      // Every line outside the task and its original blocks stays byte-for-byte identical.
+      const blockLines = new Set(task.blocks.map((block) => block.line));
+      const newBlockLines = new Set(editedTask.blocks.map((block) => block.line));
+      expect(now.filter((_, i) => i !== task.line && !newBlockLines.has(i))).toEqual(old.filter((_, i) => i !== task.line && !blockLines.has(i)));
       restore(path);
     }
   });
