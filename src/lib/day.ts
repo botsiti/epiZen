@@ -288,3 +288,7 @@ export function formatMinutes(minutes: number): string {
 
 /** 610 → "10:10". */
 export const clock = (minutes: number) => `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+/** UI formatting for a logged time block: `"14:00–14:45"`, or `"23:39–00:39 (+1)"` when crossing midnight. */
+export const formatTimeBlock = (block: Pick<TimeBlock, 'start' | 'end'>) =>
+  `${clock(block.start)}–${clock(block.end)}${block.end > 24 * 60 ? ' (+1)' : ''}`;

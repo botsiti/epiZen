@@ -1,6 +1,6 @@
 import type { Habit } from '../../lib/habits';
 import type { RecordInput, ThoughtRecord } from '../../lib/cbt';
-import type { DaySubtask, DayTask } from '../../lib/day';
+import type { DaySubtask, DayTask, TimeBlock } from '../../lib/day';
 import type { FocusHow } from '../calendar/FocusMenu';
 import type { MediaItem } from '../../lib/media';
 import type { Period, PeriodicFeatures } from '../../lib/periodic';
@@ -86,6 +86,10 @@ export interface PeriodicActions {
   onSetMinutes: (task: { line: number }, minutes: number) => void;
   /** A task's words, category and minutes, rewritten on its line. */
   onEditTask: (task: DayTask, edit: TaskEdit) => Promise<DayTask>;
+  /** Edits one indented time block under a task and updates `[minutes::N]` atomically. */
+  onEditBlock?: (task: DayTask, block: TimeBlock, start: number, end: number) => Promise<DayTask>;
+  /** Removes one indented time block under a task and updates `[minutes::N]` atomically. */
+  onDeleteBlock?: (task: DayTask, block: TimeBlock) => Promise<DayTask>;
   /** A task taken out of the note, with what is written under it. */
   onDeleteTask: (task: Pick<DayTask, 'line' | 'text' | 'done'>) => Promise<void>;
   /** A focus round on one of today's tasks (the timer logs into today's note). */

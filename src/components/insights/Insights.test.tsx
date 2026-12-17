@@ -5,7 +5,9 @@ import { day, sameDay } from '../../lib/dates';
 import { parseDay } from '../../lib/day';
 import { parseQuests } from '../../lib/quests';
 import type { DayEntry } from '../../lib/rollup';
+import { FocusActivity } from './FocusActivity';
 import { QuestPage, StatisticsPage } from './Insights';
+import { deleteBlock, setMinutes } from '../../lib/timeblocks';
 
 const today = day(2026, 9, 30);
 const entries: DayEntry[] = [
@@ -155,4 +157,22 @@ it('shows earned, overdue and net XP for quests active in the selected month', a
   expect(summary).toHaveTextContent('Net275 XP');
   expect(within(summary).getByText('Missed')).toBeInTheDocument();
   expect(summary).toHaveTextContent('−225 XP');
+});
+
+it('shows zero phantom hours in FocusActivity after a 5h log is edited to 45m or deleted', () => {
+  const today = day(2026, 11, 8);
+  const phantom = '### Tasks\n- [x] #daily/code — build feature [minutes::300]\n    - 14:00–19:00\n';
+  const ref = { line: 1, text: '- [x] #daily/code — build feature [minutes::300]' };
+  const edited = setMinutes(phantom, ref, 45);
+  const entry45 = { date: today, path: 'day.md', day: parseDay(edited) };
+  const view = render(<FocusActivity dayOf={(d) => (sameDay(d, today) ? entry45 : { date: d })} today={today} />);
+  expect(screen.getAllByText('45m').length).toBeGreaterThan(0);
+  expect(screen.queryByText('5h 0m')).not.toBeInTheDocument();
+  view.unmount();
+
+  const deleted = deleteBlock(phantom, ref, 2);
+  const entry0 = { date: today, path: 'day.md', day: parseDay(deleted) };
+  render(<FocusActivity dayOf={(d) => (sameDay(d, today) ? entry0 : { date: d })} today={today} />);
+  expect(screen.queryByText('5h 0m')).not.toBeInTheDocument();
+  expect(screen.queryByText('45m')).not.toBeInTheDocument();
 });

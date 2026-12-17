@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseDay } from './day';
-import { addBlock, addSubtask, addTaskWithBlock, addTaskWithFocusId, deleteSubtask, deleteTask, editSubtask, editTask, findTask, newTaskLabel, nextFocusId, setMinutes, withFocusId, type LineRef } from './timeblocks';
+import { addBlock, addSubtask, addTaskWithBlock, addTaskWithFocusId, deleteBlock, deleteSubtask, deleteTask, editBlock, editSubtask, editTask, findTask, newTaskLabel, nextFocusId, setMinutes, withFocusId, type LineRef } from './timeblocks';
 import { addTask } from './edits';
 import { toggleTask } from './dashboard';
 
@@ -240,6 +240,52 @@ describe('setMinutes', () => {
     expect(() => setMinutes(DAY, ref(DAY, 9), -5)).toThrow(/whole number/);
     expect(() => setMinutes(DAY, ref(DAY, 9), 2.5)).toThrow(/whole number/);
   });
+
+  it('reconciles indented time blocks when reducing minutes or setting 0, leaving subtasks intact', () => {
+    const note = `### Tasks
+- [ ] #daily/code — build feature [minutes::360]
+    - 09:00–10:00
+    - 14:00–19:00
+    - [ ] Ship tests
+`;
+    // Reducing 360 → 45 drops the 5h block and trims the first block to 45m, keeping the subtask.
+    const trimmed = setMinutes(note, ref(note, 1), 45);
+    expect(trimmed).toBe(`### Tasks
+- [ ] #daily/code — build feature [minutes::45]
+    - 09:00–09:45
+    - [ ] Ship tests
+`);
+    // Setting 0 removes all indented time blocks while preserving the subtask.
+    const zeroed = setMinutes(note, ref(note, 1), 0);
+    expect(zeroed).toBe(`### Tasks
+- [ ] #daily/code — build feature [minutes::0]
+    - [ ] Ship tests
+`);
+    // Increasing above sum(blocks) keeps existing blocks intact.
+    const increased = setMinutes(note, ref(note, 1), 400);
+    expect(lines(increased)[1]).toBe('- [ ] #daily/code — build feature [minutes::400]');
+    expect(lines(increased)[2]).toBe('    - 09:00–10:00');
+    expect(lines(increased)[3]).toBe('    - 14:00–19:00');
+  });
+});
+
+describe('deleteBlock and editBlock', () => {
+  it('deletes a single block and decrements [minutes::N], keeping CRLF and sibling lines intact', () => {
+    const note = '### Tasks\r\n- [ ] #daily/code — build [minutes::360]\r\n    - 09:00–10:00\r\n    - 14:00–19:00\r\n    - [ ] Keep step\r\n';
+    const after = deleteBlock(note, ref(note, 1), 3);
+    expect(after).toBe('### Tasks\r\n- [ ] #daily/code — build [minutes::60]\r\n    - 09:00–10:00\r\n    - [ ] Keep step\r\n');
+    const empty = deleteBlock(after, ref(after, 1), 2);
+    expect(empty).toBe('### Tasks\r\n- [ ] #daily/code — build [minutes::0]\r\n    - [ ] Keep step\r\n');
+  });
+
+  it('edits a single block (including cross-midnight) and adjusts [minutes::N] by the delta', () => {
+    const note = '### Tasks\n- [ ] #daily/code — build [minutes::300]\n    - 14:00–19:00\n';
+    const shortened = editBlock(note, ref(note, 1), 2, min(14, 0), min(14, 45));
+    expect(shortened).toBe('### Tasks\n- [ ] #daily/code — build [minutes::45]\n    - 14:00–14:45\n');
+    const cross = editBlock(shortened, ref(shortened, 1), 2, min(23, 39), min(24, 39));
+    expect(cross).toBe('### Tasks\n- [ ] #daily/code — build [minutes::60]\n    - 23:39–00:39\n');
+    expect(parseDay(cross).tasks[0]?.blocks).toEqual([{ start: min(23, 39), end: min(24, 39), line: 2 }]);
+  });
 });
 
 // The Tasks section of demo-vault/Calendar/2026/days 2026/29.09.2026.md, as it is.
@@ -253,9 +299,12 @@ const REAL = `### Tasks
 `;
 
 describe('editTask', () => {
-  it('rewrites the words, category and minutes on that one line, keeping the tick, the focus-id and the blocks', () => {
+  it('rewrites the words, category and minutes on that one line, keeping the tick, the focus-id and trimming blocks when reduced', () => {
     const after = editTask(DAY, ref(DAY, 7), { words: 'project skills v2', category: 'business', minutes: 90 });
-    expect(changed(DAY, after)).toEqual([[7, '- [ ] #daily/business — project skills v2 [minutes::90] <!-- focus-id: 20261027-02 -->']]);
+    expect(changed(DAY, after)).toEqual([
+      [7, '- [ ] #daily/business — project skills v2 [minutes::90] <!-- focus-id: 20261027-02 -->'],
+      [8, '    - 16:02–17:32'],
+    ]);
     expect(changed(REAL, editTask(REAL, ref(REAL, 3), { words: 'fix the logout bug', category: 'code', minutes: 42 }))).toEqual([[3, '- [x] #daily/code — fix the logout bug [minutes::42]']]);
   });
 

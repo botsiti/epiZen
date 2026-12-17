@@ -12,7 +12,7 @@ import { readSection, writeSection } from '../lib/sections';
 import { recoveryText, writeMonthlySection } from '../lib/monthlyReview';
 import type { MonthlyField } from '../lib/monthlyReview';
 import { replaceThoughts, splitThoughts } from '../lib/thoughts';
-import { addSubtask, confirmedTaskLine, confirmedStepLine, deleteSubtask, editSubtask, editTask, focusIdOf, setMinutes } from '../lib/timeblocks';
+import { addSubtask, confirmedTaskLine, confirmedStepLine, deleteBlock, deleteSubtask, editBlock, editSubtask, editTask, focusIdOf, setMinutes } from '../lib/timeblocks';
 import type { FocusHow } from './calendar/FocusMenu';
 import type { DeleteDailyTask, TaskChange, TaskChoice } from './calendar/types';
 import { formatValue, parseNote, type Properties } from '../lib/frontmatter';
@@ -115,9 +115,13 @@ export function NoteView(props: ViewProps) {
   const changes = useRef(Promise.resolve());
   const monthlyRecovery = useRef<{ path: string; source: string; drafts: Map<MonthlyField, { value: string; expected: string }> } | undefined>(undefined);
   const latest = useRef<string | undefined>(undefined);
+  const knownRef = useRef(known);
+  const onSavedRef = useRef(onSaved);
   useEffect(() => {
     latest.current = note.text;
-  }, [note.text]);
+    knownRef.current = known;
+    onSavedRef.current = onSaved;
+  }, [note.text, known, onSaved]);
 
   // A periodic page changes its note one change at a time (a tick, a number, a new task), each
   // over the note as it is on disk now, so a change made elsewhere is never written over. `edit`
@@ -150,6 +154,7 @@ export function NoteView(props: ViewProps) {
           if (fresh !== undefined) {
             latest.current = fresh;
             setNote({ path, text: fresh });
+            if (knownRef.current !== undefined && fresh !== knownRef.current) onSaved(path, fresh);
           }
         }
       });
@@ -226,6 +231,28 @@ export function NoteView(props: ViewProps) {
           });
         }, (problem) => problem ? reject(new Error(problem)) : resolve(updated));
       }),
+      onEditBlock: (task, block, start, end) => new Promise<DayTask>((resolve, reject) => {
+        let updated = task;
+        change((text) => {
+          const ref = confirmedTaskLine(text, task);
+          const next = editBlock(text, ref, block.line, start, end);
+          const saved = parseDay(next).tasks.find((item) => item.line === ref.line);
+          if (!saved) throw new Error('The edited task could not be read back.');
+          updated = saved;
+          return next;
+        }, undefined, undefined, (problem) => problem ? reject(new Error(problem)) : resolve(updated));
+      }),
+      onDeleteBlock: (task, block) => new Promise<DayTask>((resolve, reject) => {
+        let updated = task;
+        change((text) => {
+          const ref = confirmedTaskLine(text, task);
+          const next = deleteBlock(text, ref, block.line);
+          const saved = parseDay(next).tasks.find((item) => item.line === ref.line);
+          if (!saved) throw new Error('The edited task could not be read back.');
+          updated = saved;
+          return next;
+        }, undefined, undefined, (problem) => problem ? reject(new Error(problem)) : resolve(updated));
+      }),
       onDeleteTask: async (task) => {
         const current = parseTasks(latest.current ?? '').find(({ line }) => line === task.line);
         if (!periodic || current?.text !== task.text || current.done !== task.done) {
@@ -282,17 +309,47 @@ export function NoteView(props: ViewProps) {
   );
 
   // Read once the saves under way have landed: the editor this note was last open in (here, or in
-  // another tab) may still be writing what was typed.
+  // another tab) may still be writing what was typed. Sync external disk edits back to App state.
   useEffect(() => {
     let cancelled = false;
     whenSaved()
       .then(() => readNote(path, vaultRoot))
-      .then((text) => !cancelled && setNote({ path, text }))
+      .then((text) => {
+        if (cancelled) return;
+        setNote({ path, text });
+        if (knownRef.current !== undefined && text !== knownRef.current) onSavedRef.current(path, text);
+      })
       .catch((err: unknown) => !cancelled && setNote({ path, error: String(err) }));
     return () => {
       cancelled = true;
     };
   }, [path, vaultRoot]);
+
+  // Re-read the open note when the window regains focus (outside raw editing) so external edits
+  // made in Obsidian or another editor immediately update rollups, stats, XP, Home, Tray and MCP.
+  useEffect(() => {
+    if (editing) return;
+    let cancelled = false;
+    const syncExternal = () => {
+      if (document.visibilityState === 'hidden') return;
+      void whenSaved()
+        .then(() => readNote(path, vaultRoot))
+        .then((text) => {
+          if (cancelled || text === latest.current) return;
+          latest.current = text;
+          setNote({ path, text });
+          onSavedRef.current(path, text);
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener('focus', syncExternal);
+    document.addEventListener('visibilitychange', syncExternal);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', syncExternal);
+      document.removeEventListener('visibilitychange', syncExternal);
+    };
+  }, [path, vaultRoot, editing]);
 
   if (note.path !== path) return null;
   if (note.error !== undefined) {

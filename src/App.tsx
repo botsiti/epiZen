@@ -123,7 +123,7 @@ import {
 } from './lib/api';
 import { defaultTaskColor } from './lib/categories';
 import { addDays, addMonths, formatDate, parseDate, startOfMonth, today } from './lib/dates';
-import { parseDay } from './lib/day';
+import { parseDay, taskLabel } from './lib/day';
 import { createDailyNoteReader } from './lib/dailyNoteIndex';
 import { addTask } from './lib/edits';
 import { addBlock, findTask, focusIdOf, hasTask, newTaskLabel } from './lib/timeblocks';
@@ -909,6 +909,30 @@ export function App() {
   useEffect(() => {
     editing.current = editingPath;
   }, [editingPath]);
+  // Refresh today's daily note from disk when returning to Epizen so external Obsidian edits
+  // immediately reflect in Home, Statistics, Calendar, Tray and MCP even when another view is open.
+  const todayPath = todayNote.path;
+  const knownTodayText = todayPath ? texts.get(todayPath) : undefined;
+  useEffect(() => {
+    if (!vault || !todayPath) return;
+    let cancelled = false;
+    const syncToday = () => {
+      if (document.visibilityState === 'hidden' || editing.current === todayPath) return;
+      void whenSaved()
+        .then(() => readNote(todayPath, vault))
+        .then((fresh) => {
+          if (!cancelled && fresh !== knownTodayText) noteSaved(todayPath, fresh);
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener('focus', syncToday);
+    document.addEventListener('visibilitychange', syncToday);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', syncToday);
+      document.removeEventListener('visibilitychange', syncToday);
+    };
+  }, [vault, todayPath, knownTodayText, noteSaved]);
   // Every stretch of an active session belongs to the task and daily note it started on,
   // even after crossing midnight (including post-midnight pause/resume). Never duplicate tasks onto the next day.
   const writeBlock = useCallback(
@@ -1060,13 +1084,28 @@ export function App() {
   const vaultName = status?.state === 'open' ? status.name : undefined;
   const resolveTaskPath = useMemo(() => taskPathResolver(settings, vault ?? ''), [settings, vault]);
   const { edit: followTaskPlans, remove: removeTask } = useTaskPlans(changeNote, plugins.periodic && plugins.calendar ? vault : undefined, vaultName, resolveTaskPath);
-  const deleteDailyTask = useCallback<DeleteDailyTask>((request) => {
+  const deleteDailyTask = useCallback<DeleteDailyTask>(async (request) => {
     const period = catalog.byPath.get(request.path);
     const date = period?.period === 'day' ? period.date : request.date;
-    const deletion = removeTask({ ...request, date });
+    const resumeWrites = plugins.timer ? await timer.holdWrites() : undefined;
+    const deletion = (async () => {
+      try {
+        await removeTask({ ...request, date });
+        if (plugins.timer) {
+          const parsed = parseDay(request.ref.text).tasks[0];
+          timer.clearTask(request.path, {
+            label: parsed?.label ?? taskLabel(request.ref.text),
+            category: parsed?.category?.name,
+            focusId: focusIdOf(request.ref.text),
+          });
+        }
+      } finally {
+        resumeWrites?.();
+      }
+    })();
     void trackSave(deletion.then(() => undefined, () => request.path));
     return deletion;
-  }, [catalog.byPath, removeTask]);
+  }, [catalog.byPath, removeTask, plugins.timer, timer]);
   // The timer and Calendar follow edits to the task.
   const taskChanged = useCallback(
     async (change: TaskChange) => {
@@ -1445,7 +1484,7 @@ export function App() {
             )}
             {view.kind === 'quests' && <QuestPage days={dailyNotes} rewards={rewards} quests={quests} art={art} today={todayNote.date} onToggle={onQuestToggle} onProgress={onQuestProgress} onChange={onQuestChange} />}
             {view.kind === 'habits' && <HabitsPage enabled={features.habits} onOpenSettings={() => go({ kind: 'settings' })} habits={habitCatalog.habits} problems={habitCatalog.problems} days={recordedDays} today={todayNote.date} areas={rewards?.areas} {...habitActions} onOpenDay={(date) => openPeriodicOrSay('day', date)} onOpenNote={openNote} />}
-            {view.kind === 'statistics' && <StatisticsPage showQuestXp={plugins.quests} rewards={rewards} days={dailyNotes} dayOf={dayOf} today={todayNote.date} showHabits={features.habits} pomodoroHistory={timer.state.history} vault={vault} />}
+            {view.kind === 'statistics' && <StatisticsPage showQuestXp={plugins.quests} rewards={rewards} days={dailyNotes} dayOf={dayOf} today={todayNote.date} showHabits={features.habits} />}
             {view.kind === 'summaries' && <Summaries scales={dailyFacts.scales} today={todayNote.date} days={dailyNotes} lifetimeYears={lifetimeYears} birthDate={birthDate} monthOf={monthOf} onOpenPeriod={openPeriodicOrSay} />}
             {fileActionError && <p className="note-warning" role="alert">{fileActionError}</p>}
             {editError && (
@@ -1568,7 +1607,6 @@ export function App() {
                   startProblem={startProblem ?? notificationWarning}
                   days={dailyNotes}
                   today={todayNote.date}
-                  vault={vault}
                   onTestNotification={() => {
                     breakAlertSeq.current += 1;
                     const alert = testBreakAlert(breakAlertSeq.current, timer.state.prefs.rest);

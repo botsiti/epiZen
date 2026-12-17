@@ -108,7 +108,8 @@ const timer = (): TimerApi => ({
   retry: vi.fn(),
   retryAll: vi.fn(),
   discard: vi.fn(),
-  retask: vi.fn(), holdWrites: vi.fn(), moveNote: vi.fn(),
+  retask: vi.fn(),
+    clearTask: vi.fn(), holdWrites: vi.fn(), moveNote: vi.fn(),
   tick: vi.fn(),
 });
 

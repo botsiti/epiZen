@@ -12,7 +12,7 @@ import {
 } from 'react';
 import type { CalendarEvent } from '../../lib/api';
 import { useTaskColor } from '../CategoryColors';
-import { formatMinutes, type DaySubtask, type DayTask } from '../../lib/day';
+import { clock, formatMinutes, formatTimeBlock, type DaySubtask, type DayTask, type TimeBlock } from '../../lib/day';
 import { flushBeforeClose, trackSave } from '../../lib/saving';
 import { focusIdOf, newTaskLabel, type TaskEdit } from '../../lib/timeblocks';
 import { AutosaveRecovery } from '../useAutosave';
@@ -28,6 +28,16 @@ const minutesOf = (text: string) => {
   const number = Number(text.trim() || '0');
   return Number.isInteger(number) && number >= 0 && number <= 1440 ? number : undefined;
 };
+
+/** Parses `HH:MM` (00:00–23:59) into minutes since midnight, or `undefined`. */
+function parseClockInput(text: string): number | undefined {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
+  if (!match) return undefined;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour > 23 || minute > 59) return undefined;
+  return hour * 60 + minute;
+}
 
 function validateTaskWords(words: string): { label?: string; error?: string } {
   if (!words.trim()) return { error: 'Enter a description to save.' };
@@ -529,6 +539,8 @@ export function EditTask({
   onAddSubtask,
   onEditSubtask,
   onDeleteSubtask,
+  onEditBlock,
+  onDeleteBlock,
   onDeleteTask,
   onRemoveFromCalendar,
   timing,
@@ -545,6 +557,8 @@ export function EditTask({
   onAddSubtask?: (words: string) => Promise<string | undefined>;
   onEditSubtask?: (subtask: DaySubtask, words: string) => Promise<string | undefined>;
   onDeleteSubtask?: (subtask: DaySubtask) => Promise<string | undefined>;
+  onEditBlock?: (block: TimeBlock, start: number, end: number) => Promise<string | undefined>;
+  onDeleteBlock?: (block: TimeBlock) => Promise<string | undefined>;
   onDeleteTask?: () => Promise<void>;
   onRemoveFromCalendar?: () => Promise<void>;
   timing?: ReactNode;
@@ -554,6 +568,11 @@ export function EditTask({
   const [newStep, setNewStep] = useState('');
   const [stepError, setStepError] = useState<string>();
   const [stepBusy, setStepBusy] = useState(false);
+  const [editingBlockLine, setEditingBlockLine] = useState<number>();
+  const [blockStartText, setBlockStartText] = useState('');
+  const [blockEndText, setBlockEndText] = useState('');
+  const [blockError, setBlockError] = useState<string>();
+  const [blockBusy, setBlockBusy] = useState(false);
   const initialBase: TaskBaseline = {
     done: task.done,
     words: task.label,
@@ -568,6 +587,18 @@ export function EditTask({
   const [words, setWords] = useState(task.label);
   const [chosen, setChosen] = useState(task.category?.name);
   const [minutes, setMinutes] = useState(String(task.minutes ?? 0));
+  const liveTaskMinutes = task.minutes ?? 0;
+  const [syncedTaskMinutes, setSyncedTaskMinutes] = useState(liveTaskMinutes);
+  if (liveTaskMinutes !== syncedTaskMinutes) {
+    setSyncedTaskMinutes(liveTaskMinutes);
+    if (minutes === String(savedBase.minutes)) {
+      setSavedBase((prev) => ({ ...prev, minutes: liveTaskMinutes }));
+      setMinutes(String(liveTaskMinutes));
+    }
+  }
+  useEffect(() => {
+    baseRef.current = savedBase;
+  }, [savedBase]);
 
   const [recoveryName] = useState(() => note ?? `task:${task.label || 'untitled'}`);
   const autosave = useEditorAutosave(recoveryName);
@@ -860,6 +891,134 @@ export function EditTask({
           </button>
         ))}
       </div>
+      {task.blocks.length > 0 && (
+        <div className="edit-task-blocks" data-testid="edit-task-blocks">
+          <div className="edit-task-subtasks-head">
+            <span>Logged sessions</span>
+            <small>
+              {task.blocks.length} {task.blocks.length === 1 ? 'block' : 'blocks'} · {formatMinutes(task.blocks.reduce((sum, block) => sum + (block.end - block.start), 0))}
+            </small>
+          </div>
+          <ul className="edit-task-block-list">
+            {task.blocks.map((block) => {
+              const isEditing = editingBlockLine === block.line;
+              const label = formatTimeBlock(block);
+              return (
+                <li key={block.line} className="edit-block-item" data-testid="edit-task-block">
+                  {isEditing ? (
+                    <div className="edit-block-editor">
+                      <input
+                        type="text"
+                        value={blockStartText}
+                        disabled={blockBusy}
+                        aria-label="Session start time"
+                        placeholder="HH:MM"
+                        onChange={(event) => setBlockStartText(event.target.value)}
+                        data-testid="edit-block-start"
+                      />
+                      <span aria-hidden="true">–</span>
+                      <input
+                        type="text"
+                        value={blockEndText}
+                        disabled={blockBusy}
+                        aria-label="Session end time"
+                        placeholder="HH:MM"
+                        onChange={(event) => setBlockEndText(event.target.value)}
+                        data-testid="edit-block-end"
+                      />
+                      <button
+                        type="button"
+                        className="step-button"
+                        disabled={blockBusy}
+                        data-testid="edit-block-save"
+                        onClick={() => {
+                          if (!onEditBlock || blockBusy) return;
+                          const startMin = parseClockInput(blockStartText);
+                          const rawEnd = parseClockInput(blockEndText);
+                          if (startMin === undefined || rawEnd === undefined) {
+                            setBlockError('Use 24-hour HH:MM times (e.g. 23:39 and 00:39).');
+                            return;
+                          }
+                          if (rawEnd === startMin) {
+                            setBlockError('End time must differ from start time.');
+                            return;
+                          }
+                          const endMin = rawEnd < startMin ? rawEnd + 24 * 60 : rawEnd;
+                          setBlockBusy(true);
+                          setBlockError(undefined);
+                          void onEditBlock(block, startMin, endMin).then((err) => {
+                            setBlockBusy(false);
+                            if (err) setBlockError(err);
+                            else setEditingBlockLine(undefined);
+                          });
+                        }}
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        className="quiet-chip"
+                        disabled={blockBusy}
+                        onClick={() => {
+                          setEditingBlockLine(undefined);
+                          setBlockError(undefined);
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="edit-block-range">{label}</span>
+                      <small className="edit-block-duration">{formatMinutes(block.end - block.start)}</small>
+                      <div className="edit-block-actions">
+                        {onEditBlock && (
+                          <button
+                            type="button"
+                            className="quiet-chip"
+                            disabled={blockBusy}
+                            aria-label={`Edit time block ${label}`}
+                            data-testid="edit-block-btn"
+                            onClick={() => {
+                              setEditingBlockLine(block.line);
+                              setBlockStartText(clock(block.start));
+                              setBlockEndText(clock(block.end));
+                              setBlockError(undefined);
+                            }}
+                          >
+                            Edit
+                          </button>
+                        )}
+                        {onDeleteBlock && (
+                          <button
+                            type="button"
+                            className="edit-subtask-remove"
+                            disabled={blockBusy}
+                            aria-label={`Delete time block ${label}`}
+                            data-testid="delete-block-btn"
+                            onClick={() => {
+                              if (blockBusy) return;
+                              setBlockBusy(true);
+                              setBlockError(undefined);
+                              void onDeleteBlock(block).then((err) => {
+                                setBlockBusy(false);
+                                if (err) setBlockError(err);
+                              });
+                            }}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {blockError && <span className="cal-editor-meta is-error">{blockError}</span>}
+        </div>
+      )}
       {note && (
         <p className="cal-editor-meta" title={note}>
           {note.split('/').at(-1)}

@@ -42,9 +42,45 @@ export const LAST_MINUTE = 24 * 60 - 1;
 export const MAX_BLOCK_MINUTES = 24 * 60 - 1;
 
 const MINUTES = /\[[ \t]*minutes::([^\]\r\n]*)\]/gi;
+const BLOCK_LINE = /^([ \t]*(?:>[ \t]*)*[-*+][ \t]+)(\d{1,2}:\d{2}[ \t]*[–—-][ \t]*\d{1,2}:\d{2})(.*)$/;
 
 const length = (block: { start: number; end: number }) => block.end - block.start;
 const range = (start: number, end: number) => `${clock(start)}–${clock(end)}`;
+
+function replaceBlockRange(line: string, start: number, end: number): string {
+  const match = BLOCK_LINE.exec(line);
+  if (!match) throw new Error('That time block has changed in the note');
+  return `${match[1]}${range(start, end)}${match[3]}`;
+}
+
+/**
+ * Reconciles indented time blocks under a task when its `[minutes::N]` is edited:
+ * - setting `0` deletes all indented time blocks so no orphan hours remain;
+ * - reducing below `sum(blocks)` trims blocks from the end so `sum(blocks) <= targetMinutes`;
+ * - increasing above `sum(blocks)` leaves existing blocks intact.
+ */
+function reconcileBlocks(lines: string[], blocks: TimeBlock[], targetMinutes: number): void {
+  if (!blocks.length) return;
+  if (targetMinutes === 0) {
+    for (let i = blocks.length - 1; i >= 0; i -= 1) lines.splice(blocks[i]!.line, 1);
+    return;
+  }
+  const total = blocks.reduce((sum, block) => sum + length(block), 0);
+  let excess = total - targetMinutes;
+  if (excess <= 0) return;
+  for (let i = blocks.length - 1; i >= 0 && excess > 0; i -= 1) {
+    const block = blocks[i]!;
+    const duration = length(block);
+    if (duration <= excess) {
+      lines.splice(block.line, 1);
+      excess -= duration;
+    } else {
+      const nextEnd = block.end - excess;
+      lines[block.line] = replaceBlockRange(lines[block.line] ?? '', block.start, nextEnd);
+      excess = 0;
+    }
+  }
+}
 
 /** The note's lines and the line ending that joins them back. Mixed line endings are refused. */
 function split(text: string): { lines: string[]; eol: '\n' | '\r\n' } {
@@ -123,16 +159,57 @@ export function addBlock(text: string, task: LineRef, start: number, end: number
 }
 
 /**
- * Sets the minutes spent on a task already in the note: its `[minutes::N]` rewritten, or added
- * when the task has none. Only that line changes; the time blocks under it stay as they are.
+ * Sets the minutes spent on a task already in the note: its `[minutes::N]` is rewritten (or added)
+ * and any indented time blocks under it are reconciled (deleted when set to `0`, trimmed from the
+ * end when reduced below their sum, left intact when increased).
  */
 export function setMinutes(text: string, task: LineRef, minutes: number): string {
   if (!Number.isInteger(minutes) || minutes < 0 || minutes > 24 * 60) throw new Error('Minutes are a whole number from 0 to 1440.');
   const { lines, eol } = split(text);
   const at = taskAtRef(text, lines, task).line;
   const line = lines[at] ?? '';
-  minutesOf(line, blocksUnder(lines, at));
+  const blocks = blocksUnder(lines, at);
+  minutesOf(line, blocks);
   lines[at] = withMinutes(line, minutes);
+  reconcileBlocks(lines, blocks, minutes);
+  return lines.join(eol);
+}
+
+/**
+ * Deletes one indented time block under a task and decrements `[minutes::N]` by that block's
+ * duration (clamped to `0`), preserving every other line byte-for-byte.
+ */
+export function deleteBlock(text: string, task: LineRef, blockLine: number): string {
+  const { lines, eol } = split(text);
+  const at = taskAtRef(text, lines, task).line;
+  const blocks = blocksUnder(lines, at);
+  const target = blocks.find((block) => block.line === blockLine);
+  if (!target) throw new Error('That time block has changed in the note');
+  const line = lines[at] ?? '';
+  const { total } = minutesOf(line, blocks);
+  lines[at] = withMinutes(line, Math.max(0, total - length(target)));
+  lines.splice(target.line, 1);
+  return lines.join(eol);
+}
+
+/**
+ * Edits one indented time block under a task (`start`–`end`, minutes since midnight of the day,
+ * allowing cross-midnight wrap) and adjusts `[minutes::N]` by the duration delta (clamped to `0`).
+ */
+export function editBlock(text: string, task: LineRef, blockLine: number, start: number, end: number): string {
+  const next = span(start, end);
+  if (!next) throw new Error('A block must be at least 1 minute.');
+  const { lines, eol } = split(text);
+  const at = taskAtRef(text, lines, task).line;
+  const blocks = blocksUnder(lines, at);
+  const target = blocks.find((block) => block.line === blockLine);
+  if (!target) throw new Error('That time block has changed in the note');
+  if (target.start === next.start && target.end === next.end) return text;
+  const line = lines[at] ?? '';
+  const { total } = minutesOf(line, blocks);
+  const delta = length(next) - length(target);
+  lines[target.line] = replaceBlockRange(lines[target.line] ?? '', next.start, next.end);
+  lines[at] = withMinutes(line, Math.max(0, total + delta));
   return lines.join(eol);
 }
 
@@ -153,7 +230,11 @@ const COMMENT = /<!--[\s\S]*?-->/g;
 export function editTask(text: string, task: LineRef, edit: TaskEdit | undefined, done?: boolean): string {
   const { lines, eol } = split(text);
   const target = taskAtRef(text, lines, task);
-  if (edit) lines[target.line] = editedTaskLine(task.text, blocksUnder(lines, target.line), edit);
+  if (edit) {
+    const blocks = blocksUnder(lines, target.line);
+    lines[target.line] = editedTaskLine(lines[target.line] ?? task.text, blocks, edit);
+    reconcileBlocks(lines, blocks, edit.minutes);
+  }
   const next = edit ? lines.join(eol) : text;
   return done === undefined || done === target.done ? next : syncPlanDone(toggleTask(next, target));
 }

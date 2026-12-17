@@ -513,7 +513,7 @@ function TaskActions({ open, tasks, isToday, categories, actions, onOpen }: { op
     return (
       <EditTask
         key={`day-edit-${open.task.line}`}
-        task={{ ...task, subtasks: live?.subtasks ?? [] }}
+        task={{ ...savedTask, subtasks: live?.subtasks ?? [], blocks: live?.blocks ?? savedTask.blocks }}
         categories={categories}
         onCancel={close}
         onSave={async (edit) => {
@@ -524,6 +524,24 @@ function TaskActions({ open, tasks, isToday, categories, actions, onOpen }: { op
         onAddSubtask={live && actions.onAddSubtask ? (words) => actions.onAddSubtask!(confirmed.current, words) : undefined}
         onEditSubtask={actions.onEditSubtask}
         onDeleteSubtask={actions.onDeleteSubtask}
+        onEditBlock={actions.onEditBlock ? async (block, start, end) => {
+          try {
+            confirmed.current = await actions.onEditBlock!(confirmed.current, block, start, end);
+            setSavedTask(confirmed.current);
+            return undefined;
+          } catch (err) {
+            return err instanceof Error ? err.message : String(err);
+          }
+        } : undefined}
+        onDeleteBlock={actions.onDeleteBlock ? async (block) => {
+          try {
+            confirmed.current = await actions.onDeleteBlock!(confirmed.current, block);
+            setSavedTask(confirmed.current);
+            return undefined;
+          } catch (err) {
+            return err instanceof Error ? err.message : String(err);
+          }
+        } : undefined}
         onDeleteTask={() => actions.onDeleteTask(confirmed.current)}
       />
     );

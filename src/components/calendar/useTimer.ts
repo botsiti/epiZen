@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
+  clearTask,
   dismissPendingBreak,
   endRest,
   initialTimer,
@@ -67,6 +68,8 @@ export interface TimerApi extends TimerView {
   discard: (id: string) => void;
   /** A task edited in its note: the session on it and the blocks owed to it follow it. */
   retask: (path: string, before: { label: string; category?: string }, after: { label: string; category?: string }) => void;
+  /** A task deleted from its note: cancels any active session and drops pending blocks for it. */
+  clearTask: (path: string, target: { label: string; category?: string; focusId?: string }) => void;
   /** Applies what time alone changes now, without waiting for the next second's tick. */
   tick: () => void;
 }
@@ -227,6 +230,16 @@ class TimerRuntime {
     this.emit();
     this.apply((state) => settle(state, id));
   }
+
+  clearTask(path: string, target: { label: string; category?: string; focusId?: string }) {
+    const next = clearTask(this.state, path, target);
+    if (next === this.state) return;
+    const kept = new Set(next.pending.map((block) => block.id));
+    for (const id of [...this.failures.keys()]) {
+      if (!kept.has(id)) this.failures.delete(id);
+    }
+    this.set(next);
+  }
 }
 
 /**
@@ -268,6 +281,7 @@ export function useTimer(deps: TimerDeps, stored: unknown, ready: boolean, enabl
       retryAll: () => runtime.retryAll(),
       discard: (id) => runtime.discard(id),
       retask: (path, before, after) => runtime.apply((state) => retask(state, path, before, after)),
+      clearTask: (path, target) => runtime.clearTask(path, target),
       tick: () => runtime.tick(),
     }),
     [runtime, view],

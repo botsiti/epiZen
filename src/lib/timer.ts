@@ -1,7 +1,7 @@
 import { calendarMoment, calendarZonePreference, systemCalendarZone } from './calendarZone';
 import { formatDate } from './dates';
 import type { DayTask } from './day';
-import { LAST_MINUTE, MAX_BLOCK_MINUTES, taskLineFor } from './timeblocks';
+import { MAX_BLOCK_MINUTES, taskLineFor } from './timeblocks';
 
 // The focus timer, as Senioro runs it (AppController's start, pause, resume, commit and rest),
 // extended with Pomodoro cycles (short & long breaks, auto-start, melodies, notifications and
@@ -41,8 +41,6 @@ export const DEFAULT_LONG_BREAK_INTERVAL = 4;
 export const MICRO_PAUSE_SECONDS = 60;
 /** How often a running session is saved, so a crash or a quit loses at most this much. */
 export const HEARTBEAT_SECONDS = 30;
-/** Keep settings bounded while preserving years of completed Pomodoro history. */
-export const MAX_HISTORY_RECORDS = 5000;
 
 /** The task a session logs time on, as it read when the session started. */
 export interface TimerTask {
@@ -104,22 +102,6 @@ export interface PendingBreak {
   cycleTarget: number;
 }
 
-/** One completed Pomodoro session kept in app settings for Pomodoro statistics. */
-export interface PomodoroRecord {
-  id: string;
-  /** Local calendar day `YYYY-MM-DD`. */
-  day: string;
-  /** Wall-clock start/end in minutes since midnight, matching the note's time block. */
-  start: number;
-  end: number;
-  /** Planned focus duration, in minutes. */
-  minutes: number;
-  completedAt: number;
-  category?: string;
-  taskLabel: string;
-  vault?: string;
-}
-
 /** A finished stretch of focus that the note doesn't hold yet: minutes since midnight of `day`. */
 export interface PendingBlock {
   id: string;
@@ -157,8 +139,6 @@ export interface TimerState {
   lastTask?: TimerTask;
   /** Completed Pomodoros in the current cycle (`0` to `longBreakInterval - 1`). */
   cycleCount: number;
-  /** Completed Pomodoro history for visual statistics. */
-  history: PomodoroRecord[];
   pending: PendingBlock[];
   prefs: TimerPrefs;
 }
@@ -184,7 +164,6 @@ export type TimerEvent =
 
 export const initialTimer = (): TimerState => ({
   cycleCount: 0,
-  history: [],
   pending: [],
   prefs: {
     mode: 'pomodoro',
@@ -284,33 +263,6 @@ function seal(state: TimerState, session: Session, end: number): TimerState {
   return { ...state, pending: [...state.pending, { id, task: session.task, day, start: block.start, end: block.end }] };
 }
 
-/** Records a completed Pomodoro in settings history so visual stats update immediately. */
-function recordPomodoro(state: TimerState, session: Session, end: number): PomodoroRecord[] {
-  if (!session.planned) return state.history;
-  const effectiveEnd = cappedEnd(session, end);
-  const minutes = Math.max(1, Math.round(session.planned / 60));
-  const block = blockBetween(session.stretchStartedAt, effectiveEnd, session.task.timeZone);
-  const moment = calendarMoment(effectiveEnd, session.task.timeZone ?? systemCalendarZone());
-  const day = session.task.day;
-  const endMinute = block?.end ?? moment.hour * 60 + moment.minute;
-  const startMinute = block?.start ?? Math.max(0, endMinute - minutes);
-  const id = `${session.id}@${day}T${startMinute}-${endMinute}`;
-  if (state.history.some((item) => item.id === id)) return state.history;
-  const entry: PomodoroRecord = {
-    id,
-    day,
-    start: startMinute,
-    end: endMinute,
-    minutes,
-    completedAt: effectiveEnd,
-    ...(session.task.category ? { category: session.task.category } : {}),
-    taskLabel: session.task.label,
-    ...(session.task.vault ? { vault: session.task.vault } : {}),
-  };
-  const next = [...state.history, entry];
-  return next.length > MAX_HISTORY_RECORDS ? next.slice(next.length - MAX_HISTORY_RECORDS) : next;
-}
-
 /**
  * A task edited in its note: the session on it and the blocks owed to it take its new words and
  * category, so they still find it there. Tasks are matched as the timer would find them: by
@@ -352,6 +304,36 @@ export function retask(state: TimerState, path: string, before: { label: string;
     lastTask: state.lastTask && moved(state.lastTask),
     pendingBreak: state.pendingBreak && { ...state.pendingBreak, task: moved(state.pendingBreak.task) },
     pending: state.pending.map((block) => ({ ...block, task: moved(block.task) })),
+  };
+}
+
+/**
+ * Drops any active session, waiting break, lastTask, and unwritten pending blocks tied to a task
+ * that has been deleted from its daily note, without sealing an orphaned block.
+ */
+export function clearTask(
+  state: TimerState,
+  path: string,
+  target: { label: string; category?: string; focusId?: string },
+): TimerState {
+  const category = (name?: string) => name?.toLowerCase() ?? '';
+  const matches = (task: TimerTask) => {
+    if (task.path !== path) return false;
+    if (target.focusId && task.focusId) return task.focusId === target.focusId;
+    return task.label === target.label && category(task.category) === category(target.category);
+  };
+  const anyMatch =
+    (state.session && matches(state.session.task)) ||
+    (state.lastTask && matches(state.lastTask)) ||
+    (state.pendingBreak && matches(state.pendingBreak.task)) ||
+    state.pending.some((block) => matches(block.task));
+  if (!anyMatch) return state;
+  return {
+    ...state,
+    session: state.session && matches(state.session.task) ? undefined : state.session,
+    lastTask: state.lastTask && matches(state.lastTask) ? undefined : state.lastTask,
+    pendingBreak: state.pendingBreak && matches(state.pendingBreak.task) ? undefined : state.pendingBreak,
+    pending: state.pending.filter((block) => !matches(block.task)),
   };
 }
 
@@ -434,14 +416,12 @@ export function tick(state: TimerState, now: number, nextId?: () => string): { s
     const breakSeconds = isLong ? next.prefs.longBreak : next.prefs.rest;
     const nextCycleCount = isLong ? 0 : completedInCycle;
     const minutes = Math.max(1, Math.round(session.planned / 60));
-    const history = recordPomodoro(next, session, now);
     const sealed = seal(next, session, now);
     next = {
       ...sealed,
       session: undefined,
       lastTask: session.task,
       cycleCount: nextCycleCount,
-      history,
       rest: next.prefs.autoStartBreak ? { startedAt: now, seconds: breakSeconds, kind: breakKind } : undefined,
       pendingBreak: next.prefs.autoStartBreak
         ? undefined
@@ -616,36 +596,7 @@ function readPendingBreak(value: unknown, fallbackTarget: number): PendingBreak 
   };
 }
 
-function readHistory(value: unknown): PomodoroRecord[] {
-  if (!Array.isArray(value)) return [];
-  const records = value.flatMap((item): PomodoroRecord[] => {
-    if (!isRecord(item)) return [];
-    const id = str(item.id);
-    const day = str(item.day);
-    const start = num(item.start);
-    const end = num(item.end);
-    const minutes = num(item.minutes);
-    const completedAt = num(item.completedAt);
-    const taskLabel = str(item.taskLabel);
-    if (!id || !day || !DAY.test(day) || start === undefined || end === undefined || minutes === undefined || completedAt === undefined || taskLabel === undefined) return [];
-    const category = str(item.category);
-    const vault = str(item.vault);
-    return [{
-      id,
-      day,
-      start: Math.max(0, Math.min(LAST_MINUTE, Math.round(start))),
-      end: Math.max(0, Math.min(48 * 60, Math.round(end))),
-      minutes: clampMinutes(minutes),
-      completedAt,
-      ...(category ? { category } : {}),
-      taskLabel,
-      ...(vault ? { vault } : {}),
-    }];
-  });
-  return records.length > MAX_HISTORY_RECORDS ? records.slice(records.length - MAX_HISTORY_RECORDS) : records;
-}
-
-/** The timer as the settings hold it; anything unreadable is left out. */
+/** The timer as the settings hold it; legacy `history` and unreadable fields are ignored. */
 export function readTimer(value: unknown): TimerState {
   const initial = initialTimer();
   if (!isRecord(value)) return initial;
@@ -663,7 +614,6 @@ export function readTimer(value: unknown): TimerState {
     pendingBreak: readPendingBreak(value.pendingBreak, longBreakInterval),
     lastTask: readTask(value.lastTask),
     cycleCount,
-    history: readHistory(value.history),
     pending: readPending(value.pending),
     prefs: {
       mode: prefs.mode === 'stopwatch' ? 'stopwatch' : 'pomodoro',

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   blockBetween,
+  clearTask,
   dayKey,
   dayOfKey,
   dismissPendingBreak,
@@ -80,7 +81,7 @@ describe('the timer', () => {
     ]);
   });
 
-  it('completes a pomodoro: writes the block, records history, waits for break confirmation by default, and supports auto-start break when enabled', () => {
+  it('completes a pomodoro: writes the block without shadow history, waits for break confirmation by default, and supports auto-start break when enabled', () => {
     const running = begin('pomodoro', at(10, 0), 25);
     const almost = tick(running, at(10, 24, 59));
     expect(almost.chime).toBeUndefined();
@@ -94,8 +95,7 @@ describe('the timer', () => {
     expect(done.state.rest).toBeUndefined();
     expect(done.state.pendingBreak).toMatchObject({ kind: 'short', seconds: 300, minutes: 25, cycleCompleted: 1, cycleTarget: 4 });
     expect(done.state.cycleCount).toBe(1);
-    expect(done.state.history).toHaveLength(1);
-    expect(done.state.history[0]).toMatchObject({ day: '2026-10-27', start: min(10, 0), end: min(10, 25), minutes: 25, category: 'code', taskLabel: 'project skills' });
+    expect('history' in done.state).toBe(false);
     expect(blocks(done.state)).toEqual([['2026-10-27', min(10, 0), min(10, 25)]]);
 
     // Clicking Relax starts the earned rest; clicking Skip starts the next round immediately.
@@ -130,7 +130,10 @@ describe('the timer', () => {
         expect(state.cycleCount).toBe(0);
       }
     }
-    expect(state.history).toHaveLength(3);
+    expect(state.pending).toHaveLength(3);
+    // Legacy settings.json timer.history entries are safely ignored on reload.
+    const reloaded = readTimer({ ...state, history: [{ id: 'ghost', day: '2026-10-27', start: 840, end: 1140, minutes: 300, completedAt: 1, taskLabel: 'Forgotten 5h' }] });
+    expect('history' in reloaded).toBe(false);
   });
 
   it('offers a pending break when autoStartBreak is off, and auto-starts next Pomodoro when autoStartPomodoro is on', () => {
@@ -301,5 +304,19 @@ describe('the timer', () => {
     // Another task, or the same words in another note, stay as they were.
     expect(retask(running, TASK.path, { label: 'gym', category: 'code' }, { label: 'swim' })).toBe(running);
     expect(retask(running, 'Calendar/28.10.2026.md', { label: 'project skills', category: 'code' }, { label: 'x' })).toBe(running);
+  });
+
+  it('clears active session, waiting break, lastTask, and pending blocks when the target task is deleted', () => {
+    const running = start(initialTimer(), at(10, 0), { id: 's-del', task: TASK, mode: 'stopwatch' });
+    const paused = pause(running, at(10, 30));
+    const resumed = resume(paused, at(10, 35));
+    expect(resumed.pending).toHaveLength(1);
+    const cleared = clearTask(resumed, TASK.path, { label: TASK.label, category: TASK.category, focusId: TASK.focusId });
+    expect(cleared.session).toBeUndefined();
+    expect(cleared.lastTask).toBeUndefined();
+    expect(cleared.pending).toEqual([]);
+    // Unrelated tasks are not touched.
+    const untouched = clearTask(resumed, TASK.path, { label: 'different task', category: 'sport' });
+    expect(untouched).toBe(resumed);
   });
 });
