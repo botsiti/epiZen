@@ -6,6 +6,7 @@
 type SaveKind = 'note' | 'preferences';
 const flushes = new Map<() => Promise<string | undefined>, SaveKind>();
 const inflight = new Map<Promise<string | undefined>, SaveKind>();
+const pathQueues = new Map<string, Promise<unknown>>();
 
 /** Registers a flush; returns a function that removes it. */
 export function flushBeforeClose(flush: () => Promise<string | undefined>, kind: SaveKind = 'note'): () => void {
@@ -34,5 +35,33 @@ export async function flushAll(kind?: SaveKind): Promise<string[]> {
  * another tab, or back in its own) reads after its editor's last save, never the text before it.
  */
 export async function whenSaved(): Promise<void> {
-  await Promise.allSettled([...inflight.keys()]);
+  await Promise.allSettled([...inflight.keys(), ...pathQueues.values()]);
+}
+
+/** Resolves once all per-path serialized note writes currently queued have settled. */
+export async function whenPathQueuesIdle(): Promise<void> {
+  await Promise.allSettled([...pathQueues.values()]);
+}
+
+/**
+ * Serializes note writes targeting the same `(root, path)` across all frontend writers
+ * (NoteView, NoteEditor, useNoteWriter, App.editNote, BasesProvider, ControlBridge) so
+ * independent surfaces editing the same Daily Note never race on disk.
+ */
+export function serializeByPath<T>(root: string | undefined, path: string, work: () => Promise<T>): Promise<T> {
+  const key = `${root ?? ''}\0${path}`;
+  const previous = pathQueues.get(key) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(work);
+  const tail = run.then(() => undefined, () => undefined);
+  pathQueues.set(key, tail);
+  void tail.finally(() => {
+    if (pathQueues.get(key) === tail) pathQueues.delete(key);
+  });
+  return run;
+}
+
+/** True when a conditional write rejected because the file on disk moved since it was read. */
+export function isDiskConflict(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /changed (?:on disk|outside epizen)/i.test(message);
 }

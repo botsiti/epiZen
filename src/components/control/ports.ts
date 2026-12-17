@@ -1,5 +1,6 @@
 import { taskGesture } from '../../lib/control/commands';
 import { openMainWindow, writeNoteScoped } from '../../lib/api';
+import { serializeByPath } from '../../lib/saving';
 import { dayKey } from '../../lib/timer';
 import { confirmedTaskLine, editTask, focusIdOf } from '../../lib/timeblocks';
 import { controlNotes, type Notes } from './notes';
@@ -65,10 +66,12 @@ export function createControl(get: () => ControlHost, rights: Rights) {
       const ref = confirmedTaskLine(data.text, task);
       if (args.action === 'complete') {
         if (!rights.complete || active || args.held < 2000) return { error: 'Locked' };
-        const next = editTask(data.text, ref, undefined, true);
-        await writeNoteScoped(live.root, data.path, next, data.text);
-        const notesNow = get().notes;
-        if (notesNow && notesNow.editing !== data.path) notesNow.saved(data.path, next);
+        await serializeByPath(live.root, data.path, async () => {
+          const next = editTask(data.text, ref, undefined, true);
+          await writeNoteScoped(live.root, data.path, next, data.text);
+          const notesNow = get().notes;
+          if (notesNow && notesNow.editing !== data.path) notesNow.saved(data.path, next);
+        });
         return { ok: true };
       }
       const gesture = taskGesture(active, current.mode, current.phase, args.held);

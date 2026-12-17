@@ -79,7 +79,7 @@ export function CalendarDayHours({ value, focus, onSave, ...dialog }: {
   const [draft, setDraft] = useState(value);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const schedule = useAutosave('preferences');
+  const { schedule } = useAutosave('preferences');
   const change = (next: Hours) => {
     setDraft(next); setError('');
     schedule(async () => {

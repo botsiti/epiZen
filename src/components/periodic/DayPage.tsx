@@ -136,7 +136,7 @@ export function DayPage({ spec, path, text, actions }: Props) {
           </>
         }
       >
-        <Summary path={path} text={day.summary} onSave={actions.onSetSummary} />
+        <Summary key={path} path={path} text={day.summary} onSave={actions.onSetSummary} />
         {day.important && (
           <p className="hero-important" data-testid="important">
             <span className="kicker">Important</span> {day.important}
@@ -205,40 +205,93 @@ export function DayPage({ spec, path, text, actions }: Props) {
  * for writing. Pausing or leaving saves it into the note's summary callout.
  */
 function Summary({ path, text, onSave }: { path: string; text?: string; onSave: PeriodicActions['onSetSummary'] }) {
-  const [draft, setDraft] = useState<string>();
+  const [opened, setOpened] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(text ?? '');
   const [error, setError] = useState('');
-  const expected = useRef('');
-  const latest = useRef('');
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const expected = useRef(text ?? '');
+  const latest = useRef(text ?? '');
   const focused = useRef(false);
-  const schedule = useAutosave();
+  const { schedule, flush } = useAutosave();
+
+  const open = () => {
+    const incoming = text ?? '';
+    if (!opened || incoming !== expected.current) {
+      expected.current = incoming;
+      latest.current = incoming;
+      setDraft(incoming);
+    }
+    setOpened(true);
+    setEditing(true);
+    queueMicrotask(() => fieldRef.current?.focus());
+  };
+
   const change = (input: string) => {
     latest.current = input;
-    setDraft(input); setError('');
+    setDraft(input);
+    setError('');
     schedule(async () => {
       const next = input.trim();
       if (next === expected.current) return undefined;
       let problem;
       try { problem = await onSave(next, expected.current); } catch (reason) { problem = String(reason); }
-      if (problem) { setError(problem); setDraft(latest.current); return path; }
+      if (problem) { setError(problem); setEditing(true); setDraft(latest.current); return path; }
       expected.current = next;
-      if (!focused.current && latest.current === input) setDraft(undefined);
+      if (!focused.current && latest.current === input) setEditing(false);
       return undefined;
     }, () => input);
   };
-  if (draft !== undefined) {
-    return <div>
-      <textarea className="hero-summary summary-field" autoFocus value={draft} rows={Math.max(2, draft.split('\n').length)}
-        placeholder="A few words about the day" aria-label="Summary of the day" data-testid="summary-field"
-        onChange={event => change(event.target.value)} onFocus={() => { focused.current = true; }} onBlur={() => { focused.current = false; if (!error && draft.trim() === expected.current) setDraft(undefined); }}
-        onKeyDown={event => { if (event.key === 'Escape' || event.key === 'Enter' && (event.metaKey || event.ctrlKey)) event.currentTarget.blur(); }} />
-      {error && <p role="alert">{error} <button type="button" onClick={() => change(draft)}>Retry</button></p>}
-    </div>;
-  }
+
+  const handleBlur = () => {
+    focused.current = false;
+    const snapshot = latest.current;
+    if (snapshot.trim() === expected.current) {
+      if (!error) setEditing(false);
+      return;
+    }
+    void flush().then((problem) => {
+      if (!problem && !focused.current && latest.current === snapshot) setEditing(false);
+    });
+  };
+
   return (
-    <button type="button" className="summary-button" onClick={() => { expected.current = text ?? ''; latest.current = expected.current; setDraft(expected.current); }} title="Write about the day" data-testid="summary">
-      {/* The day's own words, the first thing to read on its page: there at once, never revealed word by word. */}
-      {text ? <span className="hero-summary">{text}</span> : <span className="hero-summary faint">Write a few words about the day…</span>}
-    </button>
+    <div>
+      {!editing && (
+        <button type="button" className="summary-button" onClick={open} title="Write about the day" data-testid="summary">
+          {/* The day's own words, the first thing to read on its page: there at once, never revealed word by word. */}
+          {text ? <span className="hero-summary">{text}</span> : <span className="hero-summary faint">Write a few words about the day…</span>}
+        </button>
+      )}
+      {opened && (
+        <textarea
+          ref={fieldRef}
+          hidden={!editing}
+          className="hero-summary summary-field"
+          autoFocus
+          rows={2}
+          value={draft}
+          placeholder="A few words about the day"
+          aria-label="Summary of the day"
+          data-testid="summary-field"
+          onChange={event => change(event.target.value)}
+          onFocus={() => { focused.current = true; }}
+          onBlur={handleBlur}
+          onKeyDown={event => {
+            if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && (event.code === 'KeyS' || event.key.toLowerCase() === 's')) {
+              event.preventDefault();
+              event.stopPropagation();
+              void flush();
+              return;
+            }
+            if (event.key === 'Escape' || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
+              event.currentTarget.blur();
+            }
+          }}
+        />
+      )}
+      {editing && error && <p role="alert">{error} <button type="button" onClick={() => change(draft)}>Retry</button></p>}
+    </div>
   );
 }
 

@@ -153,7 +153,7 @@ import {
 } from './lib/periodic';
 import { artPaths, changeQuest, parseQuests, setQuestProgress, toggleQuest, type Quest, type QuestChange, type QuestEntry } from './lib/quests';
 import type { DayEntry } from './lib/rollup';
-import { flushAll, trackSave, whenSaved } from './lib/saving';
+import { flushAll, serializeByPath, trackSave, whenPathQueuesIdle, whenSaved } from './lib/saving';
 import {
   activate,
   activeTab,
@@ -561,12 +561,11 @@ export function App() {
   }, []);
   // Changes to a note other than the open one (a quest in its weekly note or Custom Quests.md): one
   // at a time, each over the note as it is on disk now, and written only while it still holds that.
-  const edits = useRef(Promise.resolve());
   const [editError, setEditError] = useState<string>();
   // Each settles with why it wasn't written, if it wasn't.
   const editNote = useCallback(
-    (path: string, edit: (text: string) => string, failed: string): Promise<string | undefined> => {
-      const job = edits.current.then(async () => {
+    (path: string, edit: (text: string) => string, failed: string): Promise<string | undefined> =>
+      serializeByPath(vault, path, async () => {
         try {
           if (!vault) throw new Error('No vault is open.');
           const current = await readNote(path, vault);
@@ -583,10 +582,7 @@ export function App() {
           if (fresh !== undefined) noteSaved(path, fresh);
           return problem;
         }
-      });
-      edits.current = job.then(() => undefined);
-      return job;
-    },
+      }),
     [noteSaved, vault],
   );
   const onQuestToggle = useCallback((quest: Quest) => void editNote(quest.path, (text) => toggleQuest(text, quest, new Date()), 'The quest wasn\'t changed'), [editNote]);
@@ -680,7 +676,7 @@ export function App() {
     try {
       const unsaved = await flushAll();
       if (unsaved.length) throw new Error('Save or recover your unsaved changes before switching vaults.');
-      await edits.current;
+      await whenPathQueuesIdle();
       let changed: boolean;
       if (relocating) changed = await relocateVault(operation.root, operation.kind === 'rename' ? operation.name : undefined);
       else if (operation.kind === 'recent') changed = (await openRecentVault(operation.root)).state === 'open';
@@ -1001,7 +997,7 @@ export function App() {
     try {
       const unsaved = await flushAll();
       if (unsaved.length) throw new Error('Save or recover the unsaved notes before changing files.');
-      await edits.current;
+      await whenPathQueuesIdle();
       const isDaily = catalog.byPath.get(path)?.period === 'day';
       const timerOwnsNote = timer.state.session?.task.path === path || timer.state.pending.some(block => block.task.path === path);
       if (action === 'delete' && (timerOwnsNote || (isDaily && (timer.state.session || timer.state.pending.length)))) {

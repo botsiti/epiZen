@@ -11,7 +11,7 @@ export function HabitValueControl({ habit, value, onSave }: {
   const [draft, setDraft] = useState<{ original?: number; input: string }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const schedule = useAutosave();
+  const { schedule } = useAutosave();
   const current = useRef(value);
   useLayoutEffect(() => { current.current = value; }, [value]);
   const tracking = habit.tracking;

@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { readNote, writeNoteScoped } from '../../lib/api';
+import { serializeByPath } from '../../lib/saving';
 
 /** Changes a note over the latest text the app knows of it; resolves to the note's text after. */
 export type NoteChange = (path: string, edit: (text: string) => string | undefined) => Promise<string>;
@@ -14,7 +15,6 @@ export type NoteChange = (path: string, edit: (text: string) => string | undefin
 export function useNoteWriter(root: string | undefined, texts: ReadonlyMap<string, string>, onSaved: (path: string, text: string) => void): NoteChange {
   const latest = useRef(texts);
   const activeRoot = useRef(root);
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
   const report = useRef(onSaved);
   useLayoutEffect(() => {
     activeRoot.current = root;
@@ -30,7 +30,7 @@ export function useNoteWriter(root: string | undefined, texts: ReadonlyMap<strin
       latest.current = new Map(latest.current).set(path, text);
       report.current(path, text);
     };
-    const run = queue.current.then(async () => {
+    return serializeByPath(root, path, async () => {
       if (!root || activeRoot.current !== root) throw new Error('The open vault changed. Reopen the note before saving.');
       const current = latest.current.get(path) ?? (await readNote(path, root));
       try {
@@ -45,8 +45,6 @@ export function useNoteWriter(root: string | undefined, texts: ReadonlyMap<strin
         throw err instanceof Error ? err : new Error(String(err));
       }
     });
-    queue.current = run.catch(() => undefined);
-    return run;
   }, [root]);
 }
 

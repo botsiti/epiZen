@@ -6,7 +6,7 @@ import type { LinkTarget } from '../lib/completion';
 import { parseDay, type DayTask } from '../lib/day';
 import { parseTasks, toggleTask } from '../lib/dashboard';
 import { addRecord, deleteRecord, updateRecord } from '../lib/cbt';
-import { addTask, setProperty, setSummary, syncPlanDone } from '../lib/edits';
+import { addTask, readTldrSummary, setProperty, setSummary, syncPlanDone } from '../lib/edits';
 import { addQuest } from '../lib/quests';
 import { readSection, writeSection } from '../lib/sections';
 import { recoveryText, writeMonthlySection } from '../lib/monthlyReview';
@@ -18,7 +18,7 @@ import type { DeleteDailyTask, TaskChange, TaskChoice } from './calendar/types';
 import { formatValue, parseNote, type Properties } from '../lib/frontmatter';
 import { isMediaNote, type KindSpec } from '../lib/library';
 import { noteFolder, noteTitle } from '../lib/links';
-import { flushBeforeClose, trackSave, whenSaved } from '../lib/saving';
+import { flushBeforeClose, isDiskConflict, serializeByPath, trackSave, whenSaved } from '../lib/saving';
 import { lineEnding } from '../lib/text';
 import type { EditorPreferences } from '../lib/editorPreferences';
 import { NoteViewToggle } from './editor/NoteViewToggle';
@@ -112,7 +112,6 @@ export function NoteView(props: ViewProps) {
   const [changeError, setChangeError] = useState<string>();
   const [reviewPath, setReviewPath] = useState<string>();
   const [addingTable, setAddingTable] = useState(false);
-  const changes = useRef(Promise.resolve());
   const monthlyRecovery = useRef<{ path: string; source: string; drafts: Map<MonthlyField, { value: string; expected: string }> } | undefined>(undefined);
   const latest = useRef<string | undefined>(undefined);
   const knownRef = useRef(known);
@@ -130,24 +129,38 @@ export function NoteView(props: ViewProps) {
   // `written` runs once the change is in the note. `settled` runs once either way, with why it
   // wasn't written if it wasn't. `failed` heads the page's warning; with none, the caller says it.
   const change = useCallback(
-    (edit: (text: string) => string | undefined, failed: string | undefined, written?: () => void, settled?: (problem?: string) => void) => {
-      let didFail = false;
-      changes.current = changes.current.then(async () => {
-        if (latest.current === undefined) { didFail = true; return settled?.('The note is still loading.'); }
-        try {
-          const current = await readNote(path, vaultRoot);
-          const next = edit(current);
-          if (next === undefined || next === current) return settled?.();
-          await writeNote(path, next, current, vaultRoot);
+    (edit: (text: string) => string | undefined, failed: string | undefined, written?: () => void, settled?: (problem?: string) => void, options?: { retryOnConflict?: boolean }) => {
+      const job = serializeByPath(vaultRoot, path, async (): Promise<string | undefined> => {
+        if (latest.current === undefined) { settled?.('The note is still loading.'); return path; }
+        const apply = async (base: string) => {
+          const next = edit(base);
+          if (next === undefined || next === base) { settled?.(); return undefined; }
+          await writeNote(path, next, base, vaultRoot);
           latest.current = next;
           setNote({ path, text: next });
           onSaved(path, next);
           setChangeError(undefined);
           written?.();
           settled?.();
+          return undefined;
+        };
+        let current: string | undefined;
+        try {
+          current = await readNote(path, vaultRoot);
+          return await apply(current);
         } catch (err) {
-          didFail = true;
-          const problem = err instanceof Error ? err.message : String(err);
+          let finalErr: unknown = err;
+          if (options?.retryOnConflict && current !== undefined && isDiskConflict(err)) {
+            const fresh = await readNote(path, vaultRoot).catch(() => undefined);
+            if (fresh !== undefined && fresh !== current) {
+              try {
+                return await apply(fresh);
+              } catch (retryErr) {
+                finalErr = retryErr;
+              }
+            }
+          }
+          const problem = finalErr instanceof Error ? finalErr.message : String(finalErr);
           settled?.(problem);
           if (failed !== undefined) setChangeError(`${failed}: ${problem}. The note is shown as it is now.`);
           const fresh = await readNote(path, vaultRoot).catch(() => undefined);
@@ -156,9 +169,10 @@ export function NoteView(props: ViewProps) {
             setNote({ path, text: fresh });
             if (knownRef.current !== undefined && fresh !== knownRef.current) onSaved(path, fresh);
           }
+          return path;
         }
       });
-      void trackSave(changes.current.then(() => didFail ? path : undefined, () => path));
+      void trackSave(job);
     },
     [path, onSaved, vaultRoot],
   );
@@ -206,9 +220,9 @@ export function NoteView(props: ViewProps) {
         change((text) => deleteSubtask(text, confirmedStepLine(text, step)), undefined, undefined, settled);
       }),
       onSetSummary: (summary, expected) => new Promise((settle) => change((text) => {
-        if ((parseDay(text).summary ?? '') !== expected) throw new Error('The daily summary changed on disk.');
+        if (readTldrSummary(text) !== expected) throw new Error('The daily summary changed on disk.');
         return setSummary(text, summary);
-      }, undefined, undefined, settle)),
+      }, undefined, undefined, settle, { retryOnConflict: true })),
       // A task is found again by its line as the page showed it.
       onSetMinutes: (task, minutes) => {
         const seen = seenLine(task.line);
@@ -276,9 +290,9 @@ export function NoteView(props: ViewProps) {
       onSetSection: (heading, value, expected) => new Promise((settle) => change((text) => {
         if (readSection(text, heading) !== expected) throw new Error(`${heading} changed on disk. Your draft is still available.`);
         return writeSection(text, heading, value);
-      }, undefined, undefined, settle)),
+      }, undefined, undefined, settle, { retryOnConflict: true })),
       onRecoverWeek: (heading, draft, problem) => onUnsaved(path, `#### ${heading}\n${draft}`, problem),
-      onSetMonthlySection: (field, value, expected) => new Promise((settle) => change((text) => writeMonthlySection(text, field, value, expected), undefined, undefined, settle)),
+      onSetMonthlySection: (field, value, expected) => new Promise((settle) => change((text) => writeMonthlySection(text, field, value, expected), undefined, undefined, settle, { retryOnConflict: true })),
       onRecoverMonthlySection: (field, value, source, expected, problem) => {
         if (!monthlyRecovery.current || monthlyRecovery.current.path !== path) monthlyRecovery.current = { path, source, drafts: new Map() };
         monthlyRecovery.current.drafts.set(field, { value, expected });
@@ -506,11 +520,14 @@ interface EditorProps extends NoteProps {
 function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, path, vaultRoot, text, onOpenLink, onSaved, onDone, onUnsaved, linkTargets, onRename }: EditorProps) {
   // Decided once: saves keep the note's line ending, so it can't change under the editor.
   const [separator] = useState(() => lineEnding(text));
-  const [draft, setDraft] = useState(text);
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
   const saved = useRef(text);
   const latest = useRef(text);
-  const queue = useRef(Promise.resolve());
+  const reader = useRef<(() => string) | undefined>(undefined);
+  const dirty = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const running = useRef<Promise<void> | undefined>(undefined);
+  const draining = useRef(false);
   const failure = useRef<string | undefined>(undefined);
   const mounted = useRef(true);
   const report = useRef({ onSaved, onUnsaved });
@@ -525,49 +542,81 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, path
     };
   }, []);
 
-  // Writes until the note holds what is on screen: typing (or undoing) during a write is
-  // written right after it.
-  const save = useCallback(() => {
-    queue.current = queue.current.then(async () => {
-      while (failure.current === undefined && latest.current !== saved.current) {
-        const next = latest.current;
-        if (mounted.current) setState({ kind: 'saving' });
-        try {
-          await writeNote(path, next, saved.current, vaultRoot);
-          saved.current = next;
-          report.current.onSaved(next);
-          if (mounted.current && latest.current === next) setState({ kind: 'saved' });
-        } catch (err) {
-          failure.current = String(err);
-          if (mounted.current) setState({ kind: 'failed', message: failure.current });
+  const materialize = useCallback(() => {
+    if (dirty.current && reader.current) {
+      latest.current = reader.current();
+      dirty.current = false;
+    }
+    return latest.current;
+  }, []);
+
+  // Idle timer writes at most one snapshot, then re-arms if typing happened during I/O.
+  // Explicit flushes (Cmd+S, Done, unmount, app close) pass `drainAll = true` and drain until clean.
+  const save = useCallback((drainAll = false): Promise<void> => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    if (drainAll) {
+      draining.current = true;
+      // Materialize synchronously before any unmount destroys the CodeMirror view.
+      materialize();
+    }
+    if (running.current) return running.current;
+    const execute = async () => {
+      try {
+        while (failure.current === undefined) {
+          const next = materialize();
+          if (next === saved.current) break;
+          if (mounted.current) setState({ kind: 'saving' });
+          try {
+            await serializeByPath(vaultRoot, path, () => writeNote(path, next, saved.current, vaultRoot));
+            saved.current = next;
+            report.current.onSaved(next);
+            if (mounted.current && !dirty.current && latest.current === next) setState({ kind: 'saved' });
+          } catch (err) {
+            failure.current = String(err);
+            if (mounted.current) setState({ kind: 'failed', message: failure.current });
+            break;
+          }
+          if (!draining.current) break;
+        }
+        const current = materialize();
+        if (failure.current !== undefined && !mounted.current && current !== saved.current) {
+          report.current.onUnsaved(current, failure.current);
+        }
+      } finally {
+        const shouldRearm = !draining.current && failure.current === undefined && (dirty.current || latest.current !== saved.current);
+        draining.current = false;
+        running.current = undefined;
+        if (shouldRearm && mounted.current) {
+          clearTimeout(timer.current);
+          timer.current = setTimeout(() => { void save(false); }, 600);
         }
       }
-      if (failure.current !== undefined && !mounted.current && latest.current !== saved.current) {
-        report.current.onUnsaved(latest.current, failure.current);
-      }
-    });
-    return queue.current;
-  }, [path, vaultRoot]);
+    };
+    const active = execute();
+    running.current = active;
+    return active;
+  }, [materialize, path, vaultRoot]);
   const unsaved = useCallback(() => (failure.current === undefined ? undefined : path), [path]);
 
-  useEffect(() => {
-    if (draft === saved.current) return;
-    const timer = setTimeout(() => void save(), 600);
-    return () => clearTimeout(timer);
-  }, [draft, save]);
   // Leaving the note saves what is left, or hands it on if it can't be saved.
   // Tracked, so a quit right after leaving waits for this save too.
-  useEffect(() => () => void trackSave(save().then(unsaved)), [save, unsaved]);
+  useEffect(() => () => {
+    clearTimeout(timer.current);
+    void trackSave(save(true).then(unsaved));
+  }, [save, unsaved]);
   // So does closing the window or quitting, which never unmounts the editor.
-  useEffect(() => flushBeforeClose(() => save().then(unsaved)), [save, unsaved]);
+  useEffect(() => flushBeforeClose(() => save(true).then(unsaved)), [save, unsaved]);
 
-  const change = useCallback((next: string) => {
-    latest.current = next;
-    setDraft(next);
-  }, []);
+  const markDirty = useCallback((read: () => string) => {
+    reader.current = read;
+    dirty.current = true;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => { void save(false); }, 600);
+  }, [save]);
   // Done closes the editor only once everything typed is in the note.
   const done = () =>
-    void save().then(() => {
+    void save(true).then(() => {
       if (failure.current === undefined) onDone();
     });
 
@@ -578,7 +627,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, path
       if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.nativeEvent.isComposing) return;
       if (event.code === 'KeyS' || event.key.toLowerCase() === 's') {
         event.preventDefault(); event.stopPropagation();
-        if (!event.repeat) void save();
+        if (!event.repeat) void save(true);
       } else if (event.code === 'KeyE' || event.key.toLowerCase() === 'e' || event.key === 'Enter') {
         event.preventDefault(); event.stopPropagation();
         if (!event.repeat) done();
@@ -601,7 +650,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, path
       )}
       {separator ? (
         <Editor formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
-          initial={text} searchLocation={searchLocation} lineSeparator={separator} onChange={change} linkTargets={linkTargets} />
+          initial={text} searchLocation={searchLocation} lineSeparator={separator} onDirty={markDirty} linkTargets={linkTargets} />
       ) : (
         <p className="note-warning" data-testid="mixed-line-endings">
           This note mixes line endings, so Epizen won't edit it: saving would change lines you didn't touch.

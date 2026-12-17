@@ -12,7 +12,7 @@ export function AppearancePreferences({ library, value: draft, onChange, onSave,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>(), [saved, setSaved] = useState(false);
   const selected = library?.items.find((item) => item.id === draft.wallpaper);
-  const schedule = useAutosave('preferences');
+  const { schedule } = useAutosave('preferences');
   const persist = (next: Appearance) => schedule(async () => {
     setBusy(true); setError(undefined);
     try { await onSave(next); setSaved(true); return undefined; }

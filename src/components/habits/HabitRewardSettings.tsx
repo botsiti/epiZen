@@ -12,7 +12,7 @@ export interface HabitRewardActions {
 
 export function HabitRewardSettings({ habit, areas, onSaveReward }: HabitRewardActions & { habit: Habit }) {
   const [draft, setDraft] = useState<HabitReward>();
-  const schedule = useAutosave();
+  const { schedule } = useAutosave();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const catalog = habitAreas(areas);

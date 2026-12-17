@@ -27,7 +27,9 @@ interface Props {
    * foreign ones in, and joins them with this one, so a CRLF note stays CRLF throughout.
    */
   lineSeparator: '\n' | '\r\n';
-  onChange: (text: string) => void;
+  onChange?: (text: string) => void;
+  /** Called on doc changes without serializing the whole document; call `read()` lazily on save. */
+  onDirty?: (read: () => string) => void;
   /** What `[[` offers. Kept current without rebuilding the editor. */
   linkTargets?: LinkTarget[];
   /** More CodeMirror extensions. */
@@ -79,7 +81,7 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ searchLocation, formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, linkTargets = [], extensions, placeholder: empty = 'Start writing…' }: Props) {
+export function Editor({ searchLocation, formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], extensions, placeholder: empty = 'Start writing…' }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
@@ -90,11 +92,13 @@ export function Editor({ searchLocation, formatting, live = false, onOpenWikiLin
   const openWiki = useRef(onOpenWikiLink);
   useEffect(() => { openWiki.current = onOpenWikiLink; }, [onOpenWikiLink]);
   const report = useRef(onChange);
+  const reportDirty = useRef(onDirty);
   const targets = useRef(linkTargets);
   useEffect(() => {
     report.current = onChange;
+    reportDirty.current = onDirty;
     targets.current = linkTargets;
-  }, [onChange, linkTargets]);
+  }, [onChange, onDirty, linkTargets]);
 
   // Built once per mount: the parent remounts the editor (with `key`) to show another note.
   const setup = useRef({ initial, lineSeparator, extensions, empty });
@@ -122,8 +126,17 @@ export function Editor({ searchLocation, formatting, live = false, onOpenWikiLin
           theme,
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return;
-            const text = update.state.doc.toString();
-            report.current(separator === '\n' ? text : text.replaceAll('\n', separator));
+            if (reportDirty.current) {
+              const docState = update.state.doc;
+              reportDirty.current(() => {
+                const text = docState.toString();
+                return separator === '\n' ? text : text.replaceAll('\n', separator);
+              });
+            }
+            if (report.current) {
+              const text = update.state.doc.toString();
+              report.current(separator === '\n' ? text : text.replaceAll('\n', separator));
+            }
           }),
           ...extra,
         ],

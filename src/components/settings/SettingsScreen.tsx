@@ -124,7 +124,7 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
   const rules = rulesDraft ?? initialRules;
   const isBlankNewCategory = (item: QuestPreferences['categories'][number], base: QuestPreferences['base']) =>
     !item.tag.trim() && !item.aliases.length && !base.categories.some((category) => category.id === item.id);
-  const schedule = useAutosave('preferences');
+  const { schedule } = useAutosave('preferences');
   const [revision, setRevision] = useState(0);
   const revisionRef = useRef(0);
   const deferredRewardsRef = useRef(false);

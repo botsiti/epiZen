@@ -147,6 +147,8 @@
 .summary-field {
   width: 100%;
   max-width: 600px;
+  field-sizing: content;
+  min-height: 2.5em;
   margin: 0 -10px;
   padding: 6px 10px;
   border: 1px solid var(--hairline-accent);
@@ -1251,6 +1253,7 @@ button.segment:hover {
 .reflection textarea {
   display: block;
   width: 100%;
+  field-sizing: content;
   min-height: 64px;
   padding: 10px 12px;
   margin: 0 -12px;

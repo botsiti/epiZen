@@ -1,8 +1,8 @@
-import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react';
 import { readNote, writeNoteScoped, type VaultFile } from '../../lib/api';
 import { baseRows, type BaseRow } from '../../lib/bases/bases';
 import { setBaseProperty } from '../../lib/bases/propertyEdits';
-import { trackSave } from '../../lib/saving';
+import { serializeByPath, trackSave } from '../../lib/saving';
 
 interface BaseData { getRows: () => BaseRow[]; files: VaultFile[]; texts: ReadonlyMap<string, string>; root?: string; enabled: boolean; onRefresh: () => Promise<void>; onEditProperty?: (path: string, key: string, before: unknown, after: unknown) => Promise<void>; onRecover?: (path: string, draft: string, message: string) => void; onNewNote?: (folder: string) => void; onOpenSettings?: () => void }
 const Context = createContext<BaseData | undefined>(undefined);
@@ -12,10 +12,9 @@ export function BasesProvider({ files, texts, root, enabled = true, onRefresh, o
     let rows: BaseRow[] | undefined;
     return () => rows ??= enabled ? baseRows(files, texts) : [];
   }, [files, texts, enabled]);
-  const queue = useRef(Promise.resolve());
   const editProperty = useCallback((path: string, key: string, before: unknown, after: unknown) => {
-    const job = queue.current.catch(() => undefined).then(async () => { if (!root || !enabled) throw new Error('Enable epiBase in this vault first.'); const current = await readNote(path, root); const next = setBaseProperty(current, key, before, after); if (next !== current) { await writeNoteScoped(root, path, next, current); onNoteSaved?.(path, next); } });
-    queue.current = job; void trackSave(job.then(() => undefined, () => path)); return job;
+    const job = serializeByPath(root, path, async () => { if (!root || !enabled) throw new Error('Enable epiBase in this vault first.'); const current = await readNote(path, root); const next = setBaseProperty(current, key, before, after); if (next !== current) { await writeNoteScoped(root, path, next, current); onNoteSaved?.(path, next); } });
+    void trackSave(job.then(() => undefined, () => path)); return job;
   }, [root, enabled, onNoteSaved]);
   const value = useMemo(() => ({ getRows, files, texts, root, enabled, onRefresh, onRecover, onNewNote, onOpenSettings, onEditProperty: root && enabled ? editProperty : undefined }), [getRows, files, texts, root, enabled, onRefresh, editProperty, onRecover, onNewNote, onOpenSettings]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
