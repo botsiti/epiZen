@@ -1,6 +1,6 @@
 import type { VaultFile } from './api';
 import { parseNote } from './frontmatter';
-import { buildLinkIndex, noteTags } from './linkIndex';
+import { extractSearchFacts, noteTags } from './linkIndex';
 import { compileVaultQuery, type SearchData, type SearchFile } from './vaultQuery';
 import { excludedFromVault } from './vaultExclusions';
 
@@ -13,31 +13,143 @@ export interface SearchMatch {
   nameMarks: [number, number][]; snippets: SearchSnippet[];
 }
 export interface SearchResult { matches: SearchMatch[]; description?: string; error?: string }
-interface IndexedFile extends SearchFile { path: string; metadata: VaultFile }
+export interface IndexedFile extends SearchFile { path: string; metadata: VaultFile }
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+export function indexSearchFile(metadata: VaultFile, text: string | undefined): IndexedFile {
+  const { path } = metadata;
+  const file: IndexedFile = { id: path, path, title: path.slice(path.lastIndexOf('/') + 1), metadata };
+  if (text === undefined) return file;
+  if (metadata.kind !== 'note') {
+    file.search = { text, markdown: '', properties: {}, tags: [] };
+    return file;
+  }
+  let properties: SearchData['properties'] | undefined, tags: string[] | undefined;
+  let facts: { markdown: string; tags: string[] } | undefined;
+  const getFacts = () => facts ??= extractSearchFacts(text);
+  file.search = {
+    text,
+    get markdown() { return getFacts().markdown; },
+    get properties() { return properties ??= parseNote(text).properties; },
+    get tags() { return tags ??= noteTags(this.properties, getFacts().tags); },
+  };
+  return file;
+}
 
 /** Defer YAML, task and tag parsing until the query needs those fields. */
 export function indexSearchFiles(files: readonly VaultFile[], texts: ReadonlyMap<string, string>, extra: ReadonlyMap<string, string>): IndexedFile[] {
-  return files.map((metadata) => {
-    const { path } = metadata;
-    const file: IndexedFile = { id: path, path, title: path.slice(path.lastIndexOf('/') + 1), metadata };
-    const text = texts.get(path) ?? extra.get(path);
-    if (text === undefined) return file;
-    if (metadata.kind !== 'note') {
-      file.search = { text, markdown: '', properties: {}, tags: [] };
-      return file;
+  return files.map((metadata) => indexSearchFile(metadata, texts.get(metadata.path) ?? extra.get(metadata.path)));
+}
+
+export interface SearchStoreEntry {
+  file: VaultFile;
+  text?: string;
+}
+
+/**
+ * Incremental search store used by both the persistent Search Worker and small-vault main-thread search.
+ * Preserves unchanged `IndexedFile` instances across edits so `vaultQuery`'s `WeakMap<SearchData, ...>`
+ * caches stay hot instead of being wiped on every note save.
+ */
+export function createSearchStore() {
+  const byPath = new Map<string, { file: VaultFile; text: string | undefined; indexed: IndexedFile }>();
+  let exclusions: readonly string[] = [];
+  let cachedList: IndexedFile[] | undefined;
+
+  const list = (): IndexedFile[] => cachedList ??= Array.from(byPath.values(), (entry) => entry.indexed);
+
+  return {
+    init(files: readonly VaultFile[], texts: ReadonlyMap<string, string>, extra?: ReadonlyMap<string, string>, nextExclusions: readonly string[] = []) {
+      byPath.clear();
+      for (const file of files) {
+        const text = texts.get(file.path) ?? extra?.get(file.path);
+        byPath.set(file.path, { file, text, indexed: indexSearchFile(file, text) });
+      }
+      exclusions = nextExclusions;
+      cachedList = undefined;
+    },
+    upsert(entries: readonly SearchStoreEntry[]) {
+      if (!entries.length) return;
+      for (const { file, text } of entries) {
+        const prev = byPath.get(file.path);
+        if (prev && prev.text === text && prev.file.modified === file.modified && prev.file.created === file.created && prev.file.size === file.size && prev.file.kind === file.kind) {
+          continue;
+        }
+        if (prev && prev.text === text && prev.file.kind === file.kind) {
+          // Only file metadata (modified/size/created) changed: preserve `prev.indexed.search` so WeakMap caches stay hot!
+          const indexed: IndexedFile = { ...prev.indexed, metadata: file };
+          byPath.set(file.path, { file, text, indexed });
+        } else {
+          byPath.set(file.path, { file, text, indexed: indexSearchFile(file, text) });
+        }
+        cachedList = undefined;
+      }
+    },
+    remove(paths: readonly string[]) {
+      if (!paths.length) return;
+      for (const path of paths) {
+        if (byPath.delete(path)) cachedList = undefined;
+      }
+    },
+    setExclusions(nextExclusions: readonly string[]) {
+      exclusions = nextExclusions;
+    },
+    files(): IndexedFile[] {
+      return list();
+    },
+    getEntry(path: string): IndexedFile | undefined {
+      return byPath.get(path)?.indexed;
+    },
+    search(options: SearchOptions, overrideExclusions?: readonly string[]): SearchResult {
+      return searchFiles(list(), options, overrideExclusions ?? exclusions);
+    },
+  };
+}
+
+/** Delta-synced local search reader (used by small vaults without re-indexing unchanged notes). */
+export function createLocalSearchReader() {
+  const store = createSearchStore();
+  let initialized = false;
+  let prevRoot: string | undefined;
+  const seenFiles = new Map<string, VaultFile>();
+  const seenTexts = new Map<string, string | undefined>();
+  return (activeRoot: string, nextFiles: readonly VaultFile[], nextTexts: ReadonlyMap<string, string>, nextExtra: ReadonlyMap<string, string>, nextExclusions: readonly string[]) => {
+    if (!initialized || prevRoot !== activeRoot) {
+      initialized = true;
+      prevRoot = activeRoot;
+      seenFiles.clear();
+      seenTexts.clear();
+      for (const file of nextFiles) {
+        seenFiles.set(file.path, file);
+        seenTexts.set(file.path, nextTexts.get(file.path) ?? nextExtra.get(file.path));
+      }
+      store.init(nextFiles, nextTexts, nextExtra, nextExclusions);
+      return store;
     }
-    let properties: SearchData['properties'] | undefined, tags: string[] | undefined;
-    let facts: { markdown: string; tags: string[] } | undefined;
-    const getFacts = () => facts ??= buildLinkIndex([{ path, text }], []).graphReferences.get(path)!;
-    file.search = {
-      text,
-      get markdown() { return getFacts().markdown; },
-      get properties() { return properties ??= parseNote(text).properties; },
-      get tags() { return tags ??= noteTags(this.properties, getFacts().tags); },
-    };
-    return file;
-  });
+    const present = new Set<string>();
+    const upserts: SearchStoreEntry[] = [];
+    for (const file of nextFiles) {
+      present.add(file.path);
+      const text = nextTexts.get(file.path) ?? nextExtra.get(file.path);
+      if (seenFiles.get(file.path) !== file || seenTexts.get(file.path) !== text) {
+        seenFiles.set(file.path, file);
+        seenTexts.set(file.path, text);
+        upserts.push({ file, text });
+      }
+    }
+    const removed: string[] = [];
+    for (const path of seenFiles.keys()) {
+      if (!present.has(path)) {
+        seenFiles.delete(path);
+        seenTexts.delete(path);
+        removed.push(path);
+      }
+    }
+    if (removed.length) store.remove(removed);
+    if (upserts.length) store.upsert(upserts);
+    store.setExclusions(nextExclusions);
+    return store;
+  };
 }
 
 function sortFiles(files: IndexedFile[], sort: SearchSort) {

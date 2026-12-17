@@ -2,11 +2,10 @@ import { readBase, readCanvasText } from '../../lib/api';
 import type { SearchResult } from '../../lib/fileSearch';
 import { compileVaultQuery } from '../../lib/vaultQuery';
 import { excludedFromVault } from '../../lib/vaultExclusions';
-import { scheduleSearch } from './searchWorkers';
+import { runPersistentSearch } from './searchWorkerClient';
 import type { SearchVault } from './useFileSearch';
 
-/** Structured searches share Epizen's parser and bounded worker queue. The
- * connector's ordinary word search keeps its own incremental index instead. */
+/** Structured searches share Epizen's persistent delta-synced worker and bounded queue. */
 export async function searchForAgent({ root, files, texts, exclusions = [] }: SearchVault, query: string, signal: AbortSignal) {
   const plan = compileVaultQuery(query);
   const extra = new Map<string, string>();
@@ -22,27 +21,22 @@ export async function searchForAgent({ root, files, texts, exclusions = [] }: Se
   }
   signal.throwIfAborted();
   const response = await new Promise<SearchResult>((resolve, reject) => {
-    let worker: Worker | undefined;
-    let releaseSlot: (() => void) | undefined;
-    const stop = () => {
-      worker?.terminate();
-      releaseSlot?.();
-      clearTimeout(deadline);
-      signal.removeEventListener('abort', cancel);
+    const cancelRun = runPersistentSearch({
+      root,
+      snapshot: { files, texts, extra, exclusions },
+      options: { query, matchCase: false, sort: 'modified-desc' },
+      timeoutMs: plan.regex ? 5000 : 20000,
+      foreground: false,
+      onResult: (result) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(result);
+      },
+    });
+    const onAbort = () => {
+      cancelRun();
+      reject(new Error('Search cancelled.'));
     };
-    const cancel = () => { stop(); reject(new Error('Search cancelled.')); };
-    const deadline = setTimeout(() => { stop(); reject(new Error('Search timed out. Narrow the query.')); }, plan.regex ? 5000 : 20000);
-    signal.addEventListener('abort', cancel, { once: true });
-    releaseSlot = scheduleSearch(release => {
-      releaseSlot = release;
-      try {
-        worker = new Worker(new URL('./fileSearch.worker.ts', import.meta.url), { type: 'module' });
-        worker.onmessage = (event: MessageEvent<SearchResult>) => { stop(); resolve(event.data); };
-        worker.onerror = () => { stop(); reject(new Error('Search failed.')); };
-        worker.postMessage({ snapshot: { files, texts, extra, exclusions } });
-        worker.postMessage({ options: { query, matchCase: false, sort: 'modified-desc' } });
-      } catch (e) { stop(); reject(e instanceof Error ? e : new Error('Search unavailable.')); }
-    }, false);
+    signal.addEventListener('abort', onAbort, { once: true });
   });
   if (response.error) throw new Error(response.error);
   return { skipped, matches: response.matches };

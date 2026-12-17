@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { readBase, readCanvasText, type VaultFile } from '../../lib/api';
-import { indexSearchFiles, searchFiles, type SearchOptions, type SearchResult } from '../../lib/fileSearch';
+import { createLocalSearchReader, type SearchOptions, type SearchResult } from '../../lib/fileSearch';
 import { compileVaultQuery } from '../../lib/vaultQuery';
-import { scheduleSearch } from './searchWorkers';
 import type { SearchSnapshot } from './fileSearch.worker';
+import { runPersistentSearch } from './searchWorkerClient';
 
 export interface SearchVault {
   root: string; files: VaultFile[]; texts: ReadonlyMap<string, string>; exclusions?: readonly string[];
@@ -25,11 +25,13 @@ function readExtra(root: string, file: VaultFile) {
 
 export function useFileSearch({ root, files, texts, exclusions = noExclusions }: SearchVault, options: SearchOptions, embedded = false) {
   const [extras, setExtras] = useState<{ files: VaultFile[]; root: string; texts: Map<string, string>; failed: boolean }>();
+  const deferredQuery = useDeferredValue(options.query);
+  const activeQuery = embedded ? options.query : deferredQuery;
   const active = Boolean(options.query.trim());
   const plan = useMemo(() => {
-    try { return compileVaultQuery(options.query, false, options.filenameOnly); }
+    try { return compileVaultQuery(activeQuery, false, options.filenameOnly); }
     catch { return undefined; }
-  }, [options.query, options.filenameOnly]);
+  }, [activeQuery, options.filenameOnly]);
   const extraFiles = useMemo(() => plan?.readsExtraText ? files.filter((f) => f.kind === 'base' || /\.canvas$/i.test(f.path)) : [], [files, plan?.readsExtraText]);
   const loadExtras = !!plan?.readsExtraText && extraFiles.length > 0;
   const loaded = extras?.files === files && extras.root === root ? extras : undefined;
@@ -50,47 +52,47 @@ export function useFileSearch({ root, files, texts, exclusions = noExclusions }:
     return () => { live = false; };
   }, [files, loaded, loadExtras, root, extraFiles]);
   const extra = loaded?.texts ?? emptyMap;
-  const optionsKey = useMemo(() => ({ query: options.query, matchCase: options.matchCase, sort: options.sort, filenameOnly: options.filenameOnly, folder: options.folder }), [options.query, options.matchCase, options.sort, options.filenameOnly, options.folder]);
+  const optionsKey = useMemo(
+    () => ({ query: activeQuery, matchCase: options.matchCase, sort: options.sort, filenameOnly: options.filenameOnly, folder: options.folder }),
+    [activeQuery, options.matchCase, options.sort, options.filenameOnly, options.folder],
+  );
   const background = !!plan && (files.length > 500 || plan.regex || exclusions.some((path) => path.startsWith('/') && path.endsWith('/')));
-  const needsIndex = !!plan && !background;
-  const index = useMemo(() => needsIndex ? indexSearchFiles(files, texts, extra) : [], [files, texts, extra, needsIndex]);
+  const needsLocalIndex = !!plan && !background;
+
+  const localStore = useMemo(() => createLocalSearchReader(), []);
+
   const snapshot = useMemo<SearchSnapshot>(() => ({ files, texts, extra, exclusions }), [files, texts, extra, exclusions]);
-  const job = useMemo(() => ({ snapshot, optionsKey }), [snapshot, optionsKey]);
+  const job = useMemo(() => ({ root, snapshot, optionsKey }), [root, snapshot, optionsKey]);
   const [finished, setFinished] = useState<{ job: typeof job; result: SearchResult }>();
-  const cachedWorker = useRef<Worker | undefined>(undefined);
-  useEffect(() => () => { cachedWorker.current?.terminate(); cachedWorker.current = undefined; }, [snapshot, background]);
+
   useEffect(() => {
     if (!background) return;
-    let running = false, disposed = false;
-    let cancelSlot: (() => void) | undefined, timeout: ReturnType<typeof setTimeout>;
-    const discard = () => { cachedWorker.current?.terminate(); cachedWorker.current = undefined; };
+    let disposed = false;
+    let cancelRun: (() => void) | undefined;
     const start = setTimeout(() => {
-      cancelSlot = scheduleSearch((release) => {
-        const finish = (result: SearchResult, keep = false) => {
-          if (disposed) return;
-          clearTimeout(timeout);
-          if (!keep || embedded) discard();
-          running = false;
-          release();
-          setFinished({ job, result });
-        };
-        timeout = setTimeout(() => finish({ matches: [], error: 'Search took too long. Narrow the query and try again.' }), plan?.regex ? 5000 : 30000);
-        try {
-          if (!cachedWorker.current) {
-            cachedWorker.current = new Worker(new URL('./fileSearch.worker.ts', import.meta.url), { type: 'module' });
-            cachedWorker.current.postMessage({ snapshot });
-          }
-          const worker = cachedWorker.current;
-          running = true;
-          worker.onmessage = (event: MessageEvent<SearchResult>) => finish(event.data, true);
-          worker.onerror = () => finish({ matches: [], error: 'The search worker could not finish this query.' });
-          worker.postMessage({ options: optionsKey });
-        } catch { finish({ matches: [], error: 'The search worker could not start.' }); }
-      }, !embedded);
+      cancelRun = runPersistentSearch({
+        root,
+        snapshot,
+        options: optionsKey,
+        timeoutMs: plan?.regex ? 5000 : 30000,
+        foreground: !embedded,
+        onResult: (result) => {
+          if (!disposed) setFinished({ job, result });
+        },
+      });
     }, 75);
-    return () => { disposed = true; clearTimeout(timeout); clearTimeout(start); if (running) discard(); cancelSlot?.(); };
-  }, [job, background, snapshot, optionsKey, plan, embedded]);
-  const result = useMemo(() => background ? (finished?.job === job ? finished.result : empty) : searchFiles(index, optionsKey, exclusions),
-    [background, finished, job, index, optionsKey, exclusions]);
+    return () => {
+      disposed = true;
+      clearTimeout(start);
+      cancelRun?.();
+    };
+  }, [job, root, background, snapshot, optionsKey, plan?.regex, embedded]);
+
+  const result = useMemo(() => {
+    if (background) return finished?.job === job ? finished.result : empty;
+    if (!needsLocalIndex) return empty;
+    return localStore(root, files, texts, extra, exclusions).search(optionsKey, exclusions);
+  }, [background, finished, job, needsLocalIndex, localStore, root, files, texts, extra, exclusions, optionsKey]);
+
   return { ...result, busy: active && ((!loaded && loadExtras) || (background && finished?.job !== job)), readErrors: loadExtras && loaded?.failed };
 }
