@@ -8,7 +8,10 @@ import { CORE_PLUGINS, type PluginId } from '../pluginCatalog';
 import { baseRows, parseBase, queryBase } from '../bases/bases';
 import { textValue } from '../bases/values';
 import { changeDaily, editFields, exact, logMedia, organize, propertyChange, type FilePlan } from './changes';
-import { int, iso, localQuery, page, relative, string, VaultIndex, weekSummary, type Fields, type Workspace, type WeekSummary } from './queries';
+import { ConnectorError, sanitizeMessage, toErrorPayload } from './errors';
+import { readNoteTarget, type ReadNoteTargetArgs } from './notes';
+import { formatOperationHelp } from './registry';
+import { int, iso, isPathEditing, localQuery, page, projectSearchMatches, relative, string, VaultIndex, weekSummary, type Fields, type Workspace, type WeekSummary } from './queries';
 
 export type Access = 'read' | 'review' | 'direct';
 export interface Review { id: string; description: string; change?: AssistantChange }
@@ -24,10 +27,11 @@ export interface Ports extends AssistantToolPorts {
   review: (proposal?: Review) => void;
 }
 
-const queries = ['find', 'search', 'base', 'read_note', 'day', 'quests', 'links', 'library', 'timer', 'list_calendars', 'list_events', 'lookup_media', 'status'];
+const queries = ['find', 'search', 'base', 'note', 'read_note', 'day', 'quests', 'links', 'library', 'timer', 'list_calendars', 'list_events', 'lookup_media', 'status'];
 const custom: Record<string, string> = {
-  search: 'query (vault syntax: path:, file:, content:, tag:, task-todo:, [property:value], OR), offset?, limit?',
-  find: 'query, offset?, limit? (all words, titles first)',
+  search: 'query (vault syntax: path:, file:, content:, tag:, task-todo:, [property:value], OR), fields?, context_chars?, offset?, limit?',
+  find: 'query, fields?, context_chars?, offset?, limit? (all words, titles first)',
+  note: 'path, section?|line_range?|block_id?|offset?, max_chars?, if_rev?, include_heading?',
   read_note: 'path, offset? in characters, limit? up to 6000',
   base: 'path, view? (name), offset?, limit?',
   organize_note: 'path, command (move, duplicate, rename, trash), name (new title or destination folder, empty for root, omit for trash). Always reviewed.',
@@ -56,7 +60,29 @@ function available(work: Workspace, name: string) {
 }
 const listed = (work: Workspace) => assistantTools(work.context.questAreas).filter(tool =>
   !hidden.has(String(tool.name)) && available(work, String(tool.name)));
-const failure = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+function parseNoteArgs(fields: Fields): ReadNoteTargetArgs {
+  exact(fields, 'path section line_range block_id offset max_chars if_rev include_heading');
+  const out: ReadNoteTargetArgs = {};
+  if (fields.section !== undefined) out.section = string(fields.section, 'section', 240);
+  if (fields.line_range !== undefined) {
+    if (!Array.isArray(fields.line_range) || fields.line_range.length !== 2) {
+      throw new ConnectorError('invalid', 'line_range must be a 2-element array [start, end].');
+    }
+    const start = int(fields.line_range[0], 1, 1_000_000);
+    const end = int(fields.line_range[1], start, 1_000_000);
+    out.line_range = [start, end];
+  }
+  if (fields.block_id !== undefined) out.block_id = string(fields.block_id, 'block_id', 120);
+  if (fields.offset !== undefined) out.offset = int(fields.offset, 0, 10_000_000);
+  if (fields.max_chars !== undefined) out.max_chars = int(fields.max_chars, 1, 6000);
+  if (fields.if_rev !== undefined) out.if_rev = string(fields.if_rev, 'if_rev', 64);
+  if (fields.include_heading !== undefined) {
+    if (typeof fields.include_heading !== 'boolean') throw new ConnectorError('invalid', 'include_heading must be true or false.');
+    out.include_heading = fields.include_heading;
+  }
+  return out;
+}
 
 export function createSession(ports: Ports, access: Access) {
   const root = ports.context().root;
@@ -74,12 +100,14 @@ export function createSession(ports: Ports, access: Access) {
   const active = () => {
     abort.signal.throwIfAborted();
     const work = ports.workspace();
-    if (work.context.root !== root) throw new Error('Disconnected. The vault changed.');
+    if (work.context.root !== root) throw new ConnectorError('scope_changed', 'Disconnected. The vault changed.');
     return work;
   };
   const allowedPath = (path: string) => {
     const work = active();
-    if (excludedFromVault(work.exclusions ?? [])(safeNotePath(path))) throw new Error('This path is excluded from agent access.');
+    if (excludedFromVault(work.exclusions ?? [])(safeNotePath(path))) {
+      throw new ConnectorError('denied', 'This path is excluded from agent access.', { path });
+    }
   };
   const run = (operation: string, args: Fields) => handler({ type: 'function_call', call_id: crypto.randomUUID(), name: operation, arguments: JSON.stringify(args) }, abort.signal);
   const result = (id: string, response: Fields) => {
@@ -89,7 +117,7 @@ export function createSession(ports: Ports, access: Access) {
   };
 
   async function resolve(id: string, approve: boolean) {
-    if (saving || !pending || pending.id !== id) throw new Error('This request is no longer waiting for review.');
+    if (saving || !pending || pending.id !== id) throw new ConnectorError('invalid', 'This request is no longer waiting for review.');
     const request = pending;
     if (!approve) {
       pending = undefined;
@@ -104,7 +132,8 @@ export function createSession(ports: Ports, access: Access) {
       ports.review();
       return result(id, confirmation);
     } catch (error) {
-      result(id, { status: 'failed', error: failure(error).replaceAll(root, '[vault]').slice(0, 420) });
+      const payload = toErrorPayload(error, root);
+      result(id, { status: 'failed', ...payload, error: sanitizeMessage(error, root) });
       throw error;
     } finally { saving = false; }
   }
@@ -116,9 +145,13 @@ export function createSession(ports: Ports, access: Access) {
       const specs = listed(work);
       if (args.operation !== undefined) {
         const operation = string(args.operation, 'operation');
+        if (args.format === 'compact') {
+          const compactHelp = formatOperationHelp(operation);
+          if (compactHelp) return compactHelp;
+        }
         const detail = specs.find(spec => spec.name === operation);
         if (Object.hasOwn(custom, operation)) return { operation, fields: custom[operation] };
-        if (!detail) throw new Error('Unknown operation.');
+        if (!detail) throw new ConnectorError('not_found', 'Unknown operation.');
         return { operation, description: detail.description, schema: detail.parameters };
       }
       return {
@@ -133,7 +166,7 @@ export function createSession(ports: Ports, access: Access) {
     }
     if (tool === 'epizen_week') {
       exact(args, 'date image');
-      if (args.image !== undefined && typeof args.image !== 'boolean') throw new Error('Specify image as true or false.');
+      if (args.image !== undefined && typeof args.image !== 'boolean') throw new ConnectorError('invalid', 'Specify image as true or false.');
       const summary = weekSummary(work, relative(args.date, context.now, context.calendarTimeZone));
       return { ...summary, ...(args.image === true ? { image: ports.render(summary) } : {}) };
     }
@@ -142,27 +175,38 @@ export function createSession(ports: Ports, access: Access) {
     const operation = tool === 'epizen_log_media' ? 'log_media' : string(args.operation, 'operation', 64);
     const fields = tool === 'epizen_log_media' ? Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'requestId')) : { ...object(args.fields ?? {}) };
     if (tool === 'epizen_query') {
-      if (!queries.includes(operation)) throw new Error('This is not a query.');
+      if (!queries.includes(operation)) throw new ConnectorError('invalid', 'This is not a query.');
       if (operation === 'status') return receipts.get(string(fields.requestId, 'requestId'))?.response ?? { status: 'unknown' };
       if (operation === 'search') {
-        if (!plugins.search) throw new Error('Enable Search first.');
+        if (!plugins.search) throw new ConnectorError('disabled', 'Enable Search first.');
         const found = await ports.search(string(fields.query, 'query', 500), abort.signal);
         return { skipped: found.skipped || undefined,
-          ...page(found.matches, fields, m => ({ path: m.path, excerpt: m.snippet.slice(0, 180) || undefined })) };
+          ...projectSearchMatches(found.matches, context.texts, fields) };
       }
       if (operation === 'base') {
         const path = string(fields.path, 'path', 1024);
         const excluded = excludedFromVault(work.exclusions ?? []);
-        if (!plugins.bases || excluded(path) || !context.files.some(f => f.path === path && f.kind === 'base')) throw new Error('Choose an available Base and enable epiBase.');
+        if (!plugins.bases || excluded(path) || !context.files.some(f => f.path === path && f.kind === 'base')) {
+          throw new ConnectorError('disabled', 'Choose an available Base and enable epiBase.');
+        }
         const source = await ports.readBase(root, path);
         active();
         const rows = baseRows(context.files.filter(f => !excluded(f.path)), context.texts);
         const base = parseBase(source, { path, rows });
         const view = fields.view ? base.views.find(v => v.name === fields.view) : base.views[0];
-        if (!view || view.unavailable) throw new Error('Choose a supported Base view.');
+        if (!view || view.unavailable) throw new ConnectorError('not_found', 'Choose a supported Base view.');
         const columns = view.columns.slice(0, 10);
         return { views: base.views.map(v => v.name), columns: columns.map(c => c.label),
           ...page(queryBase(rows, view), fields, row => [row.path, ...columns.map(c => textValue(view.value(row, c.property)).slice(0, 180))]) };
+      }
+      if (operation === 'note') {
+        const parsedArgs = parseNoteArgs(fields);
+        const path = safeNotePath(string(fields.path, 'path', 1024));
+        allowedPath(path);
+        const { value } = await run('read_note', { path });
+        const note = object(value);
+        const text = String(note.text);
+        return readNoteTarget(path, text, parsedArgs);
       }
       if (operation === 'read_note') {
         exact(fields, 'path offset limit');
@@ -179,7 +223,7 @@ export function createSession(ports: Ports, access: Access) {
       if (['list_calendars', 'list_events', 'lookup_media'].includes(operation)) {
         const { offset, limit, ...input } = fields;
         const value = (await run(operation, input)).value;
-        if (!Array.isArray(value)) throw new Error('Invalid provider response.');
+        if (!Array.isArray(value)) throw new ConnectorError('unavailable', 'Invalid provider response.');
         return page(value, { offset, limit }, item => {
           const data = { ...object(item) };
           delete data.cover;
@@ -188,17 +232,21 @@ export function createSession(ports: Ports, access: Access) {
       }
       return localQuery(work, operation, fields, index);
     }
-    if (!['epizen_action', 'epizen_log_media'].includes(tool) || access === 'read') throw new Error('Agent changes are disabled.');
+    if (!['epizen_action', 'epizen_log_media'].includes(tool) || access === 'read') {
+      throw new ConnectorError('denied', 'Agent changes are disabled.');
+    }
     const id = string(args.requestId, 'requestId', 100);
-    if (!/^[\w-]{8,100}$/.test(id)) throw new Error('Use a unique requestId of 8–100 letters, digits, underscores or dashes.');
+    if (!/^[\w-]{8,100}$/.test(id)) {
+      throw new ConnectorError('invalid', 'Use a unique requestId of 8–100 letters, digits, underscores or dashes.');
+    }
     const fingerprint = JSON.stringify([operation, Object.keys(fields).sort().map(key => [key, fields[key]])]);
     const previous = receipts.get(id);
     if (previous) {
-      if (previous.fingerprint !== fingerprint) throw new Error('Request ID already used for another action.');
+      if (previous.fingerprint !== fingerprint) throw new ConnectorError('invalid', 'Request ID already used for another action.');
       return previous.response;
     }
-    if (pending || saving) throw new Error('Resolve the pending request in Settings → Agent access first.');
-    if (receipts.size >= 256) throw new Error('Reconnect to start a new session.');
+    if (pending || saving) throw new ConnectorError('unavailable', 'Resolve the pending request in Settings → Agent access first.');
+    if (receipts.size >= 256) throw new ConnectorError('scope_changed', 'Reconnect to start a new session.');
     if ('date' in fields && fields.date !== '' && operation !== 'log_media') {
       const now = operation === 'plan_block' ? calendarDay(context.now.getTime(), context.calendarTimeZone ?? systemCalendarZone()) : context.now;
       fields.date = iso(relative(fields.date, now, context.calendarTimeZone));
@@ -212,7 +260,7 @@ export function createSession(ports: Ports, access: Access) {
     else if (operation === 'set_property') planned.change = propertyChange(work, fields);
     else if (Object.hasOwn(editFields, operation)) {
       let seed: string | undefined;
-      if (!available(work, operation)) throw new Error('Enable the required Core Plugin first.');
+      if (!available(work, operation)) throw new ConnectorError('disabled', 'Enable the required Core Plugin first.');
       if (operation === 'log_habit' || operation === 'check_in') {
         const date = relative(fields.date, context.now, context.calendarTimeZone);
         const path = periodDestination(context, 'day', date);
@@ -222,7 +270,7 @@ export function createSession(ports: Ports, access: Access) {
       planned.change = changeDaily(work, operation as keyof typeof editFields, fields, seed);
     }
     else if (!controls.includes(operation)) {
-      if (!listed(work).some(t => t.name === operation) || queries.includes(operation)) throw new Error('Unknown action.');
+      if (!listed(work).some(t => t.name === operation) || queries.includes(operation)) throw new ConnectorError('not_found', 'Unknown action.');
       if (fields.path) allowedPath(string(fields.path, 'path', 1024));
       planned = await run(operation, fields);
     }
@@ -245,17 +293,21 @@ export function createSession(ports: Ports, access: Access) {
       if (file) {
         allowedPath(file.path);
         if (file.destination) allowedPath(file.destination);
-        if (current.editing === file.path || current.context.texts.get(file.path) !== file.before) throw new Error('The reviewed note has changed or is being edited.');
+        if (isPathEditing(current, file.path) || current.context.texts.get(file.path) !== file.before) {
+          throw new ConnectorError('editing', 'The reviewed note has changed or is being edited.', { retry: 'finish_edit', path: file.path });
+        }
         await ports.file(file);
         return { status: 'completed', path: file.destination ?? file.path, command: fields.command };
       }
       if (change) {
         if (change.kind === 'note') {
           allowedPath(change.path);
-          if (current.editing === change.path) throw new Error('Finish editing this note first. No changes were saved.');
+          if (isPathEditing(current, change.path)) {
+            throw new ConnectorError('editing', 'Finish editing this note first. No changes were saved.', { retry: 'finish_edit', path: change.path });
+          }
         }
-        if (operation === 'log_media' && !current.plugins.library) throw new Error('Library is disabled.');
-        if (!available(current, operation)) throw new Error('The required Core Plugin is disabled.');
+        if (operation === 'log_media' && !current.plugins.library) throw new ConnectorError('disabled', 'Library is disabled.');
+        if (!available(current, operation)) throw new ConnectorError('disabled', 'The required Core Plugin is disabled.');
         const saved = await ports.save('agent:' + id, change, abort.signal);
         if (!abort.signal.aborted && ['start_cbt', 'open_period', 'open_language'].includes(operation)) {
           try { ports.open(planned); } catch { return { status: 'saved', warning: 'Saved. Open the note in Epizen.' }; }
@@ -264,7 +316,9 @@ export function createSession(ports: Ports, access: Access) {
       }
       if (operation === 'focus' && (reviewedTimer.session?.id !== current.timer.session?.id ||
           reviewedTimer.pendingBreak?.completedAt !== current.timer.pendingBreak?.completedAt ||
-          reviewedTimer.rest?.startedAt !== current.timer.rest?.startedAt)) throw new Error('The focus session changed. Request the action again.');
+          reviewedTimer.rest?.startedAt !== current.timer.rest?.startedAt)) {
+        throw new ConnectorError('stale_rev', 'The focus session changed. Request the action again.', { retry: 'read_timer' });
+      }
       if (controls.includes(operation)) await ports.control(operation, fields);
       else ports.open(planned);
       return { status: 'completed', path: planned.openPath };
@@ -286,10 +340,12 @@ export function createSession(ports: Ports, access: Access) {
         active();
         const metadata = { ...value };
         delete metadata.image;
-        if (JSON.stringify(metadata).length > 12000) throw new Error('Result too large. Reduce limit or narrow the query.');
+        if (JSON.stringify(metadata).length > 12000) {
+          throw new ConnectorError('too_large', 'Result too large. Reduce limit or narrow the query.');
+        }
         return value;
       } catch (err) {
-        return { error: failure(err).replaceAll(root, '[vault]').slice(0, 420) };
+        return toErrorPayload(err, root);
       }
     },
   };
