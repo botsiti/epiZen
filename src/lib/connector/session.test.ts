@@ -229,3 +229,13 @@ it('reads a selected Base with the native table rules and a bounded projection',
   expect((await query('base',{path:'Demo.base'})).error).toBeTruthy();
   expect(ports.readBase).toHaveBeenCalledOnce();
 });
+
+it('resolves relative day queries using calendarTimeZone across midnight boundaries',async()=>{
+  const {work,query}=setup('read');
+  // 2026-12-17T23:30:00Z is 2026-12-18 in Europe/Moscow (+03:00) and 2026-12-17 in America/New_York (-05:00).
+  work.context.now=new Date('2026-12-17T23:30:00Z');
+  work.context.calendarTimeZone='Europe/Moscow';
+  expect(await query('day',{date:'today'})).toMatchObject({date:'2026-12-18'});
+  work.context.calendarTimeZone='America/New_York';
+  expect(await query('day',{date:'today'})).toMatchObject({date:'2026-12-17'});
+});

@@ -108,13 +108,30 @@ export function blocksUnder(lines: string[], line: number): TimeBlock[] {
     if (subtask !== undefined) continue;
     const match = BLOCK.exec(text);
     if (!match) continue;
-    const start = Number(match[1]) * 60 + Number(match[2]);
-    let end = Number(match[3]) * 60 + Number(match[4]);
+    const startHour = Number(match[1]);
+    const startMinute = Number(match[2]);
+    const endHour = Number(match[3]);
+    const endMinute = Number(match[4]);
+    if (startHour > 23 || startMinute > 59 || endHour > 23 || endMinute > 59) continue;
+    const start = startHour * 60 + startMinute;
+    let end = endHour * 60 + endMinute;
+    if (end === start) continue;
     // A block past midnight ends the next day.
     if (end < start) end += 24 * 60;
     blocks.push({ start, end, line: i });
   }
   return blocks;
+}
+
+/**
+ * Single authoritative task-time resolution rule shared across parsing, rewards, rollups,
+ * stats and timer writes: an explicit `[minutes::N]` (including `0`) always wins over
+ * indented timeblocks; when `[minutes::]` is absent, fall back to the sum of valid blocks.
+ */
+export function effectiveTaskMinutes(task: Pick<DayTask, 'explicitMinutes' | 'minutes' | 'blocks'>): number {
+  if (task.explicitMinutes !== undefined) return Math.max(0, task.explicitMinutes);
+  if (task.minutes !== undefined) return Math.max(0, task.minutes);
+  return task.blocks.reduce((sum, block) => sum + Math.max(0, block.end - block.start), 0);
 }
 
 /** A task's words, without its `#daily/…` tag, `[key::value]` fields and HTML comments. */
@@ -162,16 +179,19 @@ const MEDIA = /^\*\*(Listened|Watched):\*\*\s*\[\[([^\]|#]+)/i;
 export function parseDay(text: string): Day {
   const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
   const { properties } = parseNote(text);
-  const all = parseTasks(text).map(
-    (task): DayTask => ({
+  const all = parseTasks(text).map((task): DayTask => {
+    const blocks = blocksUnder(lines, task.line);
+    const effective = effectiveTaskMinutes({ explicitMinutes: task.explicitMinutes, minutes: task.minutes, blocks });
+    return {
       ...task,
+      minutes: effective > 0 ? effective : undefined,
       habitValue: task.habit ? habitValueField(task.text)?.value : undefined,
       label: taskLabel(task.text),
       category: task.category === undefined ? undefined : category(task.category),
-      blocks: blocksUnder(lines, task.line),
+      blocks,
       subtasks: [],
-    }),
-  );
+    };
+  });
   // Group plain indented checklist items under their parent task while preserving categorized
   // or timed nested tasks (and top-level tasks) as full daily tasks.
   const tasks: DayTask[] = [];
@@ -186,7 +206,9 @@ export function parseDay(text: string): Day {
       q === parent.quotes &&
       d > parent.depth &&
       item.category === undefined &&
+      item.explicitMinutes === undefined &&
       item.minutes === undefined &&
+      item.blocks.length === 0 &&
       !FOCUS_ID_TAG.test(item.text) &&
       lines.slice(parent.task.line + 1, item.line).every((mid) => {
         if (!mid.trim()) return true;
@@ -223,7 +245,7 @@ export function parseDay(text: string): Day {
   const totals: DayTotals = { logged: 0, main: 0, recovery: 0, xp: 0, claimed: 0, tasksDone: 0, tasks: tasks.length, habitsDone: 0, habits: habits.length };
   for (const task of tasks) {
     if (task.done) totals.tasksDone += 1;
-    const logged = task.minutes ?? 0;
+    const logged = effectiveTaskMinutes(task);
     if (!logged) continue;
     const meta = task.category ?? category('other');
     const xp = Math.round(logged * meta.multiplier);

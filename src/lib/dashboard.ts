@@ -8,8 +8,10 @@ export interface Task {
   text: string;
   /** From a `#daily/<category>` tag. */
   category?: string;
-  /** From a `[minutes::N]` field. */
+  /** From a `[minutes::N]` field (positive values only on raw Task; DayTask resolves effective minutes). */
   minutes?: number;
+  /** Explicit `[minutes::N]` value from Markdown (`0` when `[minutes::0]`, `undefined` when absent). */
+  explicitMinutes?: number;
   /** Inside an explicit `[!habits]` callout, kept apart from the day's tasks. */
   habit: boolean;
   /** Stable identity for a managed habit, kept in ordinary inline fields. */
@@ -44,13 +46,16 @@ export function parseTasks(text: string): Task[] {
       const match = TASK.exec(content);
       if (match) {
         const body = match[4] ?? '';
+        const minutesMatch = /\[[ \t]*minutes::\s*(\d+)\s*\]/i.exec(body);
+        const explicitMinutes = minutesMatch ? Number(minutesMatch[1]) : undefined;
         tasks.push({
           line,
           offset: offset + (match[1] ?? '').length,
           done: match[2] !== ' ',
           text: body,
           category: /#daily\/([\p{L}\p{M}\p{N}_-]+)/u.exec(body)?.[1],
-          minutes: Number(/\[minutes::\s*(\d+)\s*\]/.exec(body)?.[1]) || undefined,
+          minutes: explicitMinutes || undefined,
+          ...(explicitMinutes !== undefined ? { explicitMinutes } : {}),
           habit: callouts.at(-1)?.habit ?? false,
           ...(callouts.at(-1)?.habit && /\[habit::([a-zA-Z0-9-]{8,80})\]/.exec(body)?.[1] ? { habitId: /\[habit::([a-zA-Z0-9-]{8,80})\]/.exec(body)![1] } : {}),
         });

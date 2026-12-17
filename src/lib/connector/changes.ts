@@ -37,7 +37,7 @@ export function logMedia(work: Workspace, args: Fields): NoteChange {
   const title = label(args.title, 'title');
   const maker = args.maker === undefined ? '' : label(args.maker, 'maker');
   const rating = args.rating === undefined ? '' : String(int(args.rating, 0, 100));
-  const date = args.date === undefined ? '' : iso(relative(args.date, context.now));
+  const date = args.date === undefined ? '' : iso(relative(args.date, context.now, context.calendarTimeZone));
   const thoughts = args.comments === undefined ? '' : string(args.comments, 'comments', 8000);
   const genres = args.genres ?? [];
   if (!Array.isArray(genres) || genres.length > 20) throw new Error('Expected a short list of genres.');
@@ -94,7 +94,7 @@ export function changeDaily(work: Workspace, op: keyof typeof editFields, args: 
   exact(args, editFields[op].replaceAll('?', ''));
   if (!work.plugins.periodic) throw new Error('Enable Periodic notes first.');
   const { context } = work;
-  const date = relative(args.date, context.now);
+  const date = relative(args.date, context.now, context.calendarTimeZone);
   if (op === 'quest_progress') {
     if (!work.plugins.quests) throw new Error('Enable Quests first.');
     const path = safeNotePath(string(args.path, 'path'));
@@ -137,7 +137,7 @@ export function changeDaily(work: Workspace, op: keyof typeof editFields, args: 
   const habit = work.habits.find(h => h.id === args.id);
   if (!habit || !habitActive(habit, date)) throw new Error('Choose a scheduled habit ID from the day query.');
   const record = parseDay(source).habits.find(h => habitMatches(habit, h));
-  if (date > relative('today', context.now)) throw new Error('A future habit cannot be logged.');
+  if (date > relative('today', context.now, context.calendarTimeZone)) throw new Error('A future habit cannot be logged.');
   if (habit.tracking ? args.done !== undefined || typeof args.value !== 'number' : args.value !== undefined) throw new Error('Supply value for a measurement or done for a checkbox.');
   const after = habit.tracking ? setHabitValue(source, habit, record?.habitValue, args.value as number)
     : setHabitCompletion(source, habit, record?.done ?? false, flag(args.done));

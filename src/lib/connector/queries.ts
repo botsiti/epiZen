@@ -1,3 +1,4 @@
+import { calendarDay } from '../calendarZone';
 import { addDays, formatDate, startOfWeek } from '../dates';
 import type { AssistantContext } from '../assistant/types';
 import { planningDate } from '../assistant/planning';
@@ -39,14 +40,15 @@ export function int(value: unknown, min: number, max: number) {
   return value;
 }
 export const iso = (d: Date) => formatDate(d, 'YYYY-MM-DD');
-export function relative(value: unknown, now: Date): Date {
-  const local = planningDate('', now);
+export function relative(value: unknown, now: Date, timeZone?: string): Date {
+  const reference = timeZone ? calendarDay(now.getTime(), timeZone) : now;
+  const local = planningDate('', reference);
   if (value === undefined || value === 'today') return local;
   if (value === 'yesterday') return addDays(local, -1);
   if (value === 'tomorrow') return addDays(local, 1);
   if (value === 'last-week') return addDays(startOfWeek(local), -7);
   if (value === '') return local;
-  return planningDate(string(value, 'date', 10), now);
+  return planningDate(string(value, 'date', 10), reference);
 }
 
 export function weekSummary(work: Workspace, date: Date) {
@@ -139,7 +141,7 @@ export function page<T>(items: readonly T[], args: Fields, project: (item: T) =>
 
 export function localQuery(work: Workspace, operation: string, args: Fields, index: VaultIndex) {
   const { context, plugins } = work;
-  const date = () => relative(args.date, context.now);
+  const date = () => relative(args.date, context.now, context.calendarTimeZone);
   const exclude = excludedFromVault(work.exclusions ?? []);
   switch (operation) {
     case 'find': return index.find(work, args);

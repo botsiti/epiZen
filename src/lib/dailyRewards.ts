@@ -1,4 +1,4 @@
-import type { DayTask, TimeBlock } from './day';
+import { effectiveTaskMinutes, type DayTask, type TimeBlock } from './day';
 import { rewardCategory, rewardPolicy, unassignedReward, validRewardDate, type DailyRewardPolicy, type RewardCategory, type RewardProfile, type RewardSettings } from './rewardRules';
 import { addXp, compareXp, exactXp, minXp, multiplyXp, scaleXp, subtractXp, sumXp, ZERO_XP, type ExactXp } from './xp';
 
@@ -57,7 +57,7 @@ function creditedMinutes(task: DayTask, covered: Interval[], dayStart: number, s
   const fields = [...task.text.matchAll(/\[minutes::([^\]]*)\]/gi)];
   if (fields.length > 1 || (fields[0] && !/^\s*\d+\s*$/.test(fields[0][1] ?? ''))) return invalid();
   // An explicit zero is a correction, not a missing value. Do not resurrect old blocks.
-  const logged = fields[0] ? Number(fields[0][1]) : task.minutes ?? blockTotal;
+  const logged = fields[0] ? Number(fields[0][1]) : effectiveTaskMinutes(task);
   if (!Number.isSafeInteger(logged) || logged < 0 || logged > 1_000_000) return invalid();
   let remaining = Math.min(logged, blockTotal), credited = Math.max(0, logged - blockTotal);
   for (const block of blocks) {
