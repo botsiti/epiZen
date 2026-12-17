@@ -67,7 +67,7 @@ function Cover({ row, view }: { row: BaseRow; view: BaseView }) {
   try { value = view.value(row, view.image!); } catch { value = null; }
   const raw = kind(value, 'image') || kind(value, 'link') ? textValue(ownValue(value, 'path')) : textValue(value);
   const target = findWikilinks(raw)[0]?.target ?? raw;
-  const file = resolveLink(target, data?.files ?? [], row.path);
+  const file = data?.resolveLink ? data.resolveLink(target, row.path) : resolveLink(target, data?.files ?? [], row.path);
   return <div className={`base-card-cover is-${view.imageFit}`} style={{ aspectRatio: view.imageAspectRatio, ...(/^#[0-9a-f]{6}$/i.test(raw) ? { backgroundColor: raw } : {}) }}>{file?.kind === 'image' ? <VaultImage lazy path={file.path} alt={`${noteTitle(row.path)} cover`} className="base-cover-image" /> : /^https?:/.test(raw) ? <span title={raw}>External image</span> : <span className="base-cover-placeholder" aria-hidden="true">▤</span>}</div>;
 }
 export function BaseCell({ value, from, onOpen }: { value: Value; from: string; onOpen: Open }): ReactNode {

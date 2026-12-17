@@ -1,3 +1,4 @@
+const relativeTimeFormat = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
 import { arithmetic, compareValues, containsValue, dateTime, dateValue, duration, equalValues, formatDateValue, isRecord, kind, ownValue, textValue, type Lookup, type Value } from './values';
 export { compareValues, type Value, type Lookup } from './values';
 
@@ -170,7 +171,7 @@ export function compileExpression(source: string): (lookup: Lookup) => Value {
         if (name === 'format') { count(1); return formatDateValue(value, textValue(arg())); }
         if (name === 'date') { count(0); return dateValue(formatDateValue(value, 'YYYY-MM-DD')); }
         if (name === 'time') { count(0); return formatDateValue(value, 'HH:mm:ss'); }
-        if (name === 'relative') { count(0); const days = Math.round((dateTime(value)! - Date.now()) / 86400000); return new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(days, 'day'); }
+        if (name === 'relative') { count(0); const days = Math.round((dateTime(value)! - Date.now()) / 86400000); return relativeTimeFormat.format(days, 'day'); }
       }
       if (typeof value === 'string') {
         if (name === 'startsWith' || name === 'endsWith') { count(1); return value[name](textValue(arg())); }
