@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FileStamp {
     mtime_secs: u64,
     mtime_nanos: u32,
@@ -41,10 +41,13 @@ impl FileStamp {
     }
 }
 
+type CachedSettings = Option<(Option<FileStamp>, Map<String, Value>)>;
+
 pub struct Settings {
     file: PathBuf,
     /// One update at a time, so two merges can't drop each other's keys.
     lock: Mutex<()>,
+    cache: Mutex<CachedSettings>,
     assistant_actions_cache: Mutex<Option<(Option<FileStamp>, Value)>>,
 }
 
@@ -69,6 +72,7 @@ impl Settings {
         Self {
             file: dir.as_ref().join("settings.json"),
             lock: Mutex::new(()),
+            cache: Mutex::new(None),
             assistant_actions_cache: Mutex::new(None),
         }
     }
@@ -79,14 +83,26 @@ impl Settings {
     }
 
     fn read_settings(&self) -> io::Result<Map<String, Value>> {
-        match fs::read(&self.file) {
+        let stamp = FileStamp::of(&self.file);
+        {
+            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((cached_stamp, cached_map)) = cache.as_ref()
+                && *cached_stamp == stamp
+            {
+                return Ok(cached_map.clone());
+            }
+        }
+        let parsed = match fs::read(&self.file) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("Could not read settings.json. Restore a valid settings file before saving changes. {error}"),
-            )),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Map::new()),
-            Err(error) => Err(error),
-        }
+            ))?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Map::new(),
+            Err(error) => return Err(error),
+        };
+        let fresh_stamp = FileStamp::of(&self.file);
+        *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((fresh_stamp, parsed.clone()));
+        Ok(parsed)
     }
 
     // Other Epizen processes can share this config directory. Lock a stable file because
@@ -124,6 +140,7 @@ impl Settings {
             }
             Err(error) => return Err(error),
         };
+        let before = settings.clone();
         if let Some(root) = patch.get(LAST_VAULT).and_then(Value::as_str) {
             vaults::remember(&mut settings, root);
         }
@@ -142,7 +159,9 @@ impl Settings {
                 settings.insert(key, value);
             }
         }
-        self.save(&settings)?;
+        if settings != before || !self.file.exists() {
+            self.save(&settings)?;
+        }
         Ok(settings)
     }
 
@@ -288,9 +307,12 @@ impl Settings {
             .file
             .with_extension(format!("json.{}.tmp", std::process::id()));
         let mut file = fs::File::create(&temp)?;
-        file.write_all(&serde_json::to_vec_pretty(settings)?)?;
-        file.sync_all()?;
-        fs::rename(&temp, &self.file)
+        file.write_all(&serde_json::to_vec(settings)?)?;
+        crate::vault::barrier_sync(&file)?;
+        fs::rename(&temp, &self.file)?;
+        let fresh_stamp = FileStamp::of(&self.file);
+        *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((fresh_stamp, settings.clone()));
+        Ok(())
     }
 }
 
@@ -468,5 +490,26 @@ mod tests {
         assert_eq!(kept["lastVault"], "/demo");
         assert_eq!(kept["appearance"]["theme"], "Nord");
         assert_eq!(kept["vaults"]["/demo"]["plugins"]["calendar"], true);
+    }
+
+    #[test]
+    fn caches_reads_skips_noop_writes_and_invalidates_on_external_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings::new(dir.path());
+        settings.update(object(json!({ "theme": "dark" }))).unwrap();
+        let path = dir.path().join("settings.json");
+        let stamp_before = FileStamp::of(&path).unwrap();
+
+        // Identical patch must skip rewriting settings.json (inode stays identical!).
+        settings.update(object(json!({ "theme": "dark" }))).unwrap();
+        assert_eq!(FileStamp::of(&path).unwrap(), stamp_before);
+        assert_eq!(settings.load().get("theme"), Some(&json!("dark")));
+
+        // External write invalidates cache immediately via (mtime, ino, size).
+        let other = dir.path().join("settings.external.tmp");
+        fs::write(&other, br#"{"theme":"light","extra":123}"#).unwrap();
+        fs::rename(&other, &path).unwrap();
+        assert_eq!(settings.load().get("theme"), Some(&json!("light")));
+        assert_eq!(settings.load().get("extra"), Some(&json!(123)));
     }
 }

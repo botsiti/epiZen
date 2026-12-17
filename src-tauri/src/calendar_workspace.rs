@@ -1,9 +1,10 @@
 //! The on-device calendar and the user's selection of macOS calendars share one app-owned
 //! document. System events stay in EventKit. Each change locks, rereads and atomically replaces
 //! the document, including when two Epizen processes use the same settings directory.
-use std::{collections::{BTreeMap, BTreeSet}, fs, io::Write, path::PathBuf};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::Write, path::PathBuf, sync::Mutex};
 
 use crate::calendar::*;
+use crate::settings::FileStamp;
 use serde::{Deserialize, Serialize};
 
 pub const LOCAL: &str = "epizen:personal";
@@ -21,7 +22,7 @@ pub fn personal() -> CalendarInfo {
     }
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 struct Document {
     /// None preserves the calendars available to users of earlier versions.
     connected: Option<BTreeSet<String>>,
@@ -59,20 +60,34 @@ impl Document {
 pub struct CalendarWorkspace {
     system: Box<dyn Calendars>,
     dir: PathBuf,
+    cache: Mutex<Option<(Option<FileStamp>, Document)>>,
 }
 
 impl CalendarWorkspace {
     pub fn new(system: Box<dyn Calendars>, dir: PathBuf) -> Self {
-        Self { system, dir }
+        Self { system, dir, cache: Mutex::new(None) }
     }
 
     fn read(&self) -> Result<Document, String> {
-        match fs::read(self.dir.join("calendar.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|e| format!("The Epizen calendar could not be read. {e}")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Document::default()),
-            Err(e) => Err(e.to_string()),
+        let path = self.dir.join("calendar.json");
+        let stamp = FileStamp::of(&path);
+        {
+            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((cached_stamp, cached_doc)) = cache.as_ref()
+                && *cached_stamp == stamp
+            {
+                return Ok(cached_doc.clone());
+            }
         }
+        let doc = match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| format!("The Epizen calendar could not be read. {e}"))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Document::default(),
+            Err(e) => return Err(e.to_string()),
+        };
+        let fresh_stamp = FileStamp::of(&path);
+        *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((fresh_stamp, doc.clone()));
+        Ok(doc)
     }
 
     fn change<T>(
@@ -90,13 +105,19 @@ impl CalendarWorkspace {
             .map_err(err)?;
         lock.lock().map_err(err)?;
         let mut document = self.read()?;
+        let before = document.clone();
         let result = edit(&mut document)?;
-        let mut file = tempfile::NamedTempFile::new_in(&self.dir).map_err(err)?;
-        serde_json::to_writer(&mut file, &document).map_err(|e| e.to_string())?;
-        file.flush().map_err(err)?;
-        crate::vault::barrier_sync(file.as_file()).map_err(err)?;
-        file.persist(self.dir.join("calendar.json"))
-            .map_err(|e| e.to_string())?;
+        let path = self.dir.join("calendar.json");
+        if document != before || !path.exists() {
+            let mut file = tempfile::NamedTempFile::new_in(&self.dir).map_err(err)?;
+            serde_json::to_writer(&mut file, &document).map_err(|e| e.to_string())?;
+            file.flush().map_err(err)?;
+            crate::vault::barrier_sync(file.as_file()).map_err(err)?;
+            file.persist(&path)
+                .map_err(|e| e.to_string())?;
+            let fresh_stamp = FileStamp::of(&path);
+            *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((fresh_stamp, document));
+        }
         Ok(result)
     }
 
@@ -294,7 +315,8 @@ impl Calendars for CalendarWorkspace {
                     Ok(())
                 })?;
             }
-            let mut saved = self.system.update(at, change)?;
+            let narrowed = Occurrence { calendar: at.calendar.clone().or_else(|| Some(before.calendar.clone())), ..at.clone() };
+            let mut saved = self.system.update(&narrowed, change)?;
             let new_key = saved.occurrence_key();
             if new_key != key {
                 self.change(|doc| {
@@ -324,8 +346,9 @@ impl Calendars for CalendarWorkspace {
 
     fn delete(&self, at: &Occurrence) -> Result<(), String> {
         if !at.id.starts_with(PREFIX) {
-            self.check_occurrence(at)?;
-            return self.system.delete(at);
+            let before = self.check_occurrence(at)?;
+            let narrowed = Occurrence { calendar: at.calendar.clone().or(Some(before.calendar)), ..at.clone() };
+            return self.system.delete(&narrowed);
         }
         self.change(|doc| {
             let index = doc.occurrence(at)?;

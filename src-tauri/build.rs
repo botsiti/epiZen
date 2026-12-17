@@ -10,6 +10,16 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=ImageIO");
         println!("cargo:rustc-link-lib=framework=CoreGraphics");
         println!("cargo:rustc-link-lib=framework=CoreFoundation");
+        // Link Apple compiler-rt so Objective-C @available checks resolve under ThinLTO.
+        if let Ok(output) = Command::new("xcrun").args(["clang", "--print-runtime-dir"]).output()
+            && output.status.success()
+        {
+            let dir = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            if !dir.is_empty() {
+                println!("cargo:rustc-link-search=native={dir}");
+                println!("cargo:rustc-link-lib=static=clang_rt.osx");
+            }
+        }
         let source = "native/LocalSpeech.swift";
         println!("cargo:rerun-if-changed={source}");
         println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");

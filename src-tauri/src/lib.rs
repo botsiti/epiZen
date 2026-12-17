@@ -781,6 +781,30 @@ fn close_now(app: tauri::AppHandle, closing: State<'_, Closing>) {
     app.exit(0);
 }
 
+
+/// Coalesces rapid bursts (e.g. macOS iCloud/CalDAV `EKEventStoreChangedNotification` storms)
+/// into a single trailing invocation after `delay` of quiet time.
+#[cfg(any(test, all(target_os = "macos", not(feature = "e2e"))))]
+fn trailing_debounce(
+    delay: std::time::Duration,
+    callback: impl Fn() + Send + Sync + 'static,
+) -> impl Fn() + Send + Sync + 'static {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let generation = Arc::new(AtomicU64::new(0));
+    let callback = Arc::new(callback);
+    move || {
+        let ticket = generation.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+        let gen_ref = Arc::clone(&generation);
+        let cb_ref = Arc::clone(&callback);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(delay).await;
+            if gen_ref.load(Ordering::SeqCst) == ticket {
+                cb_ref();
+            }
+        });
+    }
+}
+
 pub fn run() {
     // A background smoke check uses a normal bundled webview. Configure it
     // before Tao can order or activate the window, even for a single frame.
@@ -971,7 +995,10 @@ pub fn run() {
     #[cfg(all(target_os = "macos", not(feature = "e2e")))]
     let _calendar_observer = (!background).then(|| {
         let handle = app.handle().clone();
-        eventkit::observe_changes(move || { let _ = handle.emit("epizen://calendar-changed", ()); })
+        let debounced = trailing_debounce(std::time::Duration::from_millis(250), move || {
+            let _ = handle.emit("epizen://calendar-changed", ());
+        });
+        eventkit::observe_changes(debounced)
     });
     app.run(move |app, event| {
         if let RunEvent::Exit = event {
@@ -1082,5 +1109,21 @@ mod raw_ipc_tests {
         let parsed: MediaCoverMeta = serde_json::from_str(&decoded).unwrap();
         assert_eq!(parsed.root, "/vault/Заметки");
         assert_eq!(parsed.path, "Rating/kino/Cover #1.jpg");
+    }
+
+    #[test]
+    fn trailing_debounce_coalesces_burst_notifications() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _guard = rt.enter();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_ref = Arc::clone(&hits);
+        let trigger = trailing_debounce(std::time::Duration::from_millis(40), move || {
+            hits_ref.fetch_add(1, Ordering::SeqCst);
+        });
+        for _ in 0..10 {
+            trigger();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(90));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 }

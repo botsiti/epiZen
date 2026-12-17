@@ -44,7 +44,9 @@
       "../plugins/epizen/epizen.py": "connector/plugins/epizen/epizen.py",
       "../plugins/epizen/mcp.json": "connector/plugins/epizen/mcp.json",
       "../plugins/epizen/plugin.json": "connector/plugins/epizen/plugin.json",
-      "../plugins/epizen/skills/epizen/SKILL.md": "connector/plugins/epizen/skills/epizen/SKILL.md"
+      "../plugins/epizen/skills/epizen/SKILL.md": "connector/plugins/epizen/skills/epizen/SKILL.md",
+      "../assets/sounds/rain.mp3": "sounds/rain.mp3",
+      "../assets/sounds/forest.mp3": "sounds/forest.mp3"
     },
     "icon": [
       "icons/32x32.png",
