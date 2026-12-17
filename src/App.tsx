@@ -1,4 +1,7 @@
 import { projectDailyActivity } from './lib/dailyActivity';
+import { appendCaptureToNote, collectVaultTags } from './lib/capture';
+import { createEmptyQuickEntryDraft, type QuickEntryDraftState } from './components/capture/quickEntryDraft';
+import { CaptureToast, QuickEntryDialog, type CaptureNotice } from './components/capture/QuickEntryDialog';
 import { excludedFromVault } from './lib/vaultExclusions';
 import { ControlBridge } from './components/control/useControlBridge';
 import { AgentAccessProvider, AgentStatus } from './components/connector/AgentAccess';
@@ -125,7 +128,7 @@ import {
   type VaultStatus,
 } from './lib/api';
 import { defaultTaskColor } from './lib/categories';
-import { addDays, formatDate, parseDate, startOfMonth, today } from './lib/dates';
+import { addDays, formatDate, parseDate, startOfMonth, today, sameDay } from './lib/dates';
 import { parseDay, taskLabel } from './lib/day';
 import { createDailyNoteReader, overlayDayProse } from './lib/dailyNoteIndex';
 import { addTask } from './lib/edits';
@@ -207,6 +210,12 @@ export function App() {
   const [requestedSettingsSection, setRequestedSettingsSection] = useState<Section>();
   const sidebar = useRef<SidebarCommands>(null);
   const [commandsOpen, setCommandsOpen] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureDraft, setCaptureDraft] = useState<QuickEntryDraftState>(() => createEmptyQuickEntryDraft(today()));
+  const [captureBusy, setCaptureBusy] = useState(false);
+  const [captureError, setCaptureError] = useState<string>();
+  const [captureNotice, setCaptureNotice] = useState<CaptureNotice>();
+  const [activityFocus, setActivityFocus] = useState<{ path: string; token: number }>();
   const [searchJump, setSearchJump] = useState<{ root: string; path: string; location: SearchLocation }>();
   const [finder, setFinder] = useState<{ mode: 'recent' | 'search'; initialQuery?: string; folder?: string }>();
   const [revealedPath, setRevealedPath] = useState<string>();
@@ -1340,6 +1349,96 @@ export function App() {
     if (destination === 'calendar' && navigation.calendar) go({ kind: 'calendar' });
   }, [focusToday, go, openPeriodicOrSay]);
   const textOf = useCallback((path: string) => texts.get(path), [texts]);
+  const isExcludedPath = useMemo(() => excludedFromVault(inheritedExclusions ?? []), [inheritedExclusions]);
+  const vaultTags = useMemo(() => collectVaultTags(texts, isExcludedPath), [texts, isExcludedPath]);
+  const openQuickEntry = useCallback((date?: Date) => {
+    setCaptureError(undefined);
+    if (date) {
+      setCaptureDraft((prev) => ({ ...prev, destination: { kind: 'day', dateIso: formatDate(date, 'YYYY-MM-DD') } }));
+    } else {
+      setCaptureDraft((prev) => {
+        const hasDraft = Boolean(prev.text.trim() || prev.url.trim() || prev.files.length > 0);
+        return hasDraft ? prev : createEmptyQuickEntryDraft(today());
+      });
+    }
+    setCaptureOpen(true);
+  }, []);
+  const submitQuickEntry = useCallback(async () => {
+    if (!vault || captureBusy) return;
+    setCaptureBusy(true);
+    setCaptureError(undefined);
+    try {
+      const capturedAt = Date.now();
+      const zone = systemCalendarZone();
+      const draftInput = {
+        text: captureDraft.text,
+        url: captureDraft.url || undefined,
+        urlTitle: captureDraft.urlTitle || undefined,
+        mentions: captureDraft.mentions,
+        capturedAt,
+        timeZone: zone,
+      };
+      const unsaved = await flushAll();
+      if (captureDraft.destination.kind === 'day') {
+        const targetDate = parseDate(captureDraft.destination.dateIso, 'YYYY-MM-DD');
+        if (!targetDate) throw new Error('Choose a valid YYYY-MM-DD date before saving.');
+        const existingPath = periodicNotes.get(periodKey('day', targetDate));
+        if (existingPath && unsaved.includes(existingPath)) {
+          throw new Error('Save or finish editing that daily note before capturing to it. Your draft is preserved.');
+        }
+        const expectedPath = existingPath ?? periodicPath('day', targetDate, periodic);
+        // Validate capture draft before potentially creating a new daily note.
+        appendCaptureToNote('', draftInput, { fromPath: expectedPath, fileDefaults: preferences.fileDefaults });
+        let clock = '';
+        const { path: savedPath } = await changeDay(targetDate, (current) => {
+          const result = appendCaptureToNote(current, draftInput, { fromPath: expectedPath, fileDefaults: preferences.fileDefaults });
+          clock = result.clock;
+          return result.text;
+        });
+        const label = sameDay(targetDate, now) ? 'Today' : formatDate(targetDate, 'D MMM');
+        setCaptureDraft(createEmptyQuickEntryDraft(now));
+        setCaptureOpen(false);
+        setCaptureNotice({
+          message: `Saved to ${label}${clock ? ` · ${clock}` : ''}`,
+          actionLabel: 'Show in day',
+          onAction: () => {
+            setCaptureNotice(undefined);
+            setActivityFocus((prev) => ({ path: savedPath, token: (prev?.token ?? 0) + 1 }));
+            openNote(savedPath);
+          },
+        });
+      } else {
+        const targetPath = captureDraft.destination.path;
+        if (!files.some((file) => file.path === targetPath && file.kind === 'note')) {
+          throw new Error('Choose an existing note in this vault.');
+        }
+        if (unsaved.includes(targetPath)) {
+          throw new Error('Save or finish editing that note before capturing to it. Your draft is preserved.');
+        }
+        let clock = '';
+        await changeNote(targetPath, (current) => {
+          const result = appendCaptureToNote(current, draftInput, { fromPath: targetPath, fileDefaults: preferences.fileDefaults });
+          clock = result.clock;
+          return result.text;
+        });
+        setCaptureDraft(createEmptyQuickEntryDraft(now));
+        setCaptureOpen(false);
+        setCaptureNotice({
+          message: `Saved to ${noteTitle(targetPath)}${clock ? ` · ${clock}` : ''}`,
+          actionLabel: 'Open',
+          onAction: () => {
+            setCaptureNotice(undefined);
+            openNote(targetPath);
+          },
+        });
+      }
+    } catch (err) {
+      setCaptureError(reason(err));
+    } finally {
+      setCaptureBusy(false);
+    }
+  }, [vault, captureBusy, captureDraft, periodicNotes, periodic, preferences.fileDefaults, changeDay, now, openNote, files, changeNote]);
+
   const openLocal = useCallback((path: string) => go({ kind: 'graph', center: path }, true), [go]);
   const openNode = useCallback((node: GraphNode, newTab: boolean) => {
     if (node.kind === 'missing') {
@@ -1414,9 +1513,10 @@ export function App() {
       focusSession,
       focusThoughtRecord: agentCbt?.path === view.path ? agentCbt.token : undefined,
       startThoughtRecord: agentCbt?.path === view.path && agentCbt.start ? agentCbt.token : undefined,
+      focusActivity: activityFocus?.path === view.path ? activityFocus.token : undefined,
       focusLanguage: periodicPage.period === 'day' && agentLanguage?.dateIso === formatDate(periodicPage.date, 'YYYY-MM-DD') ? agentLanguage.focus : undefined,
     };
-  }, [periodicPage, view, focusToday, focusSession, agentCbt, agentLanguage]);
+  }, [periodicPage, view, focusToday, focusSession, agentCbt, agentLanguage, activityFocus]);
   const activeBacklinks = frontNote === undefined ? EMPTY_BACKLINKS : (links.backlinks.get(frontNote) ?? EMPTY_BACKLINKS);
   if (!status) return null;
   const vaultPanel = vaultManager && <VaultManager current={vault} startCreating={vaultManager.create} requestedRoot={vaultManager.recent}
@@ -1463,6 +1563,7 @@ export function App() {
     ...Object.fromEntries(destinations.map(([id, open]) => [id, () => open(false)])),
   };
   const commands = [
+    { name: 'Quick Entry', run: () => openQuickEntry() },
     { name: 'Settings', run: () => go({ kind: 'settings' }) },
     { name: 'Agent access', run: () => go({ kind: 'settings', section: 'agents' }) },
     { name: 'Manage Core Plugins', run: () => go({ kind: 'settings', section: 'plugins' }) },
@@ -1549,6 +1650,26 @@ export function App() {
       {wallpaper && <LiveWallpaper item={wallpaper} still={appearance.wallpaperStill} />}
       {finder?.mode === 'recent' && <ErrorBoundary label="Recent files"><FileFinder mode="recent" root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} /></ErrorBoundary>}
       {commandsOpen && <WorkspaceCommands commands={commands} onClose={() => setCommandsOpen(false)} />}
+      {captureOpen && (
+        <QuickEntryDialog
+          draft={captureDraft}
+          onChange={setCaptureDraft}
+          onSubmit={submitQuickEntry}
+          onClose={() => setCaptureOpen(false)}
+          onClear={() => {
+            setCaptureError(undefined);
+            setCaptureDraft(createEmptyQuickEntryDraft(now));
+          }}
+          vaultName={status.name}
+          files={files}
+          vaultTags={vaultTags}
+          isExcluded={isExcludedPath}
+          today={now}
+          busy={captureBusy}
+          error={captureError}
+        />
+      )}
+      {captureNotice && <CaptureToast notice={captureNotice} onDismiss={() => setCaptureNotice(undefined)} />}
       {leftOpen && <Sidebar ref={sidebar} revealedFile={revealedFile}
         searchPanel={finder?.mode === 'search' && plugins.search && <ErrorBoundary label="File search"><FileFinder key={status.root + ':' + (finder.folder ?? '') + ':' + (finder.initialQuery ?? '')} {...finder} focus={finder} history={ws.recentSearches}
           onRemember={(query) => { if (query.length <= 2048) update((old) => ({ ...old, recentSearches: query ? [query, ...(old.recentSearches ?? []).filter((item) => item !== query)].slice(0, 10) : [] })); }}
@@ -1700,6 +1821,7 @@ export function App() {
                 languageNote={languageNoteContext}
                 onRefreshVault={refresh}
                 onOpenSettings={openSettingsSection}
+                onAddCapture={openQuickEntry}
                 onUnsaved={onAutosaveRecover}
                 linkTargets={linkTargets}
                 periodic={activePeriodicWithFocus}
