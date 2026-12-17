@@ -8,6 +8,7 @@ import { App } from './App';
 import type { CalendarEvent, NoteEdit, Settings } from './lib/api';
 import { builtInPeriodicText, DEFAULT_PERIODIC } from './lib/periodic';
 import { newHabit } from './lib/habits';
+import { encodeSnapshotFrame } from './lib/snapshotFrame';
 
 const root = '/fixture/calendar';
 const previous = '2026-11-25.md';
@@ -379,4 +380,54 @@ it('applies incremental deltas for periodic note creation without triggering ful
   await screen.findByTestId('periodic');
   expect(notes.size).toBeGreaterThan(4);
   expect(snapshotReads()).toBe(1);
+});
+
+it('paints immediately from two-phase bootstrap_workspace and hydrates remaining notes in the background', async () => {
+  const notes = new Map([
+    [previous, builtInPeriodicText('day', new Date(2026, 10, 25)) + 'Phase A active note.\n'],
+    ['Notes/Deferred.md', 'Hydrated in phase B background pass.'],
+  ]);
+  const files = [...notes.keys()].map((path) => ({ path, kind: 'note' as const }));
+  const settings: Settings = {
+    leftSidebarOpen: false,
+    workspaceByVault: { [root]: { vault: root, active: 0, tabs: [{ view: { kind: 'note', path: previous }, pinned: false }] } },
+    vaults: { [root]: { complete: true, periodic: DEFAULT_PERIODIC, recognition: { preferred: { 'day:2026-11-25': previous } }, plugins: { periodic: true } } },
+  };
+  let resolveHydration!: (value: ArrayBuffer) => void;
+  const hydrationPending = new Promise<ArrayBuffer>((resolve) => { resolveHydration = resolve; });
+
+  mockIPC((cmd, args) => {
+    switch (cmd) {
+      case 'bootstrap_workspace':
+        return encodeSnapshotFrame(
+          { status: { state: 'open', root, name: 'Test' }, settings, files, folders: ['Notes'], hydrated: false },
+          [{ path: previous, text: notes.get(previous)! }],
+        );
+      case 'read_vault_notes_binary':
+        expect((args as { exclude: string[] }).exclude).toEqual([previous]);
+        return hydrationPending;
+      case 'read_note':
+        return notes.get((args as { path: string }).path);
+      case 'list_wallpapers': return [];
+      case 'get_settings': return structuredClone(settings);
+      case 'update_settings': return structuredClone(Object.assign(settings, (args as { patch: Settings }).patch));
+      case 'tray_publish': return;
+    }
+  }, { shouldMockEvents: true });
+
+  const user = userEvent.setup();
+  render(<App />);
+
+  // Phase A renders the active tab note immediately BEFORE Phase B finishes!
+  expect(await screen.findByTestId('periodic')).toHaveAttribute('data-path', previous);
+
+  // Now complete Phase B binary hydration and verify Deferred.md becomes searchable.
+  await act(async () => {
+    resolveHydration(encodeSnapshotFrame({}, [{ path: 'Notes/Deferred.md', text: notes.get('Notes/Deferred.md')! }]));
+    await Promise.resolve();
+  });
+
+  command('f', true);
+  await user.type(await screen.findByRole('searchbox', { name: 'Search in all files' }), 'content:"Hydrated in phase B"{Enter}');
+  expect(await screen.findByTestId('note-editor')).toBeVisible();
 });

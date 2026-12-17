@@ -131,7 +131,7 @@ describe('DayPage Language tab integration', () => {
     ]);
 
     await user.click(screen.getByRole('tab', { name: 'Language' }));
-    expect(screen.getByTestId('language-day1-card')).toBeVisible();
+    expect(await screen.findByTestId('language-day1-card')).toBeVisible();
     expect(screen.getByText('Find your starting level')).toBeVisible();
 
     // Disabling Language while active falls back cleanly to Overview without writing to the note.
@@ -188,7 +188,7 @@ describe('DayPage Language tab integration', () => {
     );
 
     expect(screen.getByRole('tab', { name: 'Language' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByTestId('practice-studio')).toHaveAttribute('data-mode', 'speaking');
+    expect(await screen.findByTestId('practice-studio')).toHaveAttribute('data-mode', 'speaking');
     expect(screen.getByTestId('practice-studio')).toHaveTextContent('Remote Work');
   });
 

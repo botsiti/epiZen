@@ -35,7 +35,7 @@ it('filters the graph, retries a preference save, opens an unresolved-note draft
   const user = userEvent.setup();
   render(<App />);
   await user.click(await screen.findByTestId('open-graph'));
-  const graph = screen.getByTestId('graph');
+  const graph = await screen.findByTestId('graph');
   expect(graph).toHaveAttribute('data-nodes','3');
   await user.click(screen.getByRole('button', {name:'Graph settings'}));
   await user.click(screen.getByRole('switch', {name:'Existing files only'}));

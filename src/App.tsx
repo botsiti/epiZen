@@ -19,9 +19,9 @@ import { selectedTheme, themeRgb } from './lib/colorThemes';
 import { isTauri } from '@tauri-apps/api/core';
 import { applyAppearance, onBreakResponse, takeBreakResponse, type BreakResponse } from './lib/api';
 import { withHabits, habitActive, habitHistory, habitStats, discoveredHabits, habitNameKey, scoreHabitHistory } from './lib/habits';
-import { HabitsPage } from './components/habits/HabitsPage';
+const HabitsPage = lazy(() => import('./components/habits/HabitsPage').then((m) => ({ default: m.HabitsPage })));
 import { useHabitActions } from './components/habits/useHabitActions';
-import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type UIEvent } from 'react';
+import { Fragment, lazy, startTransition, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type UIEvent } from 'react';
 import { Calendar } from './components/Calendar';
 import { calendarDay, calendarZonePreference, systemCalendarZone } from './lib/calendarZone';
 import { calendarHours, type Hours } from './lib/schedule';
@@ -36,10 +36,10 @@ import { useTaskPlans } from './components/calendar/useTaskPlans';
 import { reason, useNoteWriter } from './components/calendar/useNoteWriter';
 import { TimerProvider, useTimerController, useTimerFocusSession, type TimerDeps } from './components/calendar/useTimer';
 import { CalendarTimerBridge, FocusTimerSettingsBridge, SidebarTimerPill, TimerBreakToast, TimerTraySync } from './components/calendar/TimerHosts';
-import { GraphView } from './components/GraphView';
+const GraphView = lazy(() => import('./components/GraphView').then((m) => ({ default: m.GraphView })));
 import { NewNote } from './components/NewNote';
 import { NoteView } from './components/NoteView';
-import { BaseDocument } from './components/bases/BaseDocument';
+const BaseDocument = lazy(() => import('./components/bases/BaseDocument').then((m) => ({ default: m.BaseDocument })));
 import { AttachmentView } from './components/bases/AttachmentView';
 import { NewBase } from './components/bases/NewBase';
 import { BasesProvider } from './components/bases/context';
@@ -56,10 +56,11 @@ import { CategoryColors } from './components/CategoryColors';
 import { rewardCategory } from './lib/rewardRules';
 import { questActivity, taskTags } from './lib/questActivity';
 import { useQuestRules } from './components/settings/useQuestRules';
-import { QuestPage, StatisticsPage } from './components/insights/Insights';
-import { Summaries } from './components/home/Summaries';
+const QuestPage = lazy(() => import('./components/insights/Insights').then((m) => ({ default: m.QuestPage })));
+const StatisticsPage = lazy(() => import('./components/insights/Insights').then((m) => ({ default: m.StatisticsPage })));
+const Summaries = lazy(() => import('./components/home/Summaries').then((m) => ({ default: m.Summaries })));
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { LibraryView } from './components/library/LibraryView';
+const LibraryView = lazy(() => import('./components/library/LibraryView').then((m) => ({ default: m.LibraryView })));
 import { useLibraryFilters } from './components/library/useLibraryFilters';
 import type { PeriodicSpec } from './components/periodic/types';
 import { MissingNote, NoVault, Problem, Unsaved } from './components/Screens';
@@ -70,7 +71,8 @@ import { librarySources } from './lib/librarySources';
 import { attachmentLocation, creationFolder } from './lib/filePreferences';
 import { noteLinkTargets } from './lib/fileLinks';
 import { relocatedNoteSettings, taskPathResolver } from './lib/noteRelocation';
-import { SettingsScreen, type SettingsDraft } from './components/SettingsScreen';
+import type { SettingsDraft } from './components/SettingsScreen';
+const SettingsScreen = lazy(() => import('./components/SettingsScreen').then((m) => ({ default: m.SettingsScreen })));
 import { Sidebar } from './components/Sidebar';
 import { NoteActionDialog, NoteMenu, type NoteAction } from './components/workspace/NoteActions';
 import { useTrayTaskColors } from './components/tray/useTrayTaskColors';
@@ -94,6 +96,8 @@ import {
   closeNow,
   createNote,
   createFolder,
+  bootstrapWorkspace,
+  readVaultNotesBinary,
   readVaultSnapshot,
   trashNote,
   type NoteEdit,
@@ -247,13 +251,33 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      const next = await vaultStatus();
-      const [snapshot, saved] = await Promise.all([
-        next.state === 'open' ? readVaultSnapshot(next.root) : { files: [], folders: [], notes: [] },
-        getSettings(),
-      ]);
+      performance.mark?.('epizen:boot');
+      const bootstrapped = await bootstrapWorkspace().catch(() => undefined);
+      let next: VaultStatus;
+      let found: VaultFile[];
+      let directories: string[];
+      let read: { path: string; text: string }[];
+      let saved: Settings;
+      let hydrated = true;
+      if (bootstrapped) {
+        next = bootstrapped.status;
+        found = bootstrapped.files;
+        directories = bootstrapped.folders;
+        read = bootstrapped.notes;
+        saved = bootstrapped.settings;
+        hydrated = bootstrapped.hydrated;
+      } else {
+        next = await vaultStatus();
+        const [snapshot, loadedSettings] = await Promise.all([
+          next.state === 'open' ? readVaultSnapshot(next.root) : { files: [], folders: [], notes: [] },
+          getSettings(),
+        ]);
+        found = snapshot.files;
+        directories = snapshot.folders;
+        read = snapshot.notes;
+        saved = loadedSettings;
+      }
       if (cancelled) return;
-      const { files: found, folders: directories, notes: read } = snapshot;
       let stored = saved;
       if (next.state === 'open' && stored.periodic && !stored.legacyPeriodicVault && periodicCatalog(found, periodicSettings(stored)).byPath.size > 0) {
         stored = await updateSettings({ legacyPeriodicVault: next.root });
@@ -271,6 +295,33 @@ export function App() {
       setLeftOpen(stored.leftSidebarOpen !== false);
       setSetup((previous) => previous === 'create' ? 'create' : undefined);
       setStatus(next);
+      performance.mark?.('epizen:first-paint');
+
+      // Phase B: hydrate remaining note bodies in the background without blocking first paint.
+      if (!hydrated && next.state === 'open') {
+        const root = next.root;
+        const alreadyLoaded = read.map((note) => note.path);
+        void readVaultNotesBinary(root, alreadyLoaded)
+          .then((remaining) => {
+            if (cancelled || !remaining.length) return;
+            startTransition(() => {
+              setTexts((prev) => {
+                let changed = false;
+                const merged = new Map(prev);
+                for (const note of remaining) {
+                  // Preserve any local save/edit that landed before background hydration finished.
+                  if (!merged.has(note.path)) {
+                    merged.set(note.path, note.text);
+                    changed = true;
+                  }
+                }
+                return changed ? merged : prev;
+              });
+            });
+            performance.mark?.('epizen:hydrated');
+          })
+          .catch(() => undefined);
+      }
     };
     load().catch((err: unknown) => {
       if (!cancelled) setStatus({ state: 'error', message: String(err) });
@@ -1572,7 +1623,7 @@ export function App() {
               <button type="button" className="quiet-chip" disabled={retryingImport || !plugins.calendar || editingPath === missedImport.path} onClick={() => void retryImport()}>Retry import</button>{' '}
               <button type="button" className="quiet-chip" disabled={retryingImport} onClick={dismissImport}>Dismiss</button>
             </div>}
-            <PluginRoute view={view} active={plugins} onSettings={() => go({ kind: 'settings', section: 'plugins' })}
+            <Suspense fallback={null}><PluginRoute view={view} active={plugins} onSettings={() => go({ kind: 'settings', section: 'plugins' })}
               markdownHome={<MarkdownHome name={status.name} files={filesWithMeta} onOpen={openNote} onNew={newNote} onPlugins={() => go({ kind: 'settings', section: 'plugins' })} />}>
             {view.kind === 'home' && (
               <Home
@@ -1734,7 +1785,7 @@ export function App() {
               )}
               wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} />} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} sources={sources} fileDefaults={preferences.fileDefaults} periodic={periodic} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
             {view.kind === 'problem' && <Problem title={view.title} message={view.message} onBack={back} />}
-            </PluginRoute>
+            </PluginRoute></Suspense>
           </Fragment>
         </main>
         </AutosaveRecovery>

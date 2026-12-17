@@ -2,6 +2,7 @@ import type { TrayDestination } from './tray';
 import type { VoiceProvider, VoiceSettings } from './assistant/voice';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { decodeSnapshotFrame } from './snapshotFrame';
 
 /** Mirrors `VaultStatus` in src-tauri/src/lib.rs. */
 export type VaultStatus =
@@ -57,7 +58,49 @@ export interface NoteText {
   text: string;
 }
 export interface VaultSnapshot { files: VaultFile[]; folders: string[]; notes: NoteText[] }
-export const readVaultSnapshot = (root: string) => invoke<VaultSnapshot>('read_vault_snapshot', { root });
+export interface WorkspaceBootstrap {
+  status: VaultStatus;
+  settings: Settings;
+  files: VaultFile[];
+  folders: string[];
+  notes: NoteText[];
+  hydrated: boolean;
+}
+
+const isBinaryBuffer = (value: unknown): value is ArrayBuffer =>
+  value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+
+const toArrayBuffer = (value: ArrayBuffer | ArrayBufferView): ArrayBuffer => {
+  if (value instanceof ArrayBuffer) return value;
+  return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) as ArrayBuffer;
+};
+
+export const readVaultSnapshot = async (root: string): Promise<VaultSnapshot> => {
+  const raw = await invoke<ArrayBuffer | VaultSnapshot>('read_vault_snapshot', { root });
+  if (isBinaryBuffer(raw)) {
+    const { meta, notes } = decodeSnapshotFrame<{ files: VaultFile[]; folders: string[] }>(toArrayBuffer(raw));
+    return { files: meta.files, folders: meta.folders, notes };
+  }
+  return raw;
+};
+
+export const bootstrapWorkspace = async (): Promise<WorkspaceBootstrap | undefined> => {
+  const raw = await invoke<ArrayBuffer | WorkspaceBootstrap | undefined>('bootstrap_workspace');
+  if (!raw) return undefined;
+  if (isBinaryBuffer(raw)) {
+    const { meta, notes } = decodeSnapshotFrame<Omit<WorkspaceBootstrap, 'notes'>>(toArrayBuffer(raw));
+    return { ...meta, notes };
+  }
+  return raw;
+};
+
+export const readVaultNotesBinary = async (root: string, exclude: string[] = []): Promise<NoteText[]> => {
+  const raw = await invoke<ArrayBuffer | NoteText[]>('read_vault_notes_binary', { root, exclude });
+  if (isBinaryBuffer(raw)) {
+    return decodeSnapshotFrame<Record<string, never>>(toArrayBuffer(raw)).notes;
+  }
+  return raw;
+};
 
 /** Every note's text in one call. A note that isn't UTF-8 text is left out. */
 export const readAllNotes = () => invoke<NoteText[]>('read_all_notes');

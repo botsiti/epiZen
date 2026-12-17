@@ -1,10 +1,11 @@
-import { memo, useCallback, useEffect, useMemo, type ComponentProps } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, type ComponentProps } from 'react';
 import { isRecentDay, dayKey } from '../../lib/timer';
 import { panelView, type TrayDestination } from '../../lib/tray';
 import type { DayEntry } from '../../lib/rollup';
 import type { PluginDisplays } from '../../lib/pluginDisplay';
 import { BreakToast } from './BreakToast';
-import { CalendarView } from './CalendarView';
+import type { CalendarView } from './CalendarView';
+const LazyCalendarView = lazy(() => import('./CalendarView').then((m) => ({ default: m.CalendarView })));
 import type { FocusHow } from './FocusMenu';
 import { FocusTimerSettings } from '../settings/FocusTimerSettings';
 import { isCurrentBreakAlert, testBreakAlert, type BreakAlert } from './notifications';
@@ -152,7 +153,7 @@ export const TimerTraySync = memo(function TimerTraySync(props: TraySyncProps) {
 
 export function CalendarTimerBridge(props: Omit<ComponentProps<typeof CalendarView>, 'timer'>) {
   const timer = useTimerStore();
-  return <CalendarView {...props} timer={timer} />;
+  return <Suspense fallback={null}><LazyCalendarView {...props} timer={timer} /></Suspense>;
 }
 
 export function FocusTimerSettingsBridge({
