@@ -1,11 +1,12 @@
 import { propertyType, type PropertyType } from './propertyTypes';
 import { parse, stringify } from 'yaml';
+import type { VaultFile } from '../api';
 import { lineEnding } from '../text';
-import { resolveLink } from '../links';
+import { linkResolver } from '../links';
 import { compareValues, compileExpression, type Lookup, type Value } from './expression';
 import { dateTime, equalValues, numericValue, plainValue, textValue } from './values';
-import { FILE_PROPERTIES, PROPERTY_LABELS, fileValue, propertyValue, type BaseRow } from './rows';
-export { baseRows, propertyValue, type BaseRow } from './rows';
+import { FILE_PROPERTIES, PROPERTY_LABELS, fileValue, propertyValue, type BaseRow, type BaseRowIndex } from './rows';
+export { baseRows, createBaseRowsIndex, propertyValue, type BaseRow, type BaseRowIndex } from './rows';
 export interface BaseSort { property: string; direction: 'ASC' | 'DESC' }
 export interface BaseColumn { property: string; label: string; width?: number; editorType?: PropertyType }
 export type Filter = string | { and: Filter[] } | { or: Filter[] } | { not: Filter[] };
@@ -18,8 +19,15 @@ export interface BaseView {
   image?: string; imageFit: 'cover' | 'contain'; imageAspectRatio: number; cardSize: number;
   listMarker: 'bullet' | 'number' | 'none'; indent: boolean; listSeparator: string;
 }
-export interface BaseDefinition { views: BaseView[]; filters?: Filter; formulas: Record<string, string>; properties: Record<string, unknown> }
-export interface BaseContext { rows?: BaseRow[]; path?: string }
+export interface BaseDefinition { views: BaseView[]; filters?: Filter; formulas: Record<string, string>; properties: Record<string, unknown>; bind?: (index: BaseRowIndex, path?: string) => BaseDefinition }
+export interface BaseContext {
+  rows?: BaseRow[];
+  path?: string;
+  rowByPath?: ReadonlyMap<string, BaseRow>;
+  resolve?: (target: string, fromPath: string) => VaultFile | undefined;
+  /** Dynamic row index provider so `parseBase` YAML compilation does not re-run when vault rows change. */
+  getRowIndex?: () => BaseRowIndex;
+}
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const own = (value: Record<string, unknown>, key: string) => Object.hasOwn(value, key) ? value[key] : undefined;
 export const lookupRow = (row: BaseRow): Lookup => (property) => propertyValue(row, property);
@@ -43,12 +51,26 @@ function compileFilter(value: unknown, depth = 0): (read: Lookup) => boolean {
   const children = values.map((item) => compileFilter(item, depth + 1));
   return (read) => key === 'and' ? children.every((f) => f(read)) : key === 'or' ? children.some((f) => f(read)) : !children.some((f) => f(read));
 }
-function readFor(row: BaseRow, formulas: Map<string, (read: Lookup) => Value>, context: BaseContext): Lookup {
+
+interface ResolvedIndex {
+  rowByPath?: ReadonlyMap<string, BaseRow>;
+  resolve?: (target: string, fromPath: string) => VaultFile | undefined;
+  currentRow?: BaseRow;
+}
+
+function readFor(row: BaseRow, formulas: Map<string, (read: Lookup) => Value>, index: ResolvedIndex): Lookup {
   const seen = new Set<string>(), cache = new Map<string, Value>();
   const read: Lookup = (property) => {
-    if (property.startsWith('@file:')) { const path = property.slice(6); const match = resolveLink(path, (context.rows ?? [row]).map((r) => r.file), row.path); const found = (context.rows ?? [row]).find((item) => item.path === match?.path); return found ? fileValue(found) : null; }
+    if (property.startsWith('@file:')) {
+      const target = property.slice(6);
+      const resolve = index.resolve ?? linkResolver([row.file]);
+      const match = resolve(target, row.path);
+      if (!match) return null;
+      const found = index.rowByPath ? index.rowByPath.get(match.path) : (row.path === match.path ? row : undefined);
+      return found ? fileValue(found) : null;
+    }
     if (property === 'this' || property.startsWith('this.')) {
-      const current = context.rows?.find((item) => item.path === context.path);
+      const current = index.currentRow;
       if (!current) return null;
       return property === 'this' ? fileValue(current) : propertyValue(current, property.slice(5));
     }
@@ -66,6 +88,26 @@ function sorting(value: unknown): BaseSort {
   if (!object(value) || typeof value.property !== 'string' || !['ASC', 'DESC'].includes(String(value.direction).toUpperCase())) throw new Error('A sort needs a property and ASC or DESC direction.');
   return { property: validProperty(value.property), direction: String(value.direction).toUpperCase() as BaseSort['direction'] };
 }
+
+/** Structural bucket key for O(1) hashing in `groupRows` and `summarize('Unique')`, with exact `equalValues` collision verification. */
+function valueBucketKey(value: Value): string {
+  if (value === null) return 'n:';
+  if (typeof value === 'boolean') return value ? 'b:1' : 'b:0';
+  if (typeof value === 'number') return `d:${Object.is(value, -0) ? 0 : value}`;
+  if (typeof value === 'string') return `s:${value}`;
+  if (Array.isArray(value)) return `a:${value.length}:${value.map(valueBucketKey).join('\0')}`;
+  if (typeof value === 'object') {
+    const rec = value as Record<string, Value>;
+    if (typeof rec.$kind === 'string') {
+      if (rec.$kind === 'date') return `dt:${textValue(rec.iso ?? null)}`;
+      if (rec.$kind === 'link' || rec.$kind === 'file' || rec.$kind === 'image') return `k:${rec.$kind}:${textValue(rec.path ?? null)}`;
+      if (rec.$kind === 'icon') return `ic:${textValue(rec.name ?? null)}`;
+    }
+    return `o:${textValue(value)}`;
+  }
+  return `u:${String(value)}`;
+}
+
 /** Obsidian's YAML remains the source of truth. No private sidecar or conversion is needed. */
 export function parseBase(source: string, context: BaseContext = {}): BaseDefinition {
   if (source.length > 1_000_000) throw new Error('This base is too large to display.');
@@ -78,9 +120,7 @@ export function parseBase(source: string, context: BaseContext = {}): BaseDefini
     catch (error) { return [key, () => { throw error; }] as const; }
   }));
   const overall = compileFilter(doc.filters), properties = object(doc.properties) ? doc.properties : {};
-  const readers = new WeakMap<BaseRow, Lookup>();
-  const reader = (row: BaseRow) => { let read = readers.get(row); if (!read) { read = readFor(row, compiled, context); readers.set(row, read); } return read; };
-  return { filters: doc.filters as Filter | undefined, formulas, properties, views: doc.views.map((raw, index): BaseView => {
+  const makeViews = (getReader: (row: BaseRow) => Lookup, rawViews: unknown[]): BaseView[] => rawViews.map((raw, index): BaseView => {
     if (!object(raw)) throw new Error('A view must be a configuration map.');
     const available = ['table', 'cards', 'list'].includes(String(raw.type));
     const name = typeof raw.name === 'string' ? raw.name : `View ${index + 1}`;
@@ -100,43 +140,172 @@ export function parseBase(source: string, context: BaseContext = {}): BaseDefini
     if (raw.limit !== undefined && (typeof raw.limit !== 'number' || !Number.isInteger(raw.limit) || raw.limit < 0)) throw new Error('The row limit must be a non-negative whole number.');
     const filter = compileFilter(raw.filters);
     const summaries = strings(raw.summaries, 'Column summaries');
-    return { name, type: available ? raw.type as BaseView['type'] : 'table', ...(!available ? { unavailable: `This view type is unavailable (${String(raw.type)}). Other views and the source remain available.` } : {}), columns, sort: sort.map(sorting), filters: raw.filters as Filter | undefined, accepts: (row) => overall(reader(row)) && filter(reader(row)), value: (row, property) => reader(row)(property), limit: raw.limit, groupBy: raw.groupBy === undefined ? undefined : sorting(raw.groupBy), groupOrder: Array.isArray(raw.groupOrder) ? raw.groupOrder.map((item) => plainValue(item)) : undefined, summaries, summaryDefinitions, image: typeof raw.image === 'string' ? raw.image : undefined, imageFit: raw.imageFit === 'contain' ? 'contain' : 'cover', imageAspectRatio: typeof raw.imageAspectRatio === 'number' && raw.imageAspectRatio > 0 ? Math.min(4, raw.imageAspectRatio) : 1, cardSize: typeof raw.cardSize === 'number' ? Math.min(500, Math.max(120, raw.cardSize)) : 240, listMarker: raw.listMarker === 'number' || raw.listMarker === 'none' ? raw.listMarker : 'bullet', indent: raw.indent === true, listSeparator: typeof raw.listSeparator === 'string' ? raw.listSeparator : ', ' };
-  }) };
-}
-export function queryBase(rows: BaseRow[], view: BaseView, sort = view.sort): BaseRow[] {
-  const result = rows.filter((row) => !row.error && view.accepts(row)).toSorted((a, b) => {
-    for (const order of sort) { const left = view.value(a, order.property), right = view.value(b, order.property); const cmp = left === null || right === null ? compareValues(left, right) : compareValues(left, right) * (order.direction === 'DESC' ? -1 : 1); if (cmp) return cmp; }
-    return a.path.localeCompare(b.path, undefined, { numeric: true });
+    return { name, type: available ? raw.type as BaseView['type'] : 'table', ...(!available ? { unavailable: `This view type is unavailable (${String(raw.type)}). Other views and the source remain available.` } : {}), columns, sort: sort.map(sorting), filters: raw.filters as Filter | undefined, accepts: (row) => overall(getReader(row)) && filter(getReader(row)), value: (row, property) => getReader(row)(property), limit: raw.limit, groupBy: raw.groupBy === undefined ? undefined : sorting(raw.groupBy), groupOrder: Array.isArray(raw.groupOrder) ? raw.groupOrder.map((item) => plainValue(item)) : undefined, summaries, summaryDefinitions, image: typeof raw.image === 'string' ? raw.image : undefined, imageFit: raw.imageFit === 'contain' ? 'contain' : 'cover', imageAspectRatio: typeof raw.imageAspectRatio === 'number' && raw.imageAspectRatio > 0 ? Math.min(4, raw.imageAspectRatio) : 1, cardSize: typeof raw.cardSize === 'number' ? Math.min(500, Math.max(120, raw.cardSize)) : 240, listMarker: raw.listMarker === 'number' || raw.listMarker === 'none' ? raw.listMarker : 'bullet', indent: raw.indent === true, listSeparator: typeof raw.listSeparator === 'string' ? raw.listSeparator : ', ' };
   });
+
+  // Build static index lazily once if caller passed static `context.rows` without `getRowIndex`.
+  let staticIndex: ResolvedIndex | undefined;
+  const getStaticIndex = (): ResolvedIndex => {
+    if (!staticIndex) {
+      const rowByPath = context.rowByPath ?? (context.rows ? new Map(context.rows.map((r) => [r.path, r])) : undefined);
+      const resolve = context.resolve ?? (context.rows ? linkResolver(context.rows.map((r) => r.file)) : undefined);
+      const currentRow = context.path ? rowByPath?.get(context.path) : undefined;
+      staticIndex = { rowByPath, resolve, currentRow };
+    }
+    return staticIndex;
+  };
+
+  // Key per-row Lookup caches by active rowIndex snapshot so dynamic row updates never serve stale formula results.
+  const readersBySnapshot = new WeakMap<object, WeakMap<BaseRow, Lookup>>();
+  const resolvedBySnapshot = new WeakMap<object, ResolvedIndex>();
+  const reader = (row: BaseRow): Lookup => {
+    let snapshotKey: object;
+    let index: ResolvedIndex;
+    if (context.getRowIndex) {
+      const live = context.getRowIndex();
+      snapshotKey = live;
+      let resolved = resolvedBySnapshot.get(live);
+      if (!resolved) {
+        resolved = {
+          rowByPath: live.rowByPath,
+          resolve: live.resolve,
+          currentRow: context.path ? live.rowByPath.get(context.path) : undefined,
+        };
+        resolvedBySnapshot.set(live, resolved);
+      }
+      index = resolved;
+    } else {
+      index = getStaticIndex();
+      snapshotKey = index;
+    }
+    let readers = readersBySnapshot.get(snapshotKey);
+    if (!readers) {
+      readers = new WeakMap<BaseRow, Lookup>();
+      readersBySnapshot.set(snapshotKey, readers);
+    }
+    let read = readers.get(row);
+    if (!read) {
+      read = readFor(row, compiled, index);
+      readers.set(row, read);
+    }
+    return read;
+  };
+
+  const baseViews = makeViews(reader, doc.views);
+  const compiledFilters = doc.views.map((raw) => compileFilter(object(raw) ? raw.filters : undefined));
+  const bind = (liveIndex: BaseRowIndex, bindPath?: string): BaseDefinition => {
+    const boundResolved: ResolvedIndex = {
+      rowByPath: liveIndex.rowByPath,
+      resolve: liveIndex.resolve,
+      currentRow: bindPath ? liveIndex.rowByPath.get(bindPath) : undefined,
+    };
+    const boundReaders = new WeakMap<BaseRow, Lookup>();
+    const boundReader = (row: BaseRow) => {
+      let read = boundReaders.get(row);
+      if (!read) { read = readFor(row, compiled, boundResolved); boundReaders.set(row, read); }
+      return read;
+    };
+    return {
+      filters: doc.filters as Filter | undefined,
+      formulas,
+      properties,
+      bind,
+      views: baseViews.map((baseView, i) => ({
+        ...baseView,
+        accepts: (row) => overall(boundReader(row)) && compiledFilters[i]!(boundReader(row)),
+        value: (row, property) => boundReader(row)(property),
+      })),
+    };
+  };
+  return { filters: doc.filters as Filter | undefined, formulas, properties, views: baseViews, bind };
+}
+
+const pathCollator = new Intl.Collator(undefined, { numeric: true });
+
+export function queryBase(rows: BaseRow[], view: BaseView, sort = view.sort): BaseRow[] {
+  const matched = rows.filter((row) => !row.error && view.accepts(row));
+  let result: BaseRow[];
+  if (!sort.length) {
+    result = matched.toSorted((a, b) => pathCollator.compare(a.path, b.path));
+  } else {
+    // Schwartzian transform: evaluate each sort property once per row instead of O(N log N) times.
+    const keyed = matched.map((row) => ({ row, keys: sort.map((order) => view.value(row, order.property)) }));
+    keyed.sort((a, b) => {
+      for (let i = 0; i < sort.length; i += 1) {
+        const left = a.keys[i]!;
+        const right = b.keys[i]!;
+        const cmp = left === null || right === null ? compareValues(left, right) : compareValues(left, right) * (sort[i]!.direction === 'DESC' ? -1 : 1);
+        if (cmp) return cmp;
+      }
+      return pathCollator.compare(a.row.path, b.row.path);
+    });
+    result = keyed.map((entry) => entry.row);
+  }
   return view.limit === undefined ? result : result.slice(0, view.limit);
 }
+
 export function groupRows(rows: BaseRow[], view: BaseView): { value: Value; label: string; rows: BaseRow[] }[] {
   if (!view.groupBy) return [{ value: null, label: '', rows }];
-  const groups: { value: Value; label: string; rows: BaseRow[] }[] = [];
-  for (const row of rows) { const value = view.value(row, view.groupBy.property); let group = groups.find((item) => equalValues(item.value, value)); if (!group) { group = { value, label: textValue(value) || 'No value', rows: [] }; groups.push(group); } group.rows.push(row); }
-  if (view.groupOrder) return view.groupOrder.flatMap((value) => groups.find((group) => equalValues(group.value, value)) ?? []);
-  return groups.toSorted((a, b) => compareValues(a.value, b.value) * (view.groupBy!.direction === 'DESC' ? -1 : 1));
+  type Group = { value: Value; label: string; rows: BaseRow[] };
+  const groups: Group[] = [];
+  const buckets = new Map<string, Group[]>();
+  const prop = view.groupBy.property;
+  for (const row of rows) {
+    const value = view.value(row, prop);
+    const key = valueBucketKey(value);
+    let bucket = buckets.get(key);
+    let group = bucket?.find((item) => equalValues(item.value, value));
+    if (!group) {
+      group = { value, label: textValue(value) || 'No value', rows: [] };
+      groups.push(group);
+      if (!bucket) { bucket = []; buckets.set(key, bucket); }
+      bucket.push(group);
+    }
+    group.rows.push(row);
+  }
+  if (view.groupOrder) {
+    return view.groupOrder.flatMap((value) => {
+      const bucket = buckets.get(valueBucketKey(value));
+      const match = bucket?.find((group) => equalValues(group.value, value));
+      return match ? [match] : [];
+    });
+  }
+  const dir = view.groupBy.direction === 'DESC' ? -1 : 1;
+  return groups.toSorted((a, b) => compareValues(a.value, b.value) * dir);
 }
+
 export const SUMMARY_NAMES = ['Average', 'Min', 'Max', 'Sum', 'Range', 'Median', 'Stddev', 'Earliest', 'Latest', 'Checked', 'Unchecked', 'Empty', 'Filled', 'Unique'] as const;
 export function summarize(values: Value[], name: string, definitions: Record<string, string> = {}): Value {
   const present = values.filter((v) => v !== null && v !== '' && (!Array.isArray(v) || v.length > 0));
-  const numbers = present.map(numericValue).filter((value): value is number => value !== undefined).toSorted((a, b) => a - b);
-  const sum = numbers.reduce((a, b) => a + b, 0), mean = numbers.length ? sum / numbers.length : null, middle = Math.floor(numbers.length / 2);
   if (definitions[name]) return compileExpression(definitions[name])((key) => key === 'values' ? values : null);
   switch (name) {
     case 'Empty': return values.length - present.length;
     case 'Filled': return present.length;
-    case 'Unique': return present.filter((v, i) => present.findIndex((other) => equalValues(v, other)) === i).length;
+    case 'Unique': {
+      const buckets = new Map<string, Value[]>();
+      let count = 0;
+      for (const v of present) {
+        const key = valueBucketKey(v);
+        let bucket = buckets.get(key);
+        if (!bucket) { bucket = [v]; buckets.set(key, bucket); count += 1; continue; }
+        if (!bucket.some((other) => equalValues(v, other))) { bucket.push(v); count += 1; }
+      }
+      return count;
+    }
     case 'Checked': return values.filter((v) => v === true).length;
     case 'Unchecked': return values.filter((v) => v === false).length;
-    case 'Average': return mean;
-    case 'Sum': return numbers.length ? sum : null;
-    case 'Min': return numbers[0] ?? null;
-    case 'Max': return numbers.at(-1) ?? null;
-    case 'Median': return !numbers.length ? null : numbers.length % 2 ? numbers[middle]! : (numbers[middle - 1]! + numbers[middle]!) / 2;
-    case 'Stddev': return mean === null ? null : Math.sqrt(numbers.reduce((total, n) => total + (n - mean) ** 2, 0) / numbers.length);
-    case 'Range': return numbers.length ? numbers.at(-1)! - numbers[0]! : null;
     case 'Earliest': case 'Latest': { const dates = present.filter((value) => dateTime(value) !== undefined).toSorted(compareValues); return name === 'Earliest' ? dates[0] ?? null : dates.at(-1) ?? null; }
+    case 'Average': case 'Sum': case 'Min': case 'Max': case 'Median': case 'Stddev': case 'Range': {
+      const numbers = present.map(numericValue).filter((value): value is number => value !== undefined).toSorted((a, b) => a - b);
+      const sum = numbers.reduce((a, b) => a + b, 0), mean = numbers.length ? sum / numbers.length : null, middle = Math.floor(numbers.length / 2);
+      if (name === 'Average') return mean;
+      if (name === 'Sum') return numbers.length ? sum : null;
+      if (name === 'Min') return numbers[0] ?? null;
+      if (name === 'Max') return numbers.at(-1) ?? null;
+      if (name === 'Median') return !numbers.length ? null : numbers.length % 2 ? numbers[middle]! : (numbers[middle - 1]! + numbers[middle]!) / 2;
+      if (name === 'Stddev') return mean === null ? null : Math.sqrt(numbers.reduce((total, n) => total + (n - mean) ** 2, 0) / numbers.length);
+      return numbers.length ? numbers.at(-1)! - numbers[0]! : null;
+    }
     default: throw new Error(`Unknown summary: ${name}.`);
   }
 }

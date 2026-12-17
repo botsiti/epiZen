@@ -1,5 +1,5 @@
 import { PluginAppearance } from '../workspace/PluginDisplay';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { groupRows, parseBase, queryBase, type BaseDefinition, type BaseSort } from '../../lib/bases/bases';
 import { patchBase, type BasePatch } from '../../lib/bases/document';
 import { parseDataview } from '../../lib/bases/dataview';
@@ -24,7 +24,7 @@ export interface BaseBlockProps {
 /** The draft lives outside the rendering boundary; a broken view never discards unsaved YAML. */
 export function BaseBlock({ source, language = 'base', path, defaultView, onOpenLink, onSaveSource, onRefreshSource, onRecover }: BaseBlockProps) {
   const data = useBases();
-  const rows = data?.getRows(), enabled = data?.enabled;
+  const rowIndex = data?.getRowIndex(), rows = rowIndex?.rows, enabled = data?.enabled;
   const [revision, setRevision] = useState({ expected: source, draft: source });
   const [seen, setSeen] = useState(source);
   if (seen !== source) {
@@ -38,21 +38,38 @@ export function BaseBlock({ source, language = 'base', path, defaultView, onOpen
   const pending = useRef<Promise<void> | undefined>(undefined);
   const recovery = useRef({ revision, onRecover, error: 'These base changes were not saved.' });
   useEffect(() => { recovery.current = { revision, onRecover, error: error ?? 'These base changes were not saved.' }; }, [revision, onRecover, error]);
-  const parsed = useMemo((): { definition?: BaseDefinition; error?: string } => {
+  // Compile YAML + expressions only when the Base source changes (decoupled from vault rows).
+  const compiled = useMemo((): { definition?: BaseDefinition; error?: string } => {
     if (enabled === false) return {};
-    try { return { definition: language === 'base' ? parseBase(revision.draft, { rows, path }) : parseDataview(revision.draft) }; }
-    catch (error) { return { error: error instanceof Error ? error.message : String(error) }; }
-  }, [revision.draft, language, rows, enabled, path]);
+    try {
+      return { definition: language === 'base' ? parseBase(revision.draft, { path }) : parseDataview(revision.draft) };
+    } catch (error) { return { error: error instanceof Error ? error.message : String(error) }; }
+  }, [revision.draft, language, enabled, path]);
+  const parsed = useMemo((): { definition?: BaseDefinition; error?: string } => {
+    if (language !== 'base' || !compiled.definition || !rowIndex || !compiled.definition.bind) return compiled;
+    return { definition: compiled.definition.bind(rowIndex, path) };
+  }, [language, compiled, rowIndex, path]);
   const selectedIndex = initialView && parsed.definition ? Math.max(0, parsed.definition.views.findIndex((view) => view.name === initialView)) : Math.min(selected, (parsed.definition?.views.length ?? 1) - 1);
   const view = parsed.definition?.views[selectedIndex];
   const sort = sortOverride ?? view?.sort ?? EMPTY_SORT;
-  const result = useMemo(() => {
-    if (!view || !rows || view.unavailable) return { rows: [], groups: [] };
+  const queried = useMemo(() => {
+    if (!view || !rows || view.unavailable) return { rows: [], error: undefined as string | undefined };
     try {
-      const found = queryBase(rows, view, sort).filter((row) => !search.trim() || view.columns.some((column) => textValue(view.value(row, column.property)).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())));
+      return { rows: queryBase(rows, view, sort), error: undefined as string | undefined };
+    } catch (error) { return { rows: [], error: String(error) }; }
+  }, [rows, view, sort]);
+  const deferredSearch = useDeferredValue(search);
+  const result = useMemo(() => {
+    if (queried.error) return { rows: [], groups: [], error: queried.error };
+    if (!view || view.unavailable) return { rows: [], groups: [] };
+    try {
+      const needle = deferredSearch.trim().toLocaleLowerCase();
+      const found = needle
+        ? queried.rows.filter((row) => view.columns.some((column) => textValue(view.value(row, column.property)).toLocaleLowerCase().includes(needle)))
+        : queried.rows;
       return { rows: found, groups: groupRows(found, view) };
     } catch (error) { return { rows: [], groups: [], error: String(error) }; }
-  }, [rows, view, sort, search]);
+  }, [queried, view, deferredSearch]);
   const dirty = revision.draft !== revision.expected;
   const currentPage = Math.min(page, Math.max(0, Math.ceil(result.rows.length / 100) - 1));
   const writable = enabled !== false && language === 'base' && Boolean(onSaveSource);
