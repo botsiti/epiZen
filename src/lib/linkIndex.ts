@@ -20,20 +20,23 @@ export interface LinkIndex {
   graphReferences: Map<string, GraphReferences>;
   /** Each note's links to other notes that exist, each once. */
   outgoing: Map<string, string[]>;
-  /** The notes that link to each note, each once, with the first line that does. */
+  /** For each note, the notes that link to it, with the line they do it on. */
   backlinks: Map<string, Backlink[]>;
 }
 
-const blank = (match: string) => match.replace(/[^\n]/g, ' ');
+const blank = (segment: string) => segment.replace(/[^\n]/g, ' ');
 
 function masked(text: string, spans: Span[]): string {
-  let cursor = 0, result = '';
-  for (const { from, to } of spans.toSorted((a, b) => a.from - b.from)) {
+  if (!spans.length) return text;
+  const sorted = [...spans].sort((a, b) => a.from - b.from || b.to - a.to);
+  let out = '', cursor = 0;
+  for (const { from, to } of sorted) {
     if (to <= cursor) continue;
-    result += text.slice(cursor, from) + blank(text.slice(Math.max(cursor, from), to));
+    if (from > cursor) out += text.slice(cursor, from);
+    out += blank(text.slice(Math.max(from, cursor), to));
     cursor = to;
   }
-  return cursor ? result + text.slice(cursor) : text;
+  return out + text.slice(cursor);
 }
 
 /** A missing name with the same implied extension and relative path rules as a vault link. */
@@ -64,59 +67,157 @@ export function plainLine(line: string): string {
     .trim();
 }
 
-/** Wikilinks and Markdown links between notes. Links to images and missing files are left out. */
-export function buildLinkIndex(notes: NoteText[], files: VaultFile[], includeGraph = true): LinkIndex {
-  const resolve = linkResolver(files);
+interface NoteLinkRecord {
+  text: string;
+  outgoing: string[];
+  backlinks: { to: string; context: string }[];
+  graphRef?: GraphReferences;
+}
+
+function extractNoteLinks(
+  path: string,
+  text: string,
+  resolve: (target: string, fromPath: string) => VaultFile | undefined,
+  includeGraph: boolean,
+): NoteLinkRecord {
+  const structural = /[`<]|~{3}|^[ \t]*(?: {4}|\t)|\][ \t]*[:(]/m.test(text) ? linkSpans(text) : { blocked: [], wikiBlocked: [], urls: [] };
+  const source = masked(text, structural.blocked).replace(/%%[\s\S]*?(?:%%|$)/g, blank);
+  const additional = new Map<string, { path: string; missing: boolean }>();
+  const lines = source.split('\n');
+  const originalLines = text.split('\n');
+  const targets = new Set<string>();
+  const noteBacklinks: { to: string; context: string }[] = [];
+  // The line each link is on, found by walking line ends alongside the links.
+  let line = 0;
+  let lineEnd = (lines[0] ?? '').length;
+  const wikiText = masked(source, structural.wikiBlocked);
+  const links = findWikilinks(wikiText).filter((link) => !escaped(text, link.index));
+  if (/\][ \t]*[:(]/.test(text)) {
+    for (const { from, to } of structural.urls) {
+      if (!source.slice(from, to).trim()) continue;
+      const raw = text.slice(from, to);
+      const target = markdownLinkTarget(raw.startsWith('<') && raw.endsWith('>') ? raw.slice(1, -1) : raw, path);
+      if (target) links.push({ index: from, length: to - from, target, embed: false });
+    }
+    links.sort((a, b) => a.index - b.index);
+  }
+  for (const link of links) {
+    while (link.index > lineEnd && line < lines.length - 1) {
+      line += 1;
+      lineEnd += 1 + (lines[line] ?? '').length;
+    }
+    const file = resolve(link.target, path);
+    if (file?.kind !== 'note') {
+      if (!includeGraph) continue;
+      const destination = file?.path ?? missingPath(link.target, path);
+      if (destination) additional.set(destination, { path: destination, missing: !file });
+      continue;
+    }
+    if (file.path === path || targets.has(file.path)) continue;
+    targets.add(file.path);
+    const context = plainLine(originalLines[line] ?? '').slice(0, 160);
+    noteBacklinks.push({ to: file.path, context });
+  }
+  let graphRef: GraphReferences | undefined;
+  if (includeGraph) {
+    const front = /^---\r?\n[\s\S]*?^---[ \t]*\r?(?:\n|$)/m.exec(source);
+    const bodyStart = front?.index === 0 ? front[0].length : 0;
+    const tagText = masked(source, links.map(({ index, length }) => ({ from: index, to: index + length })).concat(structural.urls)).slice(bodyStart);
+    const tags = [...new Set(Array.from(tagText.matchAll(inlineTag), (match) => match[1]!).filter(validTag))];
+    graphRef = { additional: [...additional.values()], tags, markdown: source.slice(bodyStart) };
+  }
+  return { text, outgoing: [...targets], backlinks: noteBacklinks, graphRef };
+}
+
+function sameRecord(a: NoteLinkRecord, b: NoteLinkRecord): boolean {
+  if (a.outgoing.length !== b.outgoing.length || a.backlinks.length !== b.backlinks.length) return false;
+  for (let i = 0; i < a.outgoing.length; i += 1) if (a.outgoing[i] !== b.outgoing[i]) return false;
+  for (let i = 0; i < a.backlinks.length; i += 1) {
+    if (a.backlinks[i]!.to !== b.backlinks[i]!.to || a.backlinks[i]!.context !== b.backlinks[i]!.context) return false;
+  }
+  if (!a.graphRef && !b.graphRef) return true;
+  if (!a.graphRef || !b.graphRef) return false;
+  if (a.graphRef.markdown !== b.graphRef.markdown) return false;
+  if (a.graphRef.tags.length !== b.graphRef.tags.length || a.graphRef.additional.length !== b.graphRef.additional.length) return false;
+  for (let i = 0; i < a.graphRef.tags.length; i += 1) if (a.graphRef.tags[i] !== b.graphRef.tags[i]) return false;
+  for (let i = 0; i < a.graphRef.additional.length; i += 1) {
+    if (a.graphRef.additional[i]!.path !== b.graphRef.additional[i]!.path || a.graphRef.additional[i]!.missing !== b.graphRef.additional[i]!.missing) return false;
+  }
+  return true;
+}
+
+function assembleIndex(records: ReadonlyMap<string, NoteLinkRecord>, includeGraph: boolean): LinkIndex {
   const outgoing = new Map<string, string[]>();
   const backlinks = new Map<string, Backlink[]>();
   const graphReferences = new Map<string, GraphReferences>();
-  for (const { path, text } of notes) {
-    const structural = /[`<]|~{3}|^[ \t]*(?: {4}|\t)|\][ \t]*[:(]/m.test(text) ? linkSpans(text) : { blocked: [], wikiBlocked: [], urls: [] };
-    const source = masked(text, structural.blocked).replace(/%%[\s\S]*?(?:%%|$)/g, blank);
-    const additional = new Map<string, { path: string; missing: boolean }>();
-    const lines = source.split('\n');
-    const originalLines = text.split('\n');
-    const targets = new Set<string>();
-    // The line each link is on, found by walking line ends alongside the links.
-    let line = 0;
-    let lineEnd = (lines[0] ?? '').length;
-    const wikiText = masked(source, structural.wikiBlocked);
-    const links = findWikilinks(wikiText).filter((link) => !escaped(text, link.index));
-    if (/\][ \t]*[:(]/.test(text)) {
-      for (const { from, to } of structural.urls) {
-        if (!source.slice(from, to).trim()) continue;
-        const raw = text.slice(from, to);
-        const target = markdownLinkTarget(raw.startsWith('<') && raw.endsWith('>') ? raw.slice(1, -1) : raw, path);
-        if (target) links.push({ index: from, length: to - from, target, embed: false });
-      }
-      links.sort((a, b) => a.index - b.index);
+  for (const [path, record] of records) {
+    outgoing.set(path, record.outgoing);
+    for (const item of record.backlinks) {
+      let list = backlinks.get(item.to);
+      if (!list) { list = []; backlinks.set(item.to, list); }
+      list.push({ from: path, context: item.context });
     }
-    for (const link of links) {
-      while (link.index > lineEnd && line < lines.length - 1) {
-        line += 1;
-        lineEnd += 1 + (lines[line] ?? '').length;
-      }
-      const file = resolve(link.target, path);
-      if (file?.kind !== 'note') {
-        if (!includeGraph) continue;
-        const destination = file?.path ?? missingPath(link.target, path);
-        if (destination) additional.set(destination, { path: destination, missing: !file });
-        continue;
-      }
-      if (file.path === path || targets.has(file.path)) continue;
-      targets.add(file.path);
-      const context = plainLine(originalLines[line] ?? '').slice(0, 160);
-      const incoming = backlinks.get(file.path);
-      if (incoming) incoming.push({ from: path, context }); else backlinks.set(file.path, [{ from: path, context }]);
-    }
-    if (includeGraph) {
-      const front = /^---\r?\n[\s\S]*?^---[ \t]*\r?(?:\n|$)/m.exec(source);
-      const bodyStart = front?.index === 0 ? front[0].length : 0;
-      const tagText = masked(source, links.map(({ index, length }) => ({ from: index, to: index + length })).concat(structural.urls)).slice(bodyStart);
-      const tags = [...new Set(Array.from(tagText.matchAll(inlineTag), (match) => match[1]!).filter(validTag))];
-      graphReferences.set(path, { additional: [...additional.values()], tags, markdown: source.slice(bodyStart) });
-    }
-    outgoing.set(path, [...targets]);
+    if (includeGraph && record.graphRef) graphReferences.set(path, record.graphRef);
   }
   return { outgoing, backlinks, graphReferences };
+}
+
+/** Wikilinks and Markdown links between notes. Links to images and missing files are left out. */
+export function buildLinkIndex(
+  notes: NoteText[],
+  files: VaultFile[],
+  includeGraph = true,
+  resolve: (target: string, fromPath: string) => VaultFile | undefined = linkResolver(files),
+): LinkIndex {
+  const records = new Map<string, NoteLinkRecord>();
+  for (const { path, text } of notes) records.set(path, extractNoteLinks(path, text, resolve, includeGraph));
+  return assembleIndex(records, includeGraph);
+}
+
+/**
+ * Incremental per-path link index cache. Only re-parses the note(s) whose content changed;
+ * returns the exact same \`LinkIndex\` reference when links/backlinks/graphRefs are unchanged.
+ */
+export function createLinkIndex() {
+  let prevFiles: readonly VaultFile[] | undefined;
+  let prevIncludeGraph: boolean | undefined;
+  let prevResolve: ((target: string, fromPath: string) => VaultFile | undefined) | undefined;
+  const records = new Map<string, NoteLinkRecord>();
+  let current: LinkIndex = { outgoing: new Map(), backlinks: new Map(), graphReferences: new Map() };
+
+  return (
+    texts: ReadonlyMap<string, string>,
+    files: VaultFile[],
+    includeGraph = true,
+    resolve?: (target: string, fromPath: string) => VaultFile | undefined,
+  ): LinkIndex => {
+    const structureChanged = prevFiles !== files || prevIncludeGraph !== includeGraph;
+    if (structureChanged) {
+      prevFiles = files;
+      prevIncludeGraph = includeGraph;
+      prevResolve = resolve ?? linkResolver(files);
+      records.clear();
+    } else if (resolve) {
+      prevResolve = resolve;
+    }
+    const activeResolve = prevResolve ?? linkResolver(files);
+
+    let indexDirty = structureChanged;
+    for (const path of records.keys()) {
+      if (!texts.has(path)) {
+        records.delete(path);
+        indexDirty = true;
+      }
+    }
+    for (const [path, text] of texts) {
+      const cached = records.get(path);
+      if (cached && cached.text === text) continue;
+      const next = extractNoteLinks(path, text, activeResolve, includeGraph);
+      records.set(path, next);
+      if (!cached || !sameRecord(cached, next)) indexDirty = true;
+    }
+
+    if (indexDirty) current = assembleIndex(records, includeGraph);
+    return current;
+  };
 }

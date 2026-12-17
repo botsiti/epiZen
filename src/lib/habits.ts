@@ -68,14 +68,52 @@ export function habitActive(habit: Habit, date: Date | string): boolean {
   const key = typeof date === 'string' ? date : iso(date);
   return habit.periods.some((p) => p.from <= key && (!p.until || key < p.until));
 }
-export const habitMatches = (habit: Habit, record: Pick<DayTask, 'habitId' | 'label'>) => record.habitId ? record.habitId === habit.id : [habit.name, ...habit.aliases].some((name) => habitNameKey(name) === habitNameKey(record.label));
+const habitKeyCache = new WeakMap<Habit, Set<string>>();
+function habitKeys(habit: Habit): Set<string> {
+  let keys = habitKeyCache.get(habit);
+  if (!keys) {
+    keys = new Set([habitNameKey(habit.name), ...habit.aliases.map(habitNameKey)]);
+    habitKeyCache.set(habit, keys);
+  }
+  return keys;
+}
+
+interface HabitLookup {
+  byId: Map<string, Habit>;
+  byKey: Map<string, Habit>;
+  order: Map<string, number>;
+}
+const habitLookupCache = new WeakMap<readonly Habit[], HabitLookup>();
+function habitLookup(habits: readonly Habit[]): HabitLookup {
+  let cached = habitLookupCache.get(habits);
+  if (!cached) {
+    const byId = new Map<string, Habit>();
+    const byKey = new Map<string, Habit>();
+    const order = new Map<string, number>();
+    for (let i = 0; i < habits.length; i += 1) {
+      const habit = habits[i]!;
+      byId.set(habit.id, habit);
+      order.set(habit.id, i);
+      for (const key of habitKeys(habit)) if (!byKey.has(key)) byKey.set(key, habit);
+    }
+    cached = { byId, byKey, order };
+    habitLookupCache.set(habits, cached);
+  }
+  return cached;
+}
+
+export const habitMatches = (habit: Habit, record: Pick<DayTask, 'habitId' | 'label'>) =>
+  record.habitId ? record.habitId === habit.id : habitKeys(habit).has(habitNameKey(record.label));
 
 /** Read legacy checkboxes as history without changing a single daily note. */
 export function discoveredHabits(days: DayEntry[], managed: Habit[]): Habit[] {
+  const { byKey } = habitLookup(managed);
   const found = new Map<string, { name: string; dates: string[] }>();
   for (const entry of days) for (const record of entry.day?.habits ?? []) {
-    if (record.habitId || managed.some((h) => habitMatches(h, record))) continue;
-    const key = habitNameKey(record.label); const value = found.get(key) ?? { name: record.label, dates: [] };
+    if (record.habitId) continue;
+    const key = habitNameKey(record.label);
+    if (byKey.has(key)) continue;
+    const value = found.get(key) ?? { name: record.label, dates: [] };
     value.dates.push(iso(entry.date)); found.set(key, value);
   }
   return [...found].map(([key, { name, dates }]) => {
@@ -162,17 +200,28 @@ export function changeHabitReward(habit: Habit, reward: HabitReward): string {
 
 /** Overlay scheduled habits without writing a note just by opening it. */
 export function withHabits(day: Day, habits: Habit[], date: Date, today: Date): Day {
-  const records = day.habits.filter((record) => {
-    const owner = habits.find((h) => habitMatches(h, record));
-    return !owner || iso(date) < iso(today) || habitActive(owner, date);
-  }).map((record) => {
-    const owner = habits.find((h) => habitMatches(h, record));
-    return owner ? { ...record, habitId: owner.id, label: owner.name } : record;
-  });
-  for (const habit of habits) if (habitActive(habit, date) && !records.some((r) => habitMatches(habit, r))) records.push({ line: -1, offset: -1, text: habit.name, label: habit.name, done: false, habit: true, habitId: habit.id, blocks: [], subtasks: [] });
+  const { byId, byKey, order } = habitLookup(habits);
+  const dateIso = iso(date);
+  const isPast = dateIso < iso(today);
+  const records: DayTask[] = [];
+  const presentIds = new Set<string>();
+  for (const record of day.habits) {
+    const owner = record.habitId ? byId.get(record.habitId) : byKey.get(habitNameKey(record.label));
+    if (owner && !isPast && !habitActive(owner, dateIso)) continue;
+    if (owner) {
+      presentIds.add(owner.id);
+      records.push({ ...record, habitId: owner.id, label: owner.name });
+    } else {
+      records.push(record);
+    }
+  }
+  for (const habit of habits) {
+    if (habitActive(habit, dateIso) && !presentIds.has(habit.id)) {
+      records.push({ line: -1, offset: -1, text: habit.name, label: habit.name, done: false, habit: true, habitId: habit.id, blocks: [], subtasks: [] });
+    }
+  }
   // A scheduled habit keeps its place when its first check-in materializes in Markdown.
   // Unmanaged checkboxes retain their relative order from the note.
-  const order = new Map(habits.map((habit, i) => [habit.id, i]));
   records.sort((a, b) => (order.get(a.habitId ?? '') ?? -1) - (order.get(b.habitId ?? '') ?? -1));
   return { ...day, habits: records, totals: { ...day.totals, habits: records.length, habitsDone: records.filter((r) => r.done).length } };
 }
@@ -237,7 +286,20 @@ function appendHabitRecord(text: string, line: string): string {
 
 export interface HabitMark { date: Date; done: boolean; due: boolean; reset: boolean; value?: number }
 export function habitHistory(habit: Habit, days: DayEntry[], today: Date): HabitMark[] {
-  const records = new Map(days.map((entry) => [iso(entry.date), entry.day?.habits.filter((r) => habitMatches(habit, r)) ?? []]));
+  const keys = habitKeys(habit);
+  const records = new Map<string, DayTask[]>();
+  for (const entry of days) {
+    const habits = entry.day?.habits;
+    if (!habits?.length) continue;
+    let matched: DayTask[] | undefined;
+    for (const r of habits) {
+      if (r.habitId ? r.habitId === habit.id : keys.has(habitNameKey(r.label))) {
+        if (!matched) matched = [];
+        matched.push(r);
+      }
+    }
+    if (matched) records.set(iso(entry.date), matched);
+  }
   const starts = [...habit.periods.map((p) => p.from), ...[...records].filter(([, r]) => r.length).map(([key]) => key)].sort();
   const first = parseDate(starts[0]!, 'YYYY-MM-DD');
   if (!first || iso(first) > iso(today)) return [];

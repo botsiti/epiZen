@@ -17,7 +17,7 @@ import { applyAppearanceTokens } from './components/settings/windowTheme';
 import { selectedTheme, themeRgb } from './lib/colorThemes';
 import { isTauri } from '@tauri-apps/api/core';
 import { applyAppearance, onBreakResponse, takeBreakResponse, type BreakResponse } from './lib/api';
-import { collectHabits, withHabits, habitActive, habitHistory, habitStats, discoveredHabits, habitNameKey, scoreHabitHistory } from './lib/habits';
+import { withHabits, habitActive, habitHistory, habitStats, discoveredHabits, habitNameKey, scoreHabitHistory } from './lib/habits';
 import { HabitsPage } from './components/habits/HabitsPage';
 import { useHabitActions } from './components/habits/useHabitActions';
 import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type UIEvent } from 'react';
@@ -56,7 +56,7 @@ import { PluginRoute } from './components/workspace/PluginRoute';
 import { MarkdownHome } from './components/workspace/MarkdownHome';
 import { Home } from './components/home/Home';
 import { CategoryColors } from './components/CategoryColors';
-import { rewardArea, rewardCategory } from './lib/rewardRules';
+import { rewardCategory } from './lib/rewardRules';
 import { questActivity, taskTags } from './lib/questActivity';
 import { useQuestRules } from './components/settings/useQuestRules';
 import { QuestPage, StatisticsPage } from './components/insights/Insights';
@@ -122,26 +122,26 @@ import {
   type VaultStatus,
 } from './lib/api';
 import { defaultTaskColor } from './lib/categories';
-import { addDays, addMonths, formatDate, parseDate, startOfMonth, today } from './lib/dates';
+import { addDays, formatDate, parseDate, startOfMonth, today } from './lib/dates';
 import { parseDay, taskLabel } from './lib/day';
-import { createDailyNoteReader } from './lib/dailyNoteIndex';
+import { createDailyNoteReader, overlayDayProse } from './lib/dailyNoteIndex';
 import { addTask } from './lib/edits';
 import { addBlock, findTask, focusIdOf, hasTask, newTaskLabel } from './lib/timeblocks';
 import { dayKey, isRecentDay, type PendingBlock } from './lib/timer';
 import type { GraphNode } from './lib/graph';
 import { buildVaultGraph } from './lib/graphData';
 import { DEFAULT_LIFETIME_YEARS, parseBirthDate, validLifetimeYears } from './lib/home';
-import { buildLinkIndex } from './lib/linkIndex';
+import { createLinkIndex } from './lib/linkIndex';
 import { renameLinkEdits } from './lib/rename';
-import { collectLibrary, DEFAULT_FILTERS, genreCounts, hiddenColumns, isLibraryLayout, kindOfPath, type LibraryLayout, type LibraryTab, type ListColumn } from './lib/library';
+import { DEFAULT_FILTERS, genreCounts, hiddenColumns, isLibraryLayout, kindOfPath, type LibraryLayout, type LibraryTab, type ListColumn } from './lib/library';
 import type { LibraryFilters } from './lib/library';
-import { collectMedia } from './lib/media';
+import { applyFileMeta, createHabitCatalogIndex, createLanguageTextsCache, createLibraryIndex, createMediaIndex, createPeriodicCatalog, createQuestIndex, type FileMeta } from './lib/vaultIndex';
 import { podcastSettings } from './lib/podcasts';
-import { noteFolder, noteTitle, resolveLink, vaultLinkPath } from './lib/links';
+import { linkResolver, noteFolder, noteTitle, resolveLink, vaultLinkPath } from './lib/links';
 import {
   assertPeriodicNote,
-  periodicFeatures,
   periodicCatalog,
+  periodicFeatures,
   periodicSettings,
   rememberPeriodic,
   type PeriodicRecognition,
@@ -151,7 +151,7 @@ import {
   type Period,
   type PeriodicSettings,
 } from './lib/periodic';
-import { artPaths, changeQuest, parseQuests, setQuestProgress, toggleQuest, type Quest, type QuestChange, type QuestEntry } from './lib/quests';
+import { artPaths, changeQuest, setQuestProgress, toggleQuest, type Quest, type QuestChange } from './lib/quests';
 import type { DayEntry } from './lib/rollup';
 import { flushAll, serializeByPath, trackSave, whenPathQueuesIdle, whenSaved } from './lib/saving';
 import {
@@ -186,6 +186,7 @@ export function App() {
   const [status, setStatus] = useState<VaultStatus>();
   const vault = status?.state === 'open' ? status.root : undefined;
   const [files, setFiles] = useState<VaultFile[]>([]);
+  const [fileMeta, setFileMeta] = useState<ReadonlyMap<string, FileMeta>>(() => new Map());
   const [folders, setFolders] = useState<string[]>([]);
   // The open tabs, each with its own history (src/lib/tabs.ts); the main pane shows the one in front.
   const { ws, update, restore, reset } = useWorkspace();
@@ -255,6 +256,7 @@ export function App() {
       }
       if (cancelled) return;
       setFiles(found);
+      setFileMeta(new Map());
       setFolders(directories);
       setTexts(new Map(read.map((note) => [note.path, note.text])));
       setSettings(stored);
@@ -339,11 +341,12 @@ export function App() {
   const homeSections = useMemo(() => savedHomeSections(settings, status?.state === 'open' ? status.root : ''), [settings, status]);
   const languageSettings = useMemo(() => savedLanguageSettings(settings, status?.state === 'open' ? status.root : ''), [settings, status]);
   const languageAiConfig = useMemo((): LanguageAiConfig => ({ enabled: reviewSettings.enabled, provider: reviewSettings.provider, model: reviewSettings.model, effort: reviewSettings.effort }), [reviewSettings.enabled, reviewSettings.provider, reviewSettings.model, reviewSettings.effort]);
-  const filePaths = useMemo(() => files.map((file) => file.path), [files]);
   const features = useMemo(() => ({ ...periodicFeatures(settings.periodicFeatures), habits: plugins.habits, thoughtRecords: plugins.cbt, language: plugins.language, quests: plugins.quests, timer: plugins.timer, statistics: plugins.statistics, checkIns: { ...savedCheckIns(settings, status?.state === 'open' ? status.root : ''), enabled: plugins.checkins } }), [settings, status, plugins]);
   const sources = useMemo(() => librarySources(settings.librarySources), [settings.librarySources]);
   const podcasts = useMemo(() => podcastSettings(settings.podcasts), [settings.podcasts]);
-  const catalog = useMemo(() => periodicCatalog(plugins.periodic ? files : [], periodic, plugins.periodic ? texts : new Map(), recognition), [files, periodic, texts, recognition, plugins.periodic]);
+  const resolveVaultLink = useMemo(() => linkResolver(files), [files]);
+  const readPeriodicCatalog = useMemo(() => createPeriodicCatalog(), []);
+  const catalog = useMemo(() => readPeriodicCatalog(files, periodic, texts, recognition, plugins.periodic), [readPeriodicCatalog, files, periodic, texts, recognition, plugins.periodic]);
   const periodicNotes = catalog.index;
   // Opens a screen in the tab in front, or in a new tab (⌘-click, or when the tab in front is pinned).
   const editorPrefs = useMemo(() => editorPreferences(settings.editor), [settings.editor]);
@@ -376,18 +379,22 @@ export function App() {
   const showLocal = plugins.graph && !!frontNote && right.open && !right.closed.includes('graph');
   const showGraph = plugins.graph && view.kind === 'graph';
   const graphVisible = showGraph || showLocal;
-  const links = useMemo(() => buildLinkIndex([...texts].map(([path, text]) => ({ path, text })), files, graphVisible), [texts, files, graphVisible]);
+  const readLinks = useMemo(() => createLinkIndex(), []);
+  const links = useMemo(() => readLinks(texts, files, graphVisible, resolveVaultLink), [readLinks, texts, files, graphVisible, resolveVaultLink]);
   const graph = useMemo(() => graphVisible ? buildVaultGraph(files, texts, links) : undefined, [files, texts, links, graphVisible]);
   const graphPrefs = useGraphPreferences(vault, settings);
   const center = view.kind === 'graph' ? view.center : undefined;
   const graphMode = center ? 'local' : 'global';
   const inheritedExclusions = status?.state === 'open' ? status.graphExclusions : undefined;
-  const searchVault = useMemo(() => vault && plugins.search ? { root: vault, files, texts, exclusions: inheritedExclusions } : undefined, [vault, plugins.search, files, texts, inheritedExclusions]);
+  const filesWithMeta = useMemo(() => applyFileMeta(files, fileMeta), [files, fileMeta]);
+  const searchVault = useMemo(() => vault && plugins.search ? { root: vault, files: filesWithMeta, texts, exclusions: inheritedExclusions } : undefined, [vault, plugins.search, filesWithMeta, texts, inheritedExclusions]);
   const shownGraph = useGraphProjection(showGraph ? graph : undefined, graphPrefs.views[graphMode], center, inheritedExclusions);
   const local = useGraphProjection(showLocal ? graph : undefined, graphPrefs.views.local, frontNote, inheritedExclusions);
   const openNote = useCallback((path: string, newTab?: boolean) => go({ kind: 'note', path }, newTab), [go]);
-  const shelves = useMemo(() => collectMedia(plugins.library ? [...texts].map(([path, text]) => ({ path, text })) : [], files), [texts, files, plugins.library]);
-  const library = useMemo(() => collectLibrary(plugins.library ? [...texts].map(([path, text]) => ({ path, text })) : [], files), [texts, files, plugins.library]);
+  const readMedia = useMemo(() => createMediaIndex(), []);
+  const shelves = useMemo(() => readMedia(texts, files, plugins.library, resolveVaultLink), [readMedia, texts, files, plugins.library, resolveVaultLink]);
+  const readLibrary = useMemo(() => createLibraryIndex(), []);
+  const library = useMemo(() => readLibrary(texts, files, plugins.library, resolveVaultLink), [readLibrary, texts, files, plugins.library, resolveVaultLink]);
   const openLibrary = useCallback((tab: LibraryTab, newTab?: boolean) => go({ kind: 'library', tab }, newTab), [go]);
   // The library remembers its tab in its place in its tab's history, so coming back finds it again.
   const setLibraryTab = useCallback(
@@ -410,7 +417,8 @@ export function App() {
     () => ({ date: now, path: periodicNotes.get(periodKey('day', now)), name: noteTitle(periodicPath('day', now, periodic)) }),
     [now, periodic, periodicNotes],
   );
-  const habitCatalog = useMemo(() => collectHabits(plugins.habits ? texts : new Map()), [texts, plugins.habits]);
+  const readHabits = useMemo(() => createHabitCatalogIndex(), []);
+  const habitCatalog = useMemo(() => readHabits(texts, plugins.habits), [readHabits, texts, plugins.habits]);
   const readDailyNotes = useMemo(() => createDailyNoteReader(), []);
   const dailyFacts = useMemo(() => readDailyNotes(plugins.periodic ? vault : undefined, catalog, texts), [readDailyNotes, plugins.periodic, vault, catalog, texts]);
   const { recordedDays } = dailyFacts;
@@ -418,21 +426,30 @@ export function App() {
   const habitRewards = useMemo(() => scoreHabitHistory(habitCatalog.habits, recordedDays, now), [habitCatalog.habits, recordedDays, now]);
   const scoringIssue = useMemo(() => scoredDays && [...scoredDays].find(([, day]) => day.rewardProblem), [scoredDays]);
   // Everything a daily, weekly or monthly note's page reads from the rest of the vault.
+  // Overlays fresh prose/media/line offsets from dailyFacts.byPath onto cached scoredDays so prose edits never trigger full-vault re-scoring.
   const dayOf = useCallback(
     (date: Date): DayEntry => {
       const path = periodicNotes.get(periodKey('day', date));
-      const recorded = path === undefined ? undefined : scoredDays?.get(path) ?? dailyFacts.byPath.get(path)?.day;
+      const fresh = path === undefined ? undefined : dailyFacts.byPath.get(path)?.day;
+      const scored = path === undefined ? undefined : scoredDays?.get(path);
+      const recorded = scored && fresh ? overlayDayProse(scored, fresh) : scored ?? fresh;
       const scheduled = date <= now && habitCatalog.habits.some((h) => habitActive(h, date));
       return { date, path, scheduledOnly: !recorded && scheduled, day: recorded || scheduled ? withHabits(applyHabitRewards(recorded ?? parseDay(''), habitRewards.get(formatDate(date, 'YYYY-MM-DD'))), habitCatalog.habits, date, now) : undefined };
     },
-    [periodicNotes, dailyFacts, habitCatalog.habits, now, scoredDays, habitRewards],
+    [periodicNotes, dailyFacts.byPath, habitCatalog.habits, now, scoredDays, habitRewards],
   );
-  // Every daily note, for the homepage's life XP, streak and spheres.
-  const dailyNotes = useMemo(() => Array.from(dailyFacts.byPath.values(), ({ date }) => dayOf(date)), [dailyFacts, dayOf]);
+  // Every daily note, for the homepage's life XP, streak and spheres (depends strictly on scoring facts, not prose edits).
+  const dailyNotes = useMemo(
+    () => recordedDays.map(({ date, path, day }) => {
+      const recorded = scoredDays?.get(path) ?? day;
+      return { date, path, scheduledOnly: false, day: withHabits(applyHabitRewards(recorded, habitRewards.get(formatDate(date, 'YYYY-MM-DD'))), habitCatalog.habits, date, now) };
+    }),
+    [recordedDays, scoredDays, habitRewards, habitCatalog.habits, now],
+  );
   const habitDefinitions = useMemo(() => [...habitCatalog.habits, ...discoveredHabits(recordedDays, habitCatalog.habits)], [habitCatalog.habits, recordedDays]);
   const lifetimeYears = validLifetimeYears(settings.lifetimeYears) ? settings.lifetimeYears : DEFAULT_LIFETIME_YEARS;
   const birthDate = useMemo(() => parseBirthDate(settings.birthDate), [settings]);
-  const categories = useMemo(() => taskTags(dailyFacts.categories, rewards), [dailyFacts, rewards]);
+  const categories = useMemo(() => taskTags(dailyFacts.categories, rewards), [dailyFacts.categories, rewards]);
   const mediaByTitle = useMemo(() => new Map(shelves.flatMap((shelf) => shelf.items.map((item) => [item.title, item] as const))), [shelves]);
   const weekOf = useCallback(
     (monday: Date) => {
@@ -448,64 +465,57 @@ export function App() {
     return { path, text: path ? texts.get(path) : undefined, ambiguous: !path && catalog.matches.has(key) };
   }, [periodicNotes, texts, catalog]);
   // Weekly quests from weekly notes, monthly ones from monthly notes, mythic ones from Custom Quests.md.
-  const quests = useMemo(() => {
-    const list: QuestEntry[] = [];
-    if (!plugins.quests) return list;
-    for (const [key, path] of periodicNotes) {
-      const [period, iso = ''] = key.split(':');
-      const text = period === 'day' ? undefined : texts.get(path);
-      const from = parseDate(iso, 'YYYY-MM-DD');
-      if (text === undefined || !from) continue;
-      const to = period === 'week' ? addDays(from, 7) : addMonths(from, 1);
-      for (const quest of parseQuests(path, text)) if (quest.scope !== 'custom') list.push({ quest, period: { from, to } });
-    }
-    for (const file of files) {
-      if (file.kind !== 'note' || noteTitle(file.path) !== 'Custom Quests') continue;
-      for (const quest of parseQuests(file.path, texts.get(file.path) ?? '')) list.push({ quest });
-    }
-    if (rewards) for (const { quest } of list) {
-      for (const sphere of quest.spheres) {
-        const area = rewardArea(rewards, sphere.name);
-        if (area) { sphere.displayName = area.name; sphere.color = area.color; }
-      }
-    }
-    return list;
-  }, [periodicNotes, texts, files, plugins.quests, rewards]);
+  const readQuests = useMemo(() => createQuestIndex(), []);
+  const quests = useMemo(() => readQuests(periodicNotes, texts, files, plugins.quests, rewards), [readQuests, periodicNotes, texts, files, plugins.quests, rewards]);
   const images = useMemo(() => new Set(files.filter((file) => file.kind === 'image').map((file) => file.path)), [files]);
   const art = useCallback((quest: Quest) => artPaths(quest).find((path) => images.has(path)), [images]);
   // A cross-day move keeps one task in its original daily note. Never import it again.
   const occurrenceNotes = useMemo(() => {
     const paths = new Map<string, string>();
-    for (const [path, { day }] of dailyFacts.byPath) {
-      for (const task of day?.tasks ?? []) {
+    for (const { path, day } of recordedDays) {
+      for (const task of day.tasks) {
         const id = focusIdOf(task.text);
         if (id?.startsWith('cal-')) paths.set(id, paths.has(id) ? '' : path);
       }
     }
     return paths;
-  }, [dailyFacts]);
+  }, [recordedDays]);
   const importRules = useMemo(() => savedCalendarImport(settings, vault ?? ''), [settings, vault]);
-  const periodicPage = useMemo((): PeriodicSpec | undefined => {
-    if (view.kind !== 'note') return undefined;
-    const found = catalog.byPath.get(view.path);
-    if (!found) return undefined;
-    const source = texts.get(view.path);
-    const entry = found.period === 'day' ? dayOf(found.date) : undefined;
-    const scoredDay = entry?.path === view.path && entry.day && source !== undefined ? { text: source, day: entry.day } : undefined;
-    const asOf = found.date > now ? now : found.date;
-    const habitSummaries = found.period === 'day' && features.habits ? Object.fromEntries(habitDefinitions.map((habit) => [
-      habit.path ? habit.id : habitNameKey(habit.name), habitStats(habitHistory(habit, recordedDays, asOf), asOf),
-    ])) : undefined;
-    const language = features.language && found.period === 'day' && vault ? {
+  const readLanguageScope = useMemo(() => createLanguageTextsCache(), []);
+  const languageScope = useMemo(
+    () => readLanguageScope(languageSettings.folders.english, files, texts, Boolean(features.language && vault)),
+    [readLanguageScope, languageSettings.folders.english, files, texts, features.language, vault],
+  );
+  const activePeriodic = view.kind === 'note' ? catalog.byPath.get(view.path) : undefined;
+  const activePeriodicDateKey = activePeriodic?.period === 'day' ? formatDate(activePeriodic.date, 'YYYY-MM-DD') : undefined;
+  const activePeriodicAsOf = useMemo(() => {
+    if (!activePeriodic || activePeriodic.period !== 'day') return undefined;
+    return activePeriodic.date > now ? now : activePeriodic.date;
+  }, [activePeriodic, now]);
+  const activeHabitSummaries = useMemo(() => {
+    if (!activePeriodicDateKey || !activePeriodicAsOf || !features.habits) return undefined;
+    return Object.fromEntries(habitDefinitions.map((habit) => [
+      habit.path ? habit.id : habitNameKey(habit.name), habitStats(habitHistory(habit, recordedDays, activePeriodicAsOf), activePeriodicAsOf),
+    ]));
+  }, [activePeriodicDateKey, activePeriodicAsOf, features.habits, habitDefinitions, recordedDays]);
+  const activeLanguageSpec = useMemo(() => {
+    if (!features.language || activePeriodic?.period !== 'day' || !vault) return undefined;
+    return {
       settings: languageSettings,
       vaultRoot: vault,
-      filePaths,
-      texts,
+      filePaths: languageScope.paths,
+      texts: languageScope.texts,
       aiConfig: languageAiConfig,
       voiceSettings: reviewSettings.voice,
-    } : undefined;
-    return { period: found.period, date: found.date, dayOf, weekOf, exists, scales: dailyFacts.scales, media: mediaByTitle, scoredDay, questPresets, questAreas, categories, calendarOnlyCategories: importRules.calendarOnlyCategories, quests, art, features, habits: habitCatalog.habits, habitStats: habitSummaries, language };
-  }, [view, catalog, dayOf, weekOf, exists, dailyFacts, texts, categories, importRules, questPresets, questAreas, mediaByTitle, quests, art, features, habitCatalog.habits, habitDefinitions, recordedDays, now, vault, languageSettings, filePaths, languageAiConfig, reviewSettings.voice]);
+    };
+  }, [features.language, activePeriodic?.period, vault, languageSettings, languageScope, languageAiConfig, reviewSettings.voice]);
+  const periodicPage = useMemo((): PeriodicSpec | undefined => {
+    if (view.kind !== 'note' || !activePeriodic) return undefined;
+    const source = texts.get(view.path);
+    const entry = activePeriodic.period === 'day' ? dayOf(activePeriodic.date) : undefined;
+    const scoredDay = entry?.path === view.path && entry.day && source !== undefined ? { text: source, day: entry.day } : undefined;
+    return { period: activePeriodic.period, date: activePeriodic.date, dayOf, weekOf, exists, scales: dailyFacts.scales, media: mediaByTitle, scoredDay, questPresets, questAreas, categories, calendarOnlyCategories: importRules.calendarOnlyCategories, quests, art, features, habits: habitCatalog.habits, habitStats: activeHabitSummaries, language: activeLanguageSpec };
+  }, [view, activePeriodic, dayOf, weekOf, exists, dailyFacts.scales, texts, categories, importRules, questPresets, questAreas, mediaByTitle, quests, art, features, habitCatalog.habits, activeHabitSummaries, activeLanguageSpec]);
   const currentNote = notePath(view);
   const linkTargets = useMemo(() => noteLinkTargets(notes, currentNote ?? '', preferences.fileDefaults, plugins.periodic
     ? ([[0, 'today'], [-1, 'yesterday'], [1, 'tomorrow']] as const).map(([offset, detail]) => ({
@@ -519,6 +529,7 @@ export function App() {
     if (current.state !== 'open' || current.root !== status.root) return;
     setFolders(directories);
     setFiles(found);
+    setFileMeta(new Map());
     setTexts(new Map(read.map((note) => [note.path, note.text])));
   }, [status]);
   const deleteLibraryNote = useCallback(async (path: string) => {
@@ -546,16 +557,19 @@ export function App() {
   }, [languageText]);
   const editingNote = view.kind === 'note' && /\.md$/i.test(view.path) && (view.editing ?? (!periodicPage && !mediaPage && !languagePage));
   const noteSaved = useCallback((path: string, text: string) => {
-    setTexts((prev) => new Map(prev).set(path, text));
-    setFiles((prev) => prev.map((file) => file.path === path ? { ...file, modified: Date.now(), size: new TextEncoder().encode(text).length } : file));
+    const modified = Date.now();
+    const size = new TextEncoder().encode(text).length;
+    setTexts((prev) => prev.get(path) === text ? prev : new Map(prev).set(path, text));
+    setFileMeta((prev) => new Map(prev).set(path, { modified, size }));
   }, []);
   const indexSavedNote = useCallback((path: string, text: string) => {
     const size = new TextEncoder().encode(text).length;
     const modified = Date.now();
-    setTexts((prev) => new Map(prev).set(path, text));
+    setTexts((prev) => prev.get(path) === text ? prev : new Map(prev).set(path, text));
+    setFileMeta((prev) => new Map(prev).set(path, { modified, size }));
     setFiles((prev) =>
       prev.some((file) => file.path === path)
-        ? prev.map((file) => (file.path === path ? { ...file, modified, size } : file))
+        ? prev
         : [...prev, { path, kind: 'note', modified, size }],
     );
   }, []);
@@ -1444,7 +1458,7 @@ export function App() {
               <button type="button" className="quiet-chip" disabled={retryingImport} onClick={dismissImport}>Dismiss</button>
             </div>}
             <PluginRoute view={view} active={plugins} onSettings={() => go({ kind: 'settings', section: 'plugins' })}
-              markdownHome={<MarkdownHome name={status.name} files={files} onOpen={openNote} onNew={newNote} onPlugins={() => go({ kind: 'settings', section: 'plugins' })} />}>
+              markdownHome={<MarkdownHome name={status.name} files={filesWithMeta} onOpen={openNote} onNew={newNote} onPlugins={() => go({ kind: 'settings', section: 'plugins' })} />}>
             {view.kind === 'home' && (
               <Home
                 rewards={rewards}
@@ -1489,7 +1503,7 @@ export function App() {
               </p>
             )}
             {view.kind === 'note' && (
-              <SearchVaultContext value={searchVault}><BasesProvider key={status.root} onOpenSettings={() => go({ kind: 'settings', section: 'plugins' })} enabled={plugins.bases} root={status.root} files={files} texts={texts} onRefresh={refresh} onNoteSaved={noteSaved} onNewNote={(folder) => go({ kind: 'new', folder })} onRecover={(path, draft, problem) => showUnsaved(tab.id, path, draft, problem)}>
+              <SearchVaultContext value={searchVault}><BasesProvider key={status.root} onOpenSettings={() => go({ kind: 'settings', section: 'plugins' })} enabled={plugins.bases} root={status.root} files={filesWithMeta} texts={texts} onRefresh={refresh} onNoteSaved={noteSaved} onNewNote={(folder) => go({ kind: 'new', folder })} onRecover={(path, draft, problem) => showUnsaved(tab.id, path, draft, problem)}>
               {files.some((file) => file.path === view.path && (file.kind === 'image' || file.kind === 'attachment')) ? <AttachmentView file={files.find((file) => file.path === view.path)!} root={status.root} /> : /\.base$/i.test(view.path) ? <BaseDocument path={view.path} defaultView={view.baseView} onOpenLink={openLink} /> : <NoteView
                 key={`${view.path}:${noteVersion}`}
                 path={view.path}

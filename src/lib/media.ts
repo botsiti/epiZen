@@ -32,32 +32,48 @@ const text = (value: unknown) => (typeof value === 'string' || typeof value === 
  * `rating` property (in any case), on a shelf per folder, the most recently listened to,
  * watched or finished first, then the best rated.
  */
-export function collectMedia(notes: NoteText[], files: VaultFile[]): Shelf[] {
-  const resolve = linkResolver(files);
+/** Reads one note as a rated media item, or `undefined` when it has no numeric rating. */
+export function readMediaItem(path: string, note: string, resolve: (target: string, from: string) => VaultFile | undefined): MediaItem | undefined {
+  if (!note.startsWith('---\n') && !note.startsWith('---\r\n')) return undefined;
+  const { properties, body } = parseNote(note);
+  const value = field(properties, 'rating');
+  const rating = Number(value);
+  if (value === undefined || value === null || value === '' || typeof value === 'boolean' || !Number.isFinite(rating)) return undefined;
+  const cover = coverEmbed(body, path, resolve)?.file;
+  return {
+    path,
+    title: noteTitle(path),
+    subtitle: SUBTITLE.map((key) => text(field(properties, key))).find(Boolean),
+    rating,
+    cover: cover?.path,
+    date: WHEN.map((key) => text(field(properties, key))).find(Boolean),
+  };
+}
+
+/** Groups rated items into sorted shelves by folder. */
+export function buildShelvesFromItems(items: Iterable<MediaItem>): Shelf[] {
   const shelves = new Map<string, MediaItem[]>();
-  for (const { path, text: note } of notes) {
-    const { properties, body } = parseNote(note);
-    const value = field(properties, 'rating');
-    const rating = Number(value);
-    if (value === undefined || value === null || value === '' || typeof value === 'boolean' || !Number.isFinite(rating)) continue;
-    const cover = coverEmbed(body, path, resolve)?.file;
-    const item: MediaItem = {
-      path,
-      title: noteTitle(path),
-      subtitle: SUBTITLE.map((key) => text(field(properties, key))).find(Boolean),
-      rating,
-      cover: cover?.path,
-      date: WHEN.map((key) => text(field(properties, key))).find(Boolean),
-    };
-    const folder = noteFolder(path);
-    shelves.set(folder, [...(shelves.get(folder) ?? []), item]);
+  for (const item of items) {
+    const folder = noteFolder(item.path);
+    let bucket = shelves.get(folder);
+    if (!bucket) { bucket = []; shelves.set(folder, bucket); }
+    bucket.push(item);
   }
   return [...shelves]
-    .map(([folder, items]) => ({
+    .map(([folder, bucket]) => ({
       folder,
-      items: items.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || b.rating - a.rating || a.title.localeCompare(b.title)),
+      items: bucket.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || b.rating - a.rating || a.title.localeCompare(b.title)),
     }))
     .sort((a, b) => b.items.length - a.items.length || a.folder.localeCompare(b.folder));
+}
+
+export function collectMedia(notes: NoteText[], files: VaultFile[], resolve: (target: string, from: string) => VaultFile | undefined = linkResolver(files)): Shelf[] {
+  const items: MediaItem[] = [];
+  for (const { path, text: note } of notes) {
+    const item = readMediaItem(path, note, resolve);
+    if (item) items.push(item);
+  }
+  return buildShelvesFromItems(items);
 }
 
 /** The kinds the home screen keeps a shelf for, in this order. Videos are the library's to read, not the home's. */
