@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { canGoBack, canGoForward, currentView, tabTitle, type Tab, type Workspace } from '../../lib/tabs';
 import { useEscape } from '../calendar/useEscape';
 import './workspace.css';
@@ -24,7 +24,7 @@ interface Props {
  * the tabs (pinned ones first, with a pin where the × would be), + for a new one, and at the right
  * the right sidebar's switch. A right-click on a tab pins or unpins it, or closes it.
  */
-export function TabBar({ ws, onActivate, onClose, onCloseOthers, onPin, onNewTab, onBack, onForward, leftOpen, onToggleLeft, rightOpen, onToggleRight, agentStatus }: Props) {
+export const TabBar = memo(function TabBar({ ws, onActivate, onClose, onCloseOthers, onPin, onNewTab, onBack, onForward, leftOpen, onToggleLeft, rightOpen, onToggleRight, agentStatus }: Props) {
   const [menu, setMenu] = useState<{ id: number; x: number; y: number }>();
   const front = ws.tabs.find((tab) => tab.id === ws.active);
   const menuTab = menu && ws.tabs.find((tab) => tab.id === menu.id);
@@ -106,7 +106,7 @@ export function TabBar({ ws, onActivate, onClose, onCloseOthers, onPin, onNewTab
       )}
     </div>
   );
-}
+});
 
 interface ItemProps {
   tab: Tab;

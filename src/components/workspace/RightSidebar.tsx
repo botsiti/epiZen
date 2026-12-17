@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import type { Graph } from '../../lib/graph';
 import type { Backlink } from '../../lib/linkIndex';
 import { noteTitle } from '../../lib/links';
@@ -23,7 +23,7 @@ interface Props {
 }
 
 /** Beside the main pane, for the note in front: what links to it, and its local graph. */
-export function RightSidebar({ note, backlinks, graph, graphControls, graphEnabled = true, closed, onTogglePanel, onOpen, shortcuts }: Props) {
+export const RightSidebar = memo(function RightSidebar({ note, backlinks, graph, graphControls, graphEnabled = true, closed, onTogglePanel, onOpen, shortcuts }: Props) {
   const neighbours = graph ? Math.max(0, graph.nodes.length - 1) : 0;
   return (
     <aside className="right-sidebar" aria-label="About the note in front" data-testid="right-sidebar" data-note={note ?? ''}>
@@ -48,7 +48,7 @@ export function RightSidebar({ note, backlinks, graph, graphControls, graphEnabl
       </Panel>}
     </aside>
   );
-}
+});
 
 interface PanelProps {
   id: PanelId;

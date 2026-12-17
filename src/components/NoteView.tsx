@@ -15,7 +15,7 @@ import { replaceThoughts, splitThoughts } from '../lib/thoughts';
 import { addSubtask, confirmedTaskLine, confirmedStepLine, deleteBlock, deleteSubtask, editBlock, editSubtask, editTask, focusIdOf, setMinutes } from '../lib/timeblocks';
 import type { FocusHow } from './calendar/FocusMenu';
 import type { DeleteDailyTask, TaskChange, TaskChoice } from './calendar/types';
-import { formatValue, parseNote, type Properties } from '../lib/frontmatter';
+import { formatValue, parseNote, type ParsedNote, type Properties } from '../lib/frontmatter';
 import { isMediaNote, type KindSpec } from '../lib/library';
 import { noteFolder, noteTitle } from '../lib/links';
 import { flushBeforeClose, isDiskConflict, serializeByPath, trackSave, whenSaved } from '../lib/saving';
@@ -101,19 +101,21 @@ interface ViewProps extends NoteProps {
 export function NoteView(props: ViewProps) {
   const { path, files, onOpenLink, editing, onEditingChange, onSaved, onUnsaved, linkTargets, periodic, media, onOpenNote, onOpenPeriod, known, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onRefreshVault, onOpenSettings } = props;
   const { onDeleteDailyTask } = props;
-  const [note, setNote] = useState<{ path: string; text?: string; error?: string }>({ path });
+  // Paint immediately from in-memory `known` on tab switch (0ms, zero blank flash) while
+  // background `readNote` reconciles any external disk edits back to App state.
+  const [note, setNote] = useState<{ path: string; text?: string; error?: string }>(() => ({ path, text: known }));
   // When the app learns a new text for this note (the timer wrote a block into it while it is
   // open), show that one and build the next change on it.
   const [seen, setSeen] = useState(known);
   if (known !== seen) {
     setSeen(known);
-    if (known !== undefined && note.path === path && note.text !== undefined && known !== note.text) setNote({ path, text: known });
+    if (known !== undefined && note.path === path && known !== note.text) setNote({ path, text: known });
   }
   const [changeError, setChangeError] = useState<string>();
   const [reviewPath, setReviewPath] = useState<string>();
   const [addingTable, setAddingTable] = useState(false);
   const monthlyRecovery = useRef<{ path: string; source: string; drafts: Map<MonthlyField, { value: string; expected: string }> } | undefined>(undefined);
-  const latest = useRef<string | undefined>(undefined);
+  const latest = useRef<string | undefined>(known);
   const knownRef = useRef(known);
   const onSavedRef = useRef(onSaved);
   useEffect(() => {
@@ -330,7 +332,8 @@ export function NoteView(props: ViewProps) {
       .then(() => readNote(path, vaultRoot))
       .then((text) => {
         if (cancelled) return;
-        setNote({ path, text });
+        latest.current = text;
+        setNote((prev) => (prev.path === path && prev.text === text && prev.error === undefined ? prev : { path, text }));
         if (knownRef.current !== undefined && text !== knownRef.current) onSavedRef.current(path, text);
       })
       .catch((err: unknown) => !cancelled && setNote({ path, error: String(err) }));
@@ -351,7 +354,7 @@ export function NoteView(props: ViewProps) {
         .then((text) => {
           if (cancelled || text === latest.current) return;
           latest.current = text;
-          setNote({ path, text });
+            setNote({ path, text });
           onSavedRef.current(path, text);
         })
         .catch(() => undefined);
@@ -364,6 +367,12 @@ export function NoteView(props: ViewProps) {
       document.removeEventListener('visibilitychange', syncExternal);
     };
   }, [path, vaultRoot, editing]);
+
+  const parsedNote = useMemo(() => (note.text === undefined ? undefined : parseNote(note.text)), [note.text]);
+  const dashboard = useMemo(
+    () => Boolean(periodic && note.text !== undefined && hasPeriodicDashboard(note.text, periodic.period)),
+    [periodic, note.text],
+  );
 
   if (note.path !== path) return null;
   if (note.error !== undefined) {
@@ -384,7 +393,8 @@ export function NoteView(props: ViewProps) {
         files={files}
         onOpenLink={onOpenLink}
         onSaved={(text) => {
-          setNote({ path, text });
+          latest.current = text;
+            setNote({ path, text });
           onSaved(path, text);
         }}
         onDone={() => onEditingChange(false)}
@@ -394,7 +404,7 @@ export function NoteView(props: ViewProps) {
       />
     );
   }
-  if (media && isMediaNote(path, parseNote(note.text).properties)) {
+  if (media && parsedNote && isMediaNote(path, parsedNote.properties)) {
     return (
       <MediaPage
         vaultRoot={vaultRoot}
@@ -426,7 +436,6 @@ export function NoteView(props: ViewProps) {
       />
     );
   }
-  const dashboard = periodic && hasPeriodicDashboard(note.text, periodic.period);
   if (periodic && (dashboard || (periodic.period === 'month' && reviewPath === path))) {
     return (
       <>
@@ -452,6 +461,7 @@ export function NoteView(props: ViewProps) {
       onChangeBase={(before, after, occurrence) => new Promise<void>((resolve, reject) => change((text) => replaceBaseBlock(text, before, after, occurrence), undefined, undefined, (problem) => problem ? reject(new Error(problem)) : resolve()))}
       path={path}
       text={note.text}
+      parsed={parsedNote}
       files={files}
       onOpenLink={onOpenLink}
       actions={edit}
@@ -459,8 +469,8 @@ export function NoteView(props: ViewProps) {
       beforeBody={addingTable && <TableBuilder path={path} onCancel={() => setAddingTable(false)} onOpenLink={onOpenLink} onSave={(source) => new Promise<void>((resolve, reject) => change((text) => appendBase(text, source), undefined, () => setAddingTable(false), (problem) => problem ? reject(new Error(problem)) : resolve()))} />}
     />
   );
-  if (props.languageNote?.enabled !== false) {
-    const parsedMeta = parseNote(note.text);
+  if (props.languageNote?.enabled !== false && parsedNote) {
+    const parsedMeta = parsedNote;
     if (!parsedMeta.error && isLanguageStudyNote(parsedMeta.properties)) {
       return (
         <ErrorBoundary label="Study note view" frame={() => plainNote}>
@@ -660,7 +670,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, path
   );
 }
 
-export function NoteContent({ path, text, files, onOpenLink, actions, onRename, beforeBody, onChangeBase }: NoteProps & { text: string; actions?: ReactNode; onRename?: () => void; beforeBody?: ReactNode }) {
+export function NoteContent({ path, text, parsed, files, onOpenLink, actions, onRename, beforeBody, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote; actions?: ReactNode; onRename?: () => void; beforeBody?: ReactNode }) {
   const folder = noteFolder(path);
   return (
     <article className="note" data-testid="note" data-path={path}>
@@ -672,14 +682,15 @@ export function NoteContent({ path, text, files, onOpenLink, actions, onRename, 
         </div>
       </header>
       {beforeBody}
-      <NoteBody path={path} text={text} files={files} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
+      <NoteBody path={path} text={text} parsed={parsed} files={files} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
     </article>
   );
 }
 
 /** A note's properties and Markdown, rendered. */
-function NoteBody({ path, text, files, onOpenLink, onChangeBase }: NoteProps & { text: string }) {
-  const { properties, body, error } = useMemo(() => parseNote(text), [text]);
+function NoteBody({ path, text, parsed, files, onOpenLink, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote }) {
+  const fallback = useMemo(() => (parsed ? undefined : parseNote(text)), [parsed, text]);
+  const { properties, body, error } = parsed ?? fallback!;
   return (
     <>
       {error && <p className="note-warning">These properties aren't valid YAML, so the note is shown as written.</p>}

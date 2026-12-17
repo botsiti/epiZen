@@ -405,7 +405,7 @@ function TaskComposer({
 
 export function TaskFocusTime({ session }: { session: SessionTime }) {
   const paused = session.pausedAt !== undefined;
-  const now = useNow(!paused, 250);
+  const now = useNow(!paused, 1000);
   const label = paused ? 'Focus paused' : session.planned ? 'Pomodoro remaining' : 'Focus elapsed';
   return <span className="task-focus-time" role="timer" aria-label={label} title={label} data-testid="task-focus-time">
     {paused && 'Paused '}{formatSeconds(shownSeconds(session, now))}
