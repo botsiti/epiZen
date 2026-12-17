@@ -51,7 +51,7 @@ it('keeps the live workspace when an appearance save returns older plugin settin
   const user = userEvent.setup();
   render(<App />);
   await user.click(await screen.findByTestId('open-settings'));
-  await user.click(screen.getByTestId('settings-nav-appearance'));
+  await user.click(await screen.findByTestId('settings-nav-appearance'));
   const tab = screen.getByTestId('workspace-tab');
   const library = screen.getByTestId('open-library');
   expect(screen.getByRole('radio', { name: 'Nord' })).toBeChecked();

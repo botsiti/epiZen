@@ -204,10 +204,110 @@ async fn write_note_scoped(state: Shared<'_>, root: String, path: String, text: 
     vault.write_note(&path, &text, &expected).map_err(|error| error.to_string())
 }
 
+#[derive(Serialize)]
+struct SnapshotMeta {
+    files: Vec<VaultFile>,
+    folders: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct BootstrapMeta {
+    status: VaultStatus,
+    settings: Map<String, Value>,
+    files: Vec<VaultFile>,
+    folders: Vec<String>,
+    hydrated: bool,
+}
+
+fn active_tab_note_paths(settings: &Map<String, Value>, root: &str, max_paths: usize) -> Vec<String> {
+    let workspace = settings
+        .get("workspaceByVault")
+        .and_then(Value::as_object)
+        .and_then(|by_vault| by_vault.get(root))
+        .or_else(|| settings.get("workspace"));
+    let Some(ws) = workspace else { return Vec::new(); };
+    if ws.get("vault").and_then(Value::as_str) != Some(root) {
+        return Vec::new();
+    }
+    let Some(tabs) = ws.get("tabs").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    // Put the active tab's note first so it is always included in Phase A.
+    let active_idx = ws.get("active").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let ordered = tabs.get(active_idx).into_iter().chain(tabs.iter());
+    for tab in ordered {
+        if paths.len() >= max_paths {
+            break;
+        }
+        if let Some(view) = tab.get("view")
+            && view.get("kind").and_then(Value::as_str) == Some("note")
+            && let Some(path) = view.get("path").and_then(Value::as_str)
+            && path.to_ascii_lowercase().ends_with(".md")
+            && !paths.iter().any(|p| p == path)
+        {
+            paths.push(path.to_owned());
+        }
+    }
+    paths
+}
+
 #[tauri::command]
-async fn read_vault_snapshot(state: Shared<'_>, root: String) -> Result<vault::VaultSnapshot, String> {
+async fn bootstrap_workspace(
+    state: Shared<'_>,
+    settings: State<'_, Settings>,
+) -> Result<Response, String> {
+    let saved = settings.load();
     let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard.vault_for_note(Some(&root))?.snapshot().map_err(|error| error.to_string())
+    let status = VaultStatus::from(&*guard);
+    let (files, folders, notes, hydrated) = match guard.vault() {
+        Ok(vault) => {
+            let root = vault.root();
+            let (files, folders) = vault.list_files_and_folders().map_err(|err| err.to_string())?;
+            let note_count = files.iter().filter(|f| f.kind == vault::FileKind::Note).count();
+            // Small vaults (<= 64 notes) hydrate completely in Phase A in <5ms;
+            // larger vaults return only active tab notes first for fast first paint.
+            if note_count <= 64 {
+                let notes = vault.read_notes_excluding(&std::collections::HashSet::new()).map_err(|err| err.to_string())?;
+                (files, folders, notes, true)
+            } else {
+                let active_paths = active_tab_note_paths(&saved, &root, 8);
+                let notes = if active_paths.is_empty() {
+                    Vec::new()
+                } else {
+                    vault.read_notes_batch(&active_paths, &[], &[]).map_err(|err| err.to_string())?
+                };
+                (files, folders, notes, false)
+            }
+        }
+        Err(_) => (Vec::new(), Vec::new(), Vec::new(), true),
+    };
+    let meta = serde_json::to_vec(&BootstrapMeta { status, settings: saved, files, folders, hydrated })
+        .map_err(|err| err.to_string())?;
+    Ok(Response::new(vault::encode_snapshot_frame(&meta, &notes)))
+}
+
+#[tauri::command]
+async fn read_vault_notes_binary(
+    state: Shared<'_>,
+    root: String,
+    exclude: Option<Vec<String>>,
+) -> Result<Response, String> {
+    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let vault = guard.vault_for_note(Some(&root))?;
+    let exclude_list = exclude.unwrap_or_default();
+    let excluded: std::collections::HashSet<&str> = exclude_list.iter().map(String::as_str).collect();
+    let notes = vault.read_notes_excluding(&excluded).map_err(|err| err.to_string())?;
+    Ok(Response::new(vault::encode_snapshot_frame(b"{}", &notes)))
+}
+
+#[tauri::command]
+async fn read_vault_snapshot(state: Shared<'_>, root: String) -> Result<Response, String> {
+    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let snapshot = guard.vault_for_note(Some(&root))?.snapshot().map_err(|error| error.to_string())?;
+    let meta = serde_json::to_vec(&SnapshotMeta { files: snapshot.files, folders: snapshot.folders })
+        .map_err(|err| err.to_string())?;
+    Ok(Response::new(vault::encode_snapshot_frame(&meta, &snapshot.notes)))
 }
 
 #[tauri::command]
@@ -647,6 +747,8 @@ pub fn run() {
             write_note_scoped,
             read_all_notes,
             read_notes_batch,
+            bootstrap_workspace,
+            read_vault_notes_binary,
             read_vault_snapshot,
             read_image,
             reveal_file,

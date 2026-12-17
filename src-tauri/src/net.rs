@@ -10,6 +10,7 @@
 //! [`Vault::create_file`], so it never replaces a file.
 
 use std::fmt;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use reqwest::{Client, Url, redirect};
@@ -213,8 +214,8 @@ pub fn store_image(vault: &Vault, path: &str, bytes: &[u8]) -> Result<String, Ne
 
 /// The HTTP client and MusicBrainz's clock, shared by every lookup.
 pub struct Net {
-    client: Client,
-    assistant_client: Client,
+    client: OnceLock<Client>,
+    assistant_client: OnceLock<Client>,
     assistant_requests: Mutex<()>,
     /// When the last request to MusicBrainz went out.
     musicbrainz: Mutex<Option<Instant>>,
@@ -224,8 +225,24 @@ pub struct Net {
 }
 
 impl Net {
+    /// Defers constructing `reqwest`/`rustls` clients (and parsing the macOS system root
+    /// certificate store) until the first user-triggered network lookup or API call.
     pub fn new() -> Result<Self, NetError> {
-        let client = Client::builder()
+        Ok(Self {
+            client: OnceLock::new(),
+            assistant_client: OnceLock::new(),
+            assistant_requests: Mutex::new(()),
+            musicbrainz: Mutex::new(None),
+            #[cfg(feature = "e2e")]
+            recorded: true,
+        })
+    }
+
+    fn lookup_client(&self) -> Result<&Client, NetError> {
+        if let Some(client) = self.client.get() {
+            return Ok(client);
+        }
+        let built = Client::builder()
             .user_agent(USER_AGENT)
             .timeout(TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
@@ -240,20 +257,23 @@ impl Net {
                 }
             }))
             .build()?;
-        Ok(Self {
-            client,
-            assistant_client: Client::builder()
-                .user_agent(USER_AGENT)
-                .https_only(true)
-                .connect_timeout(CONNECT_TIMEOUT)
-                .timeout(Duration::from_secs(90))
-                .redirect(redirect::Policy::none())
-                .build()?,
-            assistant_requests: Mutex::new(()),
-            musicbrainz: Mutex::new(None),
-            #[cfg(feature = "e2e")]
-            recorded: true,
-        })
+        let _ = self.client.set(built);
+        Ok(self.client.get().expect("lookup client initialized"))
+    }
+
+    fn api_client(&self) -> Result<&Client, NetError> {
+        if let Some(client) = self.assistant_client.get() {
+            return Ok(client);
+        }
+        let built = Client::builder()
+            .user_agent(USER_AGENT)
+            .https_only(true)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(Duration::from_secs(90))
+            .redirect(redirect::Policy::none())
+            .build()?;
+        let _ = self.assistant_client.set(built);
+        Ok(self.assistant_client.get().expect("assistant client initialized"))
     }
 
     /// A JSON answer, such as a page of search results.
@@ -290,7 +310,8 @@ impl Net {
         // A test build can never accidentally send a real request, even if a fixture is missing.
         if cfg!(any(test, feature = "e2e")) { return Err("Real assistant network access is disabled in tests.".to_owned()); }
         let _guard = self.assistant_requests.lock().await;
-        let mut response = self.assistant_client.post(url)
+        let client = self.api_client().map_err(|err| err.to_string())?;
+        let mut response = client.post(url)
             .bearer_auth(key).header("Content-Type", content_type).body(body).send().await
             .map_err(|error| NetError::from(error).to_string())?;
         if !response.status().is_success() {
@@ -335,7 +356,7 @@ impl Net {
     }
 
     async fn download(&self, url: Url) -> Result<Vec<u8>, NetError> {
-        let mut response = self.client.get(url).send().await?;
+        let mut response = self.lookup_client()?.get(url).send().await?;
         if !response.status().is_success() {
             return Err(NetError::Status(response.status().as_u16()));
         }
@@ -612,5 +633,12 @@ mod tests {
         assert!(store_image(&vault, "Note.md", b"\xff\xd8\xff").is_err());
         assert!(store_image(&vault, "../outside.jpg", b"\xff\xd8\xff").is_err());
         assert!(!dir.path().join("Note.md").exists());
+    }
+
+    #[test]
+    fn net_defers_tls_client_creation_until_first_use() {
+        let net = Net::new().unwrap();
+        assert!(net.client.get().is_none());
+        assert!(net.assistant_client.get().is_none());
     }
 }

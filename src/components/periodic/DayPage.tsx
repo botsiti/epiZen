@@ -1,7 +1,7 @@
 import { NoteViewToggle } from '../editor/NoteViewToggle';
 import { useAutosave } from '../useAutosave';
 import { PluginAppearance, PluginSurface, usePluginDisplay } from '../workspace/PluginDisplay';
-import { memo, useCallback, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { lazy, Suspense, memo, useCallback, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { HabitIcon } from '../habits/HabitIcon';
 import { HabitValueControl } from '../habits/HabitValueControl';
 import { habitTone } from '../../lib/habitStyle';
@@ -31,7 +31,8 @@ import { SleepField } from './SleepField';
 import { checkInSettings, CHECK_INS, DEFAULT_LANGUAGE_SETTINGS } from '../../lib/plugins';
 import type { LanguageLesson, StudyNoteProposal } from '../../lib/language';
 import { DailyEssayCard } from '../language/DailyEssayCard';
-import { LanguageTab, type LanguageTabFocus } from '../language/LanguageTab';
+import type { LanguageTabFocus } from '../language/LanguageTab';
+const LazyLanguageTab = lazy(() => import('../language/LanguageTab').then((m) => ({ default: m.LanguageTab })));
 
 const TABS = ['Overview', 'Tasks', 'Habits', 'Quests', 'CBT', 'Language'] as const;
 type Tab = (typeof TABS)[number];
@@ -172,7 +173,7 @@ export function DayPage({ spec, path, text, actions }: Props) {
         {activeTab === 'CBT' && thoughtRecords && <StreamTab day={day} actions={actions} thoughtRecords={thoughtRecords} onOpen={(record) => setWizard({ record })} />}
         {activeTab === 'Language' && language && (
           <PluginSurface id="language">
-            <LanguageTab
+            <Suspense fallback={null}><LazyLanguageTab
               date={formatDate(date, 'YYYY-MM-DD')}
               dailyNotePath={path}
               dailyNoteTitle={noteTitle(path)}
@@ -188,7 +189,7 @@ export function DayPage({ spec, path, text, actions }: Props) {
               onNoteSaved={actions.onLanguageNoteSaved ?? (() => undefined)}
               onRefreshVault={actions.onRefreshVault ?? (() => Promise.resolve())}
               onRecordDailyActivity={actions.onRecordLanguageActivity}
-            />
+            /></Suspense>
           </PluginSurface>
         )}
       </div>
