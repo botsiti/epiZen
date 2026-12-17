@@ -470,6 +470,45 @@ pub(crate) fn extract_raw_ipc<'a, T: serde::de::DeserializeOwned>(
     Ok((meta, bytes))
 }
 
+/// Validates an external web link before handing it to macOS `open`.
+/// Accepts only http(s) URLs with a host, no embedded credentials, and no control characters.
+pub(crate) fn validate_external_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 4096 || trimmed.chars().any(|c| c.is_control()) {
+        return Err("Only ordinary web links can be opened here.".to_owned());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "Only valid http or https links can be opened.".to_owned())?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err("Only http and https links can be opened.".to_owned());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Links with embedded credentials cannot be opened.".to_owned());
+    }
+    if parsed.host_str().is_none_or(|host| host.is_empty()) {
+        return Err("Only links with a host can be opened.".to_owned());
+    }
+    Ok(parsed.into())
+}
+
+#[tauri::command]
+async fn open_external_url(url: String) -> Result<(), String> {
+    let safe = validate_external_url(&url)?;
+    if cfg!(feature = "e2e") {
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("open")
+            .arg(&safe)
+            .status()
+            .map_err(|error| error.to_string())?;
+        if !status.success() {
+            return Err("Could not open this link in your browser.".to_owned());
+        }
+    }
+    Ok(())
+}
+
 /// Saves only a user-selected local image, into the vault that was open when it was selected.
 #[tauri::command]
 async fn save_expense_photo(state: Shared<'_>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
@@ -914,6 +953,7 @@ pub fn run() {
             read_image,
             reveal_file,
             reveal_folder,
+            open_external_url,
             save_expense_photo,
             save_media_cover,
             create_note,
@@ -1075,6 +1115,16 @@ mod tests {
             VaultState::from_startup(args(&["epizen"]), Some("".into()), None),
             VaultState::NoVault
         ));
+    }
+
+    #[test]
+    fn validates_external_urls_narrowly() {
+        assert_eq!(validate_external_url("https://example.org/maps?a=1").unwrap(), "https://example.org/maps?a=1");
+        assert_eq!(validate_external_url("http://example.org").unwrap(), "http://example.org/");
+        assert!(validate_external_url("file:///etc/passwd").is_err());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("https://user:pass@example.org").is_err());
+        assert!(validate_external_url("https://example.org/a\nb").is_err());
     }
 
     #[test]

@@ -14,6 +14,7 @@ import type { VoiceSettings } from '../../lib/assistant/voice';
 import type { LanguageAiConfig } from '../../lib/language/ai';
 import type { LanguageSettings } from '../../lib/language/types';
 import type { LanguageTabFocus } from '../language/LanguageTab';
+import type { DailyActivityProjection } from '../../lib/dailyActivity';
 
 /** What a periodic page reads besides its own note. Built by App from the vault; nothing in the note is code. */
 export interface PeriodicSpec {
@@ -25,6 +26,11 @@ export interface PeriodicSpec {
   startThoughtRecord?: number;
   /** Assistant or slash-command deep-link to reveal the Language tab and optional mode/intent. */
   focusLanguage?: LanguageTabFocus;
+  /** Incremented when a capture requests scrolling to Overview → Activity. */
+  focusActivity?: number;
+  /** Projected daily Activity rows for this civil day. */
+  activity?: DailyActivityProjection;
+  vaultRoot?: string;
   language?: {
     settings: LanguageSettings;
     vaultRoot: string;
@@ -120,4 +126,5 @@ export interface PeriodicActions {
   onLanguageNoteSaved?: (path: string, text: string) => void;
   onRefreshVault?: () => Promise<void>;
   onOpenSettings?: (section?: string) => void;
+  onAddCapture?: (date: Date) => void;
 }

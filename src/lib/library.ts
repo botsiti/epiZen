@@ -163,6 +163,21 @@ export function isMediaNote(path: string, properties: Properties): boolean {
   return Boolean(kindOfPath(path)) && keyIn(properties, 'rating') !== undefined;
 }
 
+export type LibraryActivityVerb = 'Listened' | 'Watched' | 'Finished' | 'Started';
+
+export interface LibraryActivityEntry {
+  verb: LibraryActivityVerb;
+  /** YYYY-MM-DD civil date. */
+  date: string;
+  /** Explicit ISO timestamp with offset/Z when timed; undefined when date-only. */
+  at?: string;
+  /** Optional note/comment on the log entry. */
+  note?: string;
+  /** Optional Obsidian block ID (`log-...`). */
+  blockId?: string;
+  line: number;
+}
+
 export interface MediaEntry {
   path: string;
   kind: MediaKind;
@@ -173,7 +188,17 @@ export interface MediaEntry {
   rating?: number;
   /** YYYY-MM-DD: listened, watched or finished. */
   date?: string;
+  /** Raw ISO timestamp if the scalar date field explicitly carried one. */
+  dateAt?: string;
+  /** Set when a book has both Finshed and Finished with disagreeing dates. */
+  dateConflict?: { primary: string; alternate: string };
   started?: string;
+  /** Raw ISO timestamp if Started explicitly carried one. */
+  startedAt?: string;
+  /** Explicit offset-aware ISO timestamp recorded when the library note was created. */
+  addedAt?: string;
+  /** Explicit consumption log entries under `### Activity` in the media note body. */
+  activity?: LibraryActivityEntry[];
   genres: string[];
   tracks: string[];
   /** The cover's vault path: the note's first embedded image. */
@@ -186,6 +211,90 @@ const list = (value: unknown): string[] => {
   return items.map(text).filter((item): item is string => Boolean(item));
 };
 const dateOf = (value: unknown) => /^\d{4}-\d{2}-\d{2}/.exec(text(value) ?? '')?.[0];
+const ISO_TIMESTAMP = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const isoTimestampOf = (value: unknown): string | undefined => {
+  const raw = text(value);
+  if (!raw || !ISO_TIMESTAMP.test(raw)) return undefined;
+  return Number.isFinite(Date.parse(raw)) ? raw : undefined;
+};
+
+const ACTIVITY_VERB: Record<string, LibraryActivityVerb> = {
+  listened: 'Listened',
+  watched: 'Watched',
+  finished: 'Finished',
+  started: 'Started',
+};
+
+/** Parses explicit log bullets under `### Activity` in a media note body, skipping fences and comments. */
+export function parseLibraryActivity(body: string): LibraryActivityEntry[] {
+  const lines = body.replace(/\r\n?/g, '\n').split('\n');
+  const entries: LibraryActivityEntry[] = [];
+  let inActivity = false;
+  let activityLevel = 0;
+  let fence: { char: string; length: number } | undefined;
+  let comment = false;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i] ?? '';
+    const trimmed = raw.trim();
+    const fenceMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    if (fence) {
+      if (fenceMatch && fenceMatch[1]![0] === fence.char && fenceMatch[1]!.length >= fence.length && !fenceMatch[2]!.trim()) fence = undefined;
+      continue;
+    }
+    if (comment || raw.includes('<!--')) {
+      comment = raw.lastIndexOf('<!--') > raw.lastIndexOf('-->');
+      continue;
+    }
+    if (fenceMatch) {
+      fence = { char: fenceMatch[1]![0]!, length: fenceMatch[1]!.length };
+      continue;
+    }
+    const heading = /^(#{1,6})[ \t]+(.+?)[ \t]*#*$/.exec(raw);
+    if (heading) {
+      const level = heading[1]!.length;
+      const title = heading[2]!.trim();
+      if (/^activity$/i.test(title)) {
+        inActivity = true;
+        activityLevel = level;
+      } else if (inActivity && level <= activityLevel) {
+        inActivity = false;
+      }
+      continue;
+    }
+    if (!inActivity) continue;
+    const bullet = /^[ \t]*-[ \t]+(Listened|Watched|Finished|Started)\b(.*)$/i.exec(raw);
+    if (!bullet) continue;
+    const verb = ACTIVITY_VERB[bullet[1]!.toLowerCase()];
+    if (!verb) continue;
+    let rest = (bullet[2] ?? '').trim();
+    let blockId: string | undefined;
+    const blockMatch = /(?:^|\s)\^([A-Za-z0-9-]+)$/.exec(rest);
+    if (blockMatch) {
+      blockId = blockMatch[1];
+      rest = rest.slice(0, blockMatch.index).trim();
+    }
+    let at: string | undefined;
+    let date: string | undefined;
+    const fieldMatch = /\[at::\s*([^\]]+)\]/i.exec(rest);
+    if (fieldMatch) {
+      const rawAt = fieldMatch[1]!.trim();
+      at = isoTimestampOf(rawAt);
+      date = at ? at.slice(0, 10) : dateOf(rawAt);
+      rest = `${rest.slice(0, fieldMatch.index)} ${rest.slice(fieldMatch.index + fieldMatch[0].length)}`.trim();
+    } else {
+      const bareIso = /\b(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?)\b/.exec(rest);
+      if (bareIso) {
+        at = isoTimestampOf(bareIso[1]);
+        date = at ? at.slice(0, 10) : dateOf(bareIso[1]);
+        rest = `${rest.slice(0, bareIso.index)} ${rest.slice(bareIso.index + bareIso[0].length)}`.trim();
+      }
+    }
+    if (!date) continue;
+    const noteText = rest.replace(/^[-—·:\s]+/, '').trim() || undefined;
+    entries.push({ verb, date, ...(at ? { at } : {}), ...(noteText ? { note: noteText } : {}), ...(blockId ? { blockId } : {}), line: i });
+  }
+  return entries;
+}
 
 /** Reads one note as a library entry, or `undefined` when it isn't one. */
 export function readEntry(path: string, note: string, resolve: (target: string, from: string) => VaultFile | undefined): MediaEntry | undefined {
@@ -196,6 +305,20 @@ export function readEntry(path: string, note: string, resolve: (target: string, 
   const { keys } = spec;
   const rating = Number(text(field(properties, keys.rating)));
   const cover = coverEmbed(body, path, resolve)?.file;
+  const primaryDateRaw = field(properties, keys.date);
+  const primaryDate = dateOf(primaryDateRaw);
+  // Read-only fallback for books spelled `Finished` when legacy `Finshed` is absent.
+  const alternateDateRaw = spec.kind === 'book' ? field(properties, 'Finished') : undefined;
+  const alternateDate = spec.kind === 'book' ? dateOf(alternateDateRaw) : undefined;
+  const chosenDateRaw = primaryDate ? primaryDateRaw : alternateDate ? alternateDateRaw : undefined;
+  const date = primaryDate ?? alternateDate;
+  const dateAt = isoTimestampOf(chosenDateRaw);
+  const dateConflict = primaryDate && alternateDate && primaryDate !== alternateDate ? { primary: primaryDate, alternate: alternateDate } : undefined;
+  const startedRaw = keys.started ? field(properties, keys.started) : undefined;
+  const started = keys.started ? dateOf(startedRaw) : undefined;
+  const startedAt = keys.started ? isoTimestampOf(startedRaw) : undefined;
+  const addedAt = isoTimestampOf(field(properties, 'addedAt'));
+  const activity = parseLibraryActivity(body);
   return {
     path,
     kind: spec.kind,
@@ -203,8 +326,13 @@ export function readEntry(path: string, note: string, resolve: (target: string, 
     maker: text(field(properties, keys.maker)),
     year: keys.year ? text(field(properties, keys.year)) : undefined,
     rating: text(field(properties, keys.rating)) !== undefined && Number.isFinite(rating) ? rating : undefined,
-    date: dateOf(field(properties, keys.date)),
-    started: keys.started ? dateOf(field(properties, keys.started)) : undefined,
+    date,
+    ...(dateAt ? { dateAt } : {}),
+    ...(dateConflict ? { dateConflict } : {}),
+    started,
+    ...(startedAt ? { startedAt } : {}),
+    ...(addedAt ? { addedAt } : {}),
+    ...(activity.length ? { activity } : {}),
     genres: keys.genre ? [...new Set(list(field(properties, keys.genre)).map(genreName))] : [],
     tracks: keys.tracks ? list(field(properties, keys.tracks)) : [],
     cover: cover?.path,
@@ -498,6 +626,11 @@ export const isLibraryTab = (value: unknown): value is LibraryTab => value === '
  */
 export function allEntries(library: ReadonlyMap<MediaKind, MediaEntry[]>, kinds: ReadonlySet<MediaKind> = new Set()): MediaEntry[] {
   return SHELVED_KINDS.filter((kind) => !kinds.size || kinds.has(kind)).flatMap((kind) => library.get(kind) ?? []);
+}
+
+/** Every library entry across all five kinds, including videos. */
+export function allLibraryEntries(library: ReadonlyMap<MediaKind, MediaEntry[]>): MediaEntry[] {
+  return KINDS.flatMap((spec) => library.get(spec.kind) ?? []);
 }
 
 /** How many of each shelved kind there are, for the kind chips. */

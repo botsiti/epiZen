@@ -1,9 +1,18 @@
 // Locate the daily dashboard blocks in ordinary Markdown. Quoted fences end with
 // their enclosing quote, and callout markers inside examples are literal text.
+export interface SectionSpan {
+  heading: number;
+  level: number;
+  start: number;
+  end: number;
+}
+
 export function dailySections(lines: string[]) {
   const habits: { start: number; end: number }[] = [];
+  const captures: SectionSpan[] = [];
   let stream = -1;
   let openHabit: (typeof habits)[number] | undefined;
+  let openCapture: SectionSpan | undefined;
   let frontmatter = /^\uFEFF?---[ \t]*$/.test(lines[0] ?? '');
   let fence: { char: string; length: number; depth: number } | undefined;
   let comment = false;
@@ -32,12 +41,28 @@ export function dailySections(lines: string[]) {
       fence = { char: marker[1]![0]!, length: marker[1]!.length, depth };
       continue;
     }
+    if (depth === 0) {
+      const heading = /^(#{1,6})[ \t]+(.+?)[ \t]*#*$/.exec(raw);
+      if (heading) {
+        const level = heading[1]!.length;
+        const title = heading[2]!.trim();
+        if (openCapture && level <= openCapture.level) {
+          openCapture.end = i;
+          openCapture = undefined;
+        }
+        if (/^captures$/i.test(title)) {
+          openCapture = { heading: i, level, start: i + 1, end: lines.length };
+          captures.push(openCapture);
+        }
+      }
+    }
     if (depth === 1 && /^ {0,3}>/.test(raw) && /^\[!/.test(body)) {
       if (openHabit) openHabit.end = i;
       openHabit = /^\[!habits\]/i.test(body) ? { start: i, end: i + 1 } : undefined;
       if (openHabit) habits.push(openHabit);
     }
-    if (stream < 0 && /^#{1,6}\s+stream of consc/i.test(raw)) stream = i;
+    if (depth === 0 && stream < 0 && /^#{1,6}\s+stream of consc/i.test(raw)) stream = i;
   }
-  return { habits, stream, frontmatter, unfinished: Boolean(fence || comment) };
+  if (openCapture) openCapture.end = lines.length;
+  return { habits, captures, stream, frontmatter, unfinished: Boolean(fence || comment) };
 }

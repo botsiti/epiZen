@@ -31,6 +31,7 @@ import { NoteMarkdown } from './NoteMarkdown';
 import { TableBuilder } from './bases/TableBuilder';
 import { appendBase } from '../lib/bases/bases';
 import { replaceBaseBlock } from '../lib/bases/document';
+import { DailyActivitySection } from './periodic/DailyActivity';
 import { PeriodicPage } from './periodic/PeriodicPage';
 import type { PeriodicActions, PeriodicSpec } from './periodic/types';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -89,6 +90,7 @@ interface ViewProps extends NoteProps {
   onLanguageSaved?: (path: string, text: string) => void;
   onRefreshVault?: () => Promise<void>;
   onOpenSettings?: (section?: string) => void;
+  onAddCapture?: (date: Date) => void;
   /** Optional context for rendering `language-study-note` and `language-lesson` notes richly. */
   languageNote?: {
     enabled: boolean;
@@ -101,7 +103,7 @@ interface ViewProps extends NoteProps {
 /** Loads a note from the vault and shows it, or edits it. */
 export function NoteView(props: ViewProps) {
   const { path, files, onOpenLink, editing, onEditingChange, onSaved, onUnsaved, linkTargets, periodic, media, onOpenNote, onOpenPeriod, known, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onRefreshVault, onOpenSettings } = props;
-  const { onDeleteDailyTask } = props;
+  const { onDeleteDailyTask, onAddCapture } = props;
   // Paint immediately from in-memory `known` on tab switch (0ms, zero blank flash) while
   // background `readNote` reconciles any external disk edits back to App state.
   const [note, setNote] = useState<{ path: string; text?: string; error?: string }>(() => ({ path, text: known }));
@@ -115,6 +117,7 @@ export function NoteView(props: ViewProps) {
   const [changeError, setChangeError] = useState<string>();
   const [reviewPath, setReviewPath] = useState<string>();
   const [addingTable, setAddingTable] = useState(false);
+  const [activityOpenPath, setActivityOpenPath] = useState<string>();
   const monthlyRecovery = useRef<{ path: string; source: string; drafts: Map<MonthlyField, { value: string; expected: string }> } | undefined>(undefined);
   const latest = useRef<string | undefined>(known);
   const knownRef = useRef(known);
@@ -321,8 +324,9 @@ export function NoteView(props: ViewProps) {
       onLanguageNoteSaved: onLanguageSaved ?? onSaved,
       onRefreshVault,
       onOpenSettings,
+      onAddCapture,
     }),
-    [change, onEditingChange, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onSaved, onRefreshVault, onOpenSettings],
+    [change, onEditingChange, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onSaved, onRefreshVault, onOpenSettings, onAddCapture],
   );
 
   // Read once the saves under way have landed: the editor this note was last open in (here, or in
@@ -452,7 +456,21 @@ export function NoteView(props: ViewProps) {
       </>
     );
   }
+  const plainDailyActivity = periodic?.period === 'day' && !dashboard;
+  const activityExpanded = plainDailyActivity && activityOpenPath === path;
+  const activityCount = periodic?.activity?.counts.all ?? 0;
   const edit = (<>
+    {plainDailyActivity && (
+      <button
+        type="button"
+        className="quiet-button"
+        aria-expanded={activityExpanded}
+        onClick={() => setActivityOpenPath(activityExpanded ? undefined : path)}
+        data-testid="plain-daily-activity-toggle"
+      >
+        {activityCount > 0 ? `Activity · ${activityCount}` : 'Activity'}
+      </button>
+    )}
     {props.basesEnabled !== false && <button type="button" className="quiet-button" onClick={() => setAddingTable(true)} data-testid="add-table">Add table</button>}
     {periodic?.period === 'month' && <button type="button" className="quiet-button" onClick={() => setReviewPath(path)} data-testid="open-month-review">Monthly review</button>}
     <NoteViewToggle editing={false} onClick={() => onEditingChange(true)} />
@@ -467,7 +485,21 @@ export function NoteView(props: ViewProps) {
       onOpenLink={onOpenLink}
       actions={edit}
       onRename={props.onRename}
-      beforeBody={addingTable && <TableBuilder path={path} onCancel={() => setAddingTable(false)} onOpenLink={onOpenLink} onSave={(source) => new Promise<void>((resolve, reject) => change((text) => appendBase(text, source), undefined, () => setAddingTable(false), (problem) => problem ? reject(new Error(problem)) : resolve()))} />}
+      beforeBody={
+        <>
+          {activityExpanded && periodic && (
+            <div className="activity-plain-disclosure" data-testid="plain-daily-activity">
+              <DailyActivitySection
+                projection={periodic.activity}
+                vaultRoot={periodic.vaultRoot ?? vaultRoot}
+                onOpenNote={onOpenNote}
+                onAddCapture={onAddCapture ? () => onAddCapture(periodic.date) : undefined}
+              />
+            </div>
+          )}
+          {addingTable && <TableBuilder path={path} onCancel={() => setAddingTable(false)} onOpenLink={onOpenLink} onSave={(source) => new Promise<void>((resolve, reject) => change((text) => appendBase(text, source), undefined, () => setAddingTable(false), (problem) => problem ? reject(new Error(problem)) : resolve()))} />}
+        </>
+      }
     />
   );
   if (props.languageNote?.enabled !== false && parsedNote) {

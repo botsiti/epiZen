@@ -1,0 +1,904 @@
+import type { VaultFile } from './api';
+import { calendarMoment, systemCalendarZone } from './calendarZone';
+import { dailySections } from './dailySections';
+import { formatDate } from './dates';
+import { parseNote } from './frontmatter';
+import { allLibraryEntries, collectLibrary, kindSpec, type LibraryActivityVerb, type MediaEntry, type MediaKind } from './library';
+import { findWikilinks, linkResolver, noteFolder, noteTitle } from './links';
+
+export type ActivityCategory = 'shared' | 'note' | 'library';
+
+export type ActivityVerb = 'Shared' | 'Created' | 'Added' | 'Listened' | 'Watched' | 'Finished' | 'Started';
+
+export type TimeProvenance =
+  | 'captured'
+  | 'activity-log'
+  | 'added-at'
+  | 'frontmatter'
+  | 'file-birth'
+  | 'date-only';
+
+export interface ActivityAttachment {
+  target: string;
+  path?: string;
+  label: string;
+  kind: 'image' | 'document' | 'note' | 'missing';
+  extension?: string;
+}
+
+export interface ActivityDetail {
+  label: string;
+  value: string;
+}
+
+export interface ActivityItem {
+  id: string;
+  category: ActivityCategory;
+  verb: ActivityVerb;
+  alsoVerbs?: ActivityVerb[];
+  title: string;
+  subtitle?: string;
+  path?: string;
+  url?: string;
+  cover?: string;
+  mediaKind?: MediaKind;
+  fileKind?: VaultFile['kind'];
+  attachments?: ActivityAttachment[];
+  caption?: string;
+  tags?: string[];
+  /** Epoch milliseconds when a genuine clock time exists; undefined for date-only facts. */
+  timestamp?: number;
+  /** Original ISO timestamp string when known (for semantic <time dateTime>). */
+  isoTimestamp?: string;
+  /** Formatted HH:mm ONLY when a real clock exists. Never synthesized as 00:00. */
+  clock?: string;
+  provenance: TimeProvenance;
+  provenanceLabel: string;
+  clockMismatch?: boolean;
+  dateConflict?: string;
+  libraryAction?: 'logged' | 'added';
+  blockId?: string;
+  details: ActivityDetail[];
+  order: number;
+}
+
+export interface ActivityFilter {
+  category: 'all' | 'shared' | 'note' | 'library';
+  libraryAction?: 'all' | 'logged' | 'added';
+}
+
+export interface DailyActivityInput {
+  date: Date;
+  dayPath?: string;
+  dayText?: string;
+  files: readonly VaultFile[];
+  texts: ReadonlyMap<string, string>;
+  library?: ReadonlyMap<MediaKind, MediaEntry[]>;
+  libraryEnabled?: boolean;
+  isExcluded?: (path: string) => boolean;
+  timeZone?: string;
+}
+
+export interface DailyActivityProjection {
+  dateIso: string;
+  timeZone: string;
+  items: ActivityItem[];
+  counts: {
+    all: number;
+    shared: number;
+    note: number;
+    library: number;
+  };
+  ambiguousCaptureHeadings: boolean;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** Local civil date YYYY-MM-DD in the given IANA time zone. Never slices UTC ISO strings. */
+export function isoDayInZone(epochMs: number, zone: string): string {
+  const zdt = calendarMoment(epochMs, zone);
+  return `${String(zdt.year).padStart(4, '0')}-${pad2(zdt.month)}-${pad2(zdt.day)}`;
+}
+
+/** Local 24h HH:mm clock in the given IANA time zone. */
+export function clockInZone(epochMs: number, zone: string): string {
+  const zdt = calendarMoment(epochMs, zone);
+  return `${pad2(zdt.hour)}:${pad2(zdt.minute)}`;
+}
+
+export interface ParsedTimestamp {
+  epochMs: number;
+  iso: string;
+  day: string;
+  clock: string;
+}
+
+const OFFSET_ISO = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d{1,3})?)?([+-]\d{2}:\d{2}|Z)$/;
+
+/**
+ * Parses a full ISO timestamp with explicit offset or Z.
+ * Preserves original civil day and wall clock when a numeric offset is supplied (e.g. `-05:00`),
+ * and converts `Z` instants into `displayZone`. Returns undefined for date-only strings.
+ */
+export function parseIsoTimestamp(raw: unknown, displayZone: string): ParsedTimestamp | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  const match = OFFSET_ISO.exec(trimmed);
+  if (!match) return undefined;
+  const epochMs = Date.parse(trimmed);
+  if (!Number.isFinite(epochMs)) return undefined;
+  const [, rawDay, rawHour, rawMinute, zonePart] = match;
+  if (zonePart === 'Z') {
+    return {
+      epochMs,
+      iso: trimmed,
+      day: isoDayInZone(epochMs, displayZone),
+      clock: clockInZone(epochMs, displayZone),
+    };
+  }
+  return {
+    epochMs,
+    iso: trimmed,
+    day: rawDay!,
+    clock: `${rawHour!}:${rawMinute!}`,
+  };
+}
+
+/** Accepts only http(s) URLs without embedded credentials or control characters. */
+export function validateExternalUrl(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed || [...trimmed].some((ch) => { const c = ch.charCodeAt(0); return c <= 0x1f || c === 0x7f; })) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+    if (parsed.username || parsed.password) return undefined;
+    if (!parsed.hostname) return undefined;
+    return parsed.href;
+  } catch {
+    return undefined;
+  }
+}
+
+function urlHost(href: string): string | undefined {
+  try {
+    return new URL(href).hostname.replace(/^www\./i, '');
+  } catch {
+    return undefined;
+  }
+}
+
+function fileExtension(path: string): string | undefined {
+  const name = path.split('/').at(-1) ?? path;
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toLowerCase() : undefined;
+}
+
+function attachmentKind(file: VaultFile | undefined): ActivityAttachment['kind'] {
+  if (!file) return 'missing';
+  if (file.kind === 'image') return 'image';
+  if (file.kind === 'note') return 'note';
+  return 'document';
+}
+
+function extractTags(text: string): string[] {
+  const withoutUrls = text.replace(/https?:\/\/\S+/gi, ' ');
+  const found = new Set<string>();
+  for (const match of withoutUrls.matchAll(/(?:^|\s)#([\p{L}_][\p{L}\p{N}_/-]*)/gu)) {
+    found.add(match[1]!);
+  }
+  return [...found];
+}
+
+function stripTagsAndFields(text: string): string {
+  return text
+    .replace(/\[captured::\s*[^\]]+\]/gi, '')
+    .replace(/(?:^|\s)\^[A-Za-z0-9-]+$/g, '')
+    .replace(/(?:^|\s)#([\p{L}_][\p{L}\p{N}_/-]*)/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseCaptureEntry(
+  rawLine: string,
+  continuations: string[],
+  index: number,
+  dayPath: string,
+  resolve: (target: string, from: string) => VaultFile | undefined,
+  zone: string,
+  isExcluded?: (path: string) => boolean,
+): ActivityItem | undefined {
+  let body = rawLine.replace(/^[ \t]*-[ \t]+/, '').trim();
+  if (!body) return undefined;
+
+  let blockId: string | undefined;
+  const blockMatch = /(?:^|\s)\^(cap-[A-Za-z0-9-]+|[A-Za-z0-9-]+)$/.exec(body);
+  if (blockMatch) {
+    blockId = blockMatch[1];
+    body = body.slice(0, blockMatch.index).trim();
+  }
+
+  let parsedTs: ParsedTimestamp | undefined;
+  const capturedField = /\[captured::\s*([^\]]+)\]/i.exec(body);
+  if (capturedField) {
+    parsedTs = parseIsoTimestamp(capturedField[1], zone);
+    body = `${body.slice(0, capturedField.index)} ${body.slice(capturedField.index + capturedField[0].length)}`.trim();
+  }
+
+  let visibleClock: string | undefined;
+  const clockPrefix = /^([01]\d|2[0-3]):([0-5]\d)(?:\s+|$)/.exec(body);
+  if (clockPrefix) {
+    visibleClock = `${clockPrefix[1]!}:${clockPrefix[2]!}`;
+    body = body.slice(clockPrefix[0].length).trim();
+  }
+
+  const clockMismatch = Boolean(visibleClock && parsedTs && visibleClock !== parsedTs.clock);
+  const fullText = continuations.length ? `${body}\n${continuations.join('\n')}` : body;
+  const tags = extractTags(fullText);
+
+  // Extract wikilinks & embeds across the first line and any continuation lines.
+  const rawWikilinks = findWikilinks(fullText);
+  const attachments: ActivityAttachment[] = [];
+  let sawExcludedAttachment = false;
+  let keptVisibleAttachment = false;
+  for (const link of rawWikilinks) {
+    // Skip @mentions (which resolve to notes with `@Name` alias) from file attachments list
+    if (!link.embed && link.alias?.startsWith('@')) continue;
+    const resolved = resolve(link.target, dayPath);
+    if (resolved && isExcluded?.(resolved.path)) {
+      sawExcludedAttachment = true;
+      continue;
+    }
+    keptVisibleAttachment = true;
+    const fallbackLabel = link.alias?.trim() || (resolved ? resolved.path.split('/').at(-1)! : link.target.split('/').at(-1) ?? link.target);
+    attachments.push({
+      target: link.target,
+      path: resolved?.path,
+      label: fallbackLabel,
+      kind: attachmentKind(resolved),
+      extension: fileExtension(resolved?.path ?? link.target),
+    });
+  }
+
+  // Extract Markdown external links `[Title](url)` or bare `https://...`
+  let url: string | undefined;
+  let linkTitle: string | undefined;
+  const mdLink = /\[([^\]]+)\]\(([^)\s]+)\)/.exec(body);
+  if (mdLink) {
+    const valid = validateExternalUrl(mdLink[2]!);
+    if (valid) {
+      url = valid;
+      linkTitle = mdLink[1]!.trim() || urlHost(valid) || valid;
+    }
+  } else {
+    const bareUrl = /\b(https?:\/\/[^\s<>()]+)\b/i.exec(body);
+    if (bareUrl) {
+      const cleaned = bareUrl[1]!.replace(/[.,;:!?]+$/, '');
+      const valid = validateExternalUrl(cleaned);
+      if (valid) {
+        url = valid;
+        linkTitle = urlHost(valid) || valid;
+      }
+    }
+  }
+
+  // If the capture only referenced excluded vault paths and has no URL or remaining prose, hide it.
+  const proseCandidate = stripTagsAndFields(
+    body
+      .replace(/!?\[\[[^\]]+\]\]/g, '')
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$1')
+      .replace(/\bhttps?:\/\/[^\s<>()]+\b/gi, '')
+      .replace(/^[·•,\s-]+|[·•,\s-]+$/g, ''),
+  );
+  if (sawExcludedAttachment && !keptVisibleAttachment && !url && !proseCandidate) {
+    return undefined;
+  }
+
+  // Replace visible mention wikilinks `[[People/Alex|@Alex]]` cleanly in display text while stripping excluded targets.
+  const cleanBody = stripTagsAndFields(
+    body.replace(/(!?)\[\[([^|\]]+)(?:\|([^\]]+))?\]\]/g, (_whole, _bang: string, target: string, alias?: string) => {
+      const resolved = resolve(target, dayPath);
+      if (resolved && isExcluded?.(resolved.path)) return '';
+      return alias?.trim() || noteTitle(target);
+    }),
+  );
+
+  let title: string;
+  let subtitle: string | undefined;
+  let path: string | undefined;
+  let fileKind: VaultFile['kind'] | undefined;
+
+  if (attachments.length > 0 && !url) {
+    const first = attachments[0]!;
+    path = first.path;
+    fileKind = first.kind === 'image' ? 'image' : first.kind === 'note' ? 'note' : first.kind === 'document' ? 'attachment' : undefined;
+    title = attachments.length === 1 ? first.label : `${first.label} + ${attachments.length - 1} more`;
+    if (proseCandidate) {
+      subtitle = proseCandidate;
+    } else if (first.path && attachments.length === 1) {
+      subtitle = noteFolder(first.path) || undefined;
+    } else if (attachments.length > 1) {
+      subtitle = `${attachments.length} files`;
+    }
+  } else if (url) {
+    title = linkTitle || urlHost(url) || url;
+    const host = urlHost(url);
+    subtitle = host && host !== title ? host : undefined;
+  } else {
+    title = cleanBody || 'Captured note';
+    if (continuations.length) {
+      const cleanedContinuation = continuations.map((line) => line.trim()).filter(Boolean).join(' ');
+      if (cleanedContinuation) subtitle = cleanedContinuation;
+    }
+  }
+
+  const captionLines = continuations
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) =>
+      line.replace(/(!?)\[\[([^|\]]+)(?:\|([^\]]+))?\]\]/g, (_whole, _bang: string, target: string, alias?: string) => {
+        const resolved = resolve(target, dayPath);
+        if (resolved && isExcluded?.(resolved.path)) return '[excluded]';
+        return alias?.trim() || noteTitle(target);
+      }),
+    );
+  const caption = captionLines.length ? captionLines.join('\n') : (attachments.length && proseCandidate ? proseCandidate : undefined);
+
+  const details: ActivityDetail[] = [];
+  if (parsedTs) {
+    details.push({
+      label: 'Captured',
+      value: clockMismatch ? `${parsedTs.iso} (text shows ${visibleClock})` : parsedTs.iso,
+    });
+  } else if (visibleClock) {
+    details.push({ label: 'Time in note', value: `${visibleClock} (unverified text prefix)` });
+  } else {
+    details.push({ label: 'Time', value: 'Not recorded' });
+  }
+  if (url) details.push({ label: 'Link', value: url });
+  if (path) details.push({ label: 'Location', value: path });
+  if (attachments.length > 1) {
+    details.push({ label: 'Files', value: `${attachments.length} items in batch` });
+  }
+  if (tags.length) details.push({ label: 'Tags', value: tags.map((tag) => `#${tag}`).join(' ') });
+
+  return {
+    id: blockId ? `capture:${blockId}:${index}` : `capture:${index}`,
+    category: 'shared',
+    verb: 'Shared',
+    title,
+    ...(subtitle ? { subtitle } : {}),
+    ...(path ? { path } : {}),
+    ...(url ? { url } : {}),
+    ...(fileKind ? { fileKind } : {}),
+    ...(attachments.length ? { attachments } : {}),
+    ...(caption ? { caption } : {}),
+    ...(tags.length ? { tags } : {}),
+    ...(parsedTs ? { timestamp: parsedTs.epochMs, isoTimestamp: parsedTs.iso, clock: parsedTs.clock } : {}),
+    provenance: parsedTs ? 'captured' : 'date-only',
+    provenanceLabel: parsedTs
+      ? clockMismatch
+        ? `Captured at ${parsedTs.clock} (note prefix edited to ${visibleClock})`
+        : `Captured at ${parsedTs.clock}`
+      : 'Shared in daily note (time not recorded)',
+    ...(clockMismatch ? { clockMismatch: true } : {}),
+    ...(blockId ? { blockId } : {}),
+    details,
+    order: index,
+  };
+}
+
+export function parseCapturesSection(
+  dayText: string,
+  dayPath: string,
+  files: readonly VaultFile[],
+  zone: string,
+  isExcluded?: (path: string) => boolean,
+): { items: ActivityItem[]; ambiguousHeadings: boolean } {
+  const lines = dayText.replace(/\r\n?/g, '\n').split('\n');
+  const sections = dailySections(lines);
+  if (sections.captures.length === 0) return { items: [], ambiguousHeadings: false };
+  const resolve = linkResolver([...files]);
+  const items: ActivityItem[] = [];
+  let order = 0;
+
+  for (const span of sections.captures) {
+    let i = span.start;
+    while (i < span.end) {
+      const line = lines[i] ?? '';
+      if (/^-[ \t]+/.test(line)) {
+        const continuations: string[] = [];
+        let j = i + 1;
+        while (j < span.end) {
+          const next = lines[j] ?? '';
+          if (/^(?:[ \t]{2,}|\t)/.test(next)) {
+            continuations.push(next);
+            j += 1;
+          } else {
+            break;
+          }
+        }
+        const parsed = parseCaptureEntry(line, continuations, order, dayPath, resolve, zone, isExcluded);
+        if (parsed) {
+          items.push(parsed);
+          order += 1;
+        }
+        i = j;
+      } else {
+        i += 1;
+      }
+    }
+  }
+
+  return { items, ambiguousHeadings: sections.captures.length > 1 };
+}
+
+const LEGACY_MEDIA_LINE = /^\*\*(Listened|Watched):\*\*\s*(.+)$/i;
+
+function parseLegacyDailyMedia(
+  dayText: string,
+  dayPath: string,
+  files: readonly VaultFile[],
+  isExcluded?: (path: string) => boolean,
+): { verb: 'Listened' | 'Watched'; rawTitle: string; resolved?: VaultFile; ambiguous: boolean; line: number }[] {
+  const lines = dayText.replace(/\r\n?/g, '\n').split('\n');
+  const resolve = linkResolver([...files]);
+  const results: { verb: 'Listened' | 'Watched'; rawTitle: string; resolved?: VaultFile; ambiguous: boolean; line: number }[] = [];
+
+  // Count basename occurrences among notes to guard against matching duplicate-named works blindly.
+  const byTitle = new Map<string, VaultFile[]>();
+  for (const file of files) {
+    if (file.kind !== 'note') continue;
+    const key = noteTitle(file.path).toLowerCase();
+    const list = byTitle.get(key) ?? [];
+    list.push(file);
+    byTitle.set(key, list);
+  }
+
+  let frontmatter = /^\uFEFF?---[ \t]*$/.test(lines[0] ?? '');
+  let fence: { char: string; length: number } | undefined;
+  let comment = false;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i] ?? '';
+    if (frontmatter) {
+      if (i > 0 && /^---[ \t]*$/.test(raw)) frontmatter = false;
+      continue;
+    }
+    const trimmed = raw.trim();
+    const marker = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    if (fence) {
+      if (marker && marker[1]![0] === fence.char && marker[1]!.length >= fence.length && !marker[2]!.trim()) fence = undefined;
+      continue;
+    }
+    if (comment || raw.includes('<!--')) {
+      comment = raw.lastIndexOf('<!--') > raw.lastIndexOf('-->');
+      continue;
+    }
+    if (marker) {
+      fence = { char: marker[1]![0]!, length: marker[1]!.length };
+      continue;
+    }
+    const match = LEGACY_MEDIA_LINE.exec(trimmed);
+    if (!match) continue;
+    const verb = match[1]!.toLowerCase() === 'listened' ? 'Listened' : 'Watched';
+    const rest = match[2]!.trim();
+    const links = findWikilinks(rest);
+    if (links.length > 0) {
+      for (const link of links) {
+        const hasPath = link.target.includes('/');
+        const sameName = !hasPath ? (byTitle.get(noteTitle(link.target).toLowerCase()) ?? []) : [];
+        const ambiguous = !hasPath && sameName.length > 1;
+        const resolved = ambiguous ? undefined : resolve(link.target, dayPath);
+        if (resolved && isExcluded?.(resolved.path)) continue;
+        results.push({
+          verb,
+          rawTitle: link.alias?.trim() || noteTitle(link.target),
+          resolved,
+          ambiguous,
+          line: i,
+        });
+      }
+    } else if (rest) {
+      const sameName = byTitle.get(rest.toLowerCase()) ?? [];
+      const ambiguous = sameName.length > 1;
+      const resolved = ambiguous ? undefined : sameName[0];
+      if (resolved && isExcluded?.(resolved.path)) continue;
+      results.push({ verb, rawTitle: rest, resolved, ambiguous, line: i });
+    }
+  }
+  return results;
+}
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+function noteCreationInfo(
+  file: VaultFile,
+  noteText: string | undefined,
+  zone: string,
+): { day: string; timestamp?: number; iso?: string; clock?: string; provenance: TimeProvenance; label: string } | undefined {
+  if (noteText !== undefined) {
+    const { properties, error } = parseNote(noteText);
+    if (!error) {
+      for (const key of ['createdAt', 'created_at', 'created']) {
+        const matchKey = Object.keys(properties).find((candidate) => candidate.toLowerCase() === key.toLowerCase());
+        if (!matchKey) continue;
+        const value = properties[matchKey];
+        const parsed = parseIsoTimestamp(value, zone);
+        if (parsed) {
+          return {
+            day: parsed.day,
+            timestamp: parsed.epochMs,
+            iso: parsed.iso,
+            clock: parsed.clock,
+            provenance: 'frontmatter',
+            label: `Note property (${matchKey})`,
+          };
+        }
+        if (typeof value === 'string' && DATE_ONLY.test(value.trim())) {
+          return {
+            day: value.trim(),
+            provenance: 'date-only',
+            label: `Note property (${matchKey}, time not recorded)`,
+          };
+        }
+      }
+    }
+  }
+  if (file.created !== undefined && Number.isFinite(file.created)) {
+    const day = isoDayInZone(file.created, zone);
+    const clock = clockInZone(file.created, zone);
+    return {
+      day,
+      timestamp: file.created,
+      iso: new Date(file.created).toISOString(),
+      clock,
+      provenance: 'file-birth',
+      label: 'File created',
+    };
+  }
+  return undefined;
+}
+
+function libraryDateVerb(kind: MediaKind): LibraryActivityVerb {
+  return kindSpec(kind).dateLabel as LibraryActivityVerb;
+}
+
+/** Projects all Activity rows for a single civil day from current vault files, Library entries, and Daily Note content. */
+export function projectDailyActivity(input: DailyActivityInput): DailyActivityProjection {
+  const zone = input.timeZone ?? systemCalendarZone();
+  const dateIso = formatDate(input.date, 'YYYY-MM-DD');
+  const libraryEnabled = input.libraryEnabled !== false;
+  const isExcluded = input.isExcluded;
+  const fileByPath = new Map(input.files.map((file) => [file.path, file] as const));
+
+  const items: ActivityItem[] = [];
+  let order = 0;
+
+  // 1. Captures from ### Captures in the daily note
+  let ambiguousCaptureHeadings = false;
+  if (input.dayText) {
+    const parsed = parseCapturesSection(input.dayText, input.dayPath ?? '', input.files, zone, isExcluded);
+    ambiguousCaptureHeadings = parsed.ambiguousHeadings;
+    for (const item of parsed.items) {
+      items.push({ ...item, order: order++ });
+    }
+  }
+
+  // Track vault paths already represented by Library items on this day (to combine creation & addition)
+  const libraryPathsRepresented = new Set<string>();
+  const libraryByPath = new Map<string, MediaEntry>();
+  const libraryRowsByPathVerb = new Map<string, ActivityItem>();
+
+  // 2. Library additions, explicit ### Activity logs, and scalar consumption dates (all 5 kinds incl. video)
+  if (libraryEnabled) {
+    const libMap =
+      input.library ??
+      collectLibrary(
+        [...input.texts.entries()].map(([path, text]) => ({ path, text })),
+        [...input.files],
+      );
+    const allMedia = allLibraryEntries(libMap);
+    for (const entry of allMedia) {
+      if (entry.path === input.dayPath || isExcluded?.(entry.path)) continue;
+      libraryByPath.set(entry.path, entry);
+      const file = fileByPath.get(entry.path);
+      const cover = entry.cover && !isExcluded?.(entry.cover) ? entry.cover : undefined;
+      const conflictNote = entry.dateConflict
+        ? `Finshed (${entry.dateConflict.primary}) disagrees with Finished (${entry.dateConflict.alternate})`
+        : undefined;
+
+      // Determine whether this Library item was added on dateIso
+      let addedFact: { timestamp: number; iso: string; clock: string; provenance: TimeProvenance; label: string } | undefined;
+      if (entry.addedAt) {
+        const ts = parseIsoTimestamp(entry.addedAt, zone);
+        if (ts && ts.day === dateIso) {
+          addedFact = { timestamp: ts.epochMs, iso: ts.iso, clock: ts.clock, provenance: 'added-at', label: 'Added to Library' };
+        }
+      } else if (file?.created !== undefined && Number.isFinite(file.created) && isoDayInZone(file.created, zone) === dateIso) {
+        addedFact = {
+          timestamp: file.created,
+          iso: new Date(file.created).toISOString(),
+          clock: clockInZone(file.created, zone),
+          provenance: 'file-birth',
+          label: 'Library note created',
+        };
+      }
+
+      // Collect explicit ### Activity logs on dateIso
+      const explicitLogs = (entry.activity ?? []).filter((log) => {
+        if (log.at) {
+          const ts = parseIsoTimestamp(log.at, zone);
+          return ts ? ts.day === dateIso : log.date === dateIso;
+        }
+        return log.date === dateIso;
+      });
+      const loggedVerbsOnDay = new Set<LibraryActivityVerb>(explicitLogs.map((log) => log.verb));
+
+      // Build consumption rows for this entry on dateIso
+      const consumptionRows: ActivityItem[] = [];
+
+      for (let idx = 0; idx < explicitLogs.length; idx++) {
+        const log = explicitLogs[idx]!;
+        const ts = log.at ? parseIsoTimestamp(log.at, zone) : undefined;
+        const details: ActivityDetail[] = [
+          { label: 'Source', value: ts ? `Logged in Library at ${ts.clock}` : 'Logged in Library (time not recorded)' },
+          { label: 'Location', value: entry.path },
+        ];
+        if (entry.maker) details.push({ label: kindSpec(entry.kind).makerLabel, value: entry.maker });
+        if (entry.rating !== undefined) details.push({ label: 'Rating', value: `${entry.rating}/100` });
+        if (log.note) details.push({ label: 'Note', value: log.note });
+        if (conflictNote) details.push({ label: 'Date conflict', value: conflictNote });
+
+        consumptionRows.push({
+          id: log.blockId ? `library:${entry.path}:log:${log.blockId}` : `library:${entry.path}:log:${idx}`,
+          category: 'library',
+          verb: log.verb,
+          title: entry.title,
+          ...(entry.maker ? { subtitle: entry.maker } : {}),
+          path: entry.path,
+          ...(cover ? { cover } : {}),
+          mediaKind: entry.kind,
+          fileKind: 'note',
+          ...(ts ? { timestamp: ts.epochMs, isoTimestamp: ts.iso, clock: ts.clock } : {}),
+          provenance: ts ? 'activity-log' : 'date-only',
+          provenanceLabel: ts ? `Logged in Library at ${ts.clock}` : 'Logged in Library (time not recorded)',
+          ...(conflictNote ? { dateConflict: conflictNote } : {}),
+          libraryAction: 'logged',
+          ...(log.blockId ? { blockId: log.blockId } : {}),
+          details,
+          order: order++,
+        });
+      }
+
+      // Scalar consumption date (Listened / Watched / Finished) — suppress only if mirrored by explicit log on same day
+      const primaryVerb = libraryDateVerb(entry.kind);
+      if (entry.date === dateIso && !loggedVerbsOnDay.has(primaryVerb)) {
+        const ts = entry.dateAt ? parseIsoTimestamp(entry.dateAt, zone) : undefined;
+        const details: ActivityDetail[] = [
+          { label: 'Source', value: ts ? `Library ${primaryVerb.toLowerCase()} timestamp` : 'Logged date (time not recorded)' },
+          { label: 'Location', value: entry.path },
+        ];
+        if (entry.maker) details.push({ label: kindSpec(entry.kind).makerLabel, value: entry.maker });
+        if (entry.rating !== undefined) details.push({ label: 'Rating', value: `${entry.rating}/100` });
+        if (conflictNote) details.push({ label: 'Date conflict', value: conflictNote });
+
+        consumptionRows.push({
+          id: `library:${entry.path}:${primaryVerb.toLowerCase()}`,
+          category: 'library',
+          verb: primaryVerb,
+          title: entry.title,
+          ...(entry.maker ? { subtitle: entry.maker } : {}),
+          path: entry.path,
+          ...(cover ? { cover } : {}),
+          mediaKind: entry.kind,
+          fileKind: 'note',
+          ...(ts ? { timestamp: ts.epochMs, isoTimestamp: ts.iso, clock: ts.clock } : {}),
+          provenance: ts ? 'frontmatter' : 'date-only',
+          provenanceLabel: ts ? `Library ${primaryVerb.toLowerCase()} at ${ts.clock}` : 'Logged date (time not recorded)',
+          ...(conflictNote ? { dateConflict: conflictNote } : {}),
+          libraryAction: 'logged',
+          details,
+          order: order++,
+        });
+      }
+
+      // Book `Started` date
+      if (entry.kind === 'book' && entry.started === dateIso && !loggedVerbsOnDay.has('Started')) {
+        const ts = entry.startedAt ? parseIsoTimestamp(entry.startedAt, zone) : undefined;
+        const details: ActivityDetail[] = [
+          { label: 'Source', value: ts ? 'Book started timestamp' : 'Started date (time not recorded)' },
+          { label: 'Location', value: entry.path },
+        ];
+        if (entry.maker) details.push({ label: 'Author', value: entry.maker });
+        if (conflictNote) details.push({ label: 'Date conflict', value: conflictNote });
+
+        consumptionRows.push({
+          id: `library:${entry.path}:started`,
+          category: 'library',
+          verb: 'Started',
+          title: entry.title,
+          ...(entry.maker ? { subtitle: entry.maker } : {}),
+          path: entry.path,
+          ...(cover ? { cover } : {}),
+          mediaKind: entry.kind,
+          fileKind: 'note',
+          ...(ts ? { timestamp: ts.epochMs, isoTimestamp: ts.iso, clock: ts.clock } : {}),
+          provenance: ts ? 'frontmatter' : 'date-only',
+          provenanceLabel: ts ? `Started at ${ts.clock}` : 'Started date (time not recorded)',
+          ...(conflictNote ? { dateConflict: conflictNote } : {}),
+          libraryAction: 'logged',
+          details,
+          order: order++,
+        });
+      }
+
+      if (consumptionRows.length > 0) {
+        libraryPathsRepresented.add(entry.path);
+        // Combine same-day Added fact into the consumption row's details WITHOUT copying Added's clock onto untimed consumption!
+        if (addedFact) {
+          const target = consumptionRows[0]!;
+          target.alsoVerbs = [...(target.alsoVerbs ?? []), 'Added'];
+          target.details = [
+            ...target.details,
+            { label: 'Also added', value: `${addedFact.clock} (${addedFact.label})` },
+          ];
+        }
+        for (const row of consumptionRows) {
+          items.push(row);
+          libraryRowsByPathVerb.set(`${entry.path}::${row.verb}`, row);
+        }
+      } else if (addedFact) {
+        libraryPathsRepresented.add(entry.path);
+        const details: ActivityDetail[] = [
+          { label: 'Source', value: `${addedFact.label} · ${addedFact.clock}` },
+          { label: 'Location', value: entry.path },
+        ];
+        if (entry.maker) details.push({ label: kindSpec(entry.kind).makerLabel, value: entry.maker });
+        if (entry.rating !== undefined) details.push({ label: 'Rating', value: `${entry.rating}/100` });
+        if (conflictNote) details.push({ label: 'Date conflict', value: conflictNote });
+
+        items.push({
+          id: `library:${entry.path}:added`,
+          category: 'library',
+          verb: 'Added',
+          title: entry.title,
+          ...(entry.maker ? { subtitle: entry.maker } : {}),
+          path: entry.path,
+          ...(cover ? { cover } : {}),
+          mediaKind: entry.kind,
+          fileKind: 'note',
+          timestamp: addedFact.timestamp,
+          isoTimestamp: addedFact.iso,
+          clock: addedFact.clock,
+          provenance: addedFact.provenance,
+          provenanceLabel: addedFact.label,
+          ...(conflictNote ? { dateConflict: conflictNote } : {}),
+          libraryAction: 'added',
+          details,
+          order: order++,
+        });
+      }
+    }
+  }
+
+  // 3. Legacy daily media references (`**Listened:** [[Album]]`, `**Watched:** [[Film]]`)
+  if (input.dayText) {
+    const legacy = parseLegacyDailyMedia(input.dayText, input.dayPath ?? '', input.files, isExcluded);
+    for (const ref of legacy) {
+      if (ref.resolved && libraryEnabled) {
+        const existing = libraryRowsByPathVerb.get(`${ref.resolved.path}::${ref.verb}`);
+        if (existing) {
+          existing.details = [...existing.details, { label: 'Daily note', value: 'Also mentioned in daily note' }];
+          continue;
+        }
+      }
+      const matchedEntry = ref.resolved && libraryEnabled ? libraryByPath.get(ref.resolved.path) : undefined;
+      const cover = matchedEntry?.cover && !isExcluded?.(matchedEntry.cover) ? matchedEntry.cover : undefined;
+      const details: ActivityDetail[] = [
+        { label: 'Source', value: 'Mentioned in daily note (time not recorded)' },
+      ];
+      if (ref.resolved) details.push({ label: 'Location', value: ref.resolved.path });
+      else if (ref.ambiguous) details.push({ label: 'Link status', value: 'Multiple notes share this title — open note to disambiguate' });
+      else details.push({ label: 'Link status', value: 'Target note not found in vault' });
+
+      items.push({
+        id: `legacy:${ref.verb.toLowerCase()}:${ref.line}:${ref.rawTitle}`,
+        category: libraryEnabled ? 'library' : 'note',
+        verb: ref.verb,
+        title: matchedEntry?.title ?? ref.rawTitle,
+        ...(matchedEntry?.maker ? { subtitle: matchedEntry.maker } : {}),
+        ...(ref.resolved ? { path: ref.resolved.path, fileKind: ref.resolved.kind } : {}),
+        ...(cover ? { cover } : {}),
+        ...(matchedEntry ? { mediaKind: matchedEntry.kind } : {}),
+        provenance: 'date-only',
+        provenanceLabel: 'Mentioned in daily note (time not recorded)',
+        ...(libraryEnabled ? { libraryAction: 'logged' as const } : {}),
+        details,
+        order: order++,
+      });
+    }
+  }
+
+  // 4. Ordinary created notes on dateIso
+  for (const file of input.files) {
+    if (file.kind !== 'note') continue;
+    if (file.path === input.dayPath) continue;
+    if (isExcluded?.(file.path)) continue;
+    if (libraryPathsRepresented.has(file.path)) continue;
+
+    const noteText = input.texts.get(file.path);
+    const created = noteCreationInfo(file, noteText, zone);
+    if (!created || created.day !== dateIso) continue;
+
+    const folder = noteFolder(file.path);
+    const details: ActivityDetail[] = [
+      { label: 'Source', value: created.clock ? `${created.label} · ${created.clock}` : created.label },
+      { label: 'Location', value: file.path },
+    ];
+    items.push({
+      id: `note:${file.path}`,
+      category: 'note',
+      verb: 'Created',
+      title: noteTitle(file.path),
+      ...(folder ? { subtitle: folder } : {}),
+      path: file.path,
+      fileKind: 'note',
+      ...(created.timestamp !== undefined ? { timestamp: created.timestamp, isoTimestamp: created.iso, clock: created.clock } : {}),
+      provenance: created.provenance,
+      provenanceLabel: created.label,
+      details,
+      order: order++,
+    });
+  }
+
+  // Sort: timed newest-first by epoch ms (handles repeated DST hours accurately), then untimed in stable order.
+  items.sort((a, b) => {
+    const aTimed = a.timestamp !== undefined;
+    const bTimed = b.timestamp !== undefined;
+    if (aTimed !== bTimed) return aTimed ? -1 : 1;
+    if (aTimed && bTimed && a.timestamp !== b.timestamp) return b.timestamp! - a.timestamp!;
+    return a.order - b.order || a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
+  });
+
+  const counts = {
+    all: items.length,
+    shared: items.filter((item) => item.category === 'shared').length,
+    note: items.filter((item) => item.category === 'note').length,
+    library: items.filter((item) => item.category === 'library').length,
+  };
+
+  return { dateIso, timeZone: zone, items, counts, ambiguousCaptureHeadings };
+}
+
+export function filterDailyActivity(items: readonly ActivityItem[], filter: ActivityFilter): ActivityItem[] {
+  return items.filter((item) => {
+    if (filter.category !== 'all' && item.category !== filter.category) return false;
+    if (filter.category === 'library' && filter.libraryAction && filter.libraryAction !== 'all') {
+      return item.libraryAction === filter.libraryAction;
+    }
+    return true;
+  });
+}
+
+const CATEGORY_LABEL: Record<ActivityCategory, string> = {
+  shared: 'Shared',
+  note: 'Notes',
+  library: 'Library',
+};
+
+/** Builds the disclosure label, noting when an entire source sits below the fold (e.g. "Show 7 more · 3 Library"). */
+export function hiddenActivitySummary(items: readonly ActivityItem[], visibleCount: number): string {
+  const remaining = items.length - visibleCount;
+  if (remaining <= 0) return '';
+  const visible = items.slice(0, visibleCount);
+  const hidden = items.slice(visibleCount);
+  const visibleCategories = new Set(visible.map((item) => item.category));
+  const hiddenOnlyParts: string[] = [];
+  for (const cat of ['library', 'note', 'shared'] as const) {
+    if (visibleCategories.has(cat)) continue;
+    const count = hidden.filter((item) => item.category === cat).length;
+    if (count > 0) hiddenOnlyParts.push(`${count} ${CATEGORY_LABEL[cat]}`);
+  }
+  return hiddenOnlyParts.length
+    ? `Show ${remaining} more · ${hiddenOnlyParts.join(', ')}`
+    : `Show ${remaining} more`;
+}
