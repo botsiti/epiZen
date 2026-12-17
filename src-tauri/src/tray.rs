@@ -276,13 +276,19 @@ fn next_wake(clock: &Clock, now: i64, visible: bool) -> Option<Duration> {
 fn keep_time(app: &AppHandle, published: &(Mutex<Published>, Condvar)) {
     let (lock, changed) = published;
     let mut guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut last_title: Option<String> = None;
     loop {
         let (version, clock, visible) = (guard.version, guard.clock.clone(), guard.visible);
         drop(guard);
         let now = now_ms();
         if visible && let Some(icon) = app.tray_by_id("epizen") {
             let text = title(&clock, now).map(|time| format!(" {time}")).unwrap_or_default();
-            let _ = icon.set_title(Some(text));
+            if last_title.as_deref() != Some(text.as_str()) {
+                let _ = icon.set_title(Some(&text));
+                last_title = Some(text);
+            }
+        } else {
+            last_title = None;
         }
         if due(&clock, now) {
             let _ = app.emit_to(MAIN, DUE_EVENT, ());
@@ -422,22 +428,43 @@ pub fn tray_publish(app: AppHandle, tray: State<'_, Tray>, status: Publish) -> R
     changed.notify_all();
     if let Some(icon) = item.map_err(|error| error.to_string())? {
         if retitled { let _ = icon.set_tooltip(Some(&status.tooltip)); }
-        let _ = app.emit_to(PANEL, STATE_EVENT, status.panel);
+        if app.get_webview_window(PANEL).is_some_and(|panel| panel.is_visible().unwrap_or(false)) {
+            let _ = app.emit_to(PANEL, STATE_EVENT, status.panel);
+        }
     }
     Ok(())
 }
 
 /// Serve complete local recordings over the binary bridge. The WebKit audio engine can
 /// decode them without depending on HTTP range requests to the app's custom URL scheme.
+fn recording_path(app: &AppHandle, file_name: &str) -> Result<std::path::PathBuf, String> {
+    if let Ok(path) = app
+        .path()
+        .resolve(format!("sounds/{file_name}"), tauri::path::BaseDirectory::Resource)
+        && path.is_file()
+    {
+        return Ok(path);
+    }
+    let dev_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../assets/sounds")
+        .join(file_name);
+    if dev_path.is_file() {
+        return Ok(dev_path);
+    }
+    Err("Focus recording is unavailable.".into())
+}
+
 #[tauri::command]
-pub async fn tray_recording(sound: String) -> Result<tauri::ipc::Response, String> {
+pub async fn tray_recording(app: AppHandle, sound: String) -> Result<tauri::ipc::Response, String> {
+    let file_name = match sound.as_str() {
+        "rain" => "rain.mp3",
+        "forest" => "forest.mp3",
+        _ => return Err("Unknown focus recording.".into()),
+    };
+    let path = recording_path(&app, file_name)?;
     crate::run_blocking_result(move || {
-        let data: &[u8] = match sound.as_str() {
-            "rain" => include_bytes!("../../assets/sounds/rain.mp3"),
-            "forest" => include_bytes!("../../assets/sounds/forest.mp3"),
-            _ => return Err("Unknown focus recording.".into()),
-        };
-        Ok(tauri::ipc::Response::new(data.to_vec()))
+        let bytes = std::fs::read(&path).map_err(|_| "Focus recording could not be read.".to_owned())?;
+        Ok(tauri::ipc::Response::new(bytes))
     })
     .await
 }

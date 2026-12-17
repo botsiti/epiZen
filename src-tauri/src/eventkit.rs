@@ -12,9 +12,9 @@ use objc2::runtime::Bool;
 use objc2::{ClassType, sel};
 use objc2_app_kit::NSColorSpace;
 use objc2_event_kit::{EKAuthorizationStatus, EKCalendar, EKEntityType, EKEvent, EKEventStore, EKSpan};
-use objc2_foundation::{NSDate, NSError, NSString, NSTimeZone, NSURL};
+use objc2_foundation::{NSArray, NSDate, NSError, NSString, NSTimeZone, NSURL};
 
-use crate::calendar::{Access, CalendarInfo, Calendars, Event, EventChange, NewEvent, Occurrence, changed, check_times};
+use crate::calendar::{SAME_START_MS, Access, CalendarInfo, Calendars, Event, EventChange, NewEvent, Occurrence, changed, check_times};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long the system's prompt waits for the user before Epizen stops asking.
@@ -118,12 +118,48 @@ fn events_between(store: &EKEventStore, from: i64, to: i64) -> Vec<Retained<EKEv
     (0..found.count()).map(|i| found.objectAtIndex(i)).collect()
 }
 
-/// The occurrence the page means: its id, starting within a minute of where it was seen.
+fn events_between_in_calendar(
+    store: &EKEventStore,
+    from: i64,
+    to: i64,
+    calendar_id: Option<&str>,
+) -> Vec<Retained<EKEvent>> {
+    // SAFETY: queries either the resolved single calendar or all calendars in a bounded range.
+    let found = unsafe {
+        let single = calendar_id
+            .and_then(|id| store.calendarWithIdentifier(&NSString::from_str(id)))
+            .map(|cal| NSArray::from_retained_slice(&[cal]));
+        let predicate = store.predicateForEventsWithStartDate_endDate_calendars(
+            &date(from),
+            &date(to),
+            single.as_deref(),
+        );
+        store.eventsMatchingPredicate(&predicate)
+    };
+    (0..found.count()).map(|i| found.objectAtIndex(i)).collect()
+}
+
+/// The occurrence the page means: tries O(1) `eventWithIdentifier` first, then falls back to a
+/// narrow ±1 minute single-calendar query instead of a 48-hour all-calendar scan.
 fn occurrence(store: &EKEventStore, at: &Occurrence) -> Result<Retained<EKEvent>, String> {
-    events_between(store, at.start.saturating_sub(DAY_MS), at.start.saturating_add(DAY_MS))
-        .into_iter()
-        .find(|candidate| event(candidate).is_some_and(|candidate| at.matches(&candidate)))
-        .ok_or_else(|| "That event has changed in Calendar.".to_owned())
+    if !at.future {
+        // SAFETY: `eventWithIdentifier` returns a retained EKEvent if present in the store.
+        let direct = unsafe { store.eventWithIdentifier(&NSString::from_str(&at.id)) };
+        if let Some(found) = direct
+            && event(&found).is_some_and(|candidate| at.matches(&candidate))
+        {
+            return Ok(found);
+        }
+    }
+    events_between_in_calendar(
+        store,
+        at.start.saturating_sub(SAME_START_MS),
+        at.start.saturating_add(SAME_START_MS),
+        at.calendar.as_deref(),
+    )
+    .into_iter()
+    .find(|candidate| event(candidate).is_some_and(|candidate| at.matches(&candidate)))
+    .ok_or_else(|| "That event has changed in Calendar.".to_owned())
 }
 
 fn span(event: &EKEvent, at: &Occurrence) -> Result<EKSpan, String> {

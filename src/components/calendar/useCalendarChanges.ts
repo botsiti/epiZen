@@ -9,8 +9,6 @@ export function useCalendarChanges(reload: () => void) {
     // Focus also covers returning to the app before a notification is delivered.
     window.addEventListener('focus', refresh);
     const subscription = onCalendarChanged(refresh);
-    // Cover a change between the first read and the asynchronous listener registration.
-    void subscription.then(refresh, () => undefined);
     return () => {
       active = false;
       window.removeEventListener('focus', refresh);
