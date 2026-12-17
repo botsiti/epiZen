@@ -138,7 +138,7 @@ export function QuestDetail({ entry, presets, art, today, onToggle, onProgress, 
     <div className="periodic-layer quest-dialog-backdrop" onMouseDown={(event) => event.target === event.currentTarget && requestClose()} data-testid="quest-detail">
       <div className={`quest-dialog${mythic ? ' is-mythic' : ''}${edit ? ' is-editing' : ''}`} role="dialog" aria-modal="true" aria-label={quest.title} style={{ '--tone': edit ? TIERS[edit.tier].color : tone, '--tier': mythic ? MYTHIC.color : tier.color } as CSSProperties}>
         <div className="quest-dialog-art">
-          {art ? <VaultImage path={art} alt="" className="quest-art-image" /> : <span className="quest-art-blank" aria-hidden="true"><TierGem tier={quest.tier} /></span>}
+          {art ? <VaultImage path={art} alt="" thumbWidth={256} className="quest-art-image" /> : <span className="quest-art-blank" aria-hidden="true"><TierGem tier={quest.tier} /></span>}
           <span className="quest-veil" aria-hidden="true" />
           {sphere && (
             <span className="quest-dialog-chip is-sphere">

@@ -5,6 +5,11 @@ fn main() {
         println!("cargo:rerun-if-changed=native/TimerNotifications.m");
         cc::Build::new().file("native/TimerNotifications.m").flag("-fobjc-arc").compile("epizen_notifications");
         println!("cargo:rustc-link-lib=framework=UserNotifications");
+        println!("cargo:rerun-if-changed=native/ImageThumbs.m");
+        cc::Build::new().file("native/ImageThumbs.m").flag("-fobjc-arc").compile("epizen_thumbs");
+        println!("cargo:rustc-link-lib=framework=ImageIO");
+        println!("cargo:rustc-link-lib=framework=CoreGraphics");
+        println!("cargo:rustc-link-lib=framework=CoreFoundation");
         let source = "native/LocalSpeech.swift";
         println!("cargo:rerun-if-changed={source}");
         println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");

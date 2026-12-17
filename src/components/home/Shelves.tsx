@@ -57,7 +57,7 @@ function ShelfCard({ shelf, today, onOpen, onSeeAll, i }: Omit<Props, 'shelves'>
           <li key={item.path}>
             <button type="button" className="cover-card" onClick={() => onOpen(item.path)} title={item.path} data-testid="cover-card" data-path={item.path}>
               <span className="cover-frame">
-                {item.cover ? <VaultImage path={item.cover} alt={item.title} className="cover-image" /> : <span className="cover-blank">{item.title}</span>}
+                {item.cover ? <VaultImage path={item.cover} alt={item.title} thumbWidth={384} className="cover-image" /> : <span className="cover-blank">{item.title}</span>}
                 <span className="cover-rating" data-testid="cover-rating">
                   {item.rating}
                 </span>

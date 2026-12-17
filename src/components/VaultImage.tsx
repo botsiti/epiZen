@@ -5,6 +5,8 @@ interface Props {
   path: string;
   alt: string;
   width?: number;
+  /** Target pixel size for macOS CGImageSource thumbnail downscaling (`epizen-media://...?w=`). */
+  thumbWidth?: number;
   className?: string;
   /** Read the image only once it scrolls near the view, for long grids of covers. */
   lazy?: boolean;
@@ -84,16 +86,28 @@ function useNearView(on: boolean) {
   return { ref, near };
 }
 
-/** An image from the vault, read through the backend and shown from a blob URL. */
-export function VaultImage({ path, alt, width, className = 'embed', lazy = false }: Props) {
+/** An image from the vault, served via `epizen-media://` in Tauri or cached Blob URLs in tests. */
+export function VaultImage({ path, alt, width, thumbWidth, className = 'embed', lazy = false }: Props) {
   const { ref, near } = useNearView(lazy);
-  const image = useVaultImage(path, near);
+  const image = useVaultImage(path, near, thumbWidth);
+  const [erroredUrl, setErroredUrl] = useState<string>();
 
-  if (image.failed) {
+  if (image.failed || (image.url && erroredUrl === image.url)) {
     return <span className="embed-missing">{alt}</span>;
   }
   if (!image.url) {
     return <span ref={ref} className={`${className} embed-loading`} style={{ width, aspectRatio: '1' }} />;
   }
-  return <img className={className} src={image.url} alt={alt} width={width} decoding="async" data-testid="vault-image" />;
+  return (
+    <img
+      className={className}
+      src={image.url}
+      alt={alt}
+      width={width}
+      decoding="async"
+      loading={lazy ? 'lazy' : 'eager'}
+      onError={() => setErroredUrl(image.url)}
+      data-testid="vault-image"
+    />
+  );
 }

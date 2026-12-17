@@ -384,7 +384,7 @@ function Card({ entry, mixed, onOpen }: { entry: MediaEntry; mixed?: boolean; on
     >
       <span className="library-cover">
         {mixed && <KindBadge kind={entry.kind} />}
-        {entry.cover ? <VaultImage path={entry.cover} alt={entry.title} className="library-cover-image" lazy /> : <span className="library-cover-blank">{entry.title}</span>}
+        {entry.cover ? <VaultImage path={entry.cover} alt={entry.title} thumbWidth={384} className="library-cover-image" lazy /> : <span className="library-cover-blank">{entry.title}</span>}
         <span className={entry.rating === undefined ? 'library-badge is-unrated' : 'library-badge'} data-testid="library-rating">
           {entry.rating ?? '—'}
         </span>
@@ -515,7 +515,7 @@ function CoverCalendar({ spec, entries, today, onOpen }: { spec?: KindSpec; entr
                             data-testid="cover-day-cover"
                             data-path={entry.path}
                           >
-                            {entry.cover ? <VaultImage path={entry.cover} alt={entry.title} className="cover-day-image" lazy /> : <span className="cover-day-blank">{entry.title}</span>}
+                            {entry.cover ? <VaultImage path={entry.cover} alt={entry.title} thumbWidth={192} className="cover-day-image" lazy /> : <span className="cover-day-blank">{entry.title}</span>}
                           </button>
                         ))
                         // The best rated is drawn last, on top of the others.

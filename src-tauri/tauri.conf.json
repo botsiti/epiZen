@@ -30,7 +30,7 @@
         "enable": true,
         "scope": []
       },
-      "csp": "default-src 'self'; img-src 'self' blob: data: asset:; media-src 'self' blob: asset:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost",
+      "csp": "default-src 'self'; img-src 'self' blob: data: asset: epizen-media:; media-src 'self' blob: asset:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost",
       "devCsp": null
     }
   },

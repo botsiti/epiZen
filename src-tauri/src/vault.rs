@@ -405,6 +405,11 @@ impl Vault {
         Ok(fs::read(self.resolve(path, FileKind::Image)?)?)
     }
 
+    /// Resolves a vault-relative image path to its canonical file inside the vault.
+    pub fn image_path(&self, path: &str) -> Result<PathBuf, VaultError> {
+        self.resolve(path, FileKind::Image)
+    }
+
     /// Creates a note, and its folders inside the vault. Never replaces a file: the check
     /// and the create are one step (`create_new`), so a name taken a moment ago is refused.
     pub fn create_note(&self, path: &str, text: &str) -> Result<(), VaultError> {

@@ -86,7 +86,7 @@ const components: Components = {
       return local && local.kind === 'image' ? <VaultImage path={local.path} alt={alt ?? local.path} lazy /> : <span className="embed-missing">{alt}</span>;
     }
     const file = resolveLink(embed.target, files, path);
-    if (file?.kind === 'image') return <VaultImage path={file.path} alt={alt ?? embed.target} width={width ? Number(width) : undefined} lazy />;
+    if (file?.kind === 'image') return <VaultImage path={file.path} alt={alt ?? embed.target} width={width ? Number(width) : undefined} thumbWidth={width ? Math.min(2048, Number(width) * 2) : undefined} lazy />;
     if (file?.kind === 'base') return <ErrorBoundary label="This base"><BaseDocument key={file.path} embedded path={file.path} from={path} defaultView={typeof node?.properties.dataBaseView === 'string' ? node.properties.dataBaseView : undefined} onOpenLink={onOpenLink} onRecover={onRecoverBase ?? bases?.onRecover} /></ErrorBoundary>;
     return <EmbedLink target={embed.target} found={Boolean(file)} onOpen={(newTab) => onOpenLink(embed.target, path, newTab)} />;
   },
