@@ -4,7 +4,7 @@ import type { PluginDisplays } from '../lib/pluginDisplay';
 import type { View } from '../lib/tabs';
 import { PreferenceIcon } from './settings/icons';
 import './workspace/creation.css';
-import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
+import { memo, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { TreeNode } from '../lib/tree';
 import { noteTitle } from '../lib/links';
 import { openClicks } from './workspace/clicks';
@@ -60,7 +60,7 @@ interface Props {
   calendar?: ReactNode;
 }
 
-export function Sidebar({ ref, ...props }: Props) {
+export const Sidebar = memo(function Sidebar({ ref, ...props }: Props) {
   const { vaultName, tree, selected, isFolderOpen, onToggleFolder, onCollapseFolders, onOpenNote, onHome, onNewNote, onOpenFolder, onSettings, onGraph, onCalendar, onLibrary, onQuests, onStatistics, onHabits, onNoteMenu, timer, calendar } = props;
   const [folderMenu, setFolderMenu] = useState<{ path: string; x: number; y: number; trigger: HTMLButtonElement }>();
   const search = props.plugins?.search === false ? undefined : props.onSearchFiles;
@@ -182,7 +182,7 @@ export function Sidebar({ ref, ...props }: Props) {
       </div>
     </nav>
   );
-}
+});
 
 interface ItemsProps {
   nodes: TreeNode[];

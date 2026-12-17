@@ -24,21 +24,17 @@ import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useS
 import { Calendar } from './components/Calendar';
 import { calendarDay, calendarZonePreference, systemCalendarZone } from './lib/calendarZone';
 import { calendarHours, type Hours } from './lib/schedule';
-import { CalendarView } from './components/calendar/CalendarView';
-import { BreakToast } from './components/calendar/BreakToast';
 import { chime } from './components/calendar/chime';
-import { applyBreakResponse, buildBreakAlert, deliverSystemNotification, isCurrentBreakAlert, testBreakAlert, type BreakAlert } from './components/calendar/notifications';
-import { FocusTimerSettings } from './components/settings/FocusTimerSettings';
+import { applyBreakResponse, buildBreakAlert, deliverSystemNotification, type BreakAlert } from './components/calendar/notifications';
 import { HabitPreferences } from './components/habits/HabitPreferences';
 import { taskRefs } from './components/calendar/taskRefs';
-import { TimerPill } from './components/calendar/Timer';
 import type { FocusHow } from './components/calendar/FocusMenu';
 import type { DeleteDailyTask, TaskChange, TaskChoice } from './components/calendar/types';
 import { useDailyCalendarImport } from './components/calendar/useDailyCalendarImport';
 import { useTaskPlans } from './components/calendar/useTaskPlans';
 import { reason, useNoteWriter } from './components/calendar/useNoteWriter';
-import { useNotificationWarning } from './components/calendar/useNotificationWarning';
-import { useTimer, type TimerDeps } from './components/calendar/useTimer';
+import { TimerProvider, useTimerController, useTimerFocusSession, type TimerDeps } from './components/calendar/useTimer';
+import { CalendarTimerBridge, FocusTimerSettingsBridge, SidebarTimerPill, TimerBreakToast, TimerTraySync } from './components/calendar/TimerHosts';
 import { GraphView } from './components/GraphView';
 import { NewNote } from './components/NewNote';
 import { NoteView } from './components/NoteView';
@@ -77,7 +73,6 @@ import { SettingsScreen, type SettingsDraft } from './components/SettingsScreen'
 import { Sidebar } from './components/Sidebar';
 import { NoteActionDialog, NoteMenu, type NoteAction } from './components/workspace/NoteActions';
 import { useTrayTaskColors } from './components/tray/useTrayTaskColors';
-import { useTrayBridge } from './components/tray/useTrayBridge';
 import { RightSidebar } from './components/workspace/RightSidebar';
 import { LanguageReviewSettings } from './components/language/LanguageReviewSettings';
 import { vaultReviewSettings, reviewPreferencesPatch } from './lib/assistant/types';
@@ -127,11 +122,11 @@ import { parseDay, taskLabel } from './lib/day';
 import { createDailyNoteReader, overlayDayProse } from './lib/dailyNoteIndex';
 import { addTask } from './lib/edits';
 import { addBlock, findTask, focusIdOf, hasTask, newTaskLabel } from './lib/timeblocks';
-import { dayKey, isRecentDay, type PendingBlock } from './lib/timer';
+import { dayKey, type PendingBlock } from './lib/timer';
 import type { GraphNode } from './lib/graph';
 import { buildVaultGraph } from './lib/graphData';
 import { DEFAULT_LIFETIME_YEARS, parseBirthDate, validLifetimeYears } from './lib/home';
-import { createLinkIndex } from './lib/linkIndex';
+import { createLinkIndex, type Backlink } from './lib/linkIndex';
 import { renameLinkEdits } from './lib/rename';
 import { DEFAULT_FILTERS, genreCounts, hiddenColumns, isLibraryLayout, kindOfPath, type LibraryLayout, type LibraryTab, type ListColumn } from './lib/library';
 import type { LibraryFilters } from './lib/library';
@@ -178,8 +173,11 @@ import {
   type View,
 } from './lib/tabs';
 import { useToday } from './lib/useToday';
-import { panelView, type TrayDestination } from './lib/tray';
+import type { TrayDestination } from './lib/tray';
 import { buildTree, countFolders } from './lib/tree';
+
+const EMPTY_BACKLINKS: Backlink[] = [];
+const EMPTY_GENRES: string[] = [];
 
 export function App() {
   const [setup, setSetup] = useState<'existing' | 'create'>();
@@ -657,7 +655,7 @@ export function App() {
     if (command === 'folder') sidebar.current?.newFolder();
     else sidebar.current?.focusFiles(command === 'reveal');
   };
-  const newNote = () => go({ kind: 'new', folder: creationFolder(preferences.fileDefaults, 'note', view.kind === 'note' ? view.path : undefined) });
+  const newNote = useCallback(() => go({ kind: 'new', folder: creationFolder(preferences.fileDefaults, 'note', currentNote) }), [go, preferences.fileDefaults, currentNote]);
   const createExplorerFolder = async (path: string) => {
     if (!vault) throw new Error('The open vault is unavailable.');
     await createFolder(path, vault);
@@ -970,12 +968,10 @@ export function App() {
     showBreakAlert(alert, round);
   }, [showBreakAlert]);
   const timerDeps = useMemo((): TimerDeps => ({ save: (state) => updateSettings({ timer: state }), write: writeBlock, chime, onEvent: handleTimerEvent }), [writeBlock, handleTimerEvent]);
-  const timer = useTimer(timerDeps, settings.timer, status?.state === 'open', plugins.timer);
-  const focusSession = plugins.timer && timer.state.session?.task.vault === vault ? timer.state.session : undefined;
-  const notificationWarning = useNotificationWarning(timer.state, !!focusSession);
-  if (breakAlert && (!plugins.timer || !isCurrentBreakAlert(breakAlert, timer.state))) setBreakAlert(undefined);
+  const timer = useTimerController(timerDeps, settings.timer, status?.state === 'open', plugins.timer);
+  const focusSession = useTimerFocusSession(timer, vault, plugins.timer);
   const handleBreakResponse = useEffectEvent((response: BreakResponse) => {
-    if (plugins.timer && applyBreakResponse(response, timer, vault, dayKey(focusToday))) setBreakAlert(undefined);
+    if (plugins.timer && applyBreakResponse(response, timer.getApi(), vault, dayKey(focusToday))) setBreakAlert(undefined);
   });
   useEffect(() => {
     if (!isTauri() || !vault) return;
@@ -989,7 +985,14 @@ export function App() {
     void stop.then(receive).catch(() => undefined);
     return () => { active = false; void stop.then(unlisten => unlisten()).catch(() => undefined); };
   }, [vault]);
-  useEffect(() => { timerBusy.current = Boolean(timer.state.session || timer.state.rest || timer.state.pending.length || timer.saveError); }, [timer.state, timer.saveError]);
+  useEffect(() => {
+    const syncBusy = () => {
+      const snap = timer.snapshot();
+      timerBusy.current = Boolean(snap.state.session || snap.state.rest || snap.state.pending.length || snap.saveError);
+    };
+    syncBusy();
+    return timer.subscribe(syncBusy);
+  }, [timer]);
   const [noteMenu, setNoteMenu] = useState<{ path: string; x: number; y: number; node?: GraphNode }>();
   const [noteAction, setNoteAction] = useState<{ path: string; action: Exclude<NoteAction, 'reveal'> }>();
   const [fileActionError, setFileActionError] = useState<string>();
@@ -1013,8 +1016,9 @@ export function App() {
       if (unsaved.length) throw new Error('Save or recover the unsaved notes before changing files.');
       await whenPathQueuesIdle();
       const isDaily = catalog.byPath.get(path)?.period === 'day';
-      const timerOwnsNote = timer.state.session?.task.path === path || timer.state.pending.some(block => block.task.path === path);
-      if (action === 'delete' && (timerOwnsNote || (isDaily && (timer.state.session || timer.state.pending.length)))) {
+      const timerState = timer.snapshot().state;
+      const timerOwnsNote = timerState.session?.task.path === path || timerState.pending.some(block => block.task.path === path);
+      if (action === 'delete' && (timerOwnsNote || (isDaily && (timerState.session || timerState.pending.length)))) {
         throw new Error('Finish the focus timer and resolve its pending time before deleting this note.');
       }
       if (action === 'delete') {
@@ -1174,7 +1178,8 @@ export function App() {
         const { path, text } = await changeDay(date, (t) => (choice.kind === 'new' && !hasTask(t, want) ? addTask(t, choice.category, choice.words, 0) : undefined), shownPath);
         const found = findTask(text, want);
         const task = { path, timeZone, day: dayKey(date), line: found.line, label: want.label, category: want.category, focusId: focusIdOf(found.text), vault };
-        timer.start(task, how?.mode ?? timer.state.prefs.mode, how?.minutes ?? timer.state.prefs.minutes);
+        const prefs = timer.snapshot().state.prefs;
+        timer.start(task, how?.mode ?? prefs.mode, how?.minutes ?? prefs.minutes);
         setCalendarWarning(undefined);
         setStartProblem(undefined);
       } catch (err) {
@@ -1203,38 +1208,21 @@ export function App() {
   const todayEntry = useMemo(() => dayOf(focusToday), [dayOf, focusToday]);
   const hasLoggedToday = useMemo(() => dayOf(now).day?.tasks.some((task) => task.minutes || task.blocks.length), [dayOf, now]);
   const rewardDate = formatDate(hasLoggedToday ? addDays(now, 1) : now, 'YYYY-MM-DD');
-  const unwritten = timer.state.pending.filter((block) => timer.failures.has(block.id)).length;
   const trayColors = useTrayTaskColors(plugins.menubar && plugins.periodic && plugins.calendar ? vault : undefined, vaultName, todayEntry.path, focusToday, resolveTaskPath, taskColor, calendarTimeZone);
-  const trayView = useMemo(
-    () =>
-      panelView({
-        vault: vaultName,
-        scope: vault,
-        options: { timer: plugins.timer, tasks: plugins.periodic, sound: pluginDisplay.menubar.sections.sound !== false, density: pluginDisplay.menubar.density },
-        navigation: { dailyNote: Boolean(vaultName && !setup && plugins.periodic), calendar: Boolean(vaultName && !setup && plugins.calendar) },
-        today: focusToday,
-        calendarTimeZone,
-        planColors: trayColors, taskColor,
-        path: todayEntry.path,
-        text: todayEntry.path === undefined ? undefined : texts.get(todayEntry.path),
-        day: todayEntry.day,
-        timer: timer.state,
-        unwritten,
-        problem: startProblem ?? (timer.saveError && `The timer couldn’t save itself: ${timer.saveError}`) ?? notificationWarning,
-      }),
-    [taskColor, trayColors, vault, vaultName, setup, pluginDisplay.menubar, plugins.timer, plugins.periodic, plugins.calendar, focusToday, calendarTimeZone, todayEntry, texts, timer.state, timer.saveError, unwritten, startProblem, notificationWarning],
-  );
+  const [menuBar, setMenuBar] = useState<{ problem?: string; retry: () => void }>({ retry: () => undefined });
+  const handleMenuBarChange = useCallback((next: { problem?: string; retry: () => void }) => {
+    setMenuBar((prev) => (prev.problem === next.problem && prev.retry === next.retry ? prev : next));
+  }, []);
   const startFromTray = useCallback((choice: TaskChoice, how: FocusHow) => void startTimer(focusToday, choice, how), [startTimer, focusToday]);
   // Opening the panel had it show today's list again; the start was on the day before's.
   const staleFromTray = useCallback(() => setStartProblem('The timer didn’t start: that list was another day’s. Today’s tasks are shown now.'), []);
-  const openFromTray = (destination: TrayDestination) => {
-    if (destination === 'daily-note' && trayView.navigation?.dailyNote) openPeriodicOrSay('day', focusToday);
-    if (destination === 'calendar' && trayView.navigation?.calendar) go({ kind: 'calendar' });
-  };
-  const menuBar = useTrayBridge(timer, trayView, { onStart: startFromTray, onStale: staleFromTray, onOpen: openFromTray }, !!vault && plugins.menubar);
+  const openFromTray = useCallback((destination: TrayDestination, navigation: { dailyNote: boolean; calendar: boolean }) => {
+    if (destination === 'daily-note' && navigation.dailyNote) openPeriodicOrSay('day', focusToday);
+    if (destination === 'calendar' && navigation.calendar) go({ kind: 'calendar' });
+  }, [focusToday, go, openPeriodicOrSay]);
   const textOf = useCallback((path: string) => texts.get(path), [texts]);
-  const openLocal = (path: string) => go({ kind: 'graph', center: path }, true);
-  const openNode = (node: GraphNode, newTab: boolean) => {
+  const openLocal = useCallback((path: string) => go({ kind: 'graph', center: path }, true), [go]);
+  const openNode = useCallback((node: GraphNode, newTab: boolean) => {
     if (node.kind === 'missing') {
       if (node.path && /\.md$/i.test(node.path)) go({ kind: 'new', folder: noteFolder(node.path), name: noteTitle(node.path) }, newTab);
       else go({ kind: 'missing', target: node.path ?? node.title }, newTab);
@@ -1242,9 +1230,75 @@ export function App() {
       graphPrefs.change('global', { ...graphPrefs.views.global, query: 'tag:' + node.title });
       go({ kind: 'graph' }, newTab);
     } else openNote(node.id, newTab);
-  };
-  const graphActions = { onVault: () => go({ kind: 'graph' }), onOpen: openNode, onLocal: openLocal, textOf, onRetry: graphPrefs.retry, saveError: graphPrefs.error,
-    onContextMenu: (node: GraphNode, x: number, y: number) => setNoteMenu({ path: node.path ?? node.title, x, y, node }) };
+  }, [go, graphPrefs, openNote]);
+  const onGraphVault = useCallback(() => go({ kind: 'graph' }), [go]);
+  const onGraphContextMenu = useCallback((node: GraphNode, x: number, y: number) => setNoteMenu({ path: node.path ?? node.title, x, y, node }), []);
+  const graphActions = useMemo(
+    () => ({ onVault: onGraphVault, onOpen: openNode, onLocal: openLocal, textOf, onRetry: graphPrefs.retry, saveError: graphPrefs.error, onContextMenu: onGraphContextMenu }),
+    [onGraphVault, openNode, openLocal, textOf, graphPrefs.retry, graphPrefs.error, onGraphContextMenu],
+  );
+  const onLocalGraphChange = useCallback((next: typeof graphPrefs.views.local) => graphPrefs.change('local', next), [graphPrefs]);
+  const localGraphControls = useMemo(
+    () => ({ ...graphActions, options: graphPrefs.views.local, onChange: onLocalGraphChange }),
+    [graphActions, graphPrefs.views.local, onLocalGraphChange],
+  );
+
+  // Stabilized callbacks & memoized props so memoized Sidebar, TabBar, RightSidebar, Home, and NoteView skip redundant re-renders.
+  const onAutosaveRecover = useCallback((path: string, draft: string, why: string) => showUnsaved(tab.id, path, draft, why), [showUnsaved, tab.id]);
+  const onSidebarCommands = useCallback(() => setCommandsOpen(true), []);
+  const onSidebarHome = useCallback((newTab?: boolean) => go(HOME, newTab), [go]);
+  const onSidebarNewNote = useCallback((folder?: string) => (folder === undefined ? newNote() : go({ kind: 'new', folder })), [go, newNote]);
+  const onSidebarOpenFolder = useCallback(() => openVaultManager(), [openVaultManager]);
+  const onSidebarSettings = useCallback((newTab?: boolean) => go({ kind: 'settings' }, newTab), [go]);
+  const onSidebarGraph = useCallback((newTab?: boolean) => go({ kind: 'graph' }, newTab), [go]);
+  const onSidebarCalendar = useCallback((newTab?: boolean) => go({ kind: 'calendar' }, newTab), [go]);
+  const onSidebarLibrary = useCallback((newTab?: boolean) => openLibrary('all', newTab), [openLibrary]);
+  const onSidebarQuests = useCallback((newTab?: boolean) => go({ kind: 'quests' }, newTab), [go]);
+  const onSidebarHabits = useCallback((newTab?: boolean) => go({ kind: 'habits' }, newTab), [go]);
+  const onSidebarStatistics = useCallback((newTab?: boolean) => go({ kind: 'statistics' }, newTab), [go]);
+  const onSidebarNoteMenu = useCallback((path: string, x: number, y: number) => { if (!/\.base$/i.test(path)) setNoteMenu({ path, x, y }); }, []);
+  const onSidebarSearchFiles = useCallback((folder?: string) => setFinder({ mode: 'search', folder }), []);
+  const onSidebarRevealInFinder = useCallback((path: string) => (vault ? revealFolder(vault, path) : Promise.resolve()), [vault]);
+  const onSidebarNewBase = useCallback(
+    (folder?: string) => go({ kind: 'new', item: 'base', folder: folder ?? creationFolder(preferences.fileDefaults, 'note', currentNote) }),
+    [go, preferences.fileDefaults, currentNote],
+  );
+  const onOpenTimerScreen = useCallback(() => go(plugins.calendar ? { kind: 'calendar' } : { kind: 'settings', section: 'timer' }), [go, plugins.calendar]);
+  const calendarHas = useCallback((period: Period, date: Date) => catalog.matches.has(periodKey(period, date)), [catalog.matches]);
+  const onTabActivate = useCallback((id: number) => update((prev) => activate(prev, id)), [update]);
+  const onTabClose = useCallback((id: number) => update((prev) => closeTab(prev, id)), [update]);
+  const onTabCloseOthers = useCallback((id: number) => update((prev) => closeOtherTabs(prev, id)), [update]);
+  const onTabPin = useCallback((id: number, pinned: boolean) => update((prev) => setPinned(prev, id, pinned)), [update]);
+  const onTabBack = useCallback(() => update((prev) => goBack(prev)), [update]);
+  const onTabForward = useCallback(() => update((prev) => goForward(prev)), [update]);
+  const dismissBreakAlert = useCallback(() => setBreakAlert(undefined), []);
+  const nextBreakAlertId = useCallback(() => { breakAlertSeq.current += 1; return breakAlertSeq.current; }, []);
+  const languageNoteContext = useMemo(
+    () => ({ enabled: plugins.language, settings: languageSettings, aiConfig: languageAiConfig, texts: languageScope.texts }),
+    [plugins.language, languageSettings, languageAiConfig, languageScope.texts],
+  );
+  const genreSuggestions = useMemo(
+    () => (mediaPage ? genreCounts(library.get(mediaPage.spec.kind) ?? []).map(([name]) => name) : EMPTY_GENRES),
+    [mediaPage, library],
+  );
+  const homeStats = useMemo(() => ({
+    notes: files.filter((file) => file.kind === 'note').length,
+    folders: countFolders(tree),
+    images: files.filter((file) => file.kind === 'image').length,
+  }), [files, tree]);
+  const allLibrary = useMemo(() => [...library.values()].flat(), [library]);
+  const activePeriodicWithFocus = useMemo((): PeriodicSpec | undefined => {
+    if (!periodicPage || view.kind !== 'note') return undefined;
+    return {
+      ...periodicPage,
+      focusToday,
+      focusSession,
+      focusThoughtRecord: agentCbt?.path === view.path ? agentCbt.token : undefined,
+      startThoughtRecord: agentCbt?.path === view.path && agentCbt.start ? agentCbt.token : undefined,
+      focusLanguage: periodicPage.period === 'day' && agentLanguage?.dateIso === formatDate(periodicPage.date, 'YYYY-MM-DD') ? agentLanguage.focus : undefined,
+    };
+  }, [periodicPage, view, focusToday, focusSession, agentCbt, agentLanguage]);
+  const activeBacklinks = frontNote === undefined ? EMPTY_BACKLINKS : (links.backlinks.get(frontNote) ?? EMPTY_BACKLINKS);
   if (!status) return null;
   const vaultPanel = vaultManager && <VaultManager current={vault} startCreating={vaultManager.create} requestedRoot={vaultManager.recent}
     onRun={switchVault} onClose={() => showVaultManager(undefined)} />;
@@ -1316,9 +1370,30 @@ export function App() {
     else if (plugins.periodic) openPeriodicOrSay('day', targetDate);
   };
   return (
-    <>
+    <TimerProvider controller={timer}>
+    <TimerTraySync
+      enabled={!!vault && plugins.menubar}
+      vault={vault}
+      vaultName={vaultName}
+      setup={setup}
+      menubarDisplay={pluginDisplay.menubar}
+      timerEnabled={plugins.timer}
+      periodicEnabled={plugins.periodic}
+      calendarEnabled={plugins.calendar}
+      focusToday={focusToday}
+      calendarTimeZone={calendarTimeZone}
+      trayColors={trayColors}
+      taskColor={taskColor}
+      todayEntry={todayEntry}
+      todayText={todayEntry.path === undefined ? undefined : texts.get(todayEntry.path)}
+      startProblem={startProblem}
+      onStart={startFromTray}
+      onStale={staleFromTray}
+      onOpenDestination={openFromTray}
+      onMenuBarChange={handleMenuBarChange}
+    />
     <ControlBridge host={{
-      root: status.root, timer, enabled: plugins.timer, settings: () => openSettingsSection('timer'),
+      root: status.root, get timer() { return timer.getApi(); }, enabled: plugins.timer, settings: () => openSettingsSection('timer'),
       notes: plugins.periodic ? {
         zone: calendarTimeZone, hidden: importRules.calendarOnlyCategories ?? [], editing: editingPath,
         path: (period, date) => periodicNotes.get(periodKey(period, date)),
@@ -1328,7 +1403,7 @@ export function App() {
     }} />
     <AgentAccessProvider key={status.root} host={{
       context: agentContext, plugins, dayOf, links, library, habits: habitCatalog.habits, quests, categories,
-      metrics: features.checkIns.metrics, scales: dailyFacts.scales, exclusions: inheritedExclusions, timer: timer.state, clock: timer, editing: editingPath, newDayText,
+      metrics: features.checkIns.metrics, scales: dailyFacts.scales, exclusions: inheritedExclusions, get timer() { return timer.getApi().state; }, get clock() { return timer.getApi(); }, editing: editingPath, newDayText,
       saved: indexSavedNote, folders, refresh,
       file: plan => runNoteAction(plan.action, plan.path, plan.name, plan.before),
       open: result => {
@@ -1369,7 +1444,7 @@ export function App() {
             }
           }} /></ErrorBoundary>}
         currentView={view.kind}
-        onCommands={() => setCommandsOpen(true)}
+        onCommands={onSidebarCommands}
         pluginDisplay={pluginDisplay}
         plugins={plugins}
         vaultName={status.name}
@@ -1378,35 +1453,35 @@ export function App() {
         isFolderOpen={explorer.isOpen}
         onToggleFolder={explorer.toggle}
         onCollapseFolders={explorer.collapseAll}
-        onSearchFiles={plugins.search ? (folder) => setFinder({ mode: 'search', folder }) : undefined}
+        onSearchFiles={plugins.search ? onSidebarSearchFiles : undefined}
         onOpenNote={openNote}
-        onHome={(newTab) => go(HOME, newTab)}
-        onNewNote={(folder) => folder === undefined ? newNote() : go({ kind: 'new', folder })}
+        onHome={onSidebarHome}
+        onNewNote={onSidebarNewNote}
         folderParent={creationFolder(preferences.fileDefaults, 'folder', currentNote)}
         onCreateFolder={createExplorerFolder}
         onRevealFolder={revealExplorerFolder}
-        onRevealInFinder={(path) => revealFolder(status.root, path)}
+        onRevealInFinder={onSidebarRevealInFinder}
         onMoveNote={moveFromExplorer}
-        onNewBase={plugins.bases ? (folder) => go({ kind: 'new', item: 'base', folder: folder ?? creationFolder(preferences.fileDefaults, 'note', view.kind === 'note' ? view.path : undefined) }) : undefined}
-        onOpenFolder={() => openVaultManager()}
-        onSettings={(newTab) => go({ kind: 'settings' }, newTab)}
-        onGraph={(newTab) => go({ kind: 'graph' }, newTab)}
-        onCalendar={(newTab) => go({ kind: 'calendar' }, newTab)}
-        onLibrary={(newTab) => openLibrary('all', newTab)}
-        onQuests={(newTab) => go({ kind: 'quests' }, newTab)}
-        onHabits={(newTab) => go({ kind: 'habits' }, newTab)}
-        onStatistics={(newTab) => go({ kind: 'statistics' }, newTab)}
-        onNoteMenu={(path, x, y) => { if (!/\.base$/i.test(path)) setNoteMenu({ path, x, y }); }}
-        timer={plugins.timer && <TimerPill timer={timer} onOpen={() => go(plugins.calendar ? { kind: 'calendar' } : { kind: 'settings', section: 'timer' })} />}
+        onNewBase={plugins.bases ? onSidebarNewBase : undefined}
+        onOpenFolder={onSidebarOpenFolder}
+        onSettings={onSidebarSettings}
+        onGraph={onSidebarGraph}
+        onCalendar={onSidebarCalendar}
+        onLibrary={onSidebarLibrary}
+        onQuests={onSidebarQuests}
+        onHabits={onSidebarHabits}
+        onStatistics={onSidebarStatistics}
+        onNoteMenu={onSidebarNoteMenu}
+        timer={plugins.timer && <SidebarTimerPill onOpen={onOpenTimerScreen} />}
         calendar={
           plugins.periodic && <Calendar
             calendarEnabled={plugins.calendar}
             month={month}
             onMonthChange={setMonth}
-            has={(period, date) => catalog.matches.has(periodKey(period, date))}
+            has={calendarHas}
             selected={view.kind === 'note' ? catalog.byPath.get(view.path) : undefined}
             onOpen={openPeriodicOrSay}
-            onOpenCalendar={(newTab) => go({ kind: 'calendar' }, newTab)}
+            onOpenCalendar={onSidebarCalendar}
           />
         }
       />}
@@ -1414,39 +1489,26 @@ export function App() {
         <TabBar
           agentStatus={<AgentStatus />}
           ws={ws}
-          onActivate={(id) => update((prev) => activate(prev, id))}
-          onClose={(id) => update((prev) => closeTab(prev, id))}
-          onCloseOthers={(id) => update((prev) => closeOtherTabs(prev, id))}
-          onPin={(id, pinned) => update((prev) => setPinned(prev, id, pinned))}
+          onActivate={onTabActivate}
+          onClose={onTabClose}
+          onCloseOthers={onTabCloseOthers}
+          onPin={onTabPin}
           onNewTab={newTab}
-          onBack={() => update((prev) => goBack(prev))}
-          onForward={() => update((prev) => goForward(prev))}
+          onBack={onTabBack}
+          onForward={onTabForward}
           leftOpen={leftOpen}
           onToggleLeft={toggleLeft}
           rightOpen={right.open}
           onToggleRight={toggleRight}
         />
-        {breakAlert && (
-          <BreakToast
-            key={breakAlert.id}
-            alert={breakAlert}
-            rest={timer.state.rest}
-            onStartBreak={(seconds, kind) => timer.startRest(seconds, kind)}
-            onSkipBreak={() => {
-              if (timer.state.rest) timer.endRest();
-              else if (timer.state.pendingBreak) timer.skipBreakToFocus();
-            }}
-            onStartNext={() => {
-              const last = timer.state.lastTask;
-              if (last && last.vault === vault && isRecentDay(last.day, dayKey(focusToday))) {
-                timer.start(last, 'pomodoro', timer.state.prefs.minutes);
-              }
-            }}
-            onPause={timer.pause}
-            onDismiss={() => setBreakAlert(undefined)}
-          />
-        )}
-        <AutosaveRecovery value={(path, draft, why) => showUnsaved(tab.id, path, draft, why)}>
+        <TimerBreakToast
+          alert={breakAlert}
+          enabled={plugins.timer}
+          vault={vault}
+          focusToday={focusToday}
+          onDismiss={dismissBreakAlert}
+        />
+        <AutosaveRecovery value={onAutosaveRecover}>
         <main className={view.kind === 'graph' ? 'main is-graph' : view.kind === 'settings' ? 'main is-preferences' : view.kind === 'calendar' ? 'main is-calendar' : 'main'} ref={main} onScroll={onMainScroll} inert={fileBusy}>
           {/* Only the tab in front is drawn, afresh for each tab: an editor leaving saves as it goes. */}
           <Fragment key={tab.id}>
@@ -1465,18 +1527,14 @@ export function App() {
                 sections={visibleHomeSections(homeSections, plugins)}
                 statisticsEnabled={plugins.statistics}
                 vaultName={status.name}
-                stats={{
-                  notes: files.filter((file) => file.kind === 'note').length,
-                  folders: countFolders(tree),
-                  images: files.filter((file) => file.kind === 'image').length,
-                }}
+                stats={homeStats}
                 today={todayNote.date}
                 todayNote={todayNote}
                 days={dailyNotes}
                 dayOf={dayOf}
                 exists={exists}
                 scales={dailyFacts.scales}
-                library={[...library.values()].flat()}
+                library={allLibrary}
                 lifetimeYears={lifetimeYears} birthDate={birthDate}
                 onOpenNote={openNote}
                 onOpenPeriod={openPeriodicOrSay}
@@ -1520,16 +1578,14 @@ export function App() {
                 onRename={() => chooseNoteAction(view.path, 'rename')}
                 onSaved={noteSaved}
                 onLanguageSaved={indexSavedNote}
-                languageNote={{ enabled: plugins.language, settings: languageSettings, aiConfig: languageAiConfig, texts }}
+                languageNote={languageNoteContext}
                 onRefreshVault={refresh}
                 onOpenSettings={openSettingsSection}
-                onUnsaved={(path, text, message) => showUnsaved(tab.id, path, text, message)}
+                onUnsaved={onAutosaveRecover}
                 linkTargets={linkTargets}
-                periodic={periodicPage ? { ...periodicPage, focusToday,
-                  focusSession,
-                  focusThoughtRecord: agentCbt?.path === view.path ? agentCbt.token : undefined, startThoughtRecord: agentCbt?.path === view.path && agentCbt.start ? agentCbt.token : undefined, focusLanguage: periodicPage.period === 'day' && agentLanguage?.dateIso === formatDate(periodicPage.date, 'YYYY-MM-DD') ? agentLanguage.focus : undefined } : undefined}
+                periodic={activePeriodicWithFocus}
                 media={mediaPage}
-                genreSuggestions={mediaPage ? genreCounts(library.get(mediaPage.spec.kind) ?? []).map(([name]) => name) : []}
+                genreSuggestions={genreSuggestions}
                 onManageHabits={() => go({ kind: 'habits' })}
                 onMeasureHabit={(date, habit, expected, value) => habitActions.onMeasure(date, habit, expected, value, view.path)}
                 onHabitToggle={async (date, id, expected) => {
@@ -1550,13 +1606,12 @@ export function App() {
               </BasesProvider></SearchVaultContext>
             )}
             {view.kind === 'calendar' && (
-              <CalendarView occurrenceNotes={occurrenceNotes} key={String(plugins.periodic)} periodicEnabled={plugins.periodic} calendarImport={importRules} onOpenLinkedNote={openNote} dayHours={dayHours} onSaveDayHours={saveDayHours} weekNote={(date) => weekOf(date).path} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone}
+              <CalendarTimerBridge occurrenceNotes={occurrenceNotes} key={String(plugins.periodic)} periodicEnabled={plugins.periodic} calendarImport={importRules} onOpenLinkedNote={openNote} dayHours={dayHours} onSaveDayHours={saveDayHours} weekNote={(date) => weekOf(date).path} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone}
                 timerEnabled={plugins.timer}
                 dayOf={dayOf}
                 textOf={textOf}
                 resolveTaskPath={resolveTaskPath}
                 categories={categories}
-                timer={timer}
                 onStartTimer={(date, choice, how) => void startTimer(date, choice, how)}
                 onOpenDay={(date) => openPeriodicOrSay('day', date)}
                 onWrite={writeDay}
@@ -1607,21 +1662,19 @@ export function App() {
               menuBarNotice={menuBar.problem && <p className="preferences-error" role="alert">{menuBar.problem} <button type="button" className="quiet-button" onClick={menuBar.retry}>Retry menu bar</button></p>}
               habitSettings={<HabitPreferences habits={habitCatalog.habits} problems={habitCatalog.problems} days={recordedDays} today={todayNote.date} areas={rewards?.areas} onOpenNote={openNote} {...habitActions} />}
               timerSettings={() => (
-                <FocusTimerSettings
+                <FocusTimerSettingsBridge
                   key={focusToday.getTime()}
-                  timer={timer}
+                  vault={vault}
+                  timerEnabled={plugins.timer}
                   tasks={taskRefs(todayEntry, todayEntry.path ? texts.get(todayEntry.path) : undefined)}
                   categories={categories}
                   timeZone={calendarTimeZone}
                   onStart={(choice) => void startTimer(focusToday, choice)}
-                  startProblem={startProblem ?? notificationWarning}
+                  startProblem={startProblem}
                   days={dailyNotes}
                   today={todayNote.date}
-                  onTestNotification={() => {
-                    breakAlertSeq.current += 1;
-                    const alert = testBreakAlert(breakAlertSeq.current, timer.state.prefs.rest);
-                    showBreakAlert(alert);
-                  }}
+                  nextAlertId={nextBreakAlertId}
+                  onShowTestAlert={showBreakAlert}
                   onOpenStatistics={plugins.statistics ? () => go({ kind: 'statistics' }) : undefined}
                 />
               )}
@@ -1642,9 +1695,9 @@ export function App() {
         <RightSidebar shortcuts={<PluginShortcuts destinations={rightDestinations} current={view.kind} />}
           graphEnabled={plugins.graph}
           note={frontNote}
-          backlinks={frontNote === undefined ? [] : (links.backlinks.get(frontNote) ?? [])}
+          backlinks={activeBacklinks}
           graph={local}
-          graphControls={{ ...graphActions, options: graphPrefs.views.local, onChange: (next) => graphPrefs.change('local', next) }}
+          graphControls={localGraphControls}
           closed={right.closed}
           onTogglePanel={togglePanel}
           onOpen={openNote}
@@ -1652,6 +1705,6 @@ export function App() {
       )}
     </div></CategoryColors.Provider></PluginDisplayProvider>
     </AgentAccessProvider>
-    </>
+    </TimerProvider>
   );
 }

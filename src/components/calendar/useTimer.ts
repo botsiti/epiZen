@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { createContext, createElement, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   cancel,
   clearTask,
@@ -26,6 +26,7 @@ import {
   type TimerEvent,
   type TimerMode,
   type TimerPrefs,
+  type Session,
   type TimerState,
   type TimerTask,
 } from '../../lib/timer';
@@ -49,7 +50,7 @@ export interface TimerView {
   saveError?: string;
 }
 
-export interface TimerApi extends TimerView {
+export interface TimerActions {
   start: (task: TimerTask, mode: TimerMode, minutes: number) => void;
   pause: () => void;
   resume: () => void;
@@ -78,6 +79,41 @@ export interface TimerApi extends TimerView {
   tick: () => void;
 }
 
+export interface TimerApi extends TimerView, TimerActions {}
+
+export interface TimerController extends TimerActions {
+  subscribe: (listener: () => void) => () => void;
+  snapshot: () => TimerView;
+  getApi: () => TimerApi;
+}
+
+/** True when only `session.heartbeat` changed (30s persistence beat that no UI renders). */
+function isHeartbeatOnly(prev: TimerState, next: TimerState): boolean {
+  if (
+    prev.rest !== next.rest ||
+    prev.pendingBreak !== next.pendingBreak ||
+    prev.pending !== next.pending ||
+    prev.prefs !== next.prefs ||
+    prev.lastTask !== next.lastTask ||
+    prev.cycleCount !== next.cycleCount
+  ) return false;
+  const a = prev.session;
+  const b = next.session;
+  if (!a || !b) return a === b;
+  return (
+    a.id === b.id &&
+    a.mode === b.mode &&
+    a.task === b.task &&
+    a.startedAt === b.startedAt &&
+    a.segmentStartedAt === b.segmentStartedAt &&
+    a.stretchStartedAt === b.stretchStartedAt &&
+    a.pausedAt === b.pausedAt &&
+    a.accumulated === b.accumulated &&
+    a.planned === b.planned &&
+    a.sleepGap === b.sleepGap
+  );
+}
+
 /**
  * Runs the timer: applies its pure steps (src/lib/timer.ts), saves every new state to the
  * app's settings, and only once a state is saved writes the blocks it owes, so a block is on
@@ -96,6 +132,7 @@ class TimerRuntime {
   private saveError: string | undefined;
   private loaded = false;
   private enabled = true;
+  private interval: ReturnType<typeof setInterval> | undefined;
   private deps: TimerDeps;
 
   constructor(deps: TimerDeps) {
@@ -111,15 +148,35 @@ class TimerRuntime {
     this.enabled = enabled;
     // Switching to a vault without this plugin pauses the old session, retaining its time.
     if (!enabled && this.loaded && this.state.session && !this.state.session.pausedAt) this.set(pause(this.state, Date.now()));
+    this.syncClock();
     if (enabled && this.loaded) this.flush(this.state);
+  }
+
+  dispose() {
+    if (this.interval !== undefined) {
+      clearInterval(this.interval);
+      this.interval = undefined;
+    }
+  }
+
+  private syncClock() {
+    const running = this.enabled && Boolean(this.state.session ?? this.state.rest);
+    if (running && this.interval === undefined) {
+      this.interval = setInterval(() => this.tick(), 1000);
+    } else if (!running && this.interval !== undefined) {
+      clearInterval(this.interval);
+      this.interval = undefined;
+    }
   }
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    return () => this.listeners.delete(listener);
   };
 
-  snapshot = () => this.view;
+  snapshot = (): TimerView => this.view;
+
+  liveView = (): TimerView => ({ state: this.state, failures: new Map(this.failures), saveError: this.saveError });
 
   private emit() {
     this.view = { state: this.state, failures: new Map(this.failures), saveError: this.saveError };
@@ -131,6 +188,7 @@ class TimerRuntime {
     if (this.loaded) return;
     this.loaded = true;
     this.state = restore(readTimer(stored), Date.now());
+    this.syncClock();
     this.emit();
     // Saved even when nothing changed: the save writes the blocks owed from before the app closed.
     this.save(this.state);
@@ -153,8 +211,11 @@ class TimerRuntime {
 
   private set(next: TimerState) {
     if (next === this.state) return;
+    const heartbeatOnly = isHeartbeatOnly(this.state, next);
     this.state = next;
-    this.emit();
+    this.syncClock();
+    // 30-second heartbeats persist crash/sleep-gap recovery state without re-rendering any React tree.
+    if (!heartbeatOnly) this.emit();
     this.save(next);
   }
 
@@ -247,27 +308,20 @@ class TimerRuntime {
 }
 
 /**
- * The focus timer for the whole app. `stored` is the timer as the settings held it at startup,
- * read once `ready`.
+ * Creates a stable TimerController without subscribing the caller to timer state updates.
+ * Pass it to `<TimerProvider>` so only leaf timer UIs re-render on timer transitions.
  */
-export function useTimer(deps: TimerDeps, stored: unknown, ready: boolean, enabled = true): TimerApi {
+export function useTimerController(deps: TimerDeps, stored: unknown, ready: boolean, enabled = true): TimerController {
   const [runtime] = useState(() => new TimerRuntime(deps));
   useLayoutEffect(() => runtime.setDeps(deps), [runtime, deps]);
   useEffect(() => runtime.setEnabled(enabled), [runtime, enabled]);
   useEffect(() => {
     if (ready && enabled) runtime.load(stored);
   }, [runtime, ready, stored, enabled]);
-  const view = useSyncExternalStore(runtime.subscribe, runtime.snapshot);
-  const running = Boolean(view.state.session ?? view.state.rest);
-  useEffect(() => {
-    if (!running || !enabled) return;
-    const timer = setInterval(() => runtime.tick(), 1000);
-    return () => clearInterval(timer);
-  }, [runtime, running, enabled]);
+  useEffect(() => () => runtime.dispose(), [runtime]);
 
-  return useMemo(
-    (): TimerApi => ({
-      ...view,
+  return useMemo((): TimerController => {
+    const actions: TimerActions = {
       holdWrites: () => runtime.holdWrites(),
       moveNote: (vault, from, to) => runtime.moveNote(vault, from, to),
       start: (task, mode, minutes) => runtime.apply((state, now) => start(state, now, { id: crypto.randomUUID(), task, mode, minutes })),
@@ -289,7 +343,48 @@ export function useTimer(deps: TimerDeps, stored: unknown, ready: boolean, enabl
       retask: (path, before, after) => runtime.apply((state) => retask(state, path, before, after)),
       clearTask: (path, target) => runtime.clearTask(path, target),
       tick: () => runtime.tick(),
-    }),
-    [runtime, view],
+    };
+    return {
+      ...actions,
+      subscribe: runtime.subscribe,
+      snapshot: runtime.snapshot,
+      getApi: (): TimerApi => ({ ...runtime.liveView(), ...actions }),
+    };
+  }, [runtime]);
+}
+
+const TimerContext = createContext<TimerController | undefined>(undefined);
+
+export function TimerProvider({ controller, children }: { controller: TimerController; children: ReactNode }) {
+  return createElement(TimerContext.Provider, { value: controller }, children);
+}
+
+/** Subscribes a leaf component to timer UI state updates (never fires on 30-second heartbeats). */
+export function useTimerStore(explicit?: TimerController): TimerApi {
+  const fromContext = useContext(TimerContext);
+  const controller = explicit ?? fromContext;
+  if (!controller) throw new Error('useTimerStore must be used inside TimerProvider');
+  const view = useSyncExternalStore(controller.subscribe, controller.snapshot);
+  return useMemo((): TimerApi => ({ ...controller, ...view }), [controller, view]);
+}
+
+/** Subscribes strictly to the active focus session for a vault (ignores rest, pending writes, prefs, and 30s heartbeats). */
+export function useTimerFocusSession(controller: TimerController, vault: string | undefined, enabled: boolean): Session | undefined {
+  return useSyncExternalStore(
+    controller.subscribe,
+    () => {
+      if (!enabled || !vault) return undefined;
+      const session = controller.snapshot().state.session;
+      return session?.task.vault === vault ? session : undefined;
+    },
   );
+}
+
+/**
+ * The focus timer for the whole app. `stored` is the timer as the settings held it at startup,
+ * read once `ready`.
+ */
+export function useTimer(deps: TimerDeps, stored: unknown, ready: boolean, enabled = true): TimerApi {
+  const controller = useTimerController(deps, stored, ready, enabled);
+  return useTimerStore(controller);
 }

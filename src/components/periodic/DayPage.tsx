@@ -1,7 +1,7 @@
 import { NoteViewToggle } from '../editor/NoteViewToggle';
 import { useAutosave } from '../useAutosave';
 import { PluginAppearance, PluginSurface, usePluginDisplay } from '../workspace/PluginDisplay';
-import { useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { memo, useCallback, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { HabitIcon } from '../habits/HabitIcon';
 import { HabitValueControl } from '../habits/HabitValueControl';
 import { habitTone } from '../../lib/habitStyle';
@@ -74,7 +74,11 @@ export function DayPage({ spec, path, text, actions }: Props) {
     if (language) setTab('Language');
   }
   const effectiveLanguageFocus = localLanguageFocus ?? spec.focusLanguage;
-  const openLessonInLanguageTab = (lesson: LanguageLesson, studyNoteProposal?: StudyNoteProposal) => {
+  const choose = useCallback((next: Tab) => {
+    lastTab = next;
+    setTab(next);
+  }, []);
+  const openLessonInLanguageTab = useCallback((lesson: LanguageLesson, studyNoteProposal?: StudyNoteProposal) => {
     localLanguageToken.current += 1;
     setLocalLanguageFocus({
       token: localLanguageToken.current,
@@ -83,7 +87,7 @@ export function DayPage({ spec, path, text, actions }: Props) {
       ...(studyNoteProposal ? { studyNoteProposal } : {}),
     });
     choose('Language');
-  };
+  }, [choose]);
   // The thought-record wizard: open on a record to edit it, or on nothing for a new one.
   const [wizard, setWizard] = useState<{ record?: ThoughtRecord }>();
   const [seenStart, setSeenStart] = useState<number>();
@@ -91,13 +95,13 @@ export function DayPage({ spec, path, text, actions }: Props) {
     setSeenStart(spec.startThoughtRecord);
     if (spec.features?.thoughtRecords !== false && !wizard) setWizard({});
   }
-  const choose = (next: Tab) => {
-    lastTab = next;
-    setTab(next);
-  };
   const habits = spec.features?.habits !== false;
   const thoughtRecords = spec.features?.thoughtRecords !== false;
-  const tabs = TABS.filter((item) => (habits || item !== 'Habits') && (thoughtRecords || item !== 'CBT') && (spec.features?.quests !== false || item !== 'Quests') && (language || item !== 'Language'));
+  const questsEnabled = spec.features?.quests !== false;
+  const tabs = useMemo(
+    () => TABS.filter((item) => (habits || item !== 'Habits') && (thoughtRecords || item !== 'CBT') && (questsEnabled || item !== 'Quests') && (language || item !== 'Language')),
+    [habits, thoughtRecords, questsEnabled, language],
+  );
   const activeTab = tabs.includes(tab) ? tab : 'Overview';
   const { date } = spec;
   const done = day.numbers.done;
@@ -107,7 +111,10 @@ export function DayPage({ spec, path, text, actions }: Props) {
   const canFocus = spec.focusToday ? sameDay(date, spec.focusToday) : isToday;
   const session = actions.focusEnabled !== false && spec.focusSession;
   const line = session ? sessionTaskLine(session.task, sourceDay.tasks, path, date) : undefined;
-  const taskActions = session && line !== undefined ? { ...actions, activeFocus: { line, session } } : actions;
+  const taskActions = useMemo(
+    () => (session && line !== undefined ? { ...actions, activeFocus: { line, session } } : actions),
+    [actions, session, line],
+  );
 
   return (
     <article className="periodic" data-testid="periodic" data-period="day" data-path={path}>
@@ -314,7 +321,7 @@ function YesterdayGaps({ spec, onOpen }: { spec: PeriodicSpec; onOpen: () => voi
   );
 }
 
-function Overview({
+const Overview = memo(function Overview({
   day,
   spec,
   actions,
@@ -393,7 +400,7 @@ function Overview({
       {open && <TaskActions key={`${open.kind}-${open.task.line}`} open={open} tasks={day.tasks} isToday={isToday} categories={spec.categories} actions={actions} onOpen={setOpen} />}
     </>
   );
-}
+});
 
 function SplitBar({ main, recovery }: { main: number; recovery: number }) {
   const total = main + recovery;
@@ -506,9 +513,13 @@ function NumberField({ value, min, max, step, onCommit, label, suffix }: { value
 }
 
 /** Time logged by category: a ring of arcs with the total inside, and the categories beside it. */
-function TimeCard({ day }: { day: Day }) {
+const TimeCard = memo(function TimeCard({ day }: { day: Day }) {
   const taskColor = useTaskColor();
   const total = day.totals.logged;
+  const donutParts = useMemo(
+    () => day.byCategory.map(([meta, minutes]) => ({ color: taskColor(meta.name), value: minutes, label: `${meta.name} ${formatMinutes(minutes)}` })),
+    [day.byCategory, taskColor],
+  );
   return (
     <div className="card glass rise" style={order(5)} data-testid="time-card">
       <p className="tile-label">Where the time went</p>
@@ -517,7 +528,7 @@ function TimeCard({ day }: { day: Day }) {
           <Donut
             size={168}
             width={14}
-            parts={day.byCategory.map(([meta, minutes]) => ({ color: taskColor(meta.name), value: minutes, label: `${meta.name} ${formatMinutes(minutes)}` }))}
+            parts={donutParts}
             center={
               <>
                 <span className="ring-number">{formatMinutes(total)}</span>
@@ -540,7 +551,7 @@ function TimeCard({ day }: { day: Day }) {
       )}
     </div>
   );
-}
+});
 
 /** What a right-click on a task opened: its menu, or the dialog one of the menu's items opened. */
 type Open = { kind: 'menu'; x: number; y: number; task: DayTask } | { kind: 'edit'; task: DayTask } | { kind: 'delete'; task: DayTask };
@@ -691,7 +702,7 @@ function DailyHabit({ habit, definition, stats, color, date, actions }: {
   </div>;
 }
 
-function HabitsTab({ day, spec, actions }: { day: Day; spec: PeriodicSpec; actions: PeriodicActions }) {
+const HabitsTab = memo(function HabitsTab({ day, spec, actions }: { day: Day; spec: PeriodicSpec; actions: PeriodicActions }) {
   const progress = (day.habits.length ? `${day.totals.habitsDone} of ${day.totals.habits} completed` : 'No habits scheduled for this day.') + (day.habitRewardXp ? ` · +${day.habitRewardXp} XP` : '');
   return <Section title="Daily habits" note={progress} i={6} testId="daily-habits"
     action={actions.onManageHabits && <button type="button" className="nav-chip" onClick={actions.onManageHabits}>Manage habits</button>}>
@@ -702,7 +713,7 @@ function HabitsTab({ day, spec, actions }: { day: Day; spec: PeriodicSpec; actio
         stats={stats} color={definition ? habitTone(definition.id, definition.color) : habitColor(i)} actions={actions} />;
     })}</div>
   </Section>;
-}
+});
 
 function StreamTab({ day, actions, onOpen, thoughtRecords }: { day: Day; actions: PeriodicActions; onOpen: (record?: ThoughtRecord) => void; thoughtRecords: boolean }) {
   const display = usePluginDisplay('cbt');

@@ -56,6 +56,17 @@ function CyclePips({
   );
 }
 
+const stretchFormatters = new Map<string, Intl.DateTimeFormat>();
+function formatStretchTime(ms: number, timeZone?: string): string {
+  const key = timeZone ?? '';
+  let fmt = stretchFormatters.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone });
+    stretchFormatters.set(key, fmt);
+  }
+  return fmt.format(ms);
+}
+
 /** The session readout is shared by Calendar and Focus timer preferences. */
 export function TimerCard({ timer, tasks, categories, onStart, timeZone }: CardProps) {
   const toneOf = useTaskColor();
@@ -63,7 +74,7 @@ export function TimerCard({ timer, tasks, categories, onStart, timeZone }: CardP
   const { state } = timer;
   const { session, rest, pendingBreak, prefs } = state;
   const counting = Boolean(rest ?? (session && session.pausedAt === undefined));
-  const now = useNow(counting, 250);
+  const now = useNow(counting, 1000);
   const [picking, setPicking] = useState(false);
   const [confirmingRunaway, setConfirmingRunaway] = useState(false);
   const [trimInput, setTrimInput] = useState('45');
@@ -117,7 +128,7 @@ export function TimerCard({ timer, tasks, categories, onStart, timeZone }: CardP
             ? 'Long'
             : 'Rest'
           : undefined;
-  const since = session && new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(session.stretchStartedAt);
+  const since = session && formatStretchTime(session.stretchStartedAt, timeZone);
   const progress = duration ? Math.max(0, Math.min(100, (1 - seconds / duration) * 100)) : undefined;
   const showCycle = mode === 'pomodoro' || Boolean(rest) || Boolean(pendingBreak);
   const shortMin = Math.max(1, Math.round(prefs.rest / 60));
@@ -477,7 +488,7 @@ export function TimerPill({ timer, onOpen }: { timer: TimerApi; onOpen: () => vo
   const display = usePluginDisplay('timer');
   const { session, rest, pendingBreak } = timer.state;
   const counting = Boolean(rest ?? (session && session.pausedAt === undefined));
-  const now = useNow(counting, 250);
+  const now = useNow(counting, 1000);
   const unwritten = timer.state.pending.some((block) => timer.failures.has(block.id));
   if (!session && !rest && !pendingBreak && !unwritten) return null;
   const tone = session ? toneOf(session.task.category) : rest || pendingBreak ? REST_TONE : 'var(--text-muted)';

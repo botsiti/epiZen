@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { onAgentRequest, replyToAgent, startAgentAccess, stopAgentAccess } from '../../lib/api';
 import { createSession, type Access, type Review } from '../../lib/connector/session';
 import { LibraryDialog } from '../library/LibraryDialog';
@@ -87,8 +87,24 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
     catch (e) { setError(reason(e)); }
     finally { setBusy(false); }
   };
-  const controls = { name: host.context.root.split('/').at(-1)!, mode, modeChange: setMode, enabled, busy, error,
-    connect: () => void connect(), disconnect: () => void disconnect(), proposal, resolve: (yes: boolean) => void resolve(yes) };
+  const handlers = useRef({ connect, disconnect, resolve });
+  useLayoutEffect(() => { handlers.current = { connect, disconnect, resolve }; });
+  const triggerConnect = useCallback(() => { void handlers.current.connect(); }, []);
+  const triggerDisconnect = useCallback(() => { void handlers.current.disconnect(); }, []);
+  const triggerResolve = useCallback((yes: boolean) => { void handlers.current.resolve(yes); }, []);
+  const vaultLabel = host.context.root.split('/').at(-1)!;
+  const controls = useMemo((): Controls => ({
+    name: vaultLabel,
+    mode,
+    modeChange: setMode,
+    enabled,
+    busy,
+    error,
+    connect: triggerConnect,
+    disconnect: triggerDisconnect,
+    proposal,
+    resolve: triggerResolve,
+  }), [vaultLabel, mode, enabled, busy, error, triggerConnect, triggerDisconnect, proposal, triggerResolve]);
   return <AccessContext value={controls}>{children}</AccessContext>;
 }
 

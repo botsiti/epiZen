@@ -1,9 +1,10 @@
+import { memo } from 'react';
 import type { Backlink } from '../lib/linkIndex';
 import { noteFolder, noteTitle } from '../lib/links';
 import { openClicks } from './workspace/clicks';
 
 /** The notes that link to this one, each with the line that does. `newTab` for a ⌘-click or a middle click. */
-export function Backlinks({ links, onOpen }: { links: Backlink[]; onOpen: (path: string, newTab: boolean) => void }) {
+export const Backlinks = memo(function Backlinks({ links, onOpen }: { links: Backlink[]; onOpen: (path: string, newTab: boolean) => void }) {
   return (
     <div className="backlinks" data-testid="backlinks" data-count={links.length}>
       {links.length ? (
@@ -23,4 +24,4 @@ export function Backlinks({ links, onOpen }: { links: Backlink[]; onOpen: (path:
       )}
     </div>
   );
-}
+});

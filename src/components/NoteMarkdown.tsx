@@ -1,6 +1,6 @@
 import { SearchVaultContext } from './workspace/searchContext';
 import { EmbeddedSearch } from './workspace/EmbeddedSearch';
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, memo, useContext, useMemo, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { VaultFile } from '../lib/api';
@@ -91,9 +91,17 @@ const components: Components = {
     return <EmbedLink target={embed.target} found={Boolean(file)} onOpen={(newTab) => onOpenLink(embed.target, path, newTab)} />;
   },
 };
-export function NoteMarkdown(props: Props) {
-  return <Context.Provider value={props}><div className="note-body"><Markdown remarkPlugins={remarkPlugins} urlTransform={urlTransform} components={components}>{props.body}</Markdown></div></Context.Provider>;
-}
+export const NoteMarkdown = memo(function NoteMarkdown({ path, body, files, onOpenLink, onChangeBase, onRecoverBase }: Props) {
+  const ctx = useMemo(
+    (): Props => ({ path, body, files, onOpenLink, onChangeBase, onRecoverBase }),
+    [path, body, files, onOpenLink, onChangeBase, onRecoverBase],
+  );
+  const rendered = useMemo(
+    () => <Markdown remarkPlugins={remarkPlugins} urlTransform={urlTransform} components={components}>{body}</Markdown>,
+    [body],
+  );
+  return <Context.Provider value={ctx}><div className="note-body">{rendered}</div></Context.Provider>;
+});
 function EmbedLink({ target, found, onOpen }: { target: string; found: boolean; onOpen: (newTab: boolean) => void }): ReactNode {
   return <a href="#" className={found ? 'wikilink' : 'wikilink is-missing'} data-wikilink={target} {...openClicks(onOpen)}>{target}</a>;
 }
