@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createNote, fetchImageIntoVault, lookupJson, saveMediaCover, type VaultFile } from '../../lib/api';
+import type { VaultDelta } from '../../lib/vaultDelta';
 import {
   coverPath,
   draftProblem,
@@ -49,6 +50,7 @@ interface Props {
   onClose: () => void;
   /** The note was created: read the vault again and open it. */
   onCreated: (path: string) => Promise<void>;
+  onDelta?: (delta: VaultDelta) => void;
 }
 
 /** The answers to one search so far, by service, and what the search before it showed until they come. */
@@ -91,7 +93,7 @@ function details(result: LookupResult): Promise<LookupResult> {
  * filled in, set the rating and the date, save. Saving downloads the cover into the kind's
  * `_attachments` folder and writes the note in the vault's format.
  */
-export function AddMedia({ vaultRoot, spec, files, today, genreSuggestions = [], podcastArtwork = 'show', onClose, onCreated }: Props) {
+export function AddMedia({ vaultRoot, spec, files, today, genreSuggestions = [], podcastArtwork = 'show', onClose, onCreated, onDelta }: Props) {
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState('');
   const [answer, setAnswer] = useState<Answers>();
@@ -186,6 +188,7 @@ export function AddMedia({ vaultRoot, spec, files, today, genreSuggestions = [],
             backLabel={show ? '← Episodes' : '← Results'}
             onBack={back}
             onCreated={onCreated}
+            onDelta={onDelta}
           />
         ) : show ? (
           <Episodes
@@ -280,6 +283,7 @@ function AddForm({
   backLabel,
   onBack,
   onCreated,
+  onDelta,
 }: {
   saving: boolean;
   setSaving: (saving: boolean) => void;
@@ -292,6 +296,7 @@ function AddForm({
   backLabel: string;
   onBack: () => void;
   onCreated: (path: string) => Promise<void>;
+  onDelta?: (delta: VaultDelta) => void;
 }) {
   const [draft, setDraft] = useState<MediaDraft>(() => ({
     title: result?.title ?? '',
@@ -363,7 +368,12 @@ function AddForm({
       setSaving(false);
       return setError(`The note wasn't created: ${reason(err)}.${cover ? ` Its cover was saved as ${cover}.` : ''}`);
     }
-    if (active.current) await onCreated(target.path);
+    if (active.current) {
+      const addedFiles: VaultFile[] = [{ path: target.path, kind: 'note', modified: Date.now(), size: new TextEncoder().encode(text).length }];
+      if (cover) addedFiles.push({ path: cover, kind: 'image', modified: Date.now() });
+      onDelta?.({ files: addedFiles, notes: [{ path: target.path, text }] });
+      await onCreated(target.path);
+    }
   };
 
   const rating = /^\d{1,3}$/.test(draft.rating) ? Math.min(100, Number(draft.rating)) : undefined;

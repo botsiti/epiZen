@@ -1,6 +1,7 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import type { VaultFile } from '../../lib/api';
+import type { VaultDelta } from '../../lib/vaultDelta';
 import { formatDate, monthGrid } from '../../lib/dates';
 import {
   allEntries,
@@ -69,7 +70,8 @@ interface Props {
   /** A new note was created by Add: read the vault again and open it. */
   onCreated: (path: string) => Promise<void>;
   /** Notes were changed here (covers found for them): read the vault again. */
-  onChanged: () => Promise<void>;
+  onChanged: (delta?: VaultDelta) => Promise<void> | void;
+  onDelta?: (delta: VaultDelta) => void;
   onDelete?: (path: string) => Promise<string>;
 }
 
@@ -111,7 +113,7 @@ const results = (n: number) => `${n} ${n === 1 ? 'result' : 'results'}`;
  * search and pick the columns of. Both filter by genre, and on All by kind. The hero has an Add
  * for every kind on every tab.
  */
-export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onLayout, hidden, onHidden, filters, onFilters, filterError, onRetryFilters, today, podcastArtwork, sources = DEFAULT_SOURCES, onOpenNote, onCreated, onChanged, onDelete }: Props) {
+export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onLayout, hidden, onHidden, filters, onFilters, filterError, onRetryFilters, today, podcastArtwork, sources = DEFAULT_SOURCES, onOpenNote, onCreated, onChanged, onDelta, onDelete }: Props) {
   // Videos are read as pages, not shelved here: the library is what is rated and added.
   const kinds = useMemo(
     () => SHELVED_KINDS.map((kind) => ({ ...kindSpec(kind), source: kind === 'video' ? undefined : sources[kind] })),
@@ -321,7 +323,7 @@ export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onL
       {adder?.source &&
         createPortal(
           <ErrorBoundary label={`Adding ${a(adder.one)}`} frame={(message) => <div className="add-backdrop" onMouseDown={() => setAdding(undefined)}>{message}</div>}>
-            <AddMedia vaultRoot={vaultRoot} key={adder.kind} spec={{ ...adder, source: adder.kind === 'video' ? adder.source : sources[adder.kind] }} genreSuggestions={genreCounts(library.get(adder.kind) ?? []).map(([name]) => name)} files={files} today={today} podcastArtwork={podcastArtwork} onClose={() => setAdding(undefined)} onCreated={onCreated} />
+            <AddMedia vaultRoot={vaultRoot} key={adder.kind} spec={{ ...adder, source: adder.kind === 'video' ? adder.source : sources[adder.kind] }} genreSuggestions={genreCounts(library.get(adder.kind) ?? []).map(([name]) => name)} files={files} today={today} podcastArtwork={podcastArtwork} onClose={() => setAdding(undefined)} onCreated={onCreated} onDelta={onDelta} />
           </ErrorBoundary>,
           document.body,
         )}

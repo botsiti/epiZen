@@ -215,6 +215,25 @@ async fn read_all_notes(state: Shared<'_>) -> Result<Vec<NoteText>, String> {
 }
 
 #[tauri::command]
+async fn read_notes_batch(
+    state: Shared<'_>,
+    root: Option<String>,
+    paths: Vec<String>,
+    needles: Option<Vec<String>>,
+    always_include: Option<Vec<String>>,
+) -> Result<Vec<NoteText>, String> {
+    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard
+        .vault_for_note(root.as_deref())?
+        .read_notes_batch(
+            &paths,
+            needles.as_deref().unwrap_or(&[]),
+            always_include.as_deref().unwrap_or(&[]),
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn read_image(state: Shared<'_>, path: String) -> Result<Response, String> {
     with_vault(state, |vault| vault.read_image(&path)).map(Response::new)
 }
@@ -577,6 +596,7 @@ pub fn run() {
             write_base,
             write_note_scoped,
             read_all_notes,
+            read_notes_batch,
             read_vault_snapshot,
             read_image,
             reveal_file,

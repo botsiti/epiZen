@@ -109,6 +109,7 @@ import {
   relocateVault,
   onMenu,
   readAllNotes,
+  readNotesBatch,
   readNote,
   writeNoteScoped,
   updateSettings,
@@ -132,6 +133,7 @@ import { renameLinkEdits } from './lib/rename';
 import { DEFAULT_FILTERS, genreCounts, hiddenColumns, isLibraryLayout, kindOfPath, type LibraryLayout, type LibraryTab, type ListColumn } from './lib/library';
 import type { LibraryFilters } from './lib/library';
 import { applyFileMeta, createHabitCatalogIndex, createLanguageTextsCache, createLibraryIndex, createMediaIndex, createPeriodicCatalog, createQuestIndex, type FileMeta } from './lib/vaultIndex';
+import { removeFileList, removeMetaMap, removeTextMap, renameCandidateNeedles, upsertFileList, upsertFolderList, upsertTextMap, type VaultDelta } from './lib/vaultDelta';
 import { podcastSettings } from './lib/podcasts';
 import { linkResolver, noteFolder, noteTitle, resolveLink, vaultLinkPath } from './lib/links';
 import {
@@ -184,6 +186,8 @@ export function App() {
   const [setup, setSetup] = useState<'existing' | 'create'>();
   const [status, setStatus] = useState<VaultStatus>();
   const vault = status?.state === 'open' ? status.root : undefined;
+  const vaultRef = useRef(vault);
+  useEffect(() => { vaultRef.current = vault; }, [vault]);
   useEffect(() => { setVaultImageScope(vault); }, [vault]);
   const [files, setFiles] = useState<VaultFile[]>([]);
   const [fileMeta, setFileMeta] = useState<ReadonlyMap<string, FileMeta>>(() => new Map());
@@ -521,17 +525,52 @@ export function App() {
     ? ([[0, 'today'], [-1, 'yesterday'], [1, 'tomorrow']] as const).map(([offset, detail]) => ({
       path: periodicPath('day', addDays(now, offset), periodic).replace(/\.md$/i, ''), detail,
     })) : []), [notes, currentNote, preferences.fileDefaults, periodic, now, plugins.periodic]);
-  // Reads the vault's files and texts again after the app created a note.
+  // Reads the vault's files and texts again only for explicit full refreshes or conflict recovery.
+  // `readVaultSnapshot` validates the active vault atomically in Rust; `vaultRef` guards stale renders.
   const refresh = useCallback(async () => {
     if (status?.state !== 'open') return;
-    const { files: found, notes: read, folders: directories } = await readVaultSnapshot(status.root);
-    const current = await vaultStatus();
-    if (current.state !== 'open' || current.root !== status.root) return;
+    const root = status.root;
+    const { files: found, notes: read, folders: directories } = await readVaultSnapshot(root);
+    if (vaultRef.current !== root) return;
     setFolders(directories);
     setFiles(found);
     setFileMeta(new Map());
     setTexts(new Map(read.map((note) => [note.path, note.text])));
   }, [status]);
+  const upsertVaultFolder = useCallback((folder: string) => {
+    setFolders((prev) => upsertFolderList(prev, folder));
+  }, []);
+  const upsertVaultFile = useCallback((file: VaultFile, text?: string) => {
+    const modified = file.modified ?? Date.now();
+    const size = file.size ?? (text !== undefined ? new TextEncoder().encode(text).length : undefined);
+    const entry: VaultFile = { ...file, modified, ...(size !== undefined ? { size } : {}) };
+    setFiles((prev) => upsertFileList(prev, entry));
+    const parent = noteFolder(file.path);
+    if (parent) setFolders((prev) => upsertFolderList(prev, parent));
+    if (size !== undefined) setFileMeta((prev) => new Map(prev).set(file.path, { modified, size }));
+    if (text !== undefined) setTexts((prev) => upsertTextMap(prev, file.path, text));
+  }, []);
+  const removeVaultFile = useCallback((path: string) => {
+    setFiles((prev) => removeFileList(prev, path));
+    setTexts((prev) => removeTextMap(prev, path));
+    setFileMeta((prev) => removeMetaMap(prev, path));
+  }, []);
+  const applyVaultDelta = useCallback(async (delta?: VaultDelta) => {
+    if (!delta) {
+      await refresh();
+      return;
+    }
+    const textByPath = new Map((delta.notes ?? []).map((note) => [note.path, note.text]));
+    const handled = new Set<string>();
+    for (const folder of delta.folders ?? []) upsertVaultFolder(folder);
+    for (const file of delta.files ?? []) {
+      handled.add(file.path);
+      upsertVaultFile(file, textByPath.get(file.path));
+    }
+    for (const note of delta.notes ?? []) {
+      if (!handled.has(note.path)) upsertVaultFile({ path: note.path, kind: 'note' }, note.text);
+    }
+  }, [refresh, upsertVaultFile, upsertVaultFolder]);
   const deleteLibraryNote = useCallback(async (path: string) => {
     if (!kindOfPath(path)) throw new Error('Only library notes can be deleted here.');
     const unsaved = await flushAll();
@@ -540,39 +579,34 @@ export function App() {
     const expected = await readNote(path, vault);
     const destination = await trashNote(path, expected, vault);
     update((previous) => previous.tabs.filter((tab) => notePath(currentView(tab)) === path).reduce((next, tab) => closeTab(next, tab.id), previous));
-    setFiles((previous) => previous.filter((file) => file.path !== path));
-    setTexts((previous) => { const next = new Map(previous); next.delete(path); return next; });
+    removeVaultFile(path);
     return destination;
-  }, [update, vault]);
-  // A library note opens as its media page; finding it a cover reads the vault again, for the note and its new image.
-  const mediaPage = useMemo(() => {
-    const spec = plugins.library && view.kind === 'note' ? kindOfPath(view.path) : undefined;
-    return spec && { spec, onOpenLibrary: () => openLibrary(spec.kind), onCoverSaved: refresh };
-  }, [view, openLibrary, refresh, plugins.library]);
+  }, [update, vault, removeVaultFile]);
+  // A library note opens as its media page; saving a cover applies a targeted delta.
+  const mediaSpec = useMemo(
+    () => (plugins.library && view.kind === 'note' ? kindOfPath(view.path) : undefined),
+    [view, plugins.library],
+  );
+  const mediaPage = useMemo(
+    () => (mediaSpec && { spec: mediaSpec, onOpenLibrary: () => openLibrary(mediaSpec.kind), onCoverSaved: applyVaultDelta }),
+    [mediaSpec, openLibrary, applyVaultDelta],
+  );
   const languageText = plugins.language && view.kind === 'note' ? texts.get(view.path) : undefined;
   const languagePage = useMemo(() => {
     if (!languageText) return false;
     const { properties } = parseNote(languageText);
     return isLanguageStudyNote(properties) || isLanguageLessonNote(properties);
   }, [languageText]);
-  const editingNote = view.kind === 'note' && /\.md$/i.test(view.path) && (view.editing ?? (!periodicPage && !mediaPage && !languagePage));
+  const editingNote = view.kind === 'note' && /\.md$/i.test(view.path) && (view.editing ?? (!periodicPage && !mediaSpec && !languagePage));
   const noteSaved = useCallback((path: string, text: string) => {
     const modified = Date.now();
     const size = new TextEncoder().encode(text).length;
-    setTexts((prev) => prev.get(path) === text ? prev : new Map(prev).set(path, text));
+    setTexts((prev) => upsertTextMap(prev, path, text));
     setFileMeta((prev) => new Map(prev).set(path, { modified, size }));
   }, []);
   const indexSavedNote = useCallback((path: string, text: string) => {
-    const size = new TextEncoder().encode(text).length;
-    const modified = Date.now();
-    setTexts((prev) => prev.get(path) === text ? prev : new Map(prev).set(path, text));
-    setFileMeta((prev) => new Map(prev).set(path, { modified, size }));
-    setFiles((prev) =>
-      prev.some((file) => file.path === path)
-        ? prev
-        : [...prev, { path, kind: 'note', modified, size }],
-    );
-  }, []);
+    upsertVaultFile({ path, kind: 'note' }, text);
+  }, [upsertVaultFile]);
   // Changes to a note other than the open one (a quest in its weekly note or Custom Quests.md): one
   // at a time, each over the note as it is on disk now, and written only while it still holds that.
   const [editError, setEditError] = useState<string>();
@@ -661,7 +695,7 @@ export function App() {
   const createExplorerFolder = async (path: string) => {
     if (!vault) throw new Error('The open vault is unavailable.');
     await createFolder(path, vault);
-    setFolders((previous) => [...new Set([...previous, path])]);
+    upsertVaultFolder(path);
   };
 
   const openVaultManager = useCallback((create = false, recent?: string) => {
@@ -718,24 +752,23 @@ export function App() {
     }
   }, [vault, ws.tabs, reset, resetExplorer]);
 
-  // Add in the library created a note (and maybe its cover): read the vault again, then open it.
+  // Add in the library already emitted an incremental file/cover delta via `onDelta`; just open it.
   const mediaCreated = useCallback(
-    async (path: string) => {
-      await refresh().catch(() => undefined);
+    (path: string) => {
       go({ kind: 'note', path });
+      return Promise.resolve();
     },
-    [go, refresh],
+    [go],
   );
 
   const create = useCallback(
     async (path: string) => {
       if (!vault) throw new Error('No vault is open.');
       await createNote(path, '', vault);
+      upsertVaultFile({ path, kind: 'note', modified: Date.now(), size: 0 }, '');
       go({ kind: 'note', path, editing: true });
-      // The note exists now; reading the vault again only updates the sidebar and links.
-      refresh().catch(() => undefined);
     },
-    [go, refresh, vault],
+    [go, upsertVaultFile, vault],
   );
 
   // A day, week or month's note: the one it has, or one created with built-in starting text.
@@ -750,17 +783,19 @@ export function App() {
       if (existing) return existing;
       if (catalog.matches.has(periodKey(period, date))) throw new Error('More than one note has this date. Choose its calendar note in Settings → Existing notes.');
       const path = periodicPath(period, date, periodic);
+      let createdText: string;
       try {
-        await createPeriodFile(period, date, path);
+        createdText = await createPeriodFile(period, date, path);
       } catch (err) {
         // A concurrent creation is safe to reuse only if it is this period's note.
         if (!String(err).includes('already exists')) throw err;
-        assertPeriodicNote(path, await readNote(path, vault), period, date, periodic, recognition);
+        createdText = await readNote(path, vault);
+        assertPeriodicNote(path, createdText, period, date, periodic, recognition);
       }
-      await refresh();
+      upsertVaultFile({ path, kind: 'note' }, createdText);
       return path;
     },
-    [vault, periodic, periodicNotes, catalog, recognition, refresh, plugins.periodic, createPeriodFile],
+    [vault, periodic, periodicNotes, catalog, recognition, upsertVaultFile, plugins.periodic, createPeriodFile],
   );
   // A day, week or month opens its note, creating it first if it has none.
   const openPeriodic = useCallback(
@@ -850,15 +885,22 @@ export function App() {
     if (fileOperation.current) throw new Error('Wait for the current file action to finish.');
     fileOperation.current = true;
     try {
-      if (create) await createStarterVault(starterNotes(now), await readAllNotes(), (path, text) => createNote(path, text, status.root));
+      const createdStarter: { path: string; text: string }[] = [];
+      if (create) {
+        const existing = await readAllNotes();
+        await createStarterVault(starterNotes(now), existing, async (path, text) => {
+          await createNote(path, text, status.root);
+          createdStarter.push({ path, text });
+        });
+      }
       const patch = vaultPreferencesPatch(settings, status.root, preferences.complete ? rememberPeriodic(periodic, next) : next, reading);
       setSettings(await updateSettings({ ...patch, ...pluginPreferencesPatch({ ...settings, ...patch }, status.root, configuredPlugins, homeSections, features.checkIns), ...(!preferences.complete && settings.libraryFilters === undefined ? { libraryFilters: DEFAULT_FILTERS } : {}) }));
-      await refresh();
+      for (const note of createdStarter) upsertVaultFile({ path: note.path, kind: 'note' }, note.text);
       setSetup(undefined);
     } finally {
       fileOperation.current = false;
     }
-  }, [status, settings, periodic, preferences.complete, now, refresh, configuredPlugins, homeSections, features.checkIns]);
+  }, [status, settings, periodic, preferences.complete, now, upsertVaultFile, configuredPlugins, homeSections, features.checkIns]);
 
   // The calendar's and the timer's writes: one at a time, over the text the app last read.
   const [calendarWarning, setCalendarWarning] = useState<string>();
@@ -888,16 +930,17 @@ export function App() {
       } catch (err) {
         // Validate the text inside the conditional write, including explicit calendar exclusions.
         if (!String(err).includes('already exists')) throw err;
-        await refresh();
-        return { path, text: await changeNote(path, (current) => {
+        const updated = await changeNote(path, (current) => {
           assertPeriodicNote(path, current, 'day', date, periodic, recognition);
           return edit(current);
-        }) };
+        });
+        upsertVaultFile({ path, kind: 'note' }, updated);
+        return { path, text: updated };
       }
-      await refresh();
+      upsertVaultFile({ path, kind: 'note' }, text);
       return { path, text };
     },
-    [vault, plugins.periodic, changeNote, periodic, periodicNotes, catalog, recognition, refresh, createPeriodFile],
+    [vault, plugins.periodic, changeNote, periodic, periodicNotes, catalog, recognition, upsertVaultFile, createPeriodFile],
   );
   const writeDay = useCallback(
     async (date: Date, edit: (text: string) => string, failed: string) => {
@@ -1028,8 +1071,7 @@ export function App() {
         confirmSource(expected);
         await trashNote(path, expected, vault);
         update((previous) => previous.tabs.filter((item) => notePath(currentView(item)) === path).reduce((next, item) => closeTab(next, item.id), previous));
-        setFiles((previous) => previous.filter((file) => file.path !== path));
-        setTexts((previous) => { const next = new Map(previous); next.delete(path); return next; });
+        removeVaultFile(path);
         return;
       }
       const folder = action === 'move' ? name : noteFolder(path);
@@ -1042,16 +1084,25 @@ export function App() {
         const expected = await readNote(path, vault);
         confirmSource(expected);
         await createNote(destination, expected, vault);
-        setFiles((previous) => [...previous, { path: destination, kind: 'note' }]);
-        setTexts((previous) => new Map(previous).set(destination, expected));
+        upsertVaultFile({ path: destination, kind: 'note' }, expected);
         go({ kind: 'note', path: destination }, true);
         return;
       }
-      const [snapshot, found, latest] = await Promise.all([readAllNotes(), listFiles(), getSettings()]);
+      const [found, latest] = await Promise.all([listFiles(), getSettings()]);
+      const scoped = vaultPreferences(latest, vault, dailyNaming, locations);
+      const notePaths = scoped.fileDefaults.updateLinks
+        ? found.filter((file) => file.kind === 'note').map((file) => file.path)
+        : [path];
+      const snapshot = await readNotesBatch(
+        notePaths,
+        vault,
+        scoped.fileDefaults.updateLinks
+          ? { needles: renameCandidateNeedles(path, destination), alwaysInclude: [path] }
+          : undefined,
+      );
       const source = snapshot.find((note) => note.path === path);
       if (!source) throw new Error('This note is no longer in the vault.');
       confirmSource(source.text);
-      const scoped = vaultPreferences(latest, vault, dailyNaming, locations);
       const linkEdits = renameLinkEdits(scoped.fileDefaults.updateLinks ? snapshot : [source], found, path, destination);
       const patch = relocatedNoteSettings(latest, vault, path, destination, source.text, scoped.periodic, scoped.recognition);
       try {
@@ -1091,7 +1142,7 @@ export function App() {
       try { flushSync(() => setFileBusy(false)); }
       finally { resumeTimerWrites(); }
     }
-  }, [vault, dailyNaming, locations, timer, catalog, update, go, refresh, revealExplorerFolder]);
+  }, [vault, dailyNaming, locations, timer, catalog, update, go, refresh, removeVaultFile, upsertVaultFile, revealExplorerFolder]);
   const moveFromExplorer = (path: string, folder: string) => {
     if (fileOperation.current) return;
     setFileActionError(undefined);
@@ -1204,7 +1255,7 @@ export function App() {
       return next;
     });
   }, [update]);
-  const habitActions = useHabitActions({ root: plugins.habits ? vault : undefined, habits: habitCatalog.habits, dailyPaths: habitDailyPaths, onDeleted: habitDeleted, onSaved: noteSaved, refresh, changeDay });
+  const habitActions = useHabitActions({ root: plugins.habits ? vault : undefined, habits: habitCatalog.habits, dailyPaths: habitDailyPaths, onDeleted: habitDeleted, onSaved: indexSavedNote, refresh, changeDay });
   // The menu bar item and its panel: the timer and today's tasks, published as they change; the
   // panel's buttons start, pause and stop this same timer.
   const todayEntry = useMemo(() => dayOf(focusToday), [dayOf, focusToday]);
@@ -1280,8 +1331,8 @@ export function App() {
     [plugins.language, languageSettings, languageAiConfig, languageScope.texts],
   );
   const genreSuggestions = useMemo(
-    () => (mediaPage ? genreCounts(library.get(mediaPage.spec.kind) ?? []).map(([name]) => name) : EMPTY_GENRES),
-    [mediaPage, library],
+    () => (mediaSpec ? genreCounts(library.get(mediaSpec.kind) ?? []).map(([name]) => name) : EMPTY_GENRES),
+    [mediaSpec, library],
   );
   const homeStats = useMemo(() => ({
     notes: files.filter((file) => file.kind === 'note').length,
@@ -1406,7 +1457,7 @@ export function App() {
     <AgentAccessProvider key={status.root} host={{
       context: agentContext, plugins, dayOf, links, library, habits: habitCatalog.habits, quests, categories,
       metrics: features.checkIns.metrics, scales: dailyFacts.scales, exclusions: inheritedExclusions, get timer() { return timer.getApi().state; }, get clock() { return timer.getApi(); }, editing: editingPath, newDayText,
-      saved: indexSavedNote, folders, refresh,
+      saved: indexSavedNote, upsertFile: upsertVaultFile, folders, refresh,
       file: plan => runNoteAction(plan.action, plan.path, plan.name, plan.before),
       open: result => {
         if (result.openLanguage) openLanguage(result.openLanguage);
@@ -1571,7 +1622,7 @@ export function App() {
                 expenseAttachmentFolder={attachmentLocation(preferences.fileDefaults, view.path)}
                 editingMode={editorPrefs.editingMode} editingToolbar={plugins.editingToolbar}
                 basesEnabled={plugins.bases}
-                onImageAdded={(path) => setFiles((previous) => previous.some((file) => file.path === path) ? previous : [...previous, { path, kind: 'image' }])}
+                onImageAdded={(path) => upsertVaultFile({ path, kind: 'image' })}
                 files={files}
                 onOpenLink={openLink}
                 editing={editingNote}
@@ -1648,12 +1699,13 @@ export function App() {
                 onDelete={deleteLibraryNote}
                 podcastArtwork={podcasts.artwork}
                 sources={sources}
-                onChanged={refresh}
+                onChanged={applyVaultDelta}
+                onDelta={(delta) => void applyVaultDelta(delta)}
               />
             )}
             {view.kind === 'missing' && <MissingNote target={view.target} onBack={back} />}
             {view.kind === 'unsaved' && <Unsaved path={view.path} text={view.text} message={view.message} />}
-            {view.kind === 'new' && view.item === 'base' && <NewBase root={status.root} folder={view.folder} folders={folders} onCreated={async (path) => { await refresh(); openNote(path); }} />}
+            {view.kind === 'new' && view.item === 'base' && <NewBase root={status.root} folder={view.folder} folders={folders} onCreated={(path) => { upsertVaultFile({ path, kind: 'base' }); openNote(path); return Promise.resolve(); }} />}
             {view.kind === 'new' && view.item !== 'base' && <NewNote key={tab.index} folders={folders} folder={view.folder} initialName={view.name} onCreate={create} />}
             {view.kind === 'graph' && shownGraph && <GraphView key={JSON.stringify([vault, center])} graph={shownGraph} center={center} {...graphActions}
               options={graphPrefs.views[graphMode]} onChange={(next) => graphPrefs.change(graphMode, next)} />}

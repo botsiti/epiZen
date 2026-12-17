@@ -1,18 +1,18 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { useHabitActions } from './useHabitActions';
-import { createNote, readNote, vaultStatus, writeNoteScoped } from '../../lib/api';
+import { createNote, readNote, readNotesBatch, trashNoteWithEdits, vaultStatus, writeNoteScoped } from '../../lib/api';
 import { newHabit, readHabit } from '../../lib/habits';
 
-vi.mock('../../lib/api', () => ({ createNote: vi.fn(), readNote: vi.fn(), writeNoteScoped: vi.fn(), vaultStatus: vi.fn() }));
+vi.mock('../../lib/api', () => ({ createNote: vi.fn(), readNote: vi.fn(), readNotesBatch: vi.fn(), trashNoteWithEdits: vi.fn(), writeNoteScoped: vi.fn(), vaultStatus: vi.fn() }));
 beforeEach(() => { vi.resetAllMocks();vi.mocked(vaultStatus).mockResolvedValue({ state: 'open', root: '/copy', name: 'demo' }); });
 const fixture = () => { const n = newHabit('No sweets', '2026-11-01', 'habit-sweets-001');return readHabit(n.path, n.text)!; };
 const options = () => ({ root: '/copy', habits: [fixture()], onSaved: vi.fn(), refresh: vi.fn(() => Promise.resolve()), changeDay: vi.fn(() => Promise.resolve({ path: 'day.md', text: '' })) });
-it('creates only a new definition, refreshes and refuses duplicate names', async () => {
+it('creates only a new definition, applies a single-file delta without full refresh, and refuses duplicate names', async () => {
   const p = options();const { result } = renderHook(() => useHabitActions(p));
   await act(() => result.current.onCreate('Read', '2026-11-02'));
   expect(createNote).toHaveBeenCalledWith(expect.stringMatching(/^Habits\/Read-.+\.md$/), expect.stringContaining('type: habit'), '/copy');
-  expect(writeNoteScoped).not.toHaveBeenCalled();expect(p.refresh).toHaveBeenCalledOnce();
+  expect(writeNoteScoped).not.toHaveBeenCalled();expect(p.onSaved).toHaveBeenCalledWith(expect.stringMatching(/^Habits\/Read-.+\.md$/), expect.stringContaining('type: habit'));expect(p.refresh).not.toHaveBeenCalled();
   await expect(result.current.onCreate('no sweets', '2026-11-02')).rejects.toThrow('already has a history');
   expect(createNote).toHaveBeenCalledOnce();
 });
@@ -50,4 +50,21 @@ it('conditionally saves XP rules in the shown definition and reports a write con
   expect(write).toEqual(['/copy', habit.path, expect.any(String), habit.source]);
   expect(readHabit(habit.path!, write[2])?.reward).toEqual(reward);
   expect(p.changeDay).not.toHaveBeenCalled();
+});
+
+it('deletes a habit using targeted readNotesBatch instead of a full vault read', async () => {
+  const habit = fixture();
+  const dailyPaths = new Set(['Calendar/2026-11-01.md']);
+  const onDeleted = vi.fn();
+  const p = { ...options(), dailyPaths, onDeleted };
+  vi.mocked(readNotesBatch).mockResolvedValue([{ path: habit.path!, text: habit.source! }]);
+  vi.mocked(trashNoteWithEdits).mockResolvedValue('.trash/habit.md');
+  const { result } = renderHook(() => useHabitActions(p));
+  await act(() => result.current.onDelete(habit));
+  expect(readNotesBatch).toHaveBeenCalledWith([], '/copy', {
+    needles: [`[habit::${habit.id}]`],
+    alwaysInclude: [habit.path, 'Calendar/2026-11-01.md'],
+  });
+  expect(onDeleted).toHaveBeenCalledWith(habit.path, []);
+  expect(p.refresh).not.toHaveBeenCalled();
 });

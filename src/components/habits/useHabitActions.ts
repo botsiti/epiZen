@@ -3,7 +3,7 @@ import { canDeleteHabit, habitDeletionEdits } from '../../lib/habitDeletion';
 import { flushAll, trackSave } from '../../lib/saving';
 import type { HabitReward } from '../../lib/habitRewards';
 import { useCallback, useLayoutEffect, useRef } from 'react';
-import { createNote, readAllNotes, readNote, trashNoteWithEdits, vaultStatus, writeNoteScoped, type NoteEdit } from '../../lib/api';
+import { createNote, readNote, readNotesBatch, trashNoteWithEdits, vaultStatus, writeNoteScoped, type NoteEdit } from '../../lib/api';
 import { readHabitStyle, writeHabitStyle, type HabitStyle } from '../../lib/habitStyle';
 import { changeHabit, changeHabitReward, habitActive, habitNameKey, newHabit, readHabit, setHabitCompletion, setHabitValue, type HabitTracking, type Habit, type HabitLifecycle } from '../../lib/habits';
 
@@ -39,8 +39,8 @@ export function useHabitActions({ root, habits, dailyPaths, onDeleted, onSaved, 
     const note = newHabit(name, from, crypto.randomUUID(), history, tracking, style);
     const openRoot = await checkRoot(); await createNote(note.path, note.text, openRoot);
     if (current.current.root !== root) return;
-    onSaved(note.path, note.text); await refresh();
-  }), [serialize, checkRoot, root, onSaved, refresh]);
+    onSaved(note.path, note.text);
+  }), [serialize, checkRoot, root, onSaved]);
   const onLifecycle = useCallback((habit: Habit, change: HabitLifecycle) => serialize(async () => {
     await checkRoot();
     if (!habit.path) throw new Error('Continue this historical habit before changing its schedule.');
@@ -73,7 +73,10 @@ export function useHabitActions({ root, habits, dailyPaths, onDeleted, onSaved, 
     }
     const unsaved = await flushAll();
     if (unsaved.length) throw new Error('Save or recover unsaved notes before deleting a habit.');
-    const notes = await readAllNotes();
+    const notes = await readNotesBatch([], root, {
+      needles: [`[habit::${habit.id}]`],
+      alwaysInclude: [habit.path, ...(current.current.dailyPaths ?? [])],
+    });
     const updates = habitDeletionEdits(habit, notes, current.current.dailyPaths ?? new Set());
     const openRoot = await checkRoot();
     const job = trashNoteWithEdits(openRoot, habit.path, habit.source, updates);

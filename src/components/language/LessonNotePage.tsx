@@ -56,7 +56,6 @@ export function LessonNotePage({
   onOpenLink,
   onOpenNote,
   onNoteSaved,
-  onRefreshVault,
   onEdit,
   onRename,
 }: LessonNotePageProps): JSX.Element | null {
@@ -138,7 +137,6 @@ export function LessonNotePage({
       await createNote(notePath, md, vaultRoot);
       setOptimisticNotes((prev) => ({ ...prev, [notePath]: md }));
       onNoteSaved?.(notePath, md);
-      await onRefreshVault?.();
       return { ok: true, path: notePath };
     } catch (error) {
       return {
@@ -182,7 +180,6 @@ export function LessonNotePage({
         await writeNoteScoped(vaultRoot, issue.existingStudyNotePath, next, source);
         setOptimisticNotes((prev) => ({ ...prev, [issue.existingStudyNotePath!]: next }));
         onNoteSaved?.(issue.existingStudyNotePath, next);
-        await onRefreshVault?.();
       }
       setAppendedIds((prev) => new Set(prev).add(issueId));
     } catch (error) {

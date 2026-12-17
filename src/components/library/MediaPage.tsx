@@ -2,6 +2,7 @@ import { NoteViewToggle } from '../editor/NoteViewToggle';
 import { useCallback, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import type { VaultFile } from '../../lib/api';
+import type { VaultDelta } from '../../lib/vaultDelta';
 import type { LinkTarget } from '../../lib/completion';
 import { parseNote } from '../../lib/frontmatter';
 import { coverEmbed, field, keyIn, readEntry, type KindSpec } from '../../lib/library';
@@ -43,7 +44,7 @@ interface Props {
   /** Why the last change didn't reach the note, if it didn't. */
   warning?: string;
   /** A cover was found and saved for it (the note and a new image): read the vault again. */
-  onCoverSaved?: () => Promise<void>;
+  onCoverSaved?: (delta?: VaultDelta) => Promise<void> | void;
 }
 
 const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
