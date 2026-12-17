@@ -1,0 +1,43 @@
+/* Standalone floating Quick Entry window (capture.html). */
+
+.capture-window-body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  overflow: hidden;
+}
+
+.capture-shell {
+  min-height: 100vh;
+  padding: var(--space-4);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 14px;
+  background: var(--surface-floating);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  box-sizing: border-box;
+}
+
+.capture-shell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  -webkit-app-region: drag;
+}
+
+.capture-shell-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: var(--track-ui);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.capture-shell-badge {
+  color: var(--text-faint);
+  font-size: 12px;
+}

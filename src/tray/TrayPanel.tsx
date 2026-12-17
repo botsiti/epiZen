@@ -11,11 +11,12 @@ interface Props {
   send: (command: TrayCommand) => void;
   onOpen: (destination?: TrayDestination) => void;
   problem?: string;
+  onQuickEntry?: () => void;
   onQuit: () => void;
 }
 
 /** The day’s focus, tasks, and shortcuts under the macOS status item. */
-export function TrayPanel({ view, now, send, onOpen, onQuit, problem }: Props) {
+export function TrayPanel({ view, now, send, onOpen, onQuickEntry, onQuit, problem }: Props) {
   const shown = view && panelNow(view, now);
   const [sounds, setSounds] = useState(false);
   const [soundPlaying, setSoundPlaying] = useState(false);
@@ -49,6 +50,14 @@ export function TrayPanel({ view, now, send, onOpen, onQuit, problem }: Props) {
               <button type="button" className="tray-button tray-nav-item" disabled={!view?.navigation?.calendar} onClick={() => onOpen('calendar')} data-testid="tray-open-calendar">
                 <TrayGlyph name="calendar" /> Calendar
               </button>
+              {onQuickEntry && (
+                <>
+                  <span className="tray-nav-divider" aria-hidden="true" />
+                  <button type="button" className="tray-button tray-nav-item" onClick={onQuickEntry} data-testid="tray-quick-entry">
+                    + Quick Entry
+                  </button>
+                </>
+              )}
             </div>
             {soundEnabled && (
               <button type="button" className="tray-button tray-sound-toggle" aria-expanded={sounds} aria-controls="tray-sounds" data-playing={soundPlaying ? 'true' : undefined} onClick={() => setSounds(!sounds)}>

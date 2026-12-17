@@ -22,6 +22,7 @@ mod appearance;
 mod wallpapers;
 mod rewards;
 mod settings;
+mod quick_entry;
 mod tray;
 mod timer_notifications;
 mod connector;
@@ -969,6 +970,7 @@ pub fn run() {
                 responder.respond(media::handle_protocol_request(&app, &request));
             });
         })
+        .manage(quick_entry::QuickEntry::default())
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. }
                 if window.label() == tray::MAIN && window.state::<Closing>().hold() =>
@@ -981,7 +983,15 @@ pub fn run() {
                 tray::hide(window.app_handle());
             }
             // The panel's window goes with the main one, so closing the main window still quits.
-            WindowEvent::Destroyed if window.label() == tray::MAIN => { tray::close(window.app_handle()); },
+            WindowEvent::Destroyed if window.label() == tray::MAIN => {
+                tray::close(window.app_handle());
+                quick_entry::close_window(window.app_handle());
+            },
+            WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) if window.label() == quick_entry::WINDOW => {
+                let settings = window.state::<Arc<Settings>>();
+                let batch_id = format!("drop-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+                quick_entry::handle_dropped_paths(window.app_handle(), &settings.config_dir(), &batch_id, paths);
+            },
             _ => {}
         })
         .setup(move |app| {
@@ -1008,6 +1018,7 @@ pub fn run() {
             };
             app.manage(media::MediaCache::new(thumbs_dir));
             app.manage(Arc::new(RwLock::new(state)));
+            quick_entry::install(app.handle(), &settings, background);
             app.manage(Arc::new(settings));
             Ok(())
         })
@@ -1094,14 +1105,23 @@ pub fn run() {
             tray::tray_command,
             tray::tray_open_main,
             tray::tray_hide,
-            tray::tray_quit
+            tray::tray_quit,
+            quick_entry::quick_entry_show,
+            quick_entry::quick_entry_hide,
+            quick_entry::quick_entry_state,
+            quick_entry::quick_entry_publish,
+            quick_entry::quick_entry_submit,
+            quick_entry::capture_list_pending,
+            quick_entry::capture_ack_pending,
+            quick_entry::get_global_capture_shortcut,
+            quick_entry::set_global_capture_shortcut
             ];
             #[cfg(feature = "e2e")]
             let test_dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![tray::tray_test_show];
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
                 // Hidden tests must not add menu items or alerts to a live session.
                 if background && matches!(invoke.message.command(),
-                    "tray_publish" | "prepare_timer_notifications" | "timer_notify") {
+                    "tray_publish" | "prepare_timer_notifications" | "timer_notify" | "quick_entry_publish") {
                     invoke.resolver.resolve(());
                     return true;
                 }
@@ -1140,6 +1160,7 @@ pub fn run() {
     app.run(move |app, event| {
         if let RunEvent::Exit = event {
             app.state::<control::Control>().shutdown();
+            quick_entry::shutdown();
         }
         // Cmd+Q and the app menu's Quit come here, not through the window.
         if let RunEvent::ExitRequested { ref api, .. } = event

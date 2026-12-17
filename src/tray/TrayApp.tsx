@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useEscape } from '../components/calendar/useEscape';
 import { useNow } from '../components/calendar/useNow';
-import { hideTray, onTrayHidden, onTrayShown, onTrayState, openMainWindow, quitApp, trayCommand, trayState } from '../lib/api';
+import { hideTray, onTrayHidden, onTrayShown, onTrayState, openMainWindow, quitApp, showQuickEntry, trayCommand, trayState } from '../lib/api';
 import { calendarZonePreference } from '../lib/calendarZone';
 import type { PanelView } from '../lib/tray';
 import { TrayPanel } from './TrayPanel';
@@ -65,6 +65,7 @@ export function TrayApp() {
       problem={problem}
       send={(command) => perform(() => trayCommand({ ...command, scope: view?.scope }), 'The timer didn’t respond. Try again.')}
       onOpen={(destination) => perform(() => openMainWindow(destination, view?.scope), 'Epizen couldn’t open. Try again.')}
+      onQuickEntry={() => perform(async () => { await hideTray(); await showQuickEntry(); }, 'Quick Entry couldn’t open. Try again.')}
       onQuit={() => perform(quitApp, 'Epizen couldn’t quit. Try again.')}
     />
   );

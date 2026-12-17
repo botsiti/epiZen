@@ -85,6 +85,57 @@ export const captureMarkCommitted = (
 ) => invoke<void>('capture_mark_committed', { requestId, batchId, destinationPath, resultText });
 export const captureMarkFailed = (requestId: string, error: string) =>
   invoke<CopiedAttachment[]>('capture_mark_failed', { requestId, error });
+
+export interface PendingInboxBatch {
+  version: number;
+  id: string;
+  source: string;
+  createdAtMs: number;
+  text?: string;
+  url?: string;
+  urlTitle?: string;
+  files: StagedFileToken[];
+}
+
+export interface QuickEntryPublishedState {
+  vaultName?: string;
+  vaultRoot?: string;
+  vaultTags: string[];
+  files: VaultFile[];
+  todayIso: string;
+}
+
+export interface QuickEntrySubmissionPayload {
+  requestId: string;
+  batchId: string;
+  text: string;
+  url: string;
+  urlTitle: string;
+  mentions: { handle: string; path: string }[];
+  destination: { kind: 'day'; dateIso: string } | { kind: 'note'; path: string };
+  files: StagedFileToken[];
+  pendingInboxId?: string;
+}
+
+export const showQuickEntry = () => invoke<void>('quick_entry_show');
+export const hideQuickEntry = (restorePrevious = true) => invoke<void>('quick_entry_hide', { restorePrevious });
+export const quickEntryState = () => invoke<unknown>('quick_entry_state');
+export const quickEntryPublish = (state: QuickEntryPublishedState) => invoke<void>('quick_entry_publish', { state });
+export const quickEntrySubmit = (payload: QuickEntrySubmissionPayload) => invoke<void>('quick_entry_submit', { payload });
+export const captureListPending = () => invoke<PendingInboxBatch[]>('capture_list_pending');
+export const captureAckPending = (batchId: string) => invoke<void>('capture_ack_pending', { batchId });
+export const getGlobalCaptureShortcut = () => invoke<string>('get_global_capture_shortcut');
+export const setGlobalCaptureShortcut = (shortcut: string) => invoke<string>('set_global_capture_shortcut', { shortcut });
+
+export const onQuickEntryState = (fn: (state: unknown) => void) =>
+  listen<unknown>('epizen://quick-entry-state', ({ payload }) => fn(payload));
+export const onQuickEntryShown = (fn: () => void) => listen('epizen://quick-entry-shown', () => fn());
+export const onQuickEntryFiles = (fn: (payload: unknown) => void) =>
+  listen<unknown>('epizen://quick-entry-files', ({ payload }) => fn(payload));
+export const onQuickEntrySubmit = (fn: (payload: QuickEntrySubmissionPayload) => void) =>
+  listen<QuickEntrySubmissionPayload>('epizen://quick-entry-submit', ({ payload }) => fn(payload));
+export const onCapturePending = (fn: (batch: PendingInboxBatch) => void) =>
+  listen<PendingInboxBatch>('epizen://capture-pending', ({ payload }) => fn(payload));
 export const revealFolder = (root: string, path: string) => invoke<void>('reveal_folder', { root, path });
 const encodeIpcMeta = (value: unknown) => encodeURIComponent(JSON.stringify(value));
 
