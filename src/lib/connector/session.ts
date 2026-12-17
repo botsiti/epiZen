@@ -5,6 +5,7 @@ import { safeNotePath } from '../assistant/changes';
 import { excludedFromVault } from '../vaultExclusions';
 import { calendarDay, systemCalendarZone } from '../calendarZone';
 import { CORE_PLUGINS, type PluginId } from '../pluginCatalog';
+import { parseAppIntent, type AppIntent } from '../control/intents';
 import { changeDaily, editFields, exact, logMedia, organize, propertyChange, type FilePlan } from './changes';
 import { CursorStore, dailyDigest, queryBaseCollection, queryLibraryCollection } from './collections';
 import { ConnectorError, sanitizeMessage, toErrorPayload } from './errors';
@@ -14,6 +15,10 @@ import { formatOperationHelp } from './registry';
 import { int, iso, isPathEditing, localQuery, page, projectSearchMatches, relative, string, VaultIndex, weekSummary, type Fields, type Workspace, type WeekSummary } from './queries';
 
 export type Access = 'read' | 'review' | 'direct';
+export interface SessionOptions {
+  /** Independent live app control grant (UI navigation, focus timer, search/capture/refresh). */
+  liveControl?: boolean;
+}
 export interface Review { id: string; description: string; change?: AssistantChange }
 export interface Ports extends AssistantToolPorts {
   workspace: () => Workspace;
@@ -23,6 +28,7 @@ export interface Ports extends AssistantToolPorts {
   file: (plan: FilePlan) => Promise<void>;
   open: (result: ToolResult) => void;
   control: (operation: string, fields: Fields) => Promise<void>;
+  app?: (intent: AppIntent) => Promise<void>;
   render: (summary: WeekSummary) => string;
   review: (proposal?: Review) => void;
 }
@@ -30,7 +36,7 @@ export interface Ports extends AssistantToolPorts {
 const queries = ['find', 'search', 'base', 'note', 'read_note', 'day', 'daily_digest', 'quests', 'links', 'library', 'timer', 'list_calendars', 'list_events', 'lookup_media', 'status'];
 const custom: Record<string, string> = {
   search: 'query (vault syntax: path:, file:, content:, tag:, task-todo:, [property:value], OR), fields?, context_chars?, offset?, limit?',
-  find: 'query, fields?, context_chars?, offset?, limit? (all words, titles first)',
+  find: 'query, fields?, context_chars?, offset?, limit?, cursor? (all words, titles first)',
   note: 'path, section?|line_range?|block_id?|offset?, max_chars?, if_rev?, include_heading?',
   read_note: 'path, offset? in characters, limit? up to 6000',
   base: 'path, view? (name), filter?, fields?, format?, from?, through?, offset?, limit?, cursor?',
@@ -39,7 +45,12 @@ const custom: Record<string, string> = {
   set_property: 'path, key, before (null if absent), after (scalar or list)',
   links: 'path, offset?, limit?', library: 'kind?, query?, from?, through?, date_scope?, filter?, fields?, format?, offset?, limit?, cursor?', day: 'date?, offset?, limit?',
   timer: 'No fields', quests: 'offset?, limit?', status: 'requestId',
-  navigate: 'plugin (enabled destination ID)', focus: 'command (start, pause, resume, stop, start-break, skip-break, end-break), label? category? line? minutes? (start only)',
+  navigate: 'plugin (enabled destination ID)',
+  open: 'target (note|period|base|library|home|calendar|quests|habits|statistics|graph|settings), path?, period?, date?, view?, tab?, create? (default false)',
+  focus_search: 'query?',
+  show_capture: 'text?, title?, url?',
+  refresh: 'scope? (vault|index)',
+  focus: 'command (start, pause, resume, stop, start-break, skip-break, end-break, reset-cycle), mode?, label?, category?, line?, minutes?, confirm?',
   log_media: 'kind, title, maker?, year?, genres?, date?, consumed_at?, rating? (0–100), comments?, path? (existing entry only)',
   capture_to_daily: 'text?, title?, url?, at?, date?, tags?',
   patch: 'path, rev, ops? (or section?, replace_text|edit_section|append|prepend|toggle_task)',
@@ -52,11 +63,11 @@ const custom: Record<string, string> = {
   quest_progress: 'path, title, done (boolean) or value (counter)',
 };
 const hidden = new Set(['add_media']);
-const controls = ['navigate', 'focus'];
+const controls = ['navigate', 'focus', 'open', 'focus_search', 'show_capture', 'refresh'];
 const requirements: Record<string, PluginId> = {
-  find: 'search', search: 'search', base: 'bases', day: 'periodic', daily_digest: 'periodic', library: 'library', links: 'graph',
-  quests: 'quests', timer: 'timer', focus: 'timer', log_media: 'library', check_in: 'checkins',
-  create_habit: 'habits', log_habit: 'habits', quest_progress: 'quests',
+  find: 'search', search: 'search', focus_search: 'search', base: 'bases', day: 'periodic', daily_digest: 'periodic',
+  library: 'library', links: 'graph', quests: 'quests', timer: 'timer', focus: 'timer', log_media: 'library',
+  check_in: 'checkins', create_habit: 'habits', log_habit: 'habits', quest_progress: 'quests',
   complete_task: 'periodic', task_minutes: 'periodic', add_step: 'periodic', capture_to_daily: 'periodic', add_row: 'bases',
 };
 function available(work: Workspace, name: string) {
@@ -90,7 +101,8 @@ function parseNoteArgs(fields: Fields): ReadNoteTargetArgs {
   return out;
 }
 
-export function createSession(ports: Ports, access: Access) {
+export function createSession(ports: Ports, access: Access, options: SessionOptions = {}) {
+  const liveAllowed = options.liveControl === true;
   const root = ports.context().root;
   const abort = new AbortController();
   const index = new VaultIndex();
@@ -101,7 +113,7 @@ export function createSession(ports: Ports, access: Access) {
     allowedPath(path);
     return ports.readNote(vault, path);
   } });
-  const receipts = new Map<string, { fingerprint: string; response: Fields }>();
+  const receipts = new Map<string, { fingerprint: string; compact: boolean; response: Fields }>();
   let pending: (Review & { apply: () => Promise<Fields> }) | undefined;
   let saving = false;
   const active = () => {
@@ -117,10 +129,11 @@ export function createSession(ports: Ports, access: Access) {
     }
   };
   const run = (operation: string, args: Fields) => handler({ type: 'function_call', call_id: crypto.randomUUID(), name: operation, arguments: JSON.stringify(args) }, abort.signal);
-  const result = (id: string, response: Fields) => {
+  const stampReceipt = (id: string, response: Fields) => {
     const receipt = receipts.get(id);
-    if (receipt) receipt.response = { requestId: id, ...response };
-    return receipt?.response ?? response;
+    if (!receipt) return response;
+    receipt.response = receipt.compact ? { id, ...response } : { requestId: id, ...response };
+    return receipt.response;
   };
 
   async function resolve(id: string, approve: boolean) {
@@ -129,7 +142,7 @@ export function createSession(ports: Ports, access: Access) {
     if (!approve) {
       pending = undefined;
       ports.review();
-      return result(id, { status: 'declined' });
+      return stampReceipt(id, { status: 'declined' });
     }
     saving = true;
     try {
@@ -137,112 +150,123 @@ export function createSession(ports: Ports, access: Access) {
       const confirmation = await request.apply();
       pending = undefined;
       ports.review();
-      return result(id, confirmation);
+      return stampReceipt(id, confirmation);
     } catch (error) {
       const payload = toErrorPayload(error, root);
-      result(id, { status: 'failed', ...payload, error: sanitizeMessage(error, root) });
+      stampReceipt(id, { status: 'failed', ...payload, error: sanitizeMessage(error, root) });
       throw error;
     } finally { saving = false; }
   }
 
-  async function handle(tool: string, args: Fields): Promise<Fields> {
-    const work = active();
+  async function runQuery(work: Workspace, operation: string, fields: Fields, compactMode: boolean): Promise<Fields> {
     const { context, plugins } = work;
-    if (tool === 'epizen_context') {
-      const specs = listed(work);
-      if (args.operation !== undefined) {
-        const operation = string(args.operation, 'operation');
-        if (args.format === 'compact') {
-          const compactHelp = formatOperationHelp(operation);
-          if (compactHelp) return compactHelp;
-        }
-        const detail = specs.find(spec => spec.name === operation);
-        if (Object.hasOwn(custom, operation)) return { operation, fields: custom[operation] };
-        if (!detail) throw new ConnectorError('not_found', 'Unknown operation.');
-        return { operation, description: detail.description, schema: detail.parameters };
-      }
-      return {
-        vault: root.split('/').at(-1), access, today: iso(context.now), timeZone: context.calendarTimeZone,
-        plugins: CORE_PLUGINS.filter(p => plugins[p.id]).map(p => p.id),
-        queries: queries.filter(name => available(work, name)),
-        actions: access === 'read' ? [] : ['set_property', 'organize_note', 'capture_to_daily', 'patch', 'batch', 'set_row', 'add_row', ...Object.keys(editFields), ...controls, ...specs.map(t => String(t.name)).filter(n => !queries.includes(n))].filter(name => available(work, name)),
-        mediaLogging: access !== 'read' && plugins.library,
-        checkIns: plugins.checkins ? Object.fromEntries(work.metrics.map(key => [key, key === 'sleep' ? 24 : work.scales[key] ?? 5])) : undefined,
-        categories: work.categories.slice(0, 32), dates: 'YYYY-MM-DD, today, yesterday, tomorrow, last-week. Counts are [done,total].',
-      };
+    if (!queries.includes(operation)) throw new ConnectorError('invalid', 'This is not a query.');
+    if (operation === 'status') {
+      const lookupId = fields.id !== undefined ? string(fields.id, 'id', 100) : string(fields.requestId, 'requestId', 100);
+      return receipts.get(lookupId)?.response ?? { status: 'unknown' };
     }
-    if (tool === 'epizen_week') {
-      exact(args, 'date image');
-      if (args.image !== undefined && typeof args.image !== 'boolean') throw new ConnectorError('invalid', 'Specify image as true or false.');
-      const summary = weekSummary(work, relative(args.date, context.now, context.calendarTimeZone));
-      return { ...summary, ...(args.image === true ? { image: ports.render(summary) } : {}) };
+    if (operation === 'search') {
+      if (!plugins.search) throw new ConnectorError('disabled', 'Enable Search first.');
+      const found = await ports.search(string(fields.query, 'query', 500), abort.signal);
+      return { skipped: found.skipped || undefined,
+        ...projectSearchMatches(found.matches, context.texts, fields) };
     }
-    if (tool === 'epizen_query') exact(args, 'operation fields');
-    if (tool === 'epizen_action') exact(args, 'operation fields requestId');
-    const operation = tool === 'epizen_log_media' ? 'log_media' : string(args.operation, 'operation', 64);
-    const fields = tool === 'epizen_log_media' ? Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'requestId')) : { ...object(args.fields ?? {}) };
-    if (tool === 'epizen_query') {
-      if (!queries.includes(operation)) throw new ConnectorError('invalid', 'This is not a query.');
-      if (operation === 'status') return receipts.get(string(fields.requestId, 'requestId'))?.response ?? { status: 'unknown' };
-      if (operation === 'search') {
-        if (!plugins.search) throw new ConnectorError('disabled', 'Enable Search first.');
-        const found = await ports.search(string(fields.query, 'query', 500), abort.signal);
-        return { skipped: found.skipped || undefined,
-          ...projectSearchMatches(found.matches, context.texts, fields) };
+    if (operation === 'base') {
+      const path = string(fields.path, 'path', 1024);
+      const excluded = excludedFromVault(work.exclusions ?? []);
+      if (!plugins.bases || excluded(path) || !context.files.some(f => f.path === path && f.kind === 'base')) {
+        throw new ConnectorError('disabled', 'Choose an available Base and enable epiBase.');
       }
-      if (operation === 'base') {
-        const path = string(fields.path, 'path', 1024);
-        const excluded = excludedFromVault(work.exclusions ?? []);
-        if (!plugins.bases || excluded(path) || !context.files.some(f => f.path === path && f.kind === 'base')) {
-          throw new ConnectorError('disabled', 'Choose an available Base and enable epiBase.');
-        }
-        const source = await ports.readBase(root, path);
-        active();
-        return queryBaseCollection(work, path, source, fields, cursors);
-      }
-      if (operation === 'library') {
-        return queryLibraryCollection(work, fields, cursors);
-      }
-      if (operation === 'daily_digest') {
-        return dailyDigest(work, fields, cursors);
-      }
-      if (operation === 'note') {
-        const parsedArgs = parseNoteArgs(fields);
-        const path = safeNotePath(string(fields.path, 'path', 1024));
-        allowedPath(path);
-        const { value } = await run('read_note', { path });
-        const note = object(value);
-        const text = String(note.text);
-        return readNoteTarget(path, text, parsedArgs);
-      }
-      if (operation === 'read_note') {
-        exact(fields, 'path offset limit');
-        const path = string(fields.path, 'path', 1024);
-        allowedPath(path);
-        const { value } = await run(operation, { path });
-        const note = object(value);
-        const text = String(note.text);
-        const offset = int(fields.offset ?? 0, 0, text.length);
-        const end = offset + int(fields.limit ?? 1600, 1, 6000);
-        return { path, text: text.slice(offset, end), next: end < text.length ? end : undefined, truncated: note.truncated };
-      }
-      if (operation === 'links') allowedPath(string(fields.path, 'path', 1024));
-      if (['list_calendars', 'list_events', 'lookup_media'].includes(operation)) {
-        const { offset, limit, ...input } = fields;
-        const value = (await run(operation, input)).value;
-        if (!Array.isArray(value)) throw new ConnectorError('unavailable', 'Invalid provider response.');
-        return page(value, { offset, limit }, item => {
-          const data = { ...object(item) };
-          delete data.cover;
-          return data;
-        });
-      }
-      return localQuery(work, operation, fields, index);
+      const source = await ports.readBase(root, path);
+      active();
+      return queryBaseCollection(work, path, source, fields, cursors);
     }
-    if (!['epizen_action', 'epizen_log_media'].includes(tool) || access === 'read') {
+    if (operation === 'library') {
+      return queryLibraryCollection(work, fields, cursors);
+    }
+    if (operation === 'daily_digest') {
+      return dailyDigest(work, fields, cursors);
+    }
+    if (operation === 'note') {
+      const parsedArgs = parseNoteArgs(fields);
+      const path = safeNotePath(string(fields.path, 'path', 1024));
+      allowedPath(path);
+      const { value } = await run('read_note', { path });
+      const note = object(value);
+      const text = String(note.text);
+      return readNoteTarget(path, text, parsedArgs);
+    }
+    if (operation === 'read_note') {
+      exact(fields, 'path offset limit');
+      const path = string(fields.path, 'path', 1024);
+      allowedPath(path);
+      const { value } = await run(operation, { path });
+      const note = object(value);
+      const text = String(note.text);
+      const offset = int(fields.offset ?? 0, 0, text.length);
+      const end = offset + int(fields.limit ?? 1600, 1, 6000);
+      return { path, text: text.slice(offset, end), next: end < text.length ? end : undefined, truncated: note.truncated };
+    }
+    if (operation === 'find' && (fields.cursor !== undefined || (compactMode && Array.isArray(fields.fields)))) {
+      const contextRev = noteRevision(`${context.files.length}:${(work.exclusions ?? []).join(',')}`);
+      const queryKey = JSON.stringify({ query: fields.query, fields: fields.fields, limit: fields.limit });
+      const nowMs = context.now.getTime();
+      const offset = fields.cursor !== undefined
+        ? cursors.resolve(string(fields.cursor, 'cursor', 64), { op: 'find', contextRev, queryKey, nowMs })
+        : fields.offset;
+      const found = localQuery(work, 'find', { ...fields, ...(offset !== undefined ? { offset } : {}) }, index) as Record<string, unknown>;
+      if (typeof found.next === 'number') {
+        const nextCursor = cursors.issue({ op: 'find', contextRev, queryKey, offset: found.next }, nowMs);
+        const { next: _discarded, ...rest } = found;
+        void _discarded;
+        return { ...rest, cursor: nextCursor };
+      }
+      return found;
+    }
+    if (operation === 'links') allowedPath(string(fields.path, 'path', 1024));
+    if (['list_calendars', 'list_events', 'lookup_media'].includes(operation)) {
+      const { offset, limit, ...input } = fields;
+      const value = (await run(operation, input)).value;
+      if (!Array.isArray(value)) throw new ConnectorError('unavailable', 'Invalid provider response.');
+      return page(value, { offset, limit }, item => {
+        const data = { ...object(item) };
+        delete data.cover;
+        return data;
+      });
+    }
+    return localQuery(work, operation, fields, index);
+  }
+
+  async function runAction(
+    work: Workspace,
+    operation: string,
+    fields: Fields,
+    id: string,
+    channel: 'v1_action' | 'v1_log_media' | 'compact_change' | 'compact_app',
+  ): Promise<Fields> {
+    const { context, plugins } = work;
+    const isControl = controls.includes(operation);
+    const compactMode = channel === 'compact_change' || channel === 'compact_app';
+
+    if (channel === 'compact_app' && !isControl) {
+      throw new ConnectorError('invalid', 'epizen_app accepts only live app operations (open, focus_search, show_capture, focus, refresh, navigate).');
+    }
+    if (channel === 'compact_change' && isControl) {
+      throw new ConnectorError('invalid', 'Use epizen_app for live app control operations.');
+    }
+
+    if (isControl) {
+      // A timer transition can seal a stretch and persist it in the daily note.
+      if (operation === 'focus' && access === 'read') {
+        throw new ConnectorError('denied', 'Focus commands require permission to log time in notes.');
+      }
+      if (!liveAllowed) {
+        throw new ConnectorError('denied', 'Live app control is disabled. Enable Live control in Settings → Agent access.');
+      }
+    } else if (access === 'read') {
       throw new ConnectorError('denied', 'Agent changes are disabled.');
     }
-    const id = string(args.requestId, 'requestId', 100);
+
     if (!/^[\w-]{8,100}$/.test(id)) {
       throw new ConnectorError('invalid', 'Use a unique requestId of 8–100 letters, digits, underscores or dashes.');
     }
@@ -254,19 +278,25 @@ export function createSession(ports: Ports, access: Access) {
     }
     if (pending || saving) throw new ConnectorError('unavailable', 'Resolve the pending request in Settings → Agent access first.');
     if (receipts.size >= 256) throw new ConnectorError('scope_changed', 'Reconnect to start a new session.');
-    if ('date' in fields && fields.date !== '' && operation !== 'log_media' && operation !== 'capture_to_daily') {
+
+    if ('date' in fields && fields.date !== '' && !['log_media', 'capture_to_daily', 'open'].includes(operation)) {
       const now = operation === 'plan_block' ? calendarDay(context.now.getTime(), context.calendarTimeZone ?? systemCalendarZone()) : context.now;
       fields.date = iso(relative(fields.date, now, context.calendarTimeZone));
     }
+
     let planned: ToolResult = {};
     let writeMeta: Omit<WritePlan, 'change'> | undefined;
+    let appIntent: AppIntent | undefined;
     const file = operation === 'organize_note' ? organize(work, fields) : undefined;
+
     if (file) {
       allowedPath(file.path);
       if (file.destination) allowedPath(file.destination);
+    } else if (isControl) {
+      appIntent = parseAppIntent(operation, fields, { plugins, now: context.now, exclusions: work.exclusions });
     } else if (operation === 'log_media') {
       planned.change = logMedia(work, fields);
-      if (fields.consumed_at !== undefined && planned.change.kind === 'note') {
+      if ((compactMode || fields.consumed_at !== undefined) && planned.change.kind === 'note') {
         writeMeta = { rev: noteRevision(planned.change.after) };
       }
     } else if (operation === 'capture_to_daily') {
@@ -325,25 +355,31 @@ export function createSession(ports: Ports, access: Access) {
         if (!context.texts.has(path)) seed = await ports.newDayText?.(date);
       }
       planned.change = changeDaily(work, operation as keyof typeof editFields, fields, seed);
-    }
-    else if (!controls.includes(operation)) {
+    } else {
       if (!listed(work).some(t => t.name === operation) || queries.includes(operation)) throw new ConnectorError('not_found', 'Unknown action.');
       if (fields.path) allowedPath(string(fields.path, 'path', 1024));
       planned = await run(operation, fields);
     }
+
     active();
     const change = planned.change;
     if (change?.kind === 'note') allowedPath(change.path);
     if (planned.openPath) allowedPath(planned.openPath);
     if (change?.kind === 'note' && change.after === change.before) {
-      const response = { requestId: id, status: 'unchanged', path: change.path, ...(writeMeta ? { rev: writeMeta.rev } : {}) };
-      receipts.set(id, { fingerprint, response });
+      const idKey = compactMode ? 'id' : 'requestId';
+      const response = { [idKey]: id, status: 'unchanged', path: change.path, ...(writeMeta ? { rev: writeMeta.rev } : {}) };
+      receipts.set(id, { fingerprint, compact: compactMode, response });
       return response;
     }
-    const description = file?.description ?? change?.description ?? (controls.includes(operation) ? `${operation} ${JSON.stringify(fields)}` : `Open ${planned.openPath ?? operation}`);
+    const description = file?.description ?? change?.description ?? (isControl ? `${operation} ${JSON.stringify(fields)}` : `Open ${planned.openPath ?? operation}`);
     const proposal = { id, description, change };
     const reviewedTimer = work.timer;
-    receipts.set(id, { fingerprint, response: { requestId: id, status: 'pending', description, review: 'Settings → Agent access' } });
+    const idKey = compactMode ? 'id' : 'requestId';
+    receipts.set(id, {
+      fingerprint,
+      compact: compactMode,
+      response: { [idKey]: id, status: 'pending', description, review: 'Settings → Agent access' },
+    });
     pending = { ...proposal, apply: async () => {
       const current = active();
       assertToolAvailable(operation, current.context);
@@ -376,16 +412,134 @@ export function createSession(ports: Ports, access: Access) {
           reviewedTimer.rest?.startedAt !== current.timer.rest?.startedAt)) {
         throw new ConnectorError('stale_rev', 'The focus session changed. Request the action again.', { retry: 'read_timer' });
       }
-      if (controls.includes(operation)) await ports.control(operation, fields);
-      else ports.open(planned);
-      return { status: 'completed', path: planned.openPath };
+      if (isControl && appIntent) {
+        if (!liveAllowed) throw new ConnectorError('denied', 'Live app control is disabled.');
+        if (ports.app) await ports.app(appIntent);
+        else await ports.control(operation, fields);
+      } else {
+        ports.open(planned);
+      }
+      return { status: 'completed', ...(planned.openPath ? { path: planned.openPath } : {}) };
     } };
-    if (access === 'direct' && !file) {
+
+    const immediate = !file && (isControl ? access !== 'review' : access === 'direct');
+    if (immediate) {
       try { return await resolve(id, true); }
       catch (error) { ports.review(proposal); throw error; }
     }
     ports.review(proposal);
     return receipts.get(id)!.response;
+  }
+
+  async function handle(tool: string, args: Fields): Promise<Fields> {
+    const work = active();
+    const { context, plugins } = work;
+
+    // Positive profile handshake for opt-in compact 3-tool adapter
+    if (tool === 'epizen_profile') {
+      exact(args, 'profile version');
+      if (args.profile === 'compact' && args.version === 2) {
+        return { ok: true, profile: 'compact', version: 2 };
+      }
+      throw new ConnectorError('invalid', 'Unsupported connector profile or version.');
+    }
+
+    // Opt-in compact 3-tool profile: epizen_read / epizen_change / epizen_app
+    if (tool === 'epizen_read') {
+      exact(args, 'op args');
+      const op = string(args.op, 'op', 64);
+      const fields = { ...object(args.args ?? {}) };
+      if (op === 'help' || op === 'context') {
+        if (fields.op !== undefined) {
+          const target = string(fields.op, 'op', 64);
+          if (fields.full === true) {
+            const detail = listed(work).find(spec => spec.name === target);
+            if (detail) return { op: target, description: detail.description, schema: detail.parameters };
+          }
+          const help = formatOperationHelp(target);
+          if (!help) throw new ConnectorError('not_found', 'Unknown operation.');
+          return help;
+        }
+        const specs = listed(work);
+        const changeOps = ['capture_to_daily', 'patch', 'batch', 'set_row', 'add_row', 'log_media', 'set_property', 'organize_note', ...Object.keys(editFields), ...specs.map(t => String(t.name)).filter(n => !queries.includes(n))];
+        return {
+          vault: root.split('/').at(-1),
+          access,
+          live: liveAllowed,
+          today: iso(relative('today', context.now, context.calendarTimeZone)),
+          ...(context.calendarTimeZone ? { timeZone: context.calendarTimeZone } : {}),
+          read: [...queries, 'week'].filter(name => name === 'week' ? plugins.periodic : available(work, name)),
+          change: access === 'read' ? [] : [...new Set(changeOps)].filter(name => available(work, name)),
+          app: liveAllowed ? controls.filter(name => (name !== 'focus' || access !== 'read') && available(work, name)) : [],
+        };
+      }
+      if (op === 'week') {
+        exact(fields, 'date image');
+        if (fields.image !== undefined && typeof fields.image !== 'boolean') throw new ConnectorError('invalid', 'Specify image as true or false.');
+        const summary = weekSummary(work, relative(fields.date, context.now, context.calendarTimeZone));
+        return { ...summary, ...(fields.image === true ? { image: ports.render(summary) } : {}) };
+      }
+      return runQuery(work, op, fields, true);
+    }
+
+    if (tool === 'epizen_change' || tool === 'epizen_app') {
+      exact(args, 'op args id');
+      const op = string(args.op, 'op', 64);
+      const fields = { ...object(args.args ?? {}) };
+      const id = string(args.id, 'id', 100);
+      return runAction(work, op, fields, id, tool === 'epizen_app' ? 'compact_app' : 'compact_change');
+    }
+
+    // Default v1 5-tool profile
+    if (tool === 'epizen_context') {
+      const specs = listed(work);
+      if (args.operation !== undefined) {
+        const operation = string(args.operation, 'operation');
+        if (args.format === 'compact') {
+          const compactHelp = formatOperationHelp(operation);
+          if (compactHelp) return compactHelp;
+        }
+        const detail = specs.find(spec => spec.name === operation);
+        if (Object.hasOwn(custom, operation)) return { operation, fields: custom[operation] };
+        if (!detail) throw new ConnectorError('not_found', 'Unknown operation.');
+        return { operation, description: detail.description, schema: detail.parameters };
+      }
+      return {
+        vault: root.split('/').at(-1), access, today: iso(relative('today', context.now, context.calendarTimeZone)), timeZone: context.calendarTimeZone,
+        plugins: CORE_PLUGINS.filter(p => plugins[p.id]).map(p => p.id),
+        queries: queries.filter(name => available(work, name)),
+        actions: access === 'read' ? [] : ['set_property', 'organize_note', 'capture_to_daily', 'patch', 'batch', 'set_row', 'add_row', ...Object.keys(editFields), ...(liveAllowed ? controls : []), ...specs.map(t => String(t.name)).filter(n => !queries.includes(n))].filter(name => available(work, name)),
+        mediaLogging: access !== 'read' && plugins.library,
+        liveControl: liveAllowed,
+        checkIns: plugins.checkins ? Object.fromEntries(work.metrics.map(key => [key, key === 'sleep' ? 24 : work.scales[key] ?? 5])) : undefined,
+        categories: work.categories.slice(0, 32), dates: 'YYYY-MM-DD, today, yesterday, tomorrow, last-week. Counts are [done,total].',
+      };
+    }
+    if (tool === 'epizen_week') {
+      exact(args, 'date image');
+      if (args.image !== undefined && typeof args.image !== 'boolean') throw new ConnectorError('invalid', 'Specify image as true or false.');
+      const summary = weekSummary(work, relative(args.date, context.now, context.calendarTimeZone));
+      return { ...summary, ...(args.image === true ? { image: ports.render(summary) } : {}) };
+    }
+    if (tool === 'epizen_query') {
+      exact(args, 'operation fields');
+      const operation = string(args.operation, 'operation', 64);
+      const fields = { ...object(args.fields ?? {}) };
+      return runQuery(work, operation, fields, false);
+    }
+    if (tool === 'epizen_action') {
+      exact(args, 'operation fields requestId');
+      const operation = string(args.operation, 'operation', 64);
+      const fields = { ...object(args.fields ?? {}) };
+      const id = string(args.requestId, 'requestId', 100);
+      return runAction(work, operation, fields, id, 'v1_action');
+    }
+    if (tool === 'epizen_log_media') {
+      const id = string(args.requestId, 'requestId', 100);
+      const fields = Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'requestId'));
+      return runAction(work, 'log_media', fields, id, 'v1_log_media');
+    }
+    throw new ConnectorError('denied', 'Agent changes are disabled.');
   }
 
   return {

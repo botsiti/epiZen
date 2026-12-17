@@ -1,17 +1,17 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "epizen",
-  "version": "0.2.0",
-  "description": "Find notes, log media, plan tasks and review a week in your connected Epizen vault.",
+  "version": "0.3.0",
+  "description": "Find notes, read sections, log media, capture to today, plan tasks and review a week in your connected Epizen vault.",
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "Epizen",
         "shortDescription": "Use the Epizen vault open on your Mac",
         "defaultPrompt": [
+          "Summarize today's tasks, captures and Library activity.",
           "Log an album I listened to yesterday with my rating and comments.",
-          "Show last week's review with a visual breakdown.",
-          "Find my open tasks for today."
+          "Show last week's review with a visual breakdown."
         ]
       }
     }

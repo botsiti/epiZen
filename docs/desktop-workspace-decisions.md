@@ -239,3 +239,91 @@ so a future Phase 2 Developer ID signed `EpizenShare.appex` can write the exact 
 Capture works across macOS apps while Epizen is running without Accessibility permissions, without
 background daemons and without compromising vault write boundaries. Untrusted deep links cannot
 silently modify vault files.
+
+## ADR-0007 · Token-efficient MCP operations and opt-in compact profile
+
+Recorded 2026-12-17. In effect.
+
+### Context
+
+The v1 MCP connector exposed 5 public tools (`tools/list` = 2,909 characters) and returned full note
+pages, unfiltered Library/Base listings, and default search excerpts even when an agent needed only
+matching paths, one Markdown section, a week's media, or a single-day summary. Replacing the v1
+surface immediately would break existing hosts configured against the bundled plugin.
+
+### Decision
+
+Keep the 5-tool v1 contract as the default launch mode and add all new token-efficient operations
+(`note` outlines/targeted reads, `find`/`search` field projections, filtered/projected `base` and
+`library` with revision-bound opaque cursors, `daily_digest`, `capture_to_daily`, `patch`/`batch`,
+`set_row`/`add_row`, and `consumed_at` in `log_media`) on top of the shared typed operation registry.
+
+Ship an opt-in `--profile compact` flag on `plugins/epizen/epizen.py` exposing three grouped tools
+(`epizen_read`, `epizen_change`, `epizen_app`, `tools/list` = 1,278 characters, down 56.1%) with
+concise per-operation help (`<= 400` wire characters). Require a positive `epizen_profile` handshake
+bound to the vault session scope so an older app version fails closed instead of silently
+masquerading as compact.
+
+### Consequences
+
+Existing MCP setups remain 100% compatible without migration, while hosts that opt into
+`--profile compact` benefit from both cold schema savings and source-level read/filter reductions.
+Automated Vitest and Python regression benchmarks freeze both v1 baselines and compact budgets.
+
+## ADR-0008 · Scoped MCP live app control and independent grants
+
+Recorded 2026-12-17. In effect.
+
+### Context
+
+Epizen has two local Unix sockets: `agent.sock` (opt-in session under Settings → Agent access) and
+`control.sock` (automatic local automation under ADR-0002). Broadening MCP live navigation, search
+focus, capture composer prefill, refresh and explicit timer control must never bypass a user's
+Agent access permissions or silently fall back to `control.sock`.
+
+### Decision
+
+Extract pure typed intent validation (`src/lib/control/intents.ts`) covering `open` (default
+`create: false`, refusing implicit note creation), `focus_search`, `show_capture` (prefill draft
+only, never auto-saving), explicit `focus` timer transitions (requiring `confirm: true` for
+`reset-cycle`), and scoped `refresh`.
+
+Gate all live MCP controls behind an **independent Live app control toggle** in Settings → Agent
+access (default off). Direct note writes do not imply live app control, and enabling live control
+in Read only mode never allows vault writes. Route all MCP live commands exclusively through
+`AgentAccessProvider` on `agent.sock`, leaving `control.sock` (ADR-0002) untouched.
+
+### Consequences
+
+Users can grant or revoke live workspace control independently of vault write permissions. Untrusted
+or read-only MCP sessions cannot open arbitrary windows, create notes through navigation, or route
+around disconnected Agent access.
+
+## ADR-0009 · Revision-bound surgical patches, single-note batches and per-path draft protection
+
+Recorded 2026-12-17. In effect.
+
+### Context
+
+Multi-step edits on long notes previously required paging through the whole document and rewriting
+passages without a compact revision handle, and edit protection checked only the active tab's
+`editingPath`, leaving background editing tabs, unsaved recovery views, and in-flight inline saves
+less visible to the connector.
+
+### Decision
+
+Bind targeted reads (`note`), surgical edits (`patch`, `batch` up to 8 non-overlapping ops on one
+note), and typed Base row edits (`set_row`) to a deterministic 16-character content revision (`rev`).
+Validate all batch operations against the same revision, reject overlapping spans or stale
+revisions with typed error codes (`stale_rev`, `editing`, `ambiguous`, etc.), and commit through
+the existing conditional full-file atomic writer (`assistantApplyNote`) so untouched bytes,
+frontmatter comments, callouts, wikilinks and line endings remain intact.
+
+Extend `src/lib/saving.ts` with a per-path draft and in-flight save registry used by `NoteView`,
+`NoteEditor` and `App.tsx` across all open tabs so MCP rejects writes to any dirty, editing,
+unsaved or saving note with `code: "editing"` and never silently overwrites a user draft.
+
+### Consequences
+
+Surgical edits stay small on the wire, preserve ordinary Markdown fidelity, never clobber unsaved
+editor drafts across tabs, and return minimal structured receipts (`{id, status, path, rev, line?, changed?}`).

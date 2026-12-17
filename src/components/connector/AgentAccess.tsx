@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { onAgentRequest, replyToAgent, startAgentAccess, stopAgentAccess } from '../../lib/api';
+import { buildClientSnippet, CLIENT_IDS, type ClientId, type ConnectorProfile } from '../../lib/connector/clientSnippets';
 import { createSession, type Access, type Review } from '../../lib/connector/session';
 import { LibraryDialog } from '../library/LibraryDialog';
 import { agentPorts, type Host } from './ports';
@@ -10,15 +11,26 @@ interface Connection {
   session: ReturnType<typeof createSession>;
   unlisten?: () => void;
 }
+interface ConnectionCheck {
+  ok: boolean;
+  summary: string;
+  readCount?: number;
+  changeCount?: number;
+  appCount?: number;
+}
 interface Controls {
   name: string;
   mode: Access;
   modeChange: (mode: Access) => void;
+  liveControl: boolean;
+  liveControlChange: (allowed: boolean) => void;
   enabled: boolean;
   busy: boolean;
   connect: () => void;
   disconnect: () => void;
   resolve: (accept: boolean) => void;
+  testConnection: () => void;
+  checkResult?: ConnectionCheck;
   proposal?: Review;
   error?: string;
 }
@@ -31,10 +43,12 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
   const current = useRef(host);
   const link = useRef<Connection>(undefined);
   const [mode, setMode] = useState<Access>('read');
+  const [liveControl, setLiveControl] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [proposal, setProposal] = useState<Review>();
   const [error, setError] = useState<string>();
+  const [checkResult, setCheckResult] = useState<ConnectionCheck>();
   useLayoutEffect(() => { current.current = host; }, [host]);
   useLayoutEffect(() => () => {
     const prior = link.current;
@@ -47,9 +61,9 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
 
   const connect = async () => {
     if (link.current || busy) return;
-    setBusy(true); setError(undefined);
+    setBusy(true); setError(undefined); setCheckResult(undefined);
     const scope = crypto.randomUUID();
-    const session = createSession(agentPorts(() => current.current, setProposal), mode);
+    const session = createSession(agentPorts(() => current.current, setProposal), mode, { liveControl });
     const connection: Connection = { scope, session };
     link.current = connection;
     try {
@@ -76,7 +90,7 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
     try {
       await stopAgentAccess(prior.scope);
       link.current = undefined;
-      setProposal(undefined); setEnabled(false);
+      setProposal(undefined); setCheckResult(undefined); setEnabled(false);
     } catch (e) { setError(`Access stopped. Retry disconnecting the socket. ${reason(e)}`); }
     finally { setBusy(false); }
   };
@@ -87,8 +101,32 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
     catch (e) { setError(reason(e)); }
     finally { setBusy(false); }
   };
-  const handlers = useRef({ connect, disconnect, resolve });
-  useLayoutEffect(() => { handlers.current = { connect, disconnect, resolve }; });
+  const testConnection = async () => {
+    if (!link.current || busy) return;
+    try {
+      const handshake = await link.current.session.request('epizen_profile', { profile: 'compact', version: 2 });
+      const ctx = await link.current.session.request('epizen_read', { op: 'help', args: {} });
+      if (handshake.ok !== true || typeof ctx.error === 'string') {
+        setCheckResult({ ok: false, summary: typeof ctx.error === 'string' ? ctx.error : 'Connector handshake failed.' });
+        return;
+      }
+      const readCount = Array.isArray(ctx.read) ? ctx.read.length : 0;
+      const changeCount = Array.isArray(ctx.change) ? ctx.change.length : 0;
+      const appCount = Array.isArray(ctx.app) ? ctx.app.length : 0;
+      setCheckResult({
+        ok: true,
+        summary: `Ready for ${typeof ctx.vault === 'string' ? ctx.vault : host.context.root.split('/').at(-1)!} · ${readCount} reads, ${changeCount} changes, ${appCount} app commands.`,
+        readCount,
+        changeCount,
+        appCount,
+      });
+    } catch (e) {
+      setCheckResult({ ok: false, summary: reason(e) });
+    }
+  };
+
+  const handlers = useRef({ connect, disconnect, resolve, testConnection });
+  useLayoutEffect(() => { handlers.current = { connect, disconnect, resolve, testConnection }; });
   const triggerConnect = useCallback(() => { void handlers.current.connect(); }, []);
   const triggerDisconnect = useCallback(() => { void handlers.current.disconnect(); }, []);
   const triggerResolve = useCallback((yes: boolean) => { void handlers.current.resolve(yes); }, []);
@@ -97,6 +135,10 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
     name: vaultLabel,
     mode,
     modeChange: setMode,
+    liveControl,
+    liveControlChange: setLiveControl,
+    testConnection: () => void handlers.current.testConnection(),
+    checkResult,
     enabled,
     busy,
     error,
@@ -104,7 +146,7 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
     disconnect: triggerDisconnect,
     proposal,
     resolve: triggerResolve,
-  }), [vaultLabel, mode, enabled, busy, error, triggerConnect, triggerDisconnect, proposal, triggerResolve]);
+  }), [vaultLabel, mode, liveControl, checkResult, enabled, busy, error, triggerConnect, triggerDisconnect, proposal, triggerResolve]);
   return <AccessContext value={controls}>{children}</AccessContext>;
 }
 
@@ -116,11 +158,18 @@ export function AgentStatus() {
 
 function ConnectedStatus({ controls }: { controls: Controls }) {
   const [open, setOpen] = useState(false);
+  const label = controls.proposal
+    ? 'Review action'
+    : controls.mode === 'direct'
+      ? (controls.liveControl ? 'Agent · Write + Live' : 'Agent · Write')
+      : controls.mode === 'read'
+        ? (controls.liveControl ? 'Agent · Read + Live' : 'Agent · Read')
+        : (controls.liveControl ? 'Agent · Review + Live' : 'Agent · Review');
   return <>
     <button className="agent-status" type="button" onClick={() => setOpen(true)} aria-haspopup="dialog"
       aria-label={controls.proposal ? 'Review agent action' : 'Manage agent access'}
-      title={`Agent access to ${controls.name} · ${controls.mode}`}>
-      {controls.proposal ? 'Review action' : controls.mode === 'direct' ? 'Agent · Write' : controls.mode === 'read' ? 'Agent · Read' : 'Agent · Review'}
+      title={`Agent access to ${controls.name} · ${controls.mode}${controls.liveControl ? ' + live control' : ''}`}>
+      {label}
     </button>
     {open && <LibraryDialog title="Agent access" onClose={() => setOpen(false)}>
       <div className="add-body"><AgentAccess /></div>
@@ -130,9 +179,22 @@ function ConnectedStatus({ controls }: { controls: Controls }) {
 
 export function AgentAccess() {
   const controls = useContext(AccessContext);
+  const [selectedClient, setSelectedClient] = useState<ClientId>('claude-desktop');
+  const [profile, setProfile] = useState<ConnectorProfile>('compact');
+  const [copied, setCopied] = useState(false);
+
   if (!controls) return <p>Open a vault to connect a local agent.</p>;
-  const { name, enabled, mode, busy, error, proposal, resolve } = controls;
+  const { name, enabled, mode, liveControl, busy, error, proposal, resolve, checkResult } = controls;
   const change = proposal?.change;
+  const snippet = buildClientSnippet(selectedClient, profile);
+
+  const copySnippet = () => {
+    void navigator.clipboard?.writeText(snippet.code).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    }).catch(() => undefined);
+  };
+
   return <section className="agent-access" aria-label="Local agent connection">
     <div className="preferences-card agent-access-card">
       <div><h3>{name}</h3><p role="status">{enabled ? 'Connected on this Mac' : 'Disconnected'}</p></div>
@@ -143,13 +205,29 @@ export function AgentAccess() {
           <option value="direct">Allow direct changes</option>
         </select>
       </label>
+      <label className="agent-access-toggle">
+        <input
+          type="checkbox"
+          disabled={busy || enabled}
+          checked={liveControl}
+          onChange={e => controls.liveControlChange(e.target.checked)}
+        />
+        <span>Live app control</span>
+      </label>
       <button type="button" className="quiet-button" disabled={busy} onClick={enabled ? controls.disconnect : controls.connect}>
         {enabled ? 'Disconnect' : 'Connect this vault'}
       </button>
     </div>
+    {enabled && <div className="agent-access-test">
+      <button type="button" className="quiet-button" disabled={busy} onClick={controls.testConnection}>
+        Test connection
+      </button>
+      {checkResult && <span role="status" className={checkResult.ok ? 'agent-check-ok' : 'agent-check-err'}>{checkResult.summary}</span>}
+    </div>}
     <p>While connected, local programs running as you can request notes and data from enabled plugins, including Calendar.
       Your agent may send results to its provider. Switching vaults or quitting Epizen disconnects the session.</p>
-    {mode === 'direct' && <p>Direct access can write notes, add events and control the app without a second approval. Only use this with trusted local agents.</p>}
+    {mode === 'direct' && <p>Direct access writes notes and events without a second approval. File organization still requires review. Live app control stays separate unless enabled above.</p>}
+    {liveControl && <p>Live app control allows navigation, search focus, capture composer prefill and scoped refresh. Focus commands also require write access because the timer logs time in notes.</p>}
     {error && <p role="alert">{error}</p>}
     {proposal && <section className="preferences-card agent-access-review">
       <h3>{proposal.description}</h3>
@@ -164,7 +242,38 @@ export function AgentAccess() {
       <button className="primary-button" type="button" disabled={busy} onClick={() => resolve(true)}>Apply</button>
     </section>}
     <h3>Connect an agent</h3>
-    <p>Install the bundled Epizen plugin in your desktop agent. For other local MCP clients, use stdio with Python 3
-      and <code>/Applications/Epizen.app/Contents/Resources/connector/plugins/epizen/epizen.py</code>.</p>
+    <p>Choose your local MCP client and tool profile. Compact uses 3 grouped tools (~56% fewer cold schema tokens) while Default keeps the 5-tool v1 contract.</p>
+    <div className="preferences-card agent-client-card">
+      <div className="agent-client-controls">
+        <div className="agent-client-tabs" role="tablist" aria-label="MCP client">
+          {CLIENT_IDS.map((id) => {
+            const info = buildClientSnippet(id, profile);
+            return <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={selectedClient === id}
+              className={selectedClient === id ? 'quiet-button is-active' : 'quiet-button'}
+              onClick={() => { setSelectedClient(id); setCopied(false); }}
+            >
+              {info.label}
+            </button>;
+          })}
+        </div>
+        <label>Profile
+          <select value={profile} onChange={e => { setProfile(e.target.value as ConnectorProfile); setCopied(false); }}>
+            <option value="compact">Compact (3 tools)</option>
+            <option value="default">Default (5 tools · v1)</option>
+          </select>
+        </label>
+      </div>
+      <p className="agent-client-note">{snippet.note}</p>
+      <pre className="agent-client-code"><code>{snippet.code}</code></pre>
+      <div className="agent-client-actions">
+        <button type="button" className="quiet-button" onClick={copySnippet}>
+          {copied ? 'Copied' : snippet.format === 'json' ? 'Copy JSON' : 'Copy command'}
+        </button>
+      </div>
+    </div>
   </section>;
 }

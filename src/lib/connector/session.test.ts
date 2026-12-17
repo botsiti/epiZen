@@ -7,7 +7,7 @@ import { initialTimer } from '../timer';
 import { createSession, type Access, type Ports } from './session';
 import type { Workspace } from './queries';
 
-function setup(access: Access = 'review') {
+function setup(access: Access = 'review', liveControl = false) {
   const path = '2026-12-12.md';
   const texts = new Map([[path, '---\nmood: 6\n---\n\n### Tasks\n- [ ] #daily/code — Test planner [minutes::43]\n'],
     ['Other.md', 'Code notes\n'+ 'unchanged '.repeat(2500)], ['Private/Hidden.md','code notes']]);
@@ -22,7 +22,7 @@ function setup(access: Access = 'review') {
     render: vi.fn(() => 'encoded-png'), readBase: vi.fn(), file: vi.fn(), search: vi.fn(), open: vi.fn(), control: vi.fn(), review: vi.fn(),
     save: vi.fn().mockResolvedValue({}), lookupMedia: vi.fn(), listCalendars: vi.fn(), listEvents: vi.fn(),
   };
-  const session = createSession(ports, access);
+  const session = createSession(ports, access, { liveControl });
   const query = (operation: string, fields = {}) => session.request('epizen_query', { operation, fields });
   const action = (operation: string, fields = {}) => session.request('epizen_action', { operation, fields, requestId: 'request-1' });
   return { session, work, ports, context, texts, path, query, action };
@@ -173,7 +173,7 @@ it('refuses path traversal, stale files and ambiguous file destinations',async()
 });
 
 it('keeps a timer command from acting on a later session',async()=>{
-  const {work,action,session,ports}=setup();
+  const {work,action,session,ports}=setup('review', true);
   await action('focus',{command:'start',label:'Test planner'});
   work.timer={...work.timer,rest:{startedAt:5000,seconds:300}};
   await expect(session.resolve('request-1',true)).rejects.toThrow('session changed');
