@@ -8,7 +8,8 @@ import { CORE_PLUGINS, type PluginId } from '../pluginCatalog';
 import { changeDaily, editFields, exact, logMedia, organize, propertyChange, type FilePlan } from './changes';
 import { CursorStore, dailyDigest, queryBaseCollection, queryLibraryCollection } from './collections';
 import { ConnectorError, sanitizeMessage, toErrorPayload } from './errors';
-import { readNoteTarget, type ReadNoteTargetArgs } from './notes';
+import { noteRevision, readNoteTarget, type ReadNoteTargetArgs } from './notes';
+import { captureTiming, planAddRow, planCaptureToDaily, planNotePatch, planSetRow, type WritePlan } from './patch';
 import { formatOperationHelp } from './registry';
 import { int, iso, isPathEditing, localQuery, page, projectSearchMatches, relative, string, VaultIndex, weekSummary, type Fields, type Workspace, type WeekSummary } from './queries';
 
@@ -39,7 +40,12 @@ const custom: Record<string, string> = {
   links: 'path, offset?, limit?', library: 'kind?, query?, from?, through?, date_scope?, filter?, fields?, format?, offset?, limit?, cursor?', day: 'date?, offset?, limit?',
   timer: 'No fields', quests: 'offset?, limit?', status: 'requestId',
   navigate: 'plugin (enabled destination ID)', focus: 'command (start, pause, resume, stop, start-break, skip-break, end-break), label? category? line? minutes? (start only)',
-  log_media: 'kind, title, maker?, year?, genres?, date?, rating? (0–100), comments?, path? (existing entry only)',
+  log_media: 'kind, title, maker?, year?, genres?, date?, consumed_at?, rating? (0–100), comments?, path? (existing entry only)',
+  capture_to_daily: 'text?, title?, url?, at?, date?, tags?',
+  patch: 'path, rev, ops? (or section?, replace_text|edit_section|append|prepend|toggle_task)',
+  batch: 'path, rev, ops (1..8 same-note patch ops)',
+  set_row: 'path, rev, set (property map), base?, view?',
+  add_row: 'title, folder, set?, body?, base?, view?',
   ...editFields,
   log_habit: 'date?, id from day, done (boolean) or value (number) for measured habits',
   check_in: 'date?, metric, value (number up to the vault’s checkIns maximum, sleep in hours)',
@@ -51,7 +57,7 @@ const requirements: Record<string, PluginId> = {
   find: 'search', search: 'search', base: 'bases', day: 'periodic', daily_digest: 'periodic', library: 'library', links: 'graph',
   quests: 'quests', timer: 'timer', focus: 'timer', log_media: 'library', check_in: 'checkins',
   create_habit: 'habits', log_habit: 'habits', quest_progress: 'quests',
-  complete_task: 'periodic', task_minutes: 'periodic', add_step: 'periodic',
+  complete_task: 'periodic', task_minutes: 'periodic', add_step: 'periodic', capture_to_daily: 'periodic', add_row: 'bases',
 };
 function available(work: Workspace, name: string) {
   const owner = Object.hasOwn(requirements, name) ? requirements[name] : undefined;
@@ -159,7 +165,7 @@ export function createSession(ports: Ports, access: Access) {
         vault: root.split('/').at(-1), access, today: iso(context.now), timeZone: context.calendarTimeZone,
         plugins: CORE_PLUGINS.filter(p => plugins[p.id]).map(p => p.id),
         queries: queries.filter(name => available(work, name)),
-        actions: access === 'read' ? [] : ['set_property', 'organize_note', ...Object.keys(editFields), ...controls, ...specs.map(t => String(t.name)).filter(n => !queries.includes(n))].filter(name => available(work, name)),
+        actions: access === 'read' ? [] : ['set_property', 'organize_note', 'capture_to_daily', 'patch', 'batch', 'set_row', 'add_row', ...Object.keys(editFields), ...controls, ...specs.map(t => String(t.name)).filter(n => !queries.includes(n))].filter(name => available(work, name)),
         mediaLogging: access !== 'read' && plugins.library,
         checkIns: plugins.checkins ? Object.fromEntries(work.metrics.map(key => [key, key === 'sleep' ? 24 : work.scales[key] ?? 5])) : undefined,
         categories: work.categories.slice(0, 32), dates: 'YYYY-MM-DD, today, yesterday, tomorrow, last-week. Counts are [done,total].',
@@ -248,17 +254,67 @@ export function createSession(ports: Ports, access: Access) {
     }
     if (pending || saving) throw new ConnectorError('unavailable', 'Resolve the pending request in Settings → Agent access first.');
     if (receipts.size >= 256) throw new ConnectorError('scope_changed', 'Reconnect to start a new session.');
-    if ('date' in fields && fields.date !== '' && operation !== 'log_media') {
+    if ('date' in fields && fields.date !== '' && operation !== 'log_media' && operation !== 'capture_to_daily') {
       const now = operation === 'plan_block' ? calendarDay(context.now.getTime(), context.calendarTimeZone ?? systemCalendarZone()) : context.now;
       fields.date = iso(relative(fields.date, now, context.calendarTimeZone));
     }
     let planned: ToolResult = {};
+    let writeMeta: Omit<WritePlan, 'change'> | undefined;
     const file = operation === 'organize_note' ? organize(work, fields) : undefined;
     if (file) {
       allowedPath(file.path);
       if (file.destination) allowedPath(file.destination);
-    } else if (operation === 'log_media') planned.change = logMedia(work, fields);
-    else if (operation === 'set_property') planned.change = propertyChange(work, fields);
+    } else if (operation === 'log_media') {
+      planned.change = logMedia(work, fields);
+      if (fields.consumed_at !== undefined && planned.change.kind === 'note') {
+        writeMeta = { rev: noteRevision(planned.change.after) };
+      }
+    } else if (operation === 'capture_to_daily') {
+      let seed: string | undefined;
+      const { targetDate: dateForSeed } = captureTiming(work, fields);
+      const destPath = periodDestination(context, 'day', dateForSeed);
+      allowedPath(destPath);
+      if (!context.texts.has(destPath)) seed = await ports.newDayText?.(dateForSeed);
+      const plan = planCaptureToDaily(work, fields, id, seed);
+      planned.change = plan.change;
+      writeMeta = { rev: plan.rev, ...(plan.line !== undefined ? { line: plan.line } : {}), ...(plan.changed !== undefined ? { changed: plan.changed } : {}) };
+    } else if (operation === 'patch' || operation === 'batch') {
+      const targetPath = safeNotePath(string(fields.path, 'path', 1024));
+      allowedPath(targetPath);
+      const beforeText = await ports.readNote(root, targetPath);
+      active();
+      const plan = planNotePatch(work, beforeText, fields, operation === 'batch');
+      planned.change = plan.change;
+      writeMeta = { rev: plan.rev, ...(plan.line !== undefined ? { line: plan.line } : {}), ...(plan.changed !== undefined ? { changed: plan.changed } : {}) };
+    } else if (operation === 'set_row' || operation === 'add_row') {
+      let basePreview: { path: string; source: string; view?: string } | undefined;
+      if (fields.base !== undefined) {
+        const basePath = string(fields.base, 'base', 1024);
+        const excluded = excludedFromVault(work.exclusions ?? []);
+        if (plugins.bases && !excluded(basePath) && context.files.some(f => f.path === basePath && f.kind === 'base')) {
+          const baseSource = await ports.readBase(root, basePath);
+          active();
+          basePreview = { path: basePath, source: baseSource, ...(fields.view !== undefined ? { view: string(fields.view, 'view', 120) } : {}) };
+        }
+      }
+      let plan: WritePlan;
+      if (operation === 'set_row') {
+        const targetPath = safeNotePath(string(fields.path, 'path', 1024));
+        allowedPath(targetPath);
+        const beforeText = await ports.readNote(root, targetPath);
+        active();
+        plan = planSetRow(work, beforeText, fields, basePreview);
+      } else {
+        plan = planAddRow(work, fields, basePreview);
+      }
+      planned.change = plan.change;
+      writeMeta = {
+        rev: plan.rev,
+        ...(plan.line !== undefined ? { line: plan.line } : {}),
+        ...(plan.changed !== undefined ? { changed: plan.changed } : {}),
+        ...(plan.visible === false ? { visible: false } : {}),
+      };
+    } else if (operation === 'set_property') planned.change = propertyChange(work, fields);
     else if (Object.hasOwn(editFields, operation)) {
       let seed: string | undefined;
       if (!available(work, operation)) throw new ConnectorError('disabled', 'Enable the required Core Plugin first.');
@@ -280,7 +336,7 @@ export function createSession(ports: Ports, access: Access) {
     if (change?.kind === 'note') allowedPath(change.path);
     if (planned.openPath) allowedPath(planned.openPath);
     if (change?.kind === 'note' && change.after === change.before) {
-      const response = { requestId: id, status: 'unchanged', path: change.path };
+      const response = { requestId: id, status: 'unchanged', path: change.path, ...(writeMeta ? { rev: writeMeta.rev } : {}) };
       receipts.set(id, { fingerprint, response });
       return response;
     }
@@ -313,7 +369,7 @@ export function createSession(ports: Ports, access: Access) {
         if (!abort.signal.aborted && ['start_cbt', 'open_period', 'open_language'].includes(operation)) {
           try { ports.open(planned); } catch { return { status: 'saved', warning: 'Saved. Open the note in Epizen.' }; }
         }
-        return { status: 'saved', ...(change.kind === 'note' ? { path: change.path } : {}), ...saved };
+        return { status: 'saved', ...(change.kind === 'note' ? { path: change.path } : {}), ...(writeMeta ?? {}), ...saved };
       }
       if (operation === 'focus' && (reviewedTimer.session?.id !== current.timer.session?.id ||
           reviewedTimer.pendingBreak?.completedAt !== current.timer.pendingBreak?.completedAt ||

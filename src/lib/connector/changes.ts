@@ -1,7 +1,9 @@
 import { addMediaChange, appendText, noteChange, safeNotePath } from '../assistant/changes';
 import { periodDestination } from '../assistant/planning';
 import type { NoteChange } from '../assistant/types';
-import { keyIn, kindOfPath, KINDS, notePath, readEntry } from '../library';
+import { systemCalendarZone } from '../calendarZone';
+import { parseIsoTimestamp } from '../dailyActivity';
+import { logMediaActivity, keyIn, kindOfPath, KINDS, notePath, readEntry } from '../library';
 import { parseNote } from '../frontmatter';
 import { setProperty } from '../edits';
 import { noteFolder, noteTitle } from '../links';
@@ -29,15 +31,20 @@ function flag(value: unknown) {
 }
 
 export function logMedia(work: Workspace, args: Fields): NoteChange {
-  exact(args, 'kind title maker year genres date rating comments path');
+  exact(args, 'kind title maker year genres date consumed_at rating comments path');
   if (!work.plugins.library) throw new Error('Enable Library first.');
   const context = work.context;
   const spec = KINDS.find(s => s.kind === args.kind);
   if (!spec) throw new Error('Choose album, film, book, podcast or video.');
+  const timeZone = context.calendarTimeZone ?? systemCalendarZone();
   const title = label(args.title, 'title');
   const maker = args.maker === undefined ? '' : label(args.maker, 'maker');
   const rating = args.rating === undefined ? '' : String(int(args.rating, 0, 100));
-  const date = args.date === undefined ? '' : iso(relative(args.date, context.now, context.calendarTimeZone));
+  const parsedAt = args.consumed_at === undefined ? undefined : parseIsoTimestamp(string(args.consumed_at, 'consumed_at', 64), timeZone);
+  if (args.consumed_at !== undefined && !parsedAt) throw new Error('consumed_at must be an ISO-8601 timestamp with offset or Z.');
+  const explicitDate = args.date === undefined ? '' : iso(relative(args.date, context.now, context.calendarTimeZone));
+  if (parsedAt && explicitDate && explicitDate !== parsedAt.day) throw new Error('date and consumed_at refer to different days.');
+  const date = parsedAt ? parsedAt.day : explicitDate;
   const thoughts = args.comments === undefined ? '' : string(args.comments, 'comments', 8000);
   const genres = args.genres ?? [];
   if (!Array.isArray(genres) || genres.length > 20) throw new Error('Expected a short list of genres.');
@@ -45,7 +52,10 @@ export function logMedia(work: Workspace, args: Fields): NoteChange {
   const target = notePath(spec, title, context.files);
   if (args.path === undefined) {
     if (target.taken) throw new Error('A matching title exists. Query library, confirm the artist and pass its exact path to update it.');
-    return addMediaChange(context, spec.kind, { title, maker, year, genres: genres.map(g => label(g, 'genre')), date, rating, started: '' }, thoughts);
+    const created = addMediaChange(context, spec.kind, { title, maker, year, genres: genres.map(g => label(g, 'genre')), date, rating, started: '' }, thoughts);
+    if (!parsedAt) return created;
+    const logged = logMediaActivity(created.after, spec, { at: parsedAt.epochMs, timeZone });
+    return noteChange(context, created.path, null, logged.text, created.description);
   }
   const path = safeNotePath(string(args.path, 'path', 1024));
   const before = context.texts.get(path);
@@ -54,7 +64,7 @@ export function logMedia(work: Workspace, args: Fields): NoteChange {
     (item.title !== title && path !== target.path) || (maker && maker !== item.maker)) {
     throw new Error('The title, kind or creator does not match this entry. Query library before updating it.');
   }
-  if (year || args.genres !== undefined) throw new Error('Existing entries accept rating, date and comments only.');
+  if (year || args.genres !== undefined) throw new Error('Existing entries accept rating, date, consumed_at and comments only.');
   const note = parseNote(before);
   if (note.error) throw new Error('Repair the entry’s frontmatter before editing it.');
   let after = before;
@@ -63,8 +73,12 @@ export function logMedia(work: Workspace, args: Fields): NoteChange {
     return spelling ? setBaseProperty(after, spelling, note.properties[spelling], value) : setProperty(after, key, String(value));
   }
   if (rating) after = field(spec.keys.rating, Number(rating));
-  if (date) after = field(spec.keys.date, date);
-  if (thoughts) after = appendText(after, thoughts);
+  if (parsedAt) {
+    after = logMediaActivity(after, spec, { at: parsedAt.epochMs, timeZone, ...(thoughts ? { note: thoughts } : {}) }).text;
+  } else {
+    if (date) after = field(spec.keys.date, date);
+    if (thoughts) after = appendText(after, thoughts);
+  }
   return noteChange(context, path, before, after, `Update ${item.title}`);
 }
 
