@@ -161,6 +161,7 @@ export function panelView({ planColors, taskColor, scope, options, navigation, v
         accumulated: session.accumulated,
         segmentStartedAt: session.segmentStartedAt,
         ...(session.pausedAt === undefined ? {} : { pausedAt: session.pausedAt }),
+        ...(session.sleepGap ? { sleepGap: session.sleepGap } : {}),
         stretchStartedAt: session.stretchStartedAt,
       },
     } : {}),
@@ -226,7 +227,8 @@ export function panelNow(view: PanelView, now: number): PanelNow {
  */
 export type TrayCommand =
   | { kind: 'start'; day: string; task: { line: number; text: string; label: string; category?: string }; mode: TimerMode; minutes?: number }
-  | { kind: 'pause' | 'resume' | 'stop' | 'rest' | 'skip-rest' | 'start-break' | 'skip-break' | 'dismiss-break' }
+  | { kind: 'stop-trimmed'; minutes: number }
+  | { kind: 'pause' | 'resume' | 'stop' | 'cancel' | 'rest' | 'skip-rest' | 'start-break' | 'skip-break' | 'dismiss-break' }
   | { kind: 'open'; destination: TrayDestination };
 
 /** How a round runs: 25 or 42 minutes, Custom, or Live (the stopwatch). */
@@ -246,7 +248,7 @@ export function customMinutes(text: string): number | undefined {
   return minutes >= CUSTOM_MINUTES.min && minutes <= CUSTOM_MINUTES.max ? minutes : undefined;
 }
 
-const SIMPLE = new Set(['pause', 'resume', 'stop', 'rest', 'skip-rest', 'start-break', 'skip-break', 'dismiss-break']);
+const SIMPLE = new Set(['pause', 'resume', 'stop', 'cancel', 'rest', 'skip-rest', 'start-break', 'skip-break', 'dismiss-break']);
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** A command as it arrives from the panel, checked; anything else is left alone. */
@@ -256,7 +258,11 @@ export function readCommand(value: unknown): TrayCommand | undefined {
     const { destination } = value;
     return destination === 'daily-note' || destination === 'calendar' ? { kind: 'open', destination } : undefined;
   }
-  if (SIMPLE.has(value.kind)) return { kind: value.kind as 'pause' | 'resume' | 'stop' | 'rest' | 'skip-rest' | 'start-break' | 'skip-break' | 'dismiss-break' };
+  if (SIMPLE.has(value.kind)) return { kind: value.kind as 'pause' | 'resume' | 'stop' | 'cancel' | 'rest' | 'skip-rest' | 'start-break' | 'skip-break' | 'dismiss-break' };
+  if (value.kind === 'stop-trimmed') {
+    const minutes = typeof value.minutes === 'number' && Number.isFinite(value.minutes) ? Math.round(value.minutes) : undefined;
+    return minutes !== undefined && minutes >= 1 && minutes < 24 * 60 ? { kind: 'stop-trimmed', minutes } : undefined;
+  }
   if (value.kind !== 'start' || !isRecord(value.task) || typeof value.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.day)) return undefined;
   const { day } = value;
   const { line, text, label, category } = value.task;

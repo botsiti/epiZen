@@ -50,6 +50,8 @@ const timer = (state: TimerState = initialTimer()): TimerApi => ({
   pause: vi.fn(),
   resume: vi.fn(),
   stop: vi.fn(),
+    stopTrimmed: vi.fn(),
+    cancel: vi.fn(),
   startRest: vi.fn(),
   endRest: vi.fn(),
   dismissPendingBreak: vi.fn(),

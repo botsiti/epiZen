@@ -107,3 +107,33 @@ also requires a two-second hold and an inactive task. The hold guards
 against mistakes and provides no authentication. The workspace checks the
 note contents before saving as in ADR-0001. The protocol exposes no note
 paths, raw Markdown, arbitrary edits or general command execution.
+
+## ADR-0003 · Markdown-authoritative focus history and midnight attribution
+
+Recorded 2026-12-17. In effect.
+
+### Context
+
+Focus sessions previously duplicated logged history into `settings.json` (`timer.history`),
+clamped midnight-crossing stretches at `23:59`, and created next-day duplicate tasks after
+post-midnight pauses. Editing or deleting a logged duration in Markdown or task dialogs left
+orphan time blocks and permanent ghost hours in Pomodoro statistics.
+
+### Decision
+
+1. **Daily-note Markdown is the sole authority for logged focus time (extending ADR-0001).**
+   `settings.json` stores only transient runtime timer state (`session`, `rest`, `pendingBreak`,
+   `pending`, `prefs`), never an independent session history. Legacy `timer.history` fields are
+   ignored on load. Every consumer—daily totals, rollups, XP, Pomodoro statistics, menu bar,
+   and local connectors—reads through one shared `effectiveTaskMinutes` rule where an explicit
+   `[minutes::N]` (including `0`) wins over indented time blocks.
+2. **Reconcile time-block edits atomically.** Reducing `[minutes::N]` trims indented blocks
+   from the end; setting `0` removes all indented blocks under that task; `EditTask` exposes
+   per-block edit and delete controls.
+3. **Credit cross-midnight sessions to their starting civil day.** Uninterrupted stretches and
+   post-midnight continuations stay bound to `session.task.day` using DST-safe epoch-duration
+   math. Markdown keeps plain `HH:MM–HH:MM` syntax (`23:39–00:39`) for full Obsidian
+   compatibility, while UI surfaces render `(+1)` for blocks ending past midnight.
+4. **Guard against forgotten Stopwatches.** Running Stopwatches auto-pause at their last
+   heartbeat on macOS sleep gaps, offer one-click Discard without touching Markdown, and prompt
+   to log, trim, or discard when stopping sessions of three hours or longer.

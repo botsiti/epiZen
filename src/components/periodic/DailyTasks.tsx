@@ -816,9 +816,15 @@ function TaskMinutes({ value, onSet }: { value?: number; onSet: (minutes: number
       </button>
     );
   }
-  const commit = (text: string) => {
-    const number = Number(text.trim());
-    if (text.trim() === '' || !Number.isInteger(number) || number < 0 || number > 1440) {
+  const commit = (text: string, allowUnchangedOverMax = false) => {
+    const trimmed = text.trim();
+    if (allowUnchangedOverMax && current > 1440 && trimmed === String(current)) {
+      setDraft(undefined);
+      setProblem(false);
+      return;
+    }
+    const number = Number(trimmed);
+    if (trimmed === '' || !Number.isInteger(number) || number < 0 || number > 1440) {
       setProblem(true);
       return;
     }
@@ -839,7 +845,7 @@ function TaskMinutes({ value, onSet }: { value?: number; onSet: (minutes: number
         onChange={(event) => setDraft(event.target.value)}
         onBlur={(event) => {
           if (event.relatedTarget instanceof HTMLElement && event.relatedTarget.dataset.minutesStep) return;
-          commit(draft);
+          commit(draft, true);
         }}
         onKeyDown={(event) => {
           if (event.key === 'Enter') commit(draft);
@@ -851,8 +857,13 @@ function TaskMinutes({ value, onSet }: { value?: number; onSet: (minutes: number
         data-testid="task-minutes-field"
       />
       <span className="faint">min</span>
+      {current > 1440 && (
+        <button type="button" className="step-button" data-minutes-step="0" data-testid="task-minutes-reset" onClick={() => commit('0')}>
+          0m
+        </button>
+      )}
       {[15, 30, 60].map((step) => (
-        <button key={step} type="button" className="step-button" data-minutes-step={step} onClick={() => commit(String((Number(draft) || current) + step))}>
+        <button key={step} type="button" className="step-button" data-minutes-step={step} onClick={() => commit(String(Math.min(1440, (Number(draft) || Math.min(1440, current)) + step)))}>
           +{step}
         </button>
       ))}

@@ -2,8 +2,8 @@ import { CalendarGlyph } from './CalendarGlyph';
 import { usePluginDisplay } from '../workspace/PluginDisplay';
 import { useState, type CSSProperties } from 'react';
 import { useTaskColor } from '../CategoryColors';
-import { clock } from '../../lib/day';
-import { CUSTOM_MINUTES, formatSeconds, POMODORO_PRESETS, restLeft, shownSeconds } from '../../lib/timer';
+import { clock, formatMinutes } from '../../lib/day';
+import { CUSTOM_MINUTES, elapsed, formatSeconds, POMODORO_PRESETS, restLeft, RUNAWAY_STOPWATCH_SECONDS, shownSeconds } from '../../lib/timer';
 import { primeChime } from './chime';
 import { TaskPicker } from './TaskPicker';
 import type { DayTaskRef, TaskChoice } from './types';
@@ -65,6 +65,16 @@ export function TimerCard({ timer, tasks, categories, onStart, timeZone }: CardP
   const counting = Boolean(rest ?? (session && session.pausedAt === undefined));
   const now = useNow(counting, 250);
   const [picking, setPicking] = useState(false);
+  const [confirmingRunaway, setConfirmingRunaway] = useState(false);
+  const [trimInput, setTrimInput] = useState('45');
+  const elapsedSeconds = session ? Math.floor(elapsed(session, now) / 1000) : 0;
+  const elapsedMinutes = Math.max(1, Math.floor(elapsedSeconds / 60));
+  const isRunawayStopwatch = Boolean(session && session.mode === 'stopwatch' && !session.sleepGap && elapsedSeconds >= RUNAWAY_STOPWATCH_SECONDS);
+  if (confirmingRunaway && (!session || !isRunawayStopwatch)) setConfirmingRunaway(false);
+  const trimMinutes = (() => {
+    const parsed = Number(trimInput.trim());
+    return Number.isInteger(parsed) && parsed >= 1 && parsed < 24 * 60 && parsed < elapsedMinutes ? parsed : undefined;
+  })();
   const phase = session
     ? session.pausedAt === undefined
       ? 'running'
@@ -167,9 +177,33 @@ export function TimerCard({ timer, tasks, categories, onStart, timeZone }: CardP
                 <CalendarGlyph name={phase === 'paused' ? 'play' : 'pause'} />
                 {phase === 'paused' ? 'Resume' : 'Pause'}
               </button>
-              <button type="button" className="timer-control is-icon" aria-label="Stop" title="Stop focus session" onClick={timer.stop} data-testid="timer-stop">
+              <button
+                type="button"
+                className="timer-control is-icon"
+                aria-label="Stop"
+                title="Stop focus session"
+                onClick={() => {
+                  if (isRunawayStopwatch) setConfirmingRunaway(true);
+                  else timer.stop();
+                }}
+                data-testid="timer-stop"
+              >
                 <CalendarGlyph name="stop" />
               </button>
+              {session.mode === 'stopwatch' && (
+                <button
+                  type="button"
+                  className="timer-control"
+                  title="Discard this stopwatch session without logging"
+                  onClick={() => {
+                    setConfirmingRunaway(false);
+                    timer.cancel();
+                  }}
+                  data-testid="timer-discard"
+                >
+                  Discard
+                </button>
+              )}
             </>
           ) : rest ? (
             <button type="button" className="timer-control" onClick={timer.endRest} data-testid="timer-skip-rest">
@@ -220,6 +254,82 @@ export function TimerCard({ timer, tasks, categories, onStart, timeZone }: CardP
           {session.task.category && <span className="timer-category">{session.task.category}</span>}
           <span className="timer-task-label">{session.task.label}</span>
         </p>
+      )}
+      {session?.sleepGap && (
+        <div className="timer-recovery" role="status" data-testid="timer-sleep-gap">
+          <p className="timer-description">
+            Paused before Mac slept ({formatMinutes(Math.floor(elapsed(session, now) / 60_000))} focused).
+          </p>
+          <div className="timer-recovery-actions">
+            <button type="button" className="timer-control is-primary" onClick={timer.stop} data-testid="timer-sleep-keep">
+              Keep {formatMinutes(Math.floor(elapsed(session, now) / 60_000))}
+            </button>
+            <button type="button" className="timer-control" onClick={timer.resume} data-testid="timer-sleep-resume">
+              Resume
+            </button>
+            <button type="button" className="timer-control" onClick={timer.cancel} data-testid="timer-sleep-discard">
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
+      {confirmingRunaway && session && (
+        <div className="timer-recovery" role="dialog" aria-label="Confirm long stopwatch session" data-testid="timer-runaway-confirm">
+          <p className="timer-description">
+            This stopwatch ran for {formatMinutes(elapsedMinutes)}. Log all of it, trim to real minutes, or discard?
+          </p>
+          <div className="timer-recovery-trim">
+            <input
+              type="text"
+              inputMode="numeric"
+              value={trimInput}
+              onChange={(event) => setTrimInput(event.target.value)}
+              aria-label="Trim stopwatch to minutes"
+              data-testid="timer-runaway-trim-input"
+            />
+            <span className="timer-description">min</span>
+            <button
+              type="button"
+              className="timer-control is-primary"
+              disabled={trimMinutes === undefined}
+              onClick={() => {
+                if (trimMinutes === undefined) return;
+                setConfirmingRunaway(false);
+                timer.stopTrimmed(trimMinutes);
+              }}
+              data-testid="timer-runaway-trim"
+            >
+              Trim
+            </button>
+          </div>
+          <div className="timer-recovery-actions">
+            <button
+              type="button"
+              className="timer-control"
+              onClick={() => {
+                setConfirmingRunaway(false);
+                timer.stop();
+              }}
+              data-testid="timer-runaway-log-full"
+            >
+              Log {formatMinutes(elapsedMinutes)}
+            </button>
+            <button
+              type="button"
+              className="timer-control"
+              onClick={() => {
+                setConfirmingRunaway(false);
+                timer.cancel();
+              }}
+              data-testid="timer-runaway-discard"
+            >
+              Discard
+            </button>
+            <button type="button" className="timer-control" onClick={() => setConfirmingRunaway(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
       )}
       {pendingBreak && !session && !rest && (
         <p className="timer-description">

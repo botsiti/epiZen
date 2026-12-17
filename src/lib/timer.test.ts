@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   blockBetween,
+  cancel,
   clearTask,
   dayKey,
   dayOfKey,
@@ -23,6 +24,7 @@ import {
   start,
   startRest,
   stop,
+  stopTrimmed,
   tick,
   type TimerState,
   type TimerTask,
@@ -318,5 +320,37 @@ describe('the timer', () => {
     // Unrelated tasks are not touched.
     const untouched = clearTask(resumed, TASK.path, { label: 'different task', category: 'sport' });
     expect(untouched).toBe(resumed);
+  });
+
+  it('auto-pauses a running Stopwatch at its pre-sleep heartbeat on a +5h Mac sleep gap, and supports keep/resume/discard', () => {
+    let state = start(initialTimer(), at(10, 0), { id: 'sw-sleep', task: TASK, mode: 'stopwatch' });
+    // Advance 45m with periodic heartbeat right before Mac sleeps at 10:45.
+    state = heartbeat(state, at(10, 45));
+    // Clock jumps +5h (simulating Mac sleep until 15:45).
+    const woke = tick(state, at(15, 45)).state;
+    expect(woke.session?.pausedAt).toBe(at(10, 45));
+    expect(woke.session?.sleepGap).toEqual({ from: at(10, 45), to: at(15, 45) });
+    expect(woke.pending).toEqual([]);
+    // Reloading settings preserves the sleep-gap recovery state.
+    const reloaded = readTimer(JSON.parse(JSON.stringify(woke)));
+    expect(reloaded.session?.sleepGap).toEqual({ from: at(10, 45), to: at(15, 45) });
+    // Keeping pre-sleep time logs ONLY 45m (10:00–10:45), NOT 5h 45m.
+    expect(blocks(stop(woke, at(15, 46)))).toEqual([['2026-10-27', min(10, 0), min(10, 45)]]);
+    // Resuming clears sleepGap and seals the pre-sleep stretch cleanly.
+    const resumed = resume(woke, at(15, 46));
+    expect(resumed.session?.sleepGap).toBeUndefined();
+    expect(blocks(resumed)).toEqual([['2026-10-27', min(10, 0), min(10, 45)]]);
+    // Discarding logs zero blocks.
+    const discarded = cancel(woke);
+    expect(discarded.session).toBeUndefined();
+    expect(discarded.pending).toEqual([]);
+  });
+
+  it('discards a session without sealing via cancel() and trims runaway Stopwatch sessions via stopTrimmed()', () => {
+    const runaway = start(initialTimer(), at(10, 0), { id: 'sw-run', task: TASK, mode: 'stopwatch' });
+    expect(cancel(runaway)).toMatchObject({ session: undefined, pending: [] });
+    const trimmed = stopTrimmed(runaway, at(15, 0), 45);
+    expect(trimmed.session).toBeUndefined();
+    expect(blocks(trimmed)).toEqual([['2026-10-27', min(10, 0), min(10, 45)]]);
   });
 });
