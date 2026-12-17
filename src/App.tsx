@@ -171,7 +171,7 @@ import {
 } from './lib/periodic';
 import { artPaths, changeQuest, setQuestProgress, toggleQuest, type Quest, type QuestChange } from './lib/quests';
 import type { DayEntry } from './lib/rollup';
-import { flushAll, serializeByPath, trackSave, whenPathQueuesIdle, whenSaved } from './lib/saving';
+import { flushAll, isNotePathBusy, serializeByPath, trackSave, whenPathQueuesIdle, whenSaved } from './lib/saving';
 import {
   activate,
   activeTab,
@@ -1788,6 +1788,16 @@ export function App() {
     <AgentAccessProvider key={status.root} host={{
       context: agentContext, plugins, dayOf, links, library, habits: habitCatalog.habits, quests, categories,
       metrics: features.checkIns.metrics, scales: dailyFacts.scales, exclusions: inheritedExclusions, get timer() { return timer.getApi().state; }, get clock() { return timer.getApi(); }, editing: editingPath, newDayText,
+      isPathDirty: (target: string) => {
+        if (target === editingPath || isNotePathBusy(target)) return true;
+        for (const t of ws.tabs) {
+          const v = currentView(t);
+          if (v.kind === 'unsaved' && v.path === target) return true;
+          if (v.kind === 'note' && v.path === target && v.editing === true) return true;
+          if (t.history.some((entry) => entry.kind === 'unsaved' && entry.path === target)) return true;
+        }
+        return false;
+      },
       saved: indexSavedNote, upsertFile: upsertVaultFile, folders, refresh,
       file: plan => runNoteAction(plan.action, plan.path, plan.name, plan.before),
       open: result => {

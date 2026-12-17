@@ -65,3 +65,31 @@ it('can drain note writes from inside a preferences save without waiting on itse
     expect(note).toHaveBeenCalled();
   } finally { stopNote(); stopSettings(); }
 });
+
+import { busyNotePaths, isNotePathBusy, noteDraftState, registerNoteDraft } from './saving';
+
+describe('per-path draft and save tracking', () => {
+  it('tracks open editors, dirty states, and in-flight path saves independently', async () => {
+    expect(isNotePathBusy('Plan.md')).toBe(false);
+    const editor = registerNoteDraft('Plan.md', 'editing');
+    expect(isNotePathBusy('Plan.md')).toBe(true);
+    expect(noteDraftState('Plan.md')).toBe('editing');
+    expect(busyNotePaths().has('Plan.md')).toBe(true);
+
+    editor.update('dirty');
+    expect(noteDraftState('Plan.md')).toBe('dirty');
+
+    let finish: (path: string | undefined) => void = () => undefined;
+    const inflight = trackSave(new Promise((resolve) => (finish = resolve)), 'note', 'Daily/2026-12-12.md');
+    expect(isNotePathBusy('Daily/2026-12-12.md')).toBe(true);
+    expect(noteDraftState('Daily/2026-12-12.md')).toBe('saving');
+
+    finish(undefined);
+    await inflight;
+    expect(isNotePathBusy('Daily/2026-12-12.md')).toBe(false);
+
+    editor.release();
+    expect(isNotePathBusy('Plan.md')).toBe(false);
+    expect(noteDraftState('Plan.md')).toBeUndefined();
+  });
+});

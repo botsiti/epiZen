@@ -1,11 +1,11 @@
 import { noteFolder } from '../../lib/links';
-import { trackSave } from '../../lib/saving';
+import { serializeByPath, trackSave } from '../../lib/saving';
 import * as api from '../../lib/api';
 import type { ToolResult } from '../../lib/assistant/types';
 import { currentAssistantContext } from '../../lib/assistant/context';
 import { withSavedCover } from '../../lib/assistant/changes';
 import type { Ports, Review } from '../../lib/connector/session';
-import { int, string, type Fields, type Workspace } from '../../lib/connector/queries';
+import { int, isPathEditing, string, type Fields, type Workspace } from '../../lib/connector/queries';
 import { exact } from '../../lib/connector/changes';
 import { calendarDay, systemCalendarZone } from '../../lib/calendarZone';
 import { CUSTOM_MINUTES, dayKey } from '../../lib/timer';
@@ -39,7 +39,7 @@ async function controlTimer(host: Host, fields: Fields, active: () => Host) {
     const timeZone = context.calendarTimeZone ?? systemCalendarZone();
     const today = calendarDay(Date.now(), timeZone);
     const path = host.dayOf(today).path;
-    if (!path || host.editing === path) throw new Error('Choose a saved task from today.');
+    if (!path || isPathEditing(host, path)) throw new Error('Choose a saved task from today.');
     const minutes = int(fields.minutes ?? clock.state.prefs.minutes, CUSTOM_MINUTES.min, CUSTOM_MINUTES.max);
     const text = await api.assistantReadNote(context.root, path);
     const ref = findTask(text, { label: string(fields.label, 'label'), category: fields.category === undefined ? undefined : string(fields.category, 'category'),
@@ -47,7 +47,7 @@ async function controlTimer(host: Host, fields: Fields, active: () => Host) {
     const task = parseDay(text).tasks.find(t => t.line === ref.line);
     if (!task || task.done) throw new Error('Choose an open task.');
     const latest = active();
-    if (latest.clock.state !== clock.state || !latest.plugins.timer || latest.context.root !== context.root || latest.editing === path) throw new Error('Timer or vault changed.');
+    if (latest.clock.state !== clock.state || !latest.plugins.timer || latest.context.root !== context.root || isPathEditing(latest, path)) throw new Error('Timer or vault changed.');
     clock.start({ path, vault: context.root, day: dayKey(today), timeZone, label: task.label, category: task.category?.name,
       line: task.line, focusId: focusIdOf(ref.text) }, 'pomodoro', minutes);
     return;
@@ -94,8 +94,8 @@ export function agentPorts(get: () => Host, review: (item?: Review) => void): Po
           }
           const after = savedCover ? withSavedCover(change, savedCover) : change.after;
           signal.throwIfAborted();
-          if (get().editing === path || get().context.root !== root || (artwork && !get().plugins.library)) throw new Error('Workspace changed. Review before saving.');
-          await api.assistantApplyNote({ id, root, path, before, after });
+          if (isPathEditing(get(), path) || get().context.root !== root || (artwork && !get().plugins.library)) throw new Error('Workspace changed. Review before saving.');
+          await serializeByPath(root, path, () => api.assistantApplyNote({ id, root, path, before, after }));
           if (!signal.aborted) {
             get().saved(path, after);
             if (savedCover) get().upsertFile?.({ path: savedCover, kind: 'image', modified: Date.now() });

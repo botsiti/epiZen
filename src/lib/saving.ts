@@ -1,12 +1,15 @@
 /**
- * Saves that must finish before the app closes. Each open editor registers a flush, and a save
- * an editor started as it closed is tracked until it lands. Each resolves to its note's path if
- * the note couldn't be saved.
+ * Saves that must finish before the app closes, plus per-path active draft/save
+ * registration so background/agent writes never clobber open editors or in-flight mutations.
  */
 type SaveKind = 'note' | 'preferences';
+export type DraftState = 'editing' | 'dirty' | 'saving' | 'unsaved';
+
 const flushes = new Map<() => Promise<string | undefined>, SaveKind>();
 const inflight = new Map<Promise<string | undefined>, SaveKind>();
 const pathQueues = new Map<string, Promise<unknown>>();
+const inflightPaths = new Map<Promise<string | undefined>, string>();
+const activeDrafts = new Map<symbol, { path: string; state: DraftState }>();
 
 /** Registers a flush; returns a function that removes it. */
 export function flushBeforeClose(flush: () => Promise<string | undefined>, kind: SaveKind = 'note'): () => void {
@@ -15,10 +18,58 @@ export function flushBeforeClose(flush: () => Promise<string | undefined>, kind:
 }
 
 /** Keeps a save that is already under way in what `flushAll` waits for, until it lands. */
-export function trackSave(save: Promise<string | undefined>, kind: SaveKind = 'note'): Promise<string | undefined> {
+export function trackSave(save: Promise<string | undefined>, kind: SaveKind = 'note', path?: string): Promise<string | undefined> {
   inflight.set(save, kind);
-  void save.finally(() => inflight.delete(save));
+  if (path) inflightPaths.set(save, path);
+  void save.finally(() => {
+    inflight.delete(save);
+    inflightPaths.delete(save);
+  });
   return save;
+}
+
+/** Registers an open note editor or inline draft for a vault-relative path. */
+export function registerNoteDraft(path: string, initial: DraftState = 'editing') {
+  const token = Symbol(path);
+  activeDrafts.set(token, { path, state: initial });
+  return {
+    update(state: DraftState) {
+      if (activeDrafts.has(token)) activeDrafts.set(token, { path, state });
+    },
+    release() {
+      activeDrafts.delete(token);
+    },
+  };
+}
+
+/** Returns all note paths currently open in an editor, holding unsaved edits, or saving. */
+export function busyNotePaths(): Set<string> {
+  const paths = new Set<string>();
+  for (const entry of activeDrafts.values()) paths.add(entry.path);
+  for (const path of inflightPaths.values()) paths.add(path);
+  return paths;
+}
+
+/** Whether any editor, inline control, or in-flight save currently owns `path`. */
+export function isNotePathBusy(path: string): boolean {
+  for (const entry of activeDrafts.values()) if (entry.path === path) return true;
+  for (const busy of inflightPaths.values()) if (busy === path) return true;
+  for (const key of pathQueues.keys()) if (key.endsWith(`\0${path}`)) return true;
+  return false;
+}
+
+const PRIORITY: Record<DraftState, number> = { editing: 1, saving: 2, dirty: 3, unsaved: 4 };
+
+/** Highest-priority active draft state for `path`, if any. */
+export function noteDraftState(path: string): DraftState | undefined {
+  let state: DraftState | undefined;
+  for (const entry of activeDrafts.values()) {
+    if (entry.path === path && (!state || PRIORITY[entry.state] > PRIORITY[state])) state = entry.state;
+  }
+  if (!state) {
+    for (const busy of inflightPaths.values()) if (busy === path) return 'saving';
+  }
+  return state;
 }
 
 /** Runs every registered save and waits for those under way. Resolves to the notes that couldn't be saved, sorted. */

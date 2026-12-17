@@ -19,7 +19,7 @@ import type { DeleteDailyTask, TaskChange, TaskChoice } from './calendar/types';
 import { formatValue, parseNote, type ParsedNote, type Properties } from '../lib/frontmatter';
 import { isMediaNote, logMediaActivity, type KindSpec } from '../lib/library';
 import { noteFolder, noteTitle } from '../lib/links';
-import { flushBeforeClose, isDiskConflict, serializeByPath, trackSave, whenSaved } from '../lib/saving';
+import { flushBeforeClose, isDiskConflict, registerNoteDraft, serializeByPath, trackSave, whenSaved } from '../lib/saving';
 import { lineEnding } from '../lib/text';
 import type { EditorPreferences } from '../lib/editorPreferences';
 import { NoteViewToggle } from './editor/NoteViewToggle';
@@ -178,7 +178,7 @@ export function NoteView(props: ViewProps) {
           return path;
         }
       });
-      void trackSave(job);
+      void trackSave(job, 'note', path);
     },
     [path, onSaved, vaultRoot],
   );
@@ -195,7 +195,7 @@ export function NoteView(props: ViewProps) {
       onMeasureHabit,
       onToggle: (task) => {
         if (task.habitId && onHabitToggle && periodic) {
-          void trackSave(onHabitToggle(periodic.date, task.habitId, task.done).then(() => { setChangeError(undefined); return undefined; }).catch((err: unknown) => { setChangeError(`Habit wasn't changed: ${String(err)}`); return path; }));
+          void trackSave(onHabitToggle(periodic.date, task.habitId, task.done).then(() => { setChangeError(undefined); return undefined; }).catch((err: unknown) => { setChangeError(`Habit wasn't changed: ${String(err)}`); return path; }), 'note', path);
           return;
         }
         change((text) => {
@@ -647,16 +647,31 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, path
   }, [materialize, path, vaultRoot]);
   const unsaved = useCallback(() => (failure.current === undefined ? undefined : path), [path]);
 
+  // Register this editor path across tabs so background/agent writes never clobber a draft.
+  const draftHandle = useRef<ReturnType<typeof registerNoteDraft> | undefined>(undefined);
+  useEffect(() => {
+    const handle = registerNoteDraft(path, 'editing');
+    draftHandle.current = handle;
+    return () => {
+      handle.release();
+      if (draftHandle.current === handle) draftHandle.current = undefined;
+    };
+  }, [path]);
+  useEffect(() => {
+    const nextState = state.kind === 'failed' ? 'unsaved' : state.kind === 'saving' ? 'saving' : dirty.current || latest.current !== saved.current ? 'dirty' : 'editing';
+    draftHandle.current?.update(nextState);
+  }, [state.kind]);
   // Leaving the note saves what is left, or hands it on if it can't be saved.
   // Tracked, so a quit right after leaving waits for this save too.
   useEffect(() => () => {
     clearTimeout(timer.current);
-    void trackSave(save(true).then(unsaved));
-  }, [save, unsaved]);
+    void trackSave(save(true).then(unsaved), 'note', path);
+  }, [path, save, unsaved]);
   // So does closing the window or quitting, which never unmounts the editor.
   useEffect(() => flushBeforeClose(() => save(true).then(unsaved)), [save, unsaved]);
 
   const markDirty = useCallback((read: () => string) => {
+    draftHandle.current?.update('dirty');
     reader.current = read;
     dirty.current = true;
     clearTimeout(timer.current);
