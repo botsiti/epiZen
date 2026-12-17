@@ -1,3 +1,5 @@
+import { projectDailyActivity } from './lib/dailyActivity';
+import { excludedFromVault } from './lib/vaultExclusions';
 import { ControlBridge } from './components/control/useControlBridge';
 import { AgentAccessProvider, AgentStatus } from './components/connector/AgentAccess';
 import type { AssistantContext, OpenLanguageRequest } from './lib/assistant/types';
@@ -569,8 +571,21 @@ export function App() {
     const source = texts.get(view.path);
     const entry = activePeriodic.period === 'day' ? dayOf(activePeriodic.date) : undefined;
     const scoredDay = entry?.path === view.path && entry.day && source !== undefined ? { text: source, day: entry.day } : undefined;
-    return { period: activePeriodic.period, date: activePeriodic.date, dayOf, weekOf, exists, scales: dailyFacts.scales, media: mediaByTitle, scoredDay, questPresets, questAreas, categories, calendarOnlyCategories: importRules.calendarOnlyCategories, quests, art, features, habits: habitCatalog.habits, habitStats: activeHabitSummaries, language: activeLanguageSpec };
-  }, [view, activePeriodic, dayOf, weekOf, exists, dailyFacts.scales, texts, categories, importRules, questPresets, questAreas, mediaByTitle, quests, art, features, habitCatalog.habits, activeHabitSummaries, activeLanguageSpec]);
+    const activity = activePeriodic.period === 'day'
+      ? projectDailyActivity({
+          date: activePeriodic.date,
+          dayPath: view.path,
+          dayText: source,
+          files,
+          texts,
+          library: plugins.library ? library : undefined,
+          libraryEnabled: plugins.library,
+          isExcluded: excludedFromVault(inheritedExclusions ?? []),
+          timeZone: systemCalendarZone(),
+        })
+      : undefined;
+    return { period: activePeriodic.period, date: activePeriodic.date, dayOf, weekOf, exists, scales: dailyFacts.scales, media: mediaByTitle, scoredDay, questPresets, questAreas, categories, calendarOnlyCategories: importRules.calendarOnlyCategories, quests, art, features, habits: habitCatalog.habits, habitStats: activeHabitSummaries, language: activeLanguageSpec, activity, vaultRoot: vault };
+  }, [view, activePeriodic, dayOf, weekOf, exists, dailyFacts.scales, texts, categories, importRules, questPresets, questAreas, mediaByTitle, quests, art, features, habitCatalog.habits, activeHabitSummaries, activeLanguageSpec, files, library, plugins.library, inheritedExclusions, vault]);
   const currentNote = notePath(view);
   const linkTargets = useMemo(() => noteLinkTargets(notes, currentNote ?? '', preferences.fileDefaults, plugins.periodic
     ? ([[0, 'today'], [-1, 'yesterday'], [1, 'tomorrow']] as const).map(([offset, detail]) => ({
@@ -594,7 +609,7 @@ export function App() {
   const upsertVaultFile = useCallback((file: VaultFile, text?: string) => {
     const modified = file.modified ?? Date.now();
     const size = file.size ?? (text !== undefined ? new TextEncoder().encode(text).length : undefined);
-    const entry: VaultFile = { ...file, modified, ...(size !== undefined ? { size } : {}) };
+    const entry: VaultFile = { ...file, created: file.created ?? modified, modified, ...(size !== undefined ? { size } : {}) };
     setFiles((prev) => upsertFileList(prev, entry));
     const parent = noteFolder(file.path);
     if (parent) setFolders((prev) => upsertFolderList(prev, parent));

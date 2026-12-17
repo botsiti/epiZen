@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { fileValue } from './rows';
 import type { VaultFile } from '../api';
 import { baseRows, createBaseRowsIndex, groupRows, parseBase, queryBase, summarize } from './bases';
 
@@ -29,6 +30,14 @@ function makeSyntheticBaseVault(count: number) {
 }
 
 describe('Bases O(N log N) engine and incremental row cache', () => {
+  it('keeps the local creation day at both edges of midnight', () => {
+    for (const hour of [0, 23]) {
+      const created = new Date(2026, 0, 2, hour, 30).getTime();
+      const file: VaultFile = { path: 'Local.md', kind: 'note', created };
+      expect(fileValue({ path: file.path, properties: {}, file })).toMatchObject({ cday: '2026-01-02' });
+    }
+  });
+
   it('matches full baseRows on incremental single-file edits and reuses unchanged BaseRow instances', () => {
     const { files, texts } = makeSyntheticBaseVault(150);
     const readRows = createBaseRowsIndex();

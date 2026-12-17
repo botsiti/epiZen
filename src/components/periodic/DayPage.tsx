@@ -24,6 +24,7 @@ import { questsIn } from '../../lib/quests';
 import { QuestBoard } from './Quests';
 import { FocusMenu } from '../calendar/FocusMenu';
 import { DeleteTask, EditTask } from '../calendar/TaskDialogs';
+import { DailyActivitySection } from './DailyActivity';
 import { DailyTasksView, TaskFocusTime } from './DailyTasks';
 import { Tags, ThoughtWizard } from './ThoughtWizard';
 import type { PeriodicActions, PeriodicSpec } from './types';
@@ -68,6 +69,11 @@ export function DayPage({ spec, path, text, actions }: Props) {
   const language = Boolean(spec.features?.language);
   const [localLanguageFocus, setLocalLanguageFocus] = useState<LanguageTabFocus>();
   const localLanguageToken = useRef(10000);
+  const [seenActivityFocus, setSeenActivityFocus] = useState(spec.focusActivity);
+  if (spec.focusActivity !== undefined && spec.focusActivity !== seenActivityFocus) {
+    setSeenActivityFocus(spec.focusActivity);
+    setTab('Overview');
+  }
   const [seenLanguageFocus, setSeenLanguageFocus] = useState<number>();
   if (spec.focusLanguage !== undefined && spec.focusLanguage.token !== seenLanguageFocus) {
     setSeenLanguageFocus(spec.focusLanguage.token);
@@ -398,6 +404,14 @@ const Overview = memo(function Overview({
           )}
         </Section>
       )}
+      <DailyActivitySection
+        projection={spec.activity}
+        vaultRoot={spec.vaultRoot}
+        onOpenNote={actions.onOpenNote}
+        onAddCapture={actions.onAddCapture ? () => actions.onAddCapture!(spec.date) : undefined}
+        focusToken={spec.focusActivity}
+        sectionId="daily-activity-section"
+      />
       {open && <TaskActions key={`${open.kind}-${open.task.line}`} open={open} tasks={day.tasks} isToday={isToday} categories={spec.categories} actions={actions} onOpen={setOpen} />}
     </>
   );

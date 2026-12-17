@@ -61,7 +61,7 @@ export function fileValue(row: BaseRow): Value {
   const properties = getPlainProps(row);
   const lastSlash = row.path.lastIndexOf('/');
   const fullname = lastSlash >= 0 ? row.path.slice(lastSlash + 1) : row.path;
-  const createdIso = row.file.created === undefined ? undefined : new Date(row.file.created).toISOString();
+  const created = row.file.created === undefined ? undefined : new Date(row.file.created);
   const modifiedIso = row.file.modified === undefined ? undefined : new Date(row.file.modified).toISOString();
   cached = {
     $kind: 'file',
@@ -71,8 +71,9 @@ export function fileValue(row: BaseRow): Value {
     path: row.path,
     folder: noteFolder(row.path),
     ext: extension,
-    ctime: createdIso === undefined ? null : dateValue(createdIso),
-    cday: createdIso === undefined ? null : createdIso.slice(0, 10),
+    ctime: created === undefined ? null : dateValue(created.toISOString()),
+    // Date already uses the system zone. Avoid building a zoned calendar for every Base row.
+    cday: created === undefined ? null : `${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}-${String(created.getDate()).padStart(2, '0')}`,
     mtime: modifiedIso === undefined ? null : dateValue(modifiedIso),
     size: row.file.size ?? null,
     tags: [],
