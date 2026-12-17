@@ -117,4 +117,17 @@ describe('the graph with 2,000 notes', () => {
     // (The e2e check measures real frames per second on a 2,000-note vault.)
     expect(perTick).toBeLessThan(16);
   });
+
+  it('hashes graphKey structurally without JSON.stringify and detects single-field changes quickly', () => {
+    const files = Array.from({ length: 2000 }, (_, i) => `Notes/N${i}.md`);
+    const links = new Map<string, string[]>(files.slice(1).map((path, i) => [path, [files[i]!]]));
+    const graph = buildGraph(files, links);
+    const t0 = performance.now();
+    const k1 = graphKey(graph);
+    const elapsed = performance.now() - t0;
+    expect(k1).toBe(graphKey(graph));
+    expect(elapsed).toBeLessThan(25);
+    const modified = { ...graph, nodes: graph.nodes.map((n, i) => (i === 500 ? { ...n, color: '#ff00aa' } : n)) };
+    expect(graphKey(modified)).not.toBe(k1);
+  });
 });

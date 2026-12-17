@@ -19,17 +19,25 @@ export function BaseControls({ definition, selected, rows, disabled, apply, onSe
     if (!menu) return;
     const panel = host.current?.querySelector<HTMLElement>('.base-popover');
     if (!panel) return;
-    panel.style.transform = '';
-    panel.style.width = '';
+    if (panel.style.transform || panel.style.width) {
+      panel.style.transform = '';
+      panel.style.width = '';
+    }
+    // Read phase: measure pane and popover together before mutating styles (avoids layout thrash).
     const pane = host.current?.closest('.main')?.getBoundingClientRect();
+    const rect = panel.getBoundingClientRect();
+    const body = panel.querySelector<HTMLElement>('.base-popover-body');
     const left = Math.max(8, (pane?.left ?? 0) + 8), right = Math.min(window.innerWidth - 8, (pane?.right ?? window.innerWidth) - 8);
     const top = Math.max(8, (pane?.top ?? 0) + 8), bottom = Math.min(window.innerHeight - 8, (pane?.bottom ?? window.innerHeight) - 8);
-    panel.style.width = `${Math.min(panel.getBoundingClientRect().width, Math.max(200, right - left))}px`;
-    const body = panel.querySelector<HTMLElement>('.base-popover-body');
-    if (body) body.style.maxHeight = `${Math.max(80, bottom - top - 100)}px`;
-    const rect = panel.getBoundingClientRect();
-    const dx = Math.max(left - rect.left, Math.min(0, right - rect.right));
-    const dy = Math.max(top - rect.top, Math.min(0, bottom - rect.bottom));
+    const clampedWidth = Math.min(rect.width, Math.max(200, right - left));
+    const maxBodyHeight = Math.max(80, bottom - top - 100);
+    const expectedRight = rect.left + clampedWidth;
+    const expectedBottom = rect.top + Math.min(rect.height, Math.max(160, bottom - top));
+    const dx = Math.max(left - rect.left, Math.min(0, right - expectedRight));
+    const dy = Math.max(top - rect.top, Math.min(0, bottom - expectedBottom));
+    // Write phase: apply all computed layout styles in one batch.
+    panel.style.width = `${clampedWidth}px`;
+    if (body) body.style.maxHeight = `${maxBodyHeight}px`;
     panel.style.transform = `translate(${dx}px, ${dy}px)`;
   }, [menu]);
   useEffect(() => {
