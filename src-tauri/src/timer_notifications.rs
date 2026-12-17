@@ -165,18 +165,21 @@ pub async fn prepare_timer_notifications() -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn open_notification_settings() -> Result<(), String> {
-    #[cfg(all(target_os = "macos", not(feature = "e2e")))]
-    {
-        let status = std::process::Command::new("/usr/bin/open")
-            .arg("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=dev.epizen.desktop")
-            .status()
-            .map_err(|err| err.to_string())?;
-        if !status.success() {
-            return Err("Open System Settings → Notifications → Epizen.".into());
+pub async fn open_notification_settings() -> Result<(), String> {
+    crate::run_blocking_result(|| {
+        #[cfg(all(target_os = "macos", not(feature = "e2e")))]
+        {
+            let status = std::process::Command::new("/usr/bin/open")
+                .arg("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=dev.epizen.desktop")
+                .status()
+                .map_err(|err| err.to_string())?;
+            if !status.success() {
+                return Err("Open System Settings → Notifications → Epizen.".into());
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(all(test, target_os = "macos", not(feature = "e2e")))]

@@ -1,10 +1,12 @@
-use crate::Settings;
+use crate::{SharedSettings, run_blocking};
 use serde_json::Value;
-use tauri::{State, Window, window::Color};
+use std::sync::Arc;
+use tauri::{Window, window::Color};
 
 #[tauri::command]
-pub fn get_appearance(settings: State<'_, Settings>) -> Option<Value> {
-    settings.load().remove("appearance")
+pub async fn get_appearance(settings: SharedSettings<'_>) -> Result<Option<Value>, String> {
+    let settings = Arc::clone(&*settings);
+    run_blocking(move || settings.load().remove("appearance")).await
 }
 
 // The main NSWindow (including its native title bar) always has an opaque backing.

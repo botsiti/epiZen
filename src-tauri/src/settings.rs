@@ -12,10 +12,40 @@ use std::sync::Mutex;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    mtime_secs: u64,
+    mtime_nanos: u32,
+    size: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+impl FileStamp {
+    pub(crate) fn of(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        let dur = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .unwrap_or_default();
+        #[cfg(unix)]
+        let ino = std::os::unix::fs::MetadataExt::ino(&meta);
+        Some(Self {
+            mtime_secs: dur.as_secs(),
+            mtime_nanos: dur.subsec_nanos(),
+            size: meta.len(),
+            #[cfg(unix)]
+            ino,
+        })
+    }
+}
+
 pub struct Settings {
     file: PathBuf,
     /// One update at a time, so two merges can't drop each other's keys.
     lock: Mutex<()>,
+    assistant_actions_cache: Mutex<Option<(Option<FileStamp>, Value)>>,
 }
 
 const LAST_VAULT: &str = "lastVault";
@@ -39,6 +69,7 @@ impl Settings {
         Self {
             file: dir.as_ref().join("settings.json"),
             lock: Mutex::new(()),
+            assistant_actions_cache: Mutex::new(None),
         }
     }
 
@@ -210,11 +241,23 @@ impl Settings {
     /// never silently erase the evidence that a write may already have happened.
     pub fn assistant_actions(&self) -> io::Result<Value> {
         let path = self.file.with_file_name("assistant-actions.json");
-        match fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Value::Array(vec![])),
-            Err(error) => Err(error),
+        let stamp = FileStamp::of(&path);
+        {
+            let cache = self.assistant_actions_cache.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some((cached_stamp, cached_value)) = cache.as_ref()
+                && *cached_stamp == stamp
+            {
+                return Ok(cached_value.clone());
+            }
         }
+        let value = match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Value::Array(vec![]),
+            Err(error) => return Err(error),
+        };
+        let fresh_stamp = FileStamp::of(&path);
+        *self.assistant_actions_cache.lock().unwrap_or_else(|p| p.into_inner()) = Some((fresh_stamp, value.clone()));
+        Ok(value)
     }
 
     pub fn save_assistant_actions(&self, value: &Value) -> io::Result<()> {
@@ -225,8 +268,11 @@ impl Settings {
         let temp = path.with_extension(format!("{}.tmp", std::process::id()));
         let mut file = fs::File::create(&temp)?;
         file.write_all(&serde_json::to_vec(value)?)?;
-        file.sync_all()?;
-        fs::rename(temp, path)
+        crate::vault::barrier_sync(&file)?;
+        fs::rename(&temp, &path)?;
+        let fresh_stamp = FileStamp::of(&path);
+        *self.assistant_actions_cache.lock().unwrap_or_else(|p| p.into_inner()) = Some((fresh_stamp, value.clone()));
+        Ok(())
     }
 
     #[cfg(feature = "e2e")]

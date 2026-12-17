@@ -94,7 +94,7 @@ impl CalendarWorkspace {
         let mut file = tempfile::NamedTempFile::new_in(&self.dir).map_err(err)?;
         serde_json::to_writer(&mut file, &document).map_err(|e| e.to_string())?;
         file.flush().map_err(err)?;
-        file.as_file().sync_all().map_err(err)?;
+        crate::vault::barrier_sync(file.as_file()).map_err(err)?;
         file.persist(self.dir.join("calendar.json"))
             .map_err(|e| e.to_string())?;
         Ok(result)

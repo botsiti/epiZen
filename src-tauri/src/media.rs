@@ -4,12 +4,11 @@
 //! no traversal, no escaping symlinks, image extensions only). Generated thumbnails live
 //! strictly outside the vault under `~/Library/Caches/dev.epizen.desktop/thumbs/`.
 
-use crate::{Vault, VaultError, VaultState};
+use crate::{SharedVault, Vault, VaultError};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::RwLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
@@ -361,7 +360,7 @@ pub fn handle_protocol_request(
         .headers()
         .get("if-none-match")
         .and_then(|v| v.to_str().ok());
-    let state = app.state::<RwLock<VaultState>>();
+    let state = app.state::<SharedVault>();
     let cache = app.state::<MediaCache>();
     let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
     let response = match guard.vault() {

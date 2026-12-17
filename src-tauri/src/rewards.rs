@@ -1,8 +1,7 @@
 //! Scoped bridge for the per-vault XP settings owned by the settings foundation.
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::sync::RwLock;
-use tauri::{State, WebviewWindow};
+use tauri::WebviewWindow;
 
 fn main_only(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == "main" { Ok(()) } else { Err("XP settings belong to the main workspace.".to_owned()) }
@@ -131,19 +130,29 @@ fn save_checked(settings: &crate::Settings, root: &str, expected_revision: u64, 
 }
 
 #[tauri::command]
-pub fn reward_settings(window: WebviewWindow, state: State<'_, RwLock<crate::VaultState>>, settings: State<'_, crate::Settings>, root: String) -> Result<Option<Value>, String> {
+pub async fn reward_settings(window: WebviewWindow, state: crate::Shared<'_>, settings: crate::SharedSettings<'_>, root: String) -> Result<Option<Value>, String> {
     main_only(&window)?;
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if guard.vault()?.root() != root { return Err("The vault changed. Your XP settings were not loaded.".to_owned()); }
-    settings.reward_settings(&root).map_err(|error| error.to_string())
+    let state = std::sync::Arc::clone(&*state);
+    let settings = std::sync::Arc::clone(&*settings);
+    crate::run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.vault()?.root() != root { return Err("The vault changed. Your XP settings were not loaded.".to_owned()); }
+        settings.reward_settings(&root).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn save_reward_settings(window: WebviewWindow, state: State<'_, RwLock<crate::VaultState>>, settings: State<'_, crate::Settings>, root: String, expected_revision: u64, value: Value) -> Result<u64, String> {
+pub async fn save_reward_settings(window: WebviewWindow, state: crate::Shared<'_>, settings: crate::SharedSettings<'_>, root: String, expected_revision: u64, value: Value) -> Result<u64, String> {
     main_only(&window)?;
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if guard.vault()?.root() != root { return Err("The vault changed. Your XP settings draft is still available in its original vault.".to_owned()); }
-    save_checked(&settings, &root, expected_revision, &value)
+    let state = std::sync::Arc::clone(&*state);
+    let settings = std::sync::Arc::clone(&*settings);
+    crate::run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.vault()?.root() != root { return Err("The vault changed. Your XP settings draft is still available in its original vault.".to_owned()); }
+        save_checked(&settings, &root, expected_revision, &value)
+    })
+    .await
 }
 
 #[cfg(test)]

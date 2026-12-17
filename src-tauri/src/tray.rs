@@ -430,13 +430,16 @@ pub fn tray_publish(app: AppHandle, tray: State<'_, Tray>, status: Publish) -> R
 /// Serve complete local recordings over the binary bridge. The WebKit audio engine can
 /// decode them without depending on HTTP range requests to the app's custom URL scheme.
 #[tauri::command]
-pub fn tray_recording(sound: &str) -> Result<tauri::ipc::Response, String> {
-    let data: &[u8] = match sound {
-        "rain" => include_bytes!("../../assets/sounds/rain.mp3"),
-        "forest" => include_bytes!("../../assets/sounds/forest.mp3"),
-        _ => return Err("Unknown focus recording.".into()),
-    };
-    Ok(tauri::ipc::Response::new(data.to_vec()))
+pub async fn tray_recording(sound: String) -> Result<tauri::ipc::Response, String> {
+    crate::run_blocking_result(move || {
+        let data: &[u8] = match sound.as_str() {
+            "rain" => include_bytes!("../../assets/sounds/rain.mp3"),
+            "forest" => include_bytes!("../../assets/sounds/forest.mp3"),
+            _ => return Err("Unknown focus recording.".into()),
+        };
+        Ok(tauri::ipc::Response::new(data.to_vec()))
+    })
+    .await
 }
 
 /// What the panel shows, as last published; `null` before the main window has published.
