@@ -1,11 +1,21 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { flushBeforeClose, trackSave } from '../lib/saving';
 
 type Recover = (name: string, draft: string, message: string) => void;
 export const AutosaveRecovery = createContext<Recover | undefined>(undefined);
 
-/** Coalesce edits during typing. Navigation and app close drain the same serialized writes. */
-export function useAutosave(kind: 'note' | 'preferences' = 'note') {
+export interface AutosaveHandle {
+  schedule: (write: () => Promise<string | undefined>, draft?: () => string) => void;
+  flush: () => Promise<string | undefined>;
+}
+
+/**
+ * Coalesce edits during typing.
+ * Idle timer writes are strictly single-shot: if new keystrokes arrive while a write is in flight,
+ * the debounce timer is re-armed on completion instead of looping immediately with 0 ms debounce.
+ * Explicit `flush()` (blur, Cmd+S, unmount, app close) drains all pending edits to completion.
+ */
+export function useAutosave(kind: 'note' | 'preferences' = 'note', delay = 450): AutosaveHandle {
   const recover = useContext(AutosaveRecovery);
   const recoveryTarget = useRef(recover);
   useLayoutEffect(() => { recoveryTarget.current = recover; }, [recover]);
@@ -13,24 +23,46 @@ export function useAutosave(kind: 'note' | 'preferences' = 'note') {
   const next = useRef<(() => Promise<string | undefined>) | undefined>(undefined);
   const failed = useRef<string | undefined>(undefined);
   const running = useRef<Promise<string | undefined> | undefined>(undefined);
+  const draining = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const flush = useCallback((): Promise<string | undefined> => {
+
+  const run = useCallback((drainAll: boolean): Promise<string | undefined> => {
     clearTimeout(timer.current);
+    timer.current = undefined;
+    if (drainAll) draining.current = true;
     if (running.current) return running.current;
-    if (!next.current) return Promise.resolve(failed.current);
-    const drain = async () => {
+    if (!next.current) {
+      draining.current = false;
+      return Promise.resolve(failed.current);
+    }
+    const execute = async () => {
       let problem: string | undefined;
-      while (next.current) {
-        const write = next.current;
-        next.current = undefined;
-        try { problem = await write(); } catch (error) { problem = String(error); }
-        failed.current = problem;
+      try {
+        while (next.current) {
+          const write = next.current;
+          next.current = undefined;
+          try { problem = await write(); } catch (error) { problem = String(error); }
+          failed.current = problem;
+          if (!draining.current) break;
+        }
+      } finally {
+        const shouldRearm = !draining.current && Boolean(next.current);
+        draining.current = false;
+        running.current = undefined;
+        if (shouldRearm) {
+          clearTimeout(timer.current);
+          timer.current = setTimeout(() => { void run(false); }, delay);
+        }
       }
       return problem;
     };
-    running.current = drain().finally(() => { running.current = undefined; });
-    return running.current;
-  }, []);
+    const active = execute();
+    running.current = active;
+    return active;
+  }, [delay]);
+
+  const flush = useCallback((): Promise<string | undefined> => run(true), [run]);
+
   useEffect(() => {
     const unregister = flushBeforeClose(flush, kind);
     return () => {
@@ -41,10 +73,13 @@ export function useAutosave(kind: 'note' | 'preferences' = 'note') {
       }), kind);
     };
   }, [flush, kind]);
-  return useCallback((write: () => Promise<string | undefined>, draft?: () => string) => {
+
+  const schedule = useCallback((write: () => Promise<string | undefined>, draft?: () => string) => {
     recovery.current = draft && recoveryTarget.current ? { text: draft, show: recoveryTarget.current } : undefined;
     next.current = write;
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => { void flush(); }, 450);
-  }, [flush]);
+    timer.current = setTimeout(() => { void run(false); }, delay);
+  }, [delay, run]);
+
+  return useMemo(() => ({ schedule, flush }), [schedule, flush]);
 }

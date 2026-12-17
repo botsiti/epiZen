@@ -315,7 +315,7 @@ function Reflection({ path, onRecover, heading, value, n, onSave }: { path: stri
   const mounted = useRef(true);
   const current = useRef(draft);
   const failed = useRef<string | undefined>(undefined);
-  const schedule = useAutosave();
+  const { schedule, flush } = useAutosave();
   const recover = useRef(onRecover);
   useEffect(() => { recover.current = onRecover; }, [onRecover]);
   useEffect(() => {
@@ -327,13 +327,18 @@ function Reflection({ path, onRecover, heading, value, n, onSave }: { path: stri
   }, [heading]);
   useLayoutEffect(() => { if (draft === value) expected.current = value; }, [draft, value]);
   const field = useRef<HTMLTextAreaElement>(null);
-  // Tall enough to show all of it.
-  useLayoutEffect(() => {
-    const box = field.current;
-    if (!box) return;
-    box.style.height = 'auto';
-    box.style.height = `${box.scrollHeight}px`;
-  }, [draft]);
+  const lineCount = draft.split('\n').length;
+  // CSS `field-sizing: content` handles auto-growth without layout thrashing; fallback only if unsupported.
+  useEffect(() => {
+    if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content')) return;
+    const frame = requestAnimationFrame(() => {
+      const box = field.current;
+      if (!box) return;
+      box.style.height = 'auto';
+      box.style.height = `${box.scrollHeight}px`;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [lineCount]);
   const edit = (next: string) => {
     current.current = next;
     failed.current = undefined;
@@ -366,6 +371,14 @@ function Reflection({ path, onRecover, heading, value, n, onSave }: { path: stri
         rows={2}
         value={draft}
         onChange={(event) => edit(event.target.value)}
+        onBlur={() => { void flush(); }}
+        onKeyDown={(event) => {
+          if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && (event.code === 'KeyS' || event.key.toLowerCase() === 's')) {
+            event.preventDefault();
+            event.stopPropagation();
+            void flush();
+          }
+        }}
         placeholder={`${heading}…`}
         aria-label={heading}
         data-testid="reflection-field"

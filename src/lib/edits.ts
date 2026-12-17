@@ -96,6 +96,21 @@ export function syncPlanDone(text: string): string {
 
 const TLDR = /^>\s*\[!tldr\]/i;
 
+/** Reads the day's `[!tldr]` summary directly without full YAML/task parsing. */
+export function readTldrSummary(text: string): string {
+  const lines = text.split('\n');
+  const start = lines.findIndex((line) => TLDR.test(line));
+  if (start < 0) return '';
+  const body: string[] = [];
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const line = (lines[i] ?? '').replace(/\r$/, '');
+    if (!line.startsWith('>')) break;
+    body.push(line.replace(/^>\s?/, ''));
+  }
+  const value = body.join('\n').trim();
+  return value && value.toLowerCase() !== 'today' ? value : '';
+}
+
 /**
  * Sets the day's summary: the text of its `[!tldr]` callout, each line quoted, under the callout's
  * own title line. A note without the callout gets one after its properties. `''` empties it.

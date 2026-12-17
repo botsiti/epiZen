@@ -13,7 +13,7 @@ export function MediaLabels({ label, property, values, onSave, suggestions = [] 
 }
 function LabelEditor({ label, property, values, onSave, onClose, suggestions }: { suggestions: string[]; label: string; property: string; values: string[]; onSave: (changes: ListChange[]) => Promise<void>; onClose: () => void }) {
   const before = useRef(values);
-  const schedule = useAutosave();
+  const { schedule } = useAutosave();
   const [draft, setDraft] = useState(values);
   const [word, setWord] = useState('');
   const [busy, setBusy] = useState(false);

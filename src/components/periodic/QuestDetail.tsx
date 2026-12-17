@@ -59,8 +59,8 @@ export function QuestDetail({ entry, presets, art, today, onToggle, onProgress, 
   const [deadline, setDeadline] = useState<string>();
   const [edit, setEdit] = useState<Extract<QuestChange, { kind: 'edit' }>>();
   const [deleting, setDeleting] = useState(false);
-  const scheduleQuest = useAutosave();
-  const scheduleChapter = useAutosave();
+  const { schedule: scheduleQuest } = useAutosave();
+  const { schedule: scheduleChapter } = useAutosave();
   const chapterBase = useRef(quest);
   const editBase = useRef<Quest>(quest);
   const deleteBase = useRef<Quest>(quest);

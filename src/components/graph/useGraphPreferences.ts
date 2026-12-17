@@ -12,7 +12,7 @@ export function useGraphPreferences(root: string | undefined, settings: Settings
   const views = draft?.key === key ? draft.views : saved;
   const [failure, setFailure] = useState<{ key: string; why: string }>();
   const revision = useRef(0);
-  const schedule = useAutosave('preferences');
+  const { schedule } = useAutosave('preferences');
   function persist(next: GraphViews) {
     if (!root) return;
     const request = ++revision.current;
