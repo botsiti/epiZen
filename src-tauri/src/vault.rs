@@ -11,11 +11,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::fmt;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 /// Extensions served as images (covers, embeds). Everything else that isn't `.md` is ignored.
 const IMAGE_EXTENSIONS: &[&str] = &["svg", "png", "jpg", "jpeg", "gif", "webp"];
@@ -29,7 +30,7 @@ pub struct Vault {
     path_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FileKind {
     Note,
@@ -810,6 +811,86 @@ impl Vault {
     /// The path must end in an image extension. Like a note, it never replaces a file.
     pub fn create_file(&self, path: &str, bytes: &[u8]) -> Result<(), VaultError> {
         self.create(path, FileKind::Image, bytes)
+    }
+
+    /// Streams a general attachment or image into the vault without ever replacing an existing file.
+    /// Refuses `.md` and `.base` paths so shared files cannot create rogue indexed notes or bases.
+    /// Removes partial output immediately on I/O or size-limit errors.
+    pub fn create_attachment_from_reader<R: Read>(
+        &self,
+        path: &str,
+        reader: &mut R,
+        max_bytes: u64,
+    ) -> Result<(FileKind, u64, String), VaultError> {
+        let relative = plain_relative(path)?;
+        let kind = match kind_of(relative) {
+            Some(FileKind::Image) => FileKind::Image,
+            Some(FileKind::Attachment) => FileKind::Attachment,
+            _ => return Err(VaultError::WrongKind(path.to_owned())),
+        };
+        let target = self.new_path(path, kind)?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|err| match err.kind() {
+                io::ErrorKind::AlreadyExists => VaultError::Exists(path.to_owned()),
+                _ => err.into(),
+            })?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        let mut total: u64 = 0;
+        let write_result: Result<(), VaultError> = loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break Ok(()),
+                Ok(n) => {
+                    total = total.saturating_add(n as u64);
+                    if total > max_bytes {
+                        break Err(VaultError::Io(io::Error::other(format!(
+                            "Attachment exceeds the {max_bytes}-byte limit."
+                        ))));
+                    }
+                    hasher.update(&buf[..n]);
+                    if let Err(err) = file.write_all(&buf[..n]) {
+                        break Err(err.into());
+                    }
+                }
+                Err(err) => break Err(err.into()),
+            }
+        };
+        if let Err(err) = write_result.and_then(|()| barrier_sync(&file).map_err(VaultError::from)) {
+            drop(file);
+            let _ = fs::remove_file(&target);
+            return Err(err);
+        }
+        Ok((kind, total, format!("{:x}", hasher.finalize())))
+    }
+
+    /// Checks whether an existing vault attachment or image matches an exact SHA-256 digest.
+    /// Used for idempotent crash recovery within the same capture request.
+    pub fn attachment_exists_with_digest(&self, path: &str, expected_sha256: &str) -> Result<bool, VaultError> {
+        let relative = plain_relative(path)?;
+        let kind = match kind_of(relative) {
+            Some(FileKind::Image) => FileKind::Image,
+            Some(FileKind::Attachment) => FileKind::Attachment,
+            _ => return Err(VaultError::WrongKind(path.to_owned())),
+        };
+        let real = match self.resolve(path, kind) {
+            Ok(real) => real,
+            Err(VaultError::NotFound(_)) => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        let mut file = open_no_follow_read(&real)?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        Ok(format!("{:x}", hasher.finalize()) == expected_sha256)
     }
 
     fn create(&self, path: &str, kind: FileKind, bytes: &[u8]) -> Result<(), VaultError> {
@@ -2470,4 +2551,65 @@ mod tests {
         assert_eq!(final_guard.vault().unwrap().read_note("Backlink-5.md").unwrap(), "See [[Renamed]] (5)");
     }
 
+
+    #[test]
+    fn streams_general_attachments_without_replacing_and_rejects_notes_and_oversized_files() {
+        let (_dir, vault) = vault_with(&[]);
+        let pdf_bytes = b"%PDF-1.7 sample document";
+        let (kind, size, digest) = vault
+            .create_attachment_from_reader(
+                "Calendar/_attachments/2026-12-17-1725-field-notes.pdf",
+                &mut &pdf_bytes[..],
+                1024,
+            )
+            .unwrap();
+        assert_eq!(kind, FileKind::Attachment);
+        assert_eq!(size, pdf_bytes.len() as u64);
+        assert!(vault.attachment_exists_with_digest("Calendar/_attachments/2026-12-17-1725-field-notes.pdf", &digest).unwrap());
+        assert!(!vault.attachment_exists_with_digest("Calendar/_attachments/2026-12-17-1725-field-notes.pdf", "0000").unwrap());
+
+        // Never replaces an existing file
+        assert!(matches!(
+            vault.create_attachment_from_reader(
+                "Calendar/_attachments/2026-12-17-1725-field-notes.pdf",
+                &mut &b"other"[..],
+                1024
+            ),
+            Err(VaultError::Exists(_))
+        ));
+
+        // Accepts images as FileKind::Image
+        let png = b"\x89PNG\r\n\x1a\n";
+        let (img_kind, _, _) = vault
+            .create_attachment_from_reader("_attachments/photo.png", &mut &png[..], 1024)
+            .unwrap();
+        assert_eq!(img_kind, FileKind::Image);
+
+        // Refuses .md and .base so attachments cannot create rogue notes
+        assert!(matches!(
+            vault.create_attachment_from_reader("_attachments/2026-12-17.md", &mut &b"hi"[..], 1024),
+            Err(VaultError::WrongKind(_))
+        ));
+        assert!(matches!(
+            vault.create_attachment_from_reader("_attachments/view.base", &mut &b"hi"[..], 1024),
+            Err(VaultError::WrongKind(_))
+        ));
+
+        // Enforces size limit and cleans up partial file on overflow
+        let big = vec![b'x'; 2048];
+        assert!(vault
+            .create_attachment_from_reader("_attachments/too-big.pdf", &mut &big[..], 1024)
+            .is_err());
+        assert!(!vault.attachment_exists_with_digest("_attachments/too-big.pdf", "any").unwrap());
+
+        // Rejects path escapes and hidden segments
+        assert!(matches!(
+            vault.create_attachment_from_reader("../outside.pdf", &mut &pdf_bytes[..], 1024),
+            Err(VaultError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            vault.create_attachment_from_reader(".hidden/file.pdf", &mut &pdf_bytes[..], 1024),
+            Err(VaultError::InvalidPath(_))
+        ));
+    }
 }

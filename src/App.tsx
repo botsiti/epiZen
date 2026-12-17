@@ -1,5 +1,5 @@
 import { projectDailyActivity } from './lib/dailyActivity';
-import { appendCaptureToNote, collectVaultTags } from './lib/capture';
+import { appendCaptureToNote, collectVaultTags, formatOffsetIso } from './lib/capture';
 import { createEmptyQuickEntryDraft, type QuickEntryDraftState } from './components/capture/quickEntryDraft';
 import { CaptureToast, QuickEntryDialog, type CaptureNotice } from './components/capture/QuickEntryDialog';
 import { excludedFromVault } from './lib/vaultExclusions';
@@ -121,6 +121,12 @@ import {
   readNotesBatch,
   readNote,
   writeNoteScoped,
+  captureCommitAttachments,
+  captureDiscardBatch,
+  captureMarkCommitted,
+  captureMarkFailed,
+  capturePickFiles,
+  captureStageFile,
   updateSettings,
   vaultStatus,
   type Settings,
@@ -1363,22 +1369,76 @@ export function App() {
     }
     setCaptureOpen(true);
   }, []);
+  const pickCaptureFiles = useCallback(async () => {
+    setCaptureError(undefined);
+    try {
+      const staged = await capturePickFiles(captureDraft.batchId);
+      if (!staged.length) return;
+      setCaptureDraft((prev) => ({
+        ...prev,
+        files: [
+          ...prev.files,
+          ...staged.map((token) => ({
+            id: token.id,
+            name: token.originalName,
+            size: token.size,
+            staged: token,
+          })),
+        ],
+      }));
+    } catch (err) {
+      setCaptureError(reason(err));
+    }
+  }, [captureDraft.batchId]);
+  const dropCaptureFiles = useCallback(async (dropped: File[]) => {
+    setCaptureError(undefined);
+    const added: { id: string; name: string; size: number; staged?: Awaited<ReturnType<typeof captureStageFile>>; error?: string }[] = [];
+    for (const file of dropped) {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const token = await captureStageFile(captureDraft.batchId, file.name, bytes);
+        added.push({ id: token.id, name: token.originalName, size: token.size, staged: token });
+      } catch (err) {
+        setCaptureError(reason(err));
+      }
+    }
+    if (added.length) {
+      setCaptureDraft((prev) => ({ ...prev, files: [...prev.files, ...added] }));
+    }
+  }, [captureDraft.batchId]);
   const submitQuickEntry = useCallback(async () => {
     if (!vault || captureBusy) return;
     setCaptureBusy(true);
     setCaptureError(undefined);
+    let copiedPaths: string[] = [];
     try {
       const capturedAt = Date.now();
       const zone = systemCalendarZone();
-      const draftInput = {
+      const { dayIso, clock: frozenClock } = formatOffsetIso(capturedAt, zone);
+      const timestampPrefix = `${dayIso}-${frozenClock.replace(':', '')}`;
+      const stagedTokens = captureDraft.files
+        .map((f) => f.staged)
+        .filter((token): token is NonNullable<typeof token> => Boolean(token));
+      const unsaved = await flushAll();
+
+      const resolveAttachmentFolder = (notePath: string) => {
+        const configured = attachmentLocation(preferences.fileDefaults, notePath);
+        if (configured !== undefined) return configured;
+        const folder = noteFolder(notePath);
+        return folder ? `${folder}/_attachments` : '_attachments';
+      };
+
+      const buildDraftInput = (attachments: { vaultPath: string; label: string }[]) => ({
         text: captureDraft.text,
         url: captureDraft.url || undefined,
         urlTitle: captureDraft.urlTitle || undefined,
         mentions: captureDraft.mentions,
+        attachments,
         capturedAt,
         timeZone: zone,
-      };
-      const unsaved = await flushAll();
+        blockId: captureDraft.requestId,
+      });
+
       if (captureDraft.destination.kind === 'day') {
         const targetDate = parseDate(captureDraft.destination.dateIso, 'YYYY-MM-DD');
         if (!targetDate) throw new Error('Choose a valid YYYY-MM-DD date before saving.');
@@ -1387,14 +1447,35 @@ export function App() {
           throw new Error('Save or finish editing that daily note before capturing to it. Your draft is preserved.');
         }
         const expectedPath = existingPath ?? periodicPath('day', targetDate, periodic);
-        // Validate capture draft before potentially creating a new daily note.
-        appendCaptureToNote('', draftInput, { fromPath: expectedPath, fileDefaults: preferences.fileDefaults });
+        // Validate capture draft before copying files or creating a new daily note.
+        appendCaptureToNote('', buildDraftInput(stagedTokens.map((t) => ({ vaultPath: `_attachments/${t.originalName}`, label: t.originalName }))), {
+          fromPath: expectedPath,
+          fileDefaults: preferences.fileDefaults,
+        });
+
+        let attachments: { vaultPath: string; label: string }[] = [];
+        if (stagedTokens.length > 0) {
+          const copied = await captureCommitAttachments({
+            requestId: captureDraft.requestId,
+            batchId: captureDraft.batchId,
+            root: vault,
+            attachmentFolder: resolveAttachmentFolder(expectedPath),
+            timestampPrefix,
+            items: stagedTokens,
+          });
+          copiedPaths = copied.map((item) => item.vaultPath);
+          attachments = copied.map((item) => ({ vaultPath: item.vaultPath, label: item.label }));
+          for (const item of copied) upsertVaultFile({ path: item.vaultPath, kind: item.kind, size: item.size });
+        }
+
+        const draftInput = buildDraftInput(attachments);
         let clock = '';
-        const { path: savedPath } = await changeDay(targetDate, (current) => {
+        const { path: savedPath, text: savedText } = await changeDay(targetDate, (current) => {
           const result = appendCaptureToNote(current, draftInput, { fromPath: expectedPath, fileDefaults: preferences.fileDefaults });
           clock = result.clock;
           return result.text;
         });
+        await captureMarkCommitted(captureDraft.requestId, savedPath, savedText, captureDraft.batchId).catch(() => undefined);
         const label = sameDay(targetDate, now) ? 'Today' : formatDate(targetDate, 'D MMM');
         setCaptureDraft(createEmptyQuickEntryDraft(now));
         setCaptureOpen(false);
@@ -1415,12 +1496,28 @@ export function App() {
         if (unsaved.includes(targetPath)) {
           throw new Error('Save or finish editing that note before capturing to it. Your draft is preserved.');
         }
+        let attachments: { vaultPath: string; label: string }[] = [];
+        if (stagedTokens.length > 0) {
+          const copied = await captureCommitAttachments({
+            requestId: captureDraft.requestId,
+            batchId: captureDraft.batchId,
+            root: vault,
+            attachmentFolder: resolveAttachmentFolder(targetPath),
+            timestampPrefix,
+            items: stagedTokens,
+          });
+          copiedPaths = copied.map((item) => item.vaultPath);
+          attachments = copied.map((item) => ({ vaultPath: item.vaultPath, label: item.label }));
+          for (const item of copied) upsertVaultFile({ path: item.vaultPath, kind: item.kind, size: item.size });
+        }
+        const draftInput = buildDraftInput(attachments);
         let clock = '';
-        await changeNote(targetPath, (current) => {
+        const savedText = await changeNote(targetPath, (current) => {
           const result = appendCaptureToNote(current, draftInput, { fromPath: targetPath, fileDefaults: preferences.fileDefaults });
           clock = result.clock;
           return result.text;
         });
+        await captureMarkCommitted(captureDraft.requestId, targetPath, savedText, captureDraft.batchId).catch(() => undefined);
         setCaptureDraft(createEmptyQuickEntryDraft(now));
         setCaptureOpen(false);
         setCaptureNotice({
@@ -1433,11 +1530,17 @@ export function App() {
         });
       }
     } catch (err) {
-      setCaptureError(reason(err));
+      const msg = reason(err);
+      if (copiedPaths.length > 0) {
+        await captureMarkFailed(captureDraft.requestId, msg).catch(() => undefined);
+        setCaptureError(`${msg} Attached files were kept in your vault (${copiedPaths.join(', ')}); retry to link them without copying again.`);
+      } else {
+        setCaptureError(msg);
+      }
     } finally {
       setCaptureBusy(false);
     }
-  }, [vault, captureBusy, captureDraft, periodicNotes, periodic, preferences.fileDefaults, changeDay, now, openNote, files, changeNote]);
+  }, [vault, captureBusy, captureDraft, periodicNotes, periodic, preferences.fileDefaults, changeDay, now, openNote, files, changeNote, upsertVaultFile]);
 
   const openLocal = useCallback((path: string) => go({ kind: 'graph', center: path }, true), [go]);
   const openNode = useCallback((node: GraphNode, newTab: boolean) => {
@@ -1656,7 +1759,10 @@ export function App() {
           onChange={setCaptureDraft}
           onSubmit={submitQuickEntry}
           onClose={() => setCaptureOpen(false)}
+          onPickFiles={() => void pickCaptureFiles()}
+          onDropFiles={(dropped) => void dropCaptureFiles(dropped)}
           onClear={() => {
+            void captureDiscardBatch(captureDraft.batchId).catch(() => undefined);
             setCaptureError(undefined);
             setCaptureDraft(createEmptyQuickEntryDraft(now));
           }}

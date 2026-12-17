@@ -180,6 +180,11 @@ impl Settings {
             .map(|_| ())
     }
 
+    /// The app configuration directory (isolated by `EPIZEN_CONFIG_DIR` in tests).
+    pub fn config_dir(&self) -> PathBuf {
+        self.file.parent().unwrap_or(Path::new(".")).to_path_buf()
+    }
+
     /// Resolve the config location before creating app-owned media or per-vault XP rules.
     pub fn directory_outside_vault(&self, root: &str) -> io::Result<PathBuf> {
         if root.is_empty() || root.len() > 4096 { return Err(io::Error::other("Invalid vault identifier.")); }
