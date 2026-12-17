@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { formatDate } from '../../lib/dates';
 import { kindSpec, type KindSpec, type ListColumn, type MediaEntry, type SortOrder } from '../../lib/library';
 import { order } from '../periodic/effects';
 import { VaultImage } from '../VaultImage';
 import { KindMark } from './marks';
 import { sortDirection, type SortDirection } from '../../lib/libraryViews';
-import { useInBatches } from './useInBatches';
 
 interface Props {
   /** What is in view, sorted, filtered and searched already. */
@@ -34,8 +33,18 @@ interface ColumnSpec {
   from?: number;
 }
 
-/** The sorts that run A to Z; the others put the latest, the best or the newest first. */
+const VIRTUAL_THRESHOLD = 60;
+const ROW_HEIGHT = 56;
+const OVERSCAN = 10;
 
+/** Quantizes list width to the 5 discrete column breakpoints so intermediate pixel resizes trigger 0 re-renders. */
+function widthBucket(width: number): number {
+  if (width < 600) return 0;
+  if (width < 640) return 600;
+  if (width < 760) return 640;
+  if (width < 860) return 760;
+  return 860;
+}
 
 /** A day as the list shows it: "27 Sep 2026". */
 function day(date: string): string {
@@ -43,57 +52,126 @@ function day(date: string): string {
   return formatDate(new Date(year ?? 0, (month ?? 1) - 1, dayOfMonth ?? 1), 'D MMM YYYY');
 }
 
-/** The list's width, as it changes; wide until it can be told. */
-function useWidth() {
+/** The list's quantized width bucket, wide until observed. */
+function useWidthBucket() {
   const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(Infinity);
+  const [bucket, setBucket] = useState(Infinity);
   useEffect(() => {
     if (!ref.current || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([seen]) => seen && setWidth(seen.contentRect.width));
+    const observer = new ResizeObserver(([seen]) => {
+      if (!seen) return;
+      const next = widthBucket(seen.contentRect.width);
+      setBucket((prev) => (prev === next ? prev : next));
+    });
     observer.observe(ref.current);
     return () => observer.disconnect();
   }, []);
-  return { ref, width };
+  return { ref, width: bucket };
 }
 
 const dash = <span className="faint">—</span>;
 
 /**
- * The library as a list, after the table of Obsidian's bases: a row per note with its cover small,
- * the title in the serif, who made it, the year, the kind (on All), the genres as chips, the rating
- * as a bar and the day. Properties picks the columns; a narrow pane lets the genres go first, then
- * the kind, the year and the rating's bar. The headers sort, the same sorts as Sort. A row opens the note's page; ↑ and
- * ↓ move between rows. Rows are put on the page in batches, so 600 of them open as quickly as 20.
+ * The library as a virtualized list, after the table of Obsidian's bases.
+ * Keeps DOM node count bounded to viewport + overscan for 600+ entries while preserving full ↑/↓/Home/End/PageUp/PageDown keyboard navigation.
  */
 export function LibraryList({ entries, spec, sort, direction = sortDirection(sort), onSort, hidden, onOpen, rising }: Props) {
-  const count = useInBatches(entries.length);
-  const { ref, width } = useWidth();
+  const { ref, width } = useWidthBucket();
+  const virtualized = entries.length > VIRTUAL_THRESHOLD;
+  const [windowRange, setWindowRange] = useState<{ start: number; end: number }>({ start: 0, end: 40 });
+  const pendingFocusIndex = useRef<number | undefined>(undefined);
+
+  const recomputeWindow = useCallback(() => {
+    const el = ref.current;
+    if (!el || !virtualized) return;
+    const scroller = el.closest('.main');
+    const viewportHeight = scroller ? scroller.clientHeight || 800 : window.innerHeight || 800;
+    const scrollerTop = scroller ? scroller.getBoundingClientRect().top : 0;
+    const offsetTop = el.getBoundingClientRect().top - scrollerTop;
+    const scrolledPast = Math.max(0, -offsetTop);
+    const start = Math.max(0, Math.floor(scrolledPast / ROW_HEIGHT) - OVERSCAN);
+    const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
+    const end = Math.min(entries.length, start + Math.max(24, visibleCount));
+    setWindowRange((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+  }, [entries.length, ref, virtualized]);
+
+  useEffect(() => {
+    if (!virtualized) return;
+    const el = ref.current;
+    const scroller = el?.closest('.main') ?? window;
+    let raf = 0;
+    const onScroll = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        recomputeWindow();
+      });
+    };
+    const initial = requestAnimationFrame(recomputeWindow);
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(initial);
+      if (raf) cancelAnimationFrame(raf);
+      scroller.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, [virtualized, recomputeWindow, ref]);
+
+  const start = virtualized ? Math.min(windowRange.start, Math.max(0, entries.length - 1)) : 0;
+  const end = virtualized ? Math.min(entries.length, Math.max(start + 1, windowRange.end)) : entries.length;
+  const topSpacer = virtualized ? start * ROW_HEIGHT : 0;
+  const bottomSpacer = virtualized ? Math.max(0, (entries.length - end) * ROW_HEIGHT) : 0;
+
+  useEffect(() => {
+    const target = pendingFocusIndex.current;
+    if (target === undefined) return;
+    const button = ref.current?.querySelector<HTMLButtonElement>(`.row-open[data-index="${target}"]`);
+    if (button) {
+      pendingFocusIndex.current = undefined;
+      button.focus();
+    }
+  }, [start, end, ref]);
+
   // In a narrow pane the rating is its number alone.
   const slim = width < 640;
-  const all: ColumnSpec[] = [
-    { column: 'cover', label: 'Cover', track: '44px' },
-    { column: 'title', label: 'Title', track: 'minmax(0, 2.2fr)', sort: 'title' },
-    { column: 'maker', label: spec?.makerLabel ?? 'By', track: 'minmax(0, 1.4fr)', sort: 'maker' },
-    { column: 'year', label: 'Year', track: '48px', sort: 'year', from: 600 },
-    ...(spec ? [] : [{ column: 'kind', label: 'Kind', track: '84px', from: 760 } satisfies ColumnSpec]),
-    { column: 'genres', label: 'Genres', track: 'minmax(0, 1.5fr)', from: 860 },
-    { column: 'rating', label: 'Rating', track: slim ? '48px' : '112px', sort: 'rating' },
-    { column: 'date', label: spec?.dateLabel ?? 'Date', track: '96px', sort: 'recent' },
-  ];
-  const columns = all.filter((column) => column.column === 'title' || (!hidden.includes(column.column) && width >= (column.from ?? 0)));
-  const template = { '--list-columns': columns.map((column) => column.track).join(' ') } as CSSProperties;
+  const columns = useMemo(() => {
+    const all: ColumnSpec[] = [
+      { column: 'cover', label: 'Cover', track: '44px' },
+      { column: 'title', label: 'Title', track: 'minmax(0, 2.2fr)', sort: 'title' },
+      { column: 'maker', label: spec?.makerLabel ?? 'By', track: 'minmax(0, 1.4fr)', sort: 'maker' },
+      { column: 'year', label: 'Year', track: '48px', sort: 'year', from: 600 },
+      ...(spec ? [] : [{ column: 'kind', label: 'Kind', track: '84px', from: 760 } satisfies ColumnSpec]),
+      { column: 'genres', label: 'Genres', track: 'minmax(0, 1.5fr)', from: 860 },
+      { column: 'rating', label: 'Rating', track: slim ? '48px' : '112px', sort: 'rating' },
+      { column: 'date', label: spec?.dateLabel ?? 'Date', track: '96px', sort: 'recent' },
+    ];
+    return all.filter((column) => column.column === 'title' || (!hidden.includes(column.column) && width >= (column.from ?? 0)));
+  }, [spec, slim, hidden, width]);
+  const template = useMemo(() => ({ '--list-columns': columns.map((column) => column.track).join(' ') }) as CSSProperties, [columns]);
 
   // ↑ and ↓ go from row to row, Home and End to the first and the last, Page Up and Down by ten.
-  const move = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const rows = [...(event.currentTarget.closest('[role="rowgroup"]')?.querySelectorAll<HTMLButtonElement>('.row-open') ?? [])];
-    const at = rows.indexOf(event.currentTarget);
-    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1, PageDown: at + 10, PageUp: at - 10 }[event.key];
+  const move = (event: KeyboardEvent<HTMLButtonElement>, at: number) => {
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: entries.length - 1, PageDown: at + 10, PageUp: at - 10 }[event.key];
     if (to === undefined) return;
     event.preventDefault();
-    rows[Math.max(0, Math.min(rows.length - 1, to))]?.focus();
+    const clamped = Math.max(0, Math.min(entries.length - 1, to));
+    const immediate = ref.current?.querySelector<HTMLButtonElement>(`.row-open[data-index="${clamped}"]`);
+    if (immediate) {
+      immediate.focus();
+      return;
+    }
+    if (virtualized) {
+      pendingFocusIndex.current = clamped;
+      const nextStart = Math.max(0, clamped - OVERSCAN);
+      const nextEnd = Math.min(entries.length, clamped + OVERSCAN + 20);
+      setWindowRange({ start: nextStart, end: nextEnd });
+      const scroller = ref.current?.closest('.main');
+      if (scroller) scroller.scrollTop = Math.max(0, clamped * ROW_HEIGHT);
+    }
   };
 
-  const cell = (column: Column, entry: MediaEntry, kind: KindSpec): ReactNode => {
+  const cell = (column: Column, entry: MediaEntry, kind: KindSpec, index: number): ReactNode => {
     switch (column) {
       case 'cover':
         return entry.cover ? (
@@ -106,7 +184,7 @@ export function LibraryList({ entries, spec, sort, direction = sortDirection(sor
       case 'title':
         // Enter or a click on it opens the page; the row takes the click.
         return (
-          <button type="button" className="row-open" onKeyDown={move} title={entry.title} data-testid="row-open">
+          <button type="button" className="row-open" data-index={index} onKeyDown={(e) => move(e, index)} title={entry.title} data-testid="row-open">
             {entry.title}
           </button>
         );
@@ -151,6 +229,8 @@ export function LibraryList({ entries, spec, sort, direction = sortDirection(sor
     }
   };
 
+  const visible = entries.slice(start, end);
+
   return (
     <div ref={ref} className="library-list" style={template} role="table" aria-label={spec ? spec.tab : 'Library'} aria-rowcount={entries.length + 1} data-testid="library-list">
       <div role="rowgroup" className="library-list-head">
@@ -184,13 +264,16 @@ export function LibraryList({ entries, spec, sort, direction = sortDirection(sor
         </div>
       </div>
       <div role="rowgroup">
-        {entries.slice(0, count).map((entry, i) => {
+        {topSpacer > 0 && <div role="presentation" aria-hidden="true" style={{ height: topSpacer }} />}
+        {visible.map((entry, offset) => {
+          const i = start + offset;
           const kind = kindSpec(entry.kind);
           const style = { '--aspect': kind.aspect, ...(i < rising ? order(Math.min(i + 1, 16)) : {}) } as CSSProperties;
           return (
             <div
               key={entry.path}
               role="row"
+              aria-rowindex={i + 2}
               className={i < rising ? 'library-list-row library-row rise' : 'library-list-row library-row'}
               style={style}
               onClick={(event) => (event.metaKey || event.ctrlKey) ? onOpen(entry.path, true) : onOpen(entry.path)}
@@ -200,12 +283,13 @@ export function LibraryList({ entries, spec, sort, direction = sortDirection(sor
             >
               {columns.map(({ column }) => (
                 <div key={column} role="cell" className={`row-${column}`} data-testid={`row-${column}`} title={column === 'genres' && entry.genres.length > 1 ? entry.genres.join(', ') : undefined}>
-                  {cell(column, entry, kind)}
+                  {cell(column, entry, kind, i)}
                 </div>
               ))}
             </div>
           );
         })}
+        {bottomSpacer > 0 && <div role="presentation" aria-hidden="true" style={{ height: bottomSpacer }} />}
       </div>
     </div>
   );

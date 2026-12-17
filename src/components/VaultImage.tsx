@@ -95,5 +95,5 @@ export function VaultImage({ path, alt, width, className = 'embed', lazy = false
   if (!image.url) {
     return <span ref={ref} className={`${className} embed-loading`} style={{ width, aspectRatio: '1' }} />;
   }
-  return <img className={className} src={image.url} alt={alt} width={width} data-testid="vault-image" />;
+  return <img className={className} src={image.url} alt={alt} width={width} decoding="async" data-testid="vault-image" />;
 }

@@ -4,7 +4,7 @@ import type { PluginDisplays } from '../lib/pluginDisplay';
 import type { View } from '../lib/tabs';
 import { PreferenceIcon } from './settings/icons';
 import './workspace/creation.css';
-import { memo, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import type { TreeNode } from '../lib/tree';
 import { noteTitle } from '../lib/links';
 import { openClicks } from './workspace/clicks';
@@ -60,23 +60,15 @@ interface Props {
   calendar?: ReactNode;
 }
 
-export const Sidebar = memo(function Sidebar({ ref, ...props }: Props) {
-  const { vaultName, tree, selected, isFolderOpen, onToggleFolder, onCollapseFolders, onOpenNote, onHome, onNewNote, onOpenFolder, onSettings, onGraph, onCalendar, onLibrary, onQuests, onStatistics, onHabits, onNoteMenu, timer, calendar } = props;
+export const Sidebar = memo(function Sidebar(props: Props) {
+  const { ref, vaultName, tree, selected, isFolderOpen, onToggleFolder, onCollapseFolders, onOpenNote, onHome, onNewNote, onOpenFolder, onSettings, onGraph, onCalendar, onLibrary, onQuests, onStatistics, onHabits, onNoteMenu, timer, calendar, revealedFile, plugins, onCreateFolder } = props;
   const [folderMenu, setFolderMenu] = useState<{ path: string; x: number; y: number; trigger: HTMLButtonElement }>();
   const search = props.plugins?.search === false ? undefined : props.onSearchFiles;
   const [folderFeedback, setFolderFeedback] = useState<{ text: string; failed?: boolean }>();
   const [creating, setCreating] = useState<{ parent: string; trigger?: HTMLButtonElement }>();
   const newFolder = useRef<HTMLButtonElement>(null);
+  const explorer = useRef<HTMLDivElement>(null);
   const fileTree = useRef<HTMLUListElement>(null);
-  useImperativeHandle(ref, () => ({
-    newFolder: () => newFolder.current?.click(),
-    focusFiles: (selected) => {
-      const row = selected && fileTree.current?.querySelector<HTMLButtonElement>('[aria-selected="true"] > button');
-      const target = row || fileTree.current?.querySelector('button') || fileTree.current;
-      target?.focus();
-      target?.scrollIntoView?.({ block: 'nearest' });
-    },
-  }), []);
   const drag = useNoteDrag(props.onMoveNote);
   const reveal = props.onRevealFolder;
   useEffect(() => {
@@ -85,12 +77,164 @@ export const Sidebar = memo(function Sidebar({ ref, ...props }: Props) {
     const timer = setTimeout(() => reveal(folder), 650);
     return () => clearTimeout(timer);
   }, [drag.over, reveal]);
-  const visibleTree = tree.filter((node) => {
-    if (node.kind !== 'folder' || props.revealedFile?.startsWith(`${node.path}/`)) return true;
-    if (node.path === 'Habits') return props.plugins?.habits === false;
-    if (node.path === 'Templates') return props.plugins?.periodic === false;
+  const habitsOff = plugins?.habits === false;
+  const periodicOff = plugins?.periodic === false;
+  const visibleTree = useMemo(() => tree.filter((node) => {
+    if (node.kind !== 'folder' || revealedFile?.startsWith(`${node.path}/`)) return true;
+    if (node.path === 'Habits') return habitsOff;
+    if (node.path === 'Templates') return periodicOff;
     return true;
-  });
+  }), [tree, revealedFile, habitsOff, periodicOff]);
+  const hasCreateFolder = Boolean(onCreateFolder);
+  const flatRows = useMemo(
+    () => flattenVisibleTree(visibleTree, isFolderOpen, creating?.parent, Boolean(creating && hasCreateFolder)),
+    [visibleTree, isFolderOpen, creating, hasCreateFolder],
+  );
+  const virtualized = flatRows.length > VIRTUAL_TREE_THRESHOLD;
+  const [treeWindow, setTreeWindow] = useState<{ start: number; end: number }>({ start: 0, end: 60 });
+  const pendingFocusPath = useRef<string | undefined>(undefined);
+
+  const measureTreeWindow = useCallback(() => {
+    if (!virtualized) return;
+    const container = explorer.current;
+    const list = fileTree.current;
+    if (!container || !list) return;
+    const listOffset = list.offsetTop;
+    const viewportHeight = container.clientHeight > 0 ? container.clientHeight : 720;
+    const relTop = Math.max(0, container.scrollTop - listOffset);
+    const start = Math.max(0, Math.floor(relTop / TREE_ROW_HEIGHT) - TREE_OVERSCAN);
+    const visibleCount = Math.ceil(viewportHeight / TREE_ROW_HEIGHT) + TREE_OVERSCAN * 2;
+    const end = Math.min(flatRows.length, start + Math.max(visibleCount, 30));
+    setTreeWindow((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+  }, [virtualized, flatRows.length]);
+
+  useEffect(() => {
+    if (!virtualized) return;
+    measureTreeWindow();
+    const container = explorer.current;
+    if (!container) return;
+    let raf = 0;
+    const onScroll = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        measureTreeWindow();
+      });
+    };
+    container.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      container.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [virtualized, measureTreeWindow]);
+
+  const scrollTreeIndexIntoView = useCallback((index: number, focusPath?: string) => {
+    if (focusPath) pendingFocusPath.current = focusPath;
+    if (virtualized) {
+      const container = explorer.current;
+      const list = fileTree.current;
+      if (container && list) {
+        const targetTop = list.offsetTop + index * TREE_ROW_HEIGHT;
+        const viewportHeight = container.clientHeight > 0 ? container.clientHeight : 720;
+        if (targetTop < container.scrollTop) {
+          container.scrollTop = Math.max(0, targetTop - TREE_ROW_HEIGHT);
+        } else if (targetTop + TREE_ROW_HEIGHT > container.scrollTop + viewportHeight) {
+          container.scrollTop = Math.max(0, targetTop - viewportHeight + TREE_ROW_HEIGHT * 2);
+        }
+      }
+      setTreeWindow((prev) => {
+        if (index >= prev.start && index < prev.end) return prev;
+        const start = Math.max(0, index - TREE_OVERSCAN);
+        const end = Math.min(flatRows.length, index + 40);
+        return { start, end };
+      });
+    }
+  }, [virtualized, flatRows.length]);
+
+  useEffect(() => {
+    const path = pendingFocusPath.current;
+    if (!path) return;
+    const button = fileTree.current?.querySelector<HTMLButtonElement>(`button[data-path="${CSS.escape(path)}"]`);
+    if (button) {
+      pendingFocusPath.current = undefined;
+      button.focus();
+      button.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [treeWindow, flatRows]);
+
+  useImperativeHandle(ref, () => ({
+    newFolder: () => newFolder.current?.click(),
+    focusFiles: (focusSelected) => {
+      if (focusSelected && selected) {
+        const idx = flatRows.findIndex((row) => row.kind === 'note' && row.path === selected);
+        if (idx >= 0 && virtualized) {
+          scrollTreeIndexIntoView(idx, selected);
+        }
+      }
+      const row = focusSelected && fileTree.current?.querySelector<HTMLButtonElement>('[aria-selected="true"] > button');
+      const target = row || fileTree.current?.querySelector('button') || fileTree.current;
+      target?.focus();
+      target?.scrollIntoView?.({ block: 'nearest' });
+    },
+  }), [flatRows, selected, virtualized, scrollTreeIndexIntoView]);
+
+  const onTreeKeyDown = useCallback((event: KeyboardEvent<HTMLUListElement>) => {
+    if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || active.tagName === 'INPUT') return;
+    const currentPath = active.dataset.path;
+    const navigable = flatRows.filter((r): r is Exclude<FlatTreeRow, { kind: 'draft' }> => r.kind !== 'draft');
+    if (navigable.length === 0) return;
+    const currentIdx = currentPath ? navigable.findIndex((r) => r.path === currentPath) : -1;
+    if (event.key === 'ArrowRight' && currentIdx >= 0) {
+      const row = navigable[currentIdx];
+      if (row && row.kind === 'folder' && !row.open) {
+        event.preventDefault();
+        onToggleFolder(row.path);
+      }
+      return;
+    }
+    if (event.key === 'ArrowLeft' && currentIdx >= 0) {
+      const row = navigable[currentIdx];
+      if (!row) return;
+      if (row.kind === 'folder' && row.open) {
+        event.preventDefault();
+        onToggleFolder(row.path);
+        return;
+      }
+      const parentSlash = row.path.lastIndexOf('/');
+      if (parentSlash > 0) {
+        const parentPath = row.path.slice(0, parentSlash);
+        const parentIdx = flatRows.findIndex((r) => r.kind === 'folder' && r.path === parentPath);
+        if (parentIdx >= 0) {
+          event.preventDefault();
+          const btn = fileTree.current?.querySelector<HTMLButtonElement>(`button[data-path="${CSS.escape(parentPath)}"]`);
+          if (btn) btn.focus();
+          else scrollTreeIndexIntoView(parentIdx, parentPath);
+        }
+      }
+      return;
+    }
+    let nextNavIdx = currentIdx;
+    if (event.key === 'ArrowDown') nextNavIdx = currentIdx < 0 ? 0 : Math.min(navigable.length - 1, currentIdx + 1);
+    else if (event.key === 'ArrowUp') nextNavIdx = currentIdx < 0 ? navigable.length - 1 : Math.max(0, currentIdx - 1);
+    else if (event.key === 'Home') nextNavIdx = 0;
+    else if (event.key === 'End') nextNavIdx = navigable.length - 1;
+    if (nextNavIdx === currentIdx || nextNavIdx < 0) return;
+    const target = navigable[nextNavIdx];
+    if (!target) return;
+    event.preventDefault();
+    const flatIdx = flatRows.indexOf(target);
+    const btn = fileTree.current?.querySelector<HTMLButtonElement>(`button[data-path="${CSS.escape(target.path)}"]`);
+    if (btn) {
+      btn.focus();
+      btn.scrollIntoView?.({ block: 'nearest' });
+    } else if (flatIdx >= 0) {
+      scrollTreeIndexIntoView(flatIdx, target.path);
+    }
+  }, [flatRows, onToggleFolder, scrollTreeIndexIntoView]);
   const parentVisible = (nodes: TreeNode[], path: string): boolean => nodes.some((node) => node.kind === 'folder' && (node.path === path || (path.startsWith(`${node.path}/`) && parentVisible(node.children, path))));
   const beginFolder = (parent: string, trigger?: HTMLButtonElement) => {
     if (creating) return;
@@ -134,7 +278,7 @@ export const Sidebar = memo(function Sidebar({ ref, ...props }: Props) {
 
   return (
     <nav className="sidebar" aria-label="Notes" onDragEnd={drag.cancel}>
-      <div className="sidebar-explorer">
+      <div className="sidebar-explorer" ref={explorer}>
         <div className="sidebar-head">
           <button type="button" className="vault-name" aria-current={props.currentView === 'home' ? 'page' : undefined} {...openClicks(onHome)} data-testid="sidebar-vault">
             <img className="app-mark" src="/brand/epizen.png" alt="" />
@@ -159,12 +303,29 @@ export const Sidebar = memo(function Sidebar({ ref, ...props }: Props) {
             title="New folder" aria-label="New folder" data-testid="new-folder-button"><PreferenceIcon name="folder" /></button>}
         </div>
         {folderFeedback && <p className="tree-action-error" role={folderFeedback.failed ? 'alert' : 'status'}>{folderFeedback.text}</p>}
-        <ul className="tree" role="tree" aria-label="Files" tabIndex={-1} ref={fileTree}>
-          {creating && (!creating.parent || !parentVisible(visibleTree, creating.parent)) && folderDraft(0)}
-          <TreeItems nodes={visibleTree} depth={0} selected={selected} isOpen={isFolderOpen} toggle={onToggleFolder}
-            onOpenNote={onOpenNote} onNoteMenu={onNoteMenu}
-            onFolderMenu={(path, x, y, trigger) => { setFolderFeedback(undefined); setFolderMenu({ path, x, y, trigger }); }}
-            drag={drag} canMove={Boolean(props.onMoveNote)} draftParent={creating?.parent} folderDraft={folderDraft} />
+        <ul className="tree" role="tree" aria-label="Files" tabIndex={-1} ref={fileTree} onKeyDown={onTreeKeyDown}>
+          {virtualized ? (
+            <VirtualTreeItems
+              rows={flatRows}
+              window={treeWindow}
+              selected={selected}
+              toggle={onToggleFolder}
+              onOpenNote={onOpenNote}
+              onNoteMenu={onNoteMenu}
+              onFolderMenu={(path, x, y, trigger) => { setFolderFeedback(undefined); setFolderMenu({ path, x, y, trigger }); }}
+              drag={drag}
+              canMove={Boolean(props.onMoveNote)}
+              folderDraft={folderDraft}
+            />
+          ) : (
+            <>
+              {creating && (!creating.parent || !parentVisible(visibleTree, creating.parent)) && folderDraft(0)}
+              <TreeItems nodes={visibleTree} depth={0} selected={selected} isOpen={isFolderOpen} toggle={onToggleFolder}
+                onOpenNote={onOpenNote} onNoteMenu={onNoteMenu}
+                onFolderMenu={(path, x, y, trigger) => { setFolderFeedback(undefined); setFolderMenu({ path, x, y, trigger }); }}
+                drag={drag} canMove={Boolean(props.onMoveNote)} draftParent={creating?.parent} folderDraft={folderDraft} />
+            </>
+          )}
         </ul>
         </>}
       </div>
@@ -277,4 +438,125 @@ function TreeItems({ nodes, depth, selected, isOpen, toggle, onOpenNote, onNoteM
       </li>
     );
   });
+}
+
+const VIRTUAL_TREE_THRESHOLD = 80;
+const TREE_ROW_HEIGHT = 30;
+const TREE_OVERSCAN = 12;
+
+type FlatTreeRow =
+  | { kind: 'note'; node: Extract<TreeNode, { kind: 'note' }>; path: string; depth: number }
+  | { kind: 'folder'; node: Extract<TreeNode, { kind: 'folder' }>; path: string; depth: number; open: boolean }
+  | { kind: 'draft'; parent: string; depth: number };
+
+function flattenVisibleTree(
+  nodes: TreeNode[],
+  isOpen: (path: string) => boolean,
+  draftParent: string | undefined,
+  hasDraft: boolean,
+): FlatTreeRow[] {
+  const rows: FlatTreeRow[] = [];
+  let draftPlaced = false;
+  const walk = (list: TreeNode[], depth: number) => {
+    for (const node of list) {
+      if (node.kind === 'note') {
+        rows.push({ kind: 'note', node, path: node.path, depth });
+        continue;
+      }
+      const open = isOpen(node.path) || draftParent === node.path || Boolean(draftParent?.startsWith(`${node.path}/`));
+      rows.push({ kind: 'folder', node, path: node.path, depth, open });
+      if (open) {
+        if (hasDraft && draftParent === node.path) {
+          rows.push({ kind: 'draft', parent: node.path, depth: depth + 1 });
+          draftPlaced = true;
+        }
+        walk(node.children, depth + 1);
+      }
+    }
+  };
+  walk(nodes, 0);
+  if (hasDraft && !draftPlaced) {
+    rows.unshift({ kind: 'draft', parent: draftParent ?? '', depth: 0 });
+  }
+  return rows;
+}
+
+interface VirtualItemsProps {
+  rows: FlatTreeRow[];
+  window: { start: number; end: number };
+  selected?: string;
+  toggle: (path: string) => void;
+  onOpenNote: (path: string, newTab: boolean) => void;
+  onNoteMenu: (path: string, x: number, y: number) => void;
+  onFolderMenu?: (path: string, x: number, y: number, trigger: HTMLButtonElement) => void;
+  drag: ReturnType<typeof useNoteDrag>;
+  canMove: boolean;
+  folderDraft: (depth: number) => ReactNode;
+}
+
+function VirtualTreeItems({ rows, window, selected, toggle, onOpenNote, onNoteMenu, onFolderMenu, drag, canMove, folderDraft }: VirtualItemsProps) {
+  const start = Math.min(window.start, rows.length);
+  const end = Math.min(Math.max(window.end, start), rows.length);
+  const topHeight = start * TREE_ROW_HEIGHT;
+  const bottomHeight = Math.max(0, (rows.length - end) * TREE_ROW_HEIGHT);
+  const slice = rows.slice(start, end);
+  return (
+    <>
+      {topHeight > 0 && <li role="presentation" aria-hidden="true" style={{ height: topHeight }} />}
+      {slice.map((row) => {
+        if (row.kind === 'draft') return folderDraft(row.depth);
+        if (row.kind === 'note') {
+          const current = row.path === selected;
+          return (
+            <li key={row.path} role="treeitem" aria-level={row.depth + 1} aria-selected={current}>
+              <button
+                type="button"
+                className={current ? 'tree-row is-selected' : 'tree-row'}
+                style={{ paddingLeft: `${12 + row.depth * STEP + CHEVRON}px` }}
+                title={row.node.name}
+                {...openClicks((newTab) => onOpenNote(row.path, newTab))}
+                onContextMenu={(event) => { event.preventDefault(); onNoteMenu(row.path, event.clientX, event.clientY); }}
+                draggable={canMove && /\.md$/i.test(row.path)}
+                onDragStart={(event) => drag.start(event, row.path)}
+                data-testid="tree-note"
+                data-path={row.path}
+              >
+                <span className="tree-label">{row.node.name}</span>
+              </button>
+            </li>
+          );
+        }
+        return (
+          <li key={row.path} role="treeitem" aria-level={row.depth + 1} aria-expanded={row.open} aria-selected={false}>
+            <button
+              type="button"
+              className={drag.over === row.path ? 'tree-row tree-folder is-drop-target' : 'tree-row tree-folder'}
+              style={{ paddingLeft: `${12 + row.depth * STEP}px` }}
+              onClick={() => toggle(row.path)}
+              aria-haspopup={onFolderMenu ? 'menu' : undefined}
+              onContextMenu={onFolderMenu ? (event) => {
+                event.preventDefault();
+                onFolderMenu(row.path, event.clientX, event.clientY, event.currentTarget);
+              } : undefined}
+              onKeyDown={onFolderMenu ? (event) => {
+                if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+                event.preventDefault();
+                const rect = event.currentTarget.getBoundingClientRect();
+                onFolderMenu(row.path, rect.left, rect.bottom, event.currentTarget);
+              } : undefined}
+              {...drag.dropTarget(row.path)}
+              title={drag.over === row.path ? `${drag.label} into ${noteTitle(row.path)}` : row.node.name}
+              data-testid="tree-folder"
+              data-path={row.path}
+              data-open={row.open}
+            >
+              <span className={row.open ? 'chevron is-open' : 'chevron'} aria-hidden="true" />
+              <span className="tree-label">{row.node.name}</span>
+            </button>
+          </li>
+        );
+      })}
+      {bottomHeight > 0 && <li role="presentation" aria-hidden="true" style={{ height: bottomHeight }} />}
+    </>
+  );
 }

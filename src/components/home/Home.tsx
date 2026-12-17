@@ -69,7 +69,9 @@ export function Home(props: HomeProps) {
   const xp = useMemo(() => lifeXp(days, questXp(props.quests, formatDate(today, 'YYYY-MM-DD'))), [days, props.quests, today]);
   const run = useMemo(() => streak(days, today), [days, today]);
   const spheres = useMemo(() => sphereXp(days, questSphereXp(props.quests), props.rewards), [days, props.quests, props.rewards]);
-  const month = startOfMonth(today);
+  const monthYear = today.getFullYear();
+  const monthIndex = today.getMonth();
+  const month = useMemo(() => startOfMonth(new Date(monthYear, monthIndex, 1)), [monthYear, monthIndex]);
   const thisMonth = useMemo(() => questsIn(props.quests, month, addMonths(month, 1)), [props.quests, month]);
   const todayEntry = dayOf(today);
   const shortcuts = props.statisticsEnabled !== false && (
