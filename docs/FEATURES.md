@@ -162,3 +162,32 @@ Workspace commands pause in modal dialogs. Settings → Hotkeys includes a searc
 - Microphone, local Speech Recognition and Calendar features depend on macOS permissions and support.
 - Physical microphone and account-specific paid-provider behaviour cannot be proven by offline tests;
   release notes distinguish automated, native, live and deferred validation.
+
+## Daily Activity and Quick Entry
+
+Each Daily Note includes an **Activity** section at the bottom of **Overview** (and an expandable
+**Activity** disclosure on plain non-dashboard daily notes). It projects what arrived, what was
+created and what was logged in Library on that civil day—covering captures, created notes, all five
+Library kinds (albums, films, books, podcasts and videos) and legacy daily media mentions—without
+synthesizing clocks for date-only records.
+
+- **Filter & inspect**: filter by All, Shared, Notes or Library (Logged vs Added), expand past the
+  initial six rows, and inspect any row for timestamp provenance, tags, multi-file attachments,
+  copy link or **Reveal in Finder**.
+- **Quick Entry**: open from Activity (**+ Add**), Commands (**⇧⌘P**), the menu bar panel, or a
+  configurable global macOS shortcut in **Settings → Hotkeys**. Write thoughts with `#tags` and
+  `@mentions`, attach multiple local files (PDFs, images, documents up to 50 MiB each / 100 MiB per
+  batch, stored via your attachment folder preference), paste or choose a clipboard link, and target
+  Today, another day, or a specific project note. Captures save as portable Obsidian Markdown under
+  `### Captures` with offset-aware timestamps and crash-recoverable receipts.
+- **macOS Services & deep link**: select files, links or text in Finder or another app and choose
+  **Services → Save to Epizen Today**, or send bounded web links via `epizen://capture?url=…&title=…&text=…`
+  for explicit review in Quick Entry before anything is written to your vault.
+
+## Library Add vs Log and repeat history
+
+Adding a new item in Library defaults to **Add only**, recording an offset-aware `addedAt` timestamp
+without claiming you already finished or watched it. Choose **Log now** (or enter a past date) when
+adding, or use **Log listened/watched/finished now** and **Log date** on any media page to record
+repeat sessions under `### Activity` while keeping scalar dates compatible with shelves, filters and
+the cover calendar.

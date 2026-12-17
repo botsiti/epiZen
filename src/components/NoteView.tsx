@@ -17,7 +17,7 @@ import { addSubtask, confirmedTaskLine, confirmedStepLine, deleteBlock, deleteSu
 import type { FocusHow } from './calendar/FocusMenu';
 import type { DeleteDailyTask, TaskChange, TaskChoice } from './calendar/types';
 import { formatValue, parseNote, type ParsedNote, type Properties } from '../lib/frontmatter';
-import { isMediaNote, type KindSpec } from '../lib/library';
+import { isMediaNote, logMediaActivity, type KindSpec } from '../lib/library';
 import { noteFolder, noteTitle } from '../lib/links';
 import { flushBeforeClose, isDiskConflict, serializeByPath, trackSave, whenSaved } from '../lib/saving';
 import { lineEnding } from '../lib/text';
@@ -421,6 +421,11 @@ export function NoteView(props: ViewProps) {
         onOpenLink={onOpenLink}
         onSaveLists={(edits) => new Promise<void>((resolve, reject) => change((text) => setMediaLists(text, edits), undefined, undefined, (problem) => problem ? reject(new Error(problem)) : resolve()))}
         onSetProperty={(key, value) => { void actions.onSetProperty(key, value); }}
+        onLogActivity={(input) =>
+          new Promise<void>((resolve, reject) =>
+            change((text) => logMediaActivity(text, media.spec, input).text, undefined, undefined, (problem) => (problem ? reject(new Error(problem)) : resolve())),
+          )
+        }
         onSaveThoughts={(before, after) =>
           new Promise<void>((resolve, reject) =>
             // The card says what went wrong, beside the text it still holds.
@@ -429,8 +434,8 @@ export function NoteView(props: ViewProps) {
         }
         onUnsavedThoughts={(thoughts, message) => {
           // Shown to copy from: the note as it would have been, over its last known lines.
-          const { properties, links } = splitThoughts(latest.current ?? note.text ?? '');
-          onUnsaved(path, properties + links + thoughts, message);
+          const { properties, links, activity } = splitThoughts(latest.current ?? note.text ?? '');
+          onUnsaved(path, properties + links + thoughts + (activity ?? ''), message);
         }}
         linkTargets={linkTargets}
         onEdit={actions.onEdit}

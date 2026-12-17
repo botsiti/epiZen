@@ -137,3 +137,105 @@ orphan time blocks and permanent ghost hours in Pomodoro statistics.
 4. **Guard against forgotten Stopwatches.** Running Stopwatches auto-pause at their last
    heartbeat on macOS sleep gaps, offer one-click Discard without touching Markdown, and prompt
    to log, trim, or discard when stopping sessions of three hours or longer.
+
+## ADR-0004 · Portable Daily Captures, attachments and recovery receipts
+
+Recorded 2026-12-17. In effect.
+
+### Context
+
+Users want to capture quick thoughts, web links and files (PDFs, images, documents) into Today's
+daily note or an explicit project note without introducing a proprietary database or leaving notes
+unreadable in Obsidian.
+
+### Decision
+
+Store captures as ordinary Markdown list items under a lazily created `### Captures` heading
+(inserted before `### stream of consc`, or at a safe end when no stream heading exists). Each item
+carries a visible `HH:mm` display prefix, an offset-aware canonical `[captured:: YYYY-MM-DDTHH:mm:ss±HH:MM]`
+inline field frozen at send time, optional `#tags`, resolved `@mentions` (`[[Note|@Name]]`),
+validated `http(s)` links without embedded credentials, and an Obsidian block ID (`^cap-...`).
+Arbitrary captured prose is sanitized so pasted text cannot inject tasks, callouts, code fences,
+HTML or unrequested links.
+
+All vault writes remain inside `src-tauri/src/vault.rs` per ADR-0001. General file attachments
+stream through a no-replace creator (`Vault::create_attachment_from_reader`) honoring the vault's
+`attachmentLocation` preference (default `_attachments/YYYY-MM-DD-HHmm-slug.ext` with numeric
+collision suffixes), bounded to 50 MiB per file, 100 MiB aggregate and 20 files per batch. Shared
+`.md` and `.base` files are stored as inert `.md.txt` / `.base.txt` attachments so they cannot
+inject rogue indexed notes. Multi-file batches use app-config staging and phase receipts
+(`src-tauri/src/capture.rs`) so crashes or conditional-save conflicts preserve copied vault paths
+and allow idempotent retry without duplicating files or resurrecting deleted lines.
+
+### Consequences
+
+Captures stay portable, human-readable Markdown with no sidecar index in the vault. Unrelated bytes,
+BOMs and CRLF/LF endings are preserved. Notes with ambiguous duplicate `### Captures` headings,
+mixed line endings or unclosed fences/comments refuse automatic edits until reviewed in source view.
+
+## ADR-0005 · Live Daily Activity projection and explicit Library history
+
+Recorded 2026-12-17. In effect.
+
+### Context
+
+A daily note should show what arrived, what was written and what was logged in Library on that
+civil day without copying derived metadata into Markdown or inventing fake timestamps for older
+date-only Library records.
+
+### Decision
+
+Project Daily Activity live from vault files, all five Library buckets (albums, films, books,
+podcasts and videos), legacy daily media references (`**Listened:**` / `**Watched:**`) and
+`### Captures` via pure `src/lib/dailyActivity.ts`. Group file timestamps by local civil day
+(`calendarMoment`) rather than UTC ISO slicing, sort timed events newest-first by epoch
+milliseconds (handling DST repeated hours accurately), and display date-only facts without a clock
+(`time unknown` for assistive tech; never `00:00`). Exclude the viewed daily note, hidden paths and
+vault exclusions before projecting, and gate Library metadata behind the Library plugin switch.
+Support a read-only `Finished` fallback alongside legacy book `Finshed` while surfacing conflicts
+in detail.
+
+Separate adding a Library item from logging consumption: new Library creates default to **Add only**
+with an offset-aware `addedAt` property, while **Log now** and MediaPage repeat logs append explicit
+bullets under `### Activity` (`- Listened [at:: 2026-12-17T19:41:02-05:00] ^log-...`), updating the
+matching scalar date compatibly and retaining any earlier distinct scalar date as honest date-only
+history. `splitThoughts` keeps trailing `### Activity` separate from editable Thoughts.
+
+### Consequences
+
+Historical notes remain untouched and honest. Adding an item to a shelf no longer misreports it as
+consumed that day, while repeat watches and listens can carry real timestamps and project accurately
+into Daily Activity.
+
+## ADR-0006 · macOS Quick Entry, Finder Services and capture deep link
+
+Recorded 2026-12-17. In effect.
+
+### Context
+
+Users want fast capture from anywhere on macOS without relying on a background daemon or widening
+the narrow `control.sock` protocol (ADR-0002). Native macOS Share extensions (`EpizenShare.appex`)
+require Developer ID signing and an App Group container and are scoped as Phase 2.
+
+### Decision
+
+Ship Phase 1 capture entry points directly inside the macOS desktop app:
+
+- An in-app Quick Entry composer accessible from Daily Activity (`+ Add`) and Commands (`⇧⌘P`).
+- A dedicated compact floating Quick Entry window (`capture.html`) reachable from a user-configurable
+  global Carbon hotkey (Settings → Hotkeys) and the menu bar tray panel, with native file drag-and-drop,
+  theme following, draft retention on Escape and focus restoration to the prior app after dismiss/save.
+- macOS AppKit `NSServices` (`Save to Epizen Today` in `Info.plist`) feeding `capture.rs`'s durable
+  pending inbox queue (`capture-inbox/pending/`) for both warm delivery and cold-start draining.
+- A reviewed `epizen://capture` deep link accepting only bounded `url` (`http(s)` without credentials),
+  `title` and `text`, rejecting local file paths or unknown parameters and always opening Quick Entry
+  for explicit confirmation before writing Markdown.
+
+Leave `control.sock` (ADR-0002) unchanged. Keep `capture.rs`'s versioned staged inbox format stable
+so a future Phase 2 Developer ID signed `EpizenShare.appex` can write the exact same envelope.
+
+### Consequences
+
+Capture works across macOS apps while Epizen is running without Accessibility permissions, without
+background daemons and without compromising vault write boundaries. Untrusted deep links cannot
+silently modify vault files.

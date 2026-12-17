@@ -32,6 +32,7 @@ import {
   kindOfPath,
   kindSpec,
   libraryStats,
+  logMediaActivity,
   mediaNoteText,
   monthCounts,
   monthCovers,
@@ -420,5 +421,43 @@ describe('the media page', () => {
     expect(imageType(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d]))).toBe('image/png');
     expect(imageType(new TextEncoder().encode('RIFF\0\0\0\0WEBPVP8'))).toBe('image/webp');
     expect(imageType(new TextEncoder().encode('<svg/>'))).toBeUndefined();
+  });
+});
+
+describe('logMediaActivity and addedAt', () => {
+  it('writes addedAt cleanly and appends timed repeat logs while preserving earlier distinct scalar date and unrelated YAML', () => {
+    const initial = `---
+Author: A. Author
+Year: 2020
+Genre_book:
+  - fiction
+Rating: 88
+Finshed: 2025-05-01
+Started: 2025-04-10
+---
+[[00. Books]]
+
+Thoughtful book.
+`;
+    const ts = Date.parse('2026-12-17T19:41:02-05:00');
+    const first = logMediaActivity(initial, kindSpec('book'), {
+      at: ts,
+      timeZone: 'America/New_York',
+      blockId: 'log-reread1',
+    });
+    // Preserves legacy Finshed spelling, updates scalar to latest day, keeps earlier 2025-05-01 as date-only history, keeps Thoughts untouched!
+    expect(first.text).toContain('Finshed: 2026-12-17');
+    expect(first.text).toContain('Started: 2025-04-10');
+    expect(first.text).toContain('Thoughtful book.');
+    expect(first.text).toContain('### Activity\n\n- Finished [at:: 2025-05-01]\n- Finished [at:: 2026-12-17T19:41:02-05:00] ^log-reread1');
+
+    // Logging an older past date appends to ### Activity without regressing scalar date
+    const older = logMediaActivity(first.text, kindSpec('book'), {
+      date: '2026-01-15',
+      blockId: 'log-past1',
+    });
+    expect(older.text).toContain('Finshed: 2026-12-17');
+    expect(older.text).toContain('- Finished [at:: 2026-01-15] ^log-past1');
+    expect(older.text).not.toContain('2026-01-15T00:00');
   });
 });

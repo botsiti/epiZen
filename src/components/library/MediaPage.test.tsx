@@ -152,3 +152,45 @@ describe('MediaPage', () => {
     await waitFor(() => expect(onEdit).toHaveBeenCalledTimes(1));
   });
 });
+
+describe('MediaPage activity logging', () => {
+  it('renders Activity history and invokes onLogActivity for Log watched now', async () => {
+    const onLogActivity = vi.fn<(input: { at?: number; date?: string }) => Promise<void>>(() => Promise.resolve());
+    const withHistory = `---
+Year: 1999
+rating: 58
+Watched: 2026-12-17
+addedAt: 2026-12-17T13:02:00-05:00
+---
+[[00. Kino 2026]]
+
+### Activity
+
+- Watched [at:: 2026-12-17T19:41:02-05:00] ^log-1
+`;
+    render(
+      <MediaPage
+        spec={kindSpec('film')}
+        path="Rating/kino/Election.md"
+        text={withHistory}
+        files={files}
+        onOpenLink={vi.fn()}
+        onSetProperty={vi.fn()}
+        onLogActivity={onLogActivity}
+        onSaveThoughts={vi.fn(() => Promise.resolve())}
+        onUnsavedThoughts={vi.fn()}
+        linkTargets={[]}
+        onEdit={vi.fn()}
+        onOpenLibrary={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('media-activity')).toHaveTextContent('Watched');
+    expect(screen.getByTestId('media-activity')).toHaveTextContent('19:41');
+    expect(screen.getByTestId('media-activity-added')).toHaveTextContent('13:02');
+
+    fireEvent.click(screen.getByTestId('media-log-now'));
+    await waitFor(() => expect(onLogActivity).toHaveBeenCalledTimes(1));
+    expect(typeof onLogActivity.mock.calls[0]?.[0]?.at).toBe('number');
+  });
+});

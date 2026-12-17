@@ -2593,3 +2593,69 @@
   .add-title { margin-top: 4px; font-size: 25px; }
   .add-form .add-fields { gap: 8px; }
 }
+
+
+/* Separate Add only / Log now and MediaPage activity history */
+.add-log-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.media-log-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.media-log-past {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.media-activity {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--glass-line);
+}
+
+.media-activity-list {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.media-activity-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--glass-line);
+  font-size: 13px;
+}
+
+.media-activity-row:last-child {
+  border-bottom: none;
+}
+
+.media-activity-verb {
+  color: var(--text);
+}
+
+.media-activity-note {
+  color: var(--text-muted);
+  flex: 1;
+}
+
+.media-activity-when {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
