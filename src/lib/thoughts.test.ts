@@ -105,3 +105,28 @@ describe('replaceThoughts', () => {
     expect(replaceThoughts(EMPTY, '', '')).toBe(EMPTY);
   });
 });
+
+describe('thoughts beside trailing ### Activity', () => {
+  it('edits Thoughts in place without modifying trailing ### Activity logs', () => {
+    const note = `---
+Artist: Miles Davis
+listened: 2026-12-17
+rating: 100
+---
+[[00. Music 2026 MOC|music 2026]]
+
+First impression.
+
+### Activity
+
+- Listened [at:: 2026-12-17T19:41:02-05:00] ^log-abc123
+`;
+    const parts = splitThoughts(note);
+    expect(parts.thoughts).toBe('First impression.\n');
+    expect(parts.activity).toContain('### Activity');
+    expect(parts.properties + parts.links + parts.thoughts + (parts.activity ?? '')).toBe(note);
+
+    const updated = replaceThoughts(note, parts.thoughts, 'Updated impression.\n');
+    expect(updated).toContain('Updated impression.\n\n### Activity\n\n- Listened [at:: 2026-12-17T19:41:02-05:00] ^log-abc123\n');
+  });
+});

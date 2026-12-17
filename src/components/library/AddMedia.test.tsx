@@ -119,7 +119,7 @@ describe('adding a podcast episode', () => {
     expect(screen.getByTestId('add-title')).toHaveValue(TITLE);
     expect(screen.getByTestId('add-maker')).toHaveValue('Lex Fridman Podcast');
     expect(screen.getByTestId('add-year')).toHaveValue('2026');
-    expect(screen.getByTestId('add-date')).toHaveValue('2026-10-28');
+    expect(screen.getByTestId('add-date')).toHaveValue('');
     expect(screen.getByTestId('add-back')).toHaveTextContent('← Episodes');
     expect(screen.getByTestId('add-where')).toHaveTextContent('Rating/podcasts/Jensen Huang - NVIDIA – The $4 Trillion Company & the AI Revolution.md');
 
@@ -140,7 +140,7 @@ describe('adding a podcast episode', () => {
     );
     expect(createNote).toHaveBeenCalledWith(
       path,
-      '---\nAuthor: Lex Fridman Podcast\nRating: 77\nYear: 2026\nGenre:\n  - technology\nListened: 2026-09-21\n---\n[[00. Podcast 2026]]\n\n![[jensen-huang-nvidia-the-4-trillion-company-and-the-ai-revolution.png|240]]\n',
+      expect.stringMatching(/^---\nAuthor: Lex Fridman Podcast\nRating: 77\nYear: 2026\nGenre:\n {2}- technology\nListened: 2026-09-21\naddedAt: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}\n---\n\[\[00\. Podcast 2026\]\]\n\n!\[\[jensen-huang-nvidia-the-4-trillion-company-and-the-ai-revolution\.png\|240\]\]\n$/),
       '/demo',
     );
     expect(onCreated).toHaveBeenCalledWith(path);
@@ -220,7 +220,7 @@ describe('adding a film from Wikipedia', () => {
     expect(fetchImageIntoVault).toHaveBeenCalledWith('https://upload.wikimedia.org/wikipedia/en/d/d7/American_fiction_xxlg.jpg', 'Rating/kino/_attachments/american-fiction.jpg', '/demo');
     expect(createNote).toHaveBeenCalledWith(
       'Rating/kino/American Fiction.md',
-      '---\nDirector: Cord Jefferson\nYear: 2023\nWatched: 2026-10-07\nGenre:\n  - drama\nRating: 80\n---\n[[00. Kino 2026]]\n\n![[american-fiction.png|200]]\n',
+      expect.stringMatching(/^---\nDirector: Cord Jefferson\nYear: 2023\nWatched: 2026-10-07\nGenre:\n {2}- drama\nRating: 80\naddedAt: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}\n---\n\[\[00\. Kino 2026\]\]\n\n!\[\[american-fiction\.png\|200\]\]\n$/),
       '/demo',
     );
   });
@@ -353,4 +353,34 @@ it.each(['album', 'film', 'book', 'podcast'] as const)('saves a user-chosen cove
     expect(lookupJson).not.toHaveBeenCalled();
     expect(text).toContain('tracks:\n  - Prelude\n  - 8 1/2 Minutes\n  - Prelude\n');
   }
+});
+
+describe('separating Add only from Log now', () => {
+  it('defaults to Add only with addedAt and blank consumption date', async () => {
+    const { user, onCreated } = await toEpisodes();
+    await user.click(screen.getByTestId('add-manual'));
+    await user.type(screen.getByTestId('add-title'), 'Quiet Shelf Episode');
+    expect(screen.getByTestId('add-date')).toHaveValue('');
+    await user.click(screen.getByTestId('add-save'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    const addOnlyBody = vi.mocked(createNote).mock.calls.at(-1)?.[1] ?? '';
+    expect(addOnlyBody).toMatch(/Listened:\n/);
+    expect(addOnlyBody).toMatch(/addedAt: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}/);
+    expect(addOnlyBody).not.toContain('### Activity');
+  });
+
+  it('supports Log now with timed ### Activity history', async () => {
+    const { user, onCreated } = await toEpisodes();
+    await user.click(screen.getByTestId('add-manual'));
+    await user.type(screen.getByTestId('add-title'), 'Logged Now Episode');
+    await user.click(screen.getByTestId('add-mode-log-now'));
+    expect(screen.getByTestId('add-date')).toHaveValue('2026-10-28');
+    await user.click(screen.getByTestId('add-save'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    const logNowBody = vi.mocked(createNote).mock.calls.at(-1)?.[1] ?? '';
+    expect(logNowBody).toMatch(/Listened: \d{4}-\d{2}-\d{2}\n/);
+    expect(logNowBody.match(/^- Listened /gm)).toHaveLength(1);
+    expect(logNowBody).toContain('### Activity');
+    expect(logNowBody).toMatch(/- Listened \[at:: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}\] \^log-/);
+  });
 });

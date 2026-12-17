@@ -7,6 +7,7 @@ import {
   findOverview,
   genreName,
   isoDate,
+  logMediaActivity,
   mediaNoteText,
   noteFileName,
   notePath,
@@ -14,6 +15,7 @@ import {
   type MediaDraft,
 } from '../../lib/library';
 import { lookupAlbumTracks } from '../../lib/albumTracks';
+import { formatOffsetIso } from '../../lib/capture';
 import { formatDate } from '../../lib/dates';
 import { readDay } from '../../lib/datePicker';
 import type { PodcastArtwork } from '../../lib/podcasts';
@@ -304,9 +306,10 @@ function AddForm({
     year: result?.year ?? '',
     genres: result?.genres ?? [],
     rating: '',
-    date: isoDate(today),
+    date: '',
     started: '',
   }));
+  const [logNow, setLogNow] = useState(false);
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
@@ -360,8 +363,18 @@ function AddForm({
       }
     }
     if (!active.current) return;
-    const year = Number((draft.date || isoDate(today)).slice(0, 4));
-    const text = mediaNoteText(spec, { ...draft, trackList }, { overview: findOverview(spec, files, year), cover });
+    const nowMs = Date.now();
+    const addedAt = formatOffsetIso(nowMs).iso;
+    const effectiveDate = logNow ? '' : draft.date.trim();
+    const year = Number((effectiveDate || isoDate(today)).slice(0, 4));
+    let text = mediaNoteText(
+      spec,
+      { ...draft, date: effectiveDate, trackList, addedAt },
+      { overview: findOverview(spec, files, year), cover },
+    );
+    if (logNow) {
+      text = logMediaActivity(text, spec, { at: nowMs }).text;
+    }
     try {
       await createNote(target.path, text, vaultRoot);
     } catch (err) {
@@ -431,10 +444,46 @@ function AddForm({
             <span>Rating</span>
             <input value={draft.rating} inputMode="numeric" placeholder="0–100" onChange={(event) => set({ rating: event.target.value.trim() })} data-testid="add-rating" />
           </label>
-          <label className="field">
+          <div className="field">
             <span>{spec.dateLabel}</span>
-            <DateField value={draft.date} onChange={(date) => set({ date })} label={spec.dateLabel} today={today} testId="add-date" />
-          </label>
+            <div className="add-log-mode" role="group" aria-label="Logging mode">
+              <button
+                type="button"
+                className={!logNow && !draft.date.trim() ? 'nav-chip is-action' : 'nav-chip'}
+                aria-pressed={!logNow && !draft.date.trim()}
+                data-testid="add-mode-only"
+                onClick={() => {
+                  setLogNow(false);
+                  set({ date: '' });
+                }}
+              >
+                Add only
+              </button>
+              <button
+                type="button"
+                className={logNow ? 'nav-chip is-action' : 'nav-chip'}
+                aria-pressed={logNow}
+                data-testid="add-mode-log-now"
+                onClick={() => {
+                  setLogNow(true);
+                  set({ date: isoDate(today) });
+                }}
+              >
+                Log now
+              </button>
+            </div>
+            <DateField
+              value={logNow ? isoDate(today) : draft.date}
+              onChange={(date) => {
+                setLogNow(false);
+                set({ date });
+              }}
+              label={spec.dateLabel}
+              today={today}
+              testId="add-date"
+              inputProps={{ placeholder: 'Optional past date (YYYY-MM-DD)' }}
+            />
+          </div>
           {spec.keys.started && (
             <label className="field">
               <span>Started</span>

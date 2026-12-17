@@ -1,6 +1,8 @@
 import { parse } from 'yaml';
 import type { Source } from './librarySources';
 import type { NoteText, VaultFile } from './api';
+import { calendarMoment, systemCalendarZone } from './calendarZone';
+import { setProperty } from './edits';
 import { parseNote, type Properties } from './frontmatter';
 import { findWikilinks, linkResolver, noteTitle, type WikilinkMatch } from './links';
 import { noteNameProblem } from './text';
@@ -701,6 +703,8 @@ export interface MediaDraft {
   /** YYYY-MM-DD, or ''. */
   date: string;
   started: string;
+  /** Offset-aware ISO timestamp recorded when the library note is created. */
+  addedAt?: string;
 }
 
 /** Why a draft can't be saved yet, or `undefined` when it can. */
@@ -843,6 +847,9 @@ export function mediaNoteText(spec: KindSpec, draft: MediaDraft, links: { overvi
   if (spec.kind === 'album' && draft.trackList?.length) {
     lines.push('tracks:', ...draft.trackList.map((title) => `  - ${yamlText(title)}`));
   }
+  if (draft.addedAt && isoTimestampOf(draft.addedAt)) {
+    lines.push(`addedAt: ${yamlText(draft.addedAt.trim())}`);
+  }
   lines.push('---');
   const body: string[] = [];
   if (links.overview) {
@@ -896,4 +903,168 @@ export function imageType(bytes: Uint8Array): string | undefined {
   if (starts(0x47, 0x49, 0x46, 0x38)) return 'image/gif';
   if (starts(0x52, 0x49, 0x46, 0x46) && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
   return undefined;
+}
+
+
+export interface LogMediaActivityInput {
+  /** Defaults to the kind's primary consumption verb (`Listened`, `Watched`, `Finished`). */
+  verb?: LibraryActivityVerb;
+  /** Exact epoch milliseconds for a timed log ("Log now"). Omit for date-only logs. */
+  at?: number;
+  /** Civil YYYY-MM-DD date for a date-only log (never synthesizes 00:00). */
+  date?: string;
+  /** IANA time zone for formatting `at`. Defaults to system time zone. */
+  timeZone?: string;
+  /** Optional short note alongside the log entry. */
+  note?: string;
+  /** Optional explicit block ID (`log-...`). */
+  blockId?: string;
+}
+
+function formatLibraryOffsetIso(epochMs: number, zone = systemCalendarZone()): { iso: string; dayIso: string } {
+  const zdt = calendarMoment(epochMs, zone);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const dayIso = `${String(zdt.year).padStart(4, '0')}-${pad(zdt.month)}-${pad(zdt.day)}`;
+  const iso = `${dayIso}T${pad(zdt.hour)}:${pad(zdt.minute)}:${pad(zdt.second)}${zdt.offset}`;
+  return { iso, dayIso };
+}
+
+function libraryLogBlockId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `log-${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 10)}`;
+  }
+  return `log-${Date.now().toString(36)}`;
+}
+
+/**
+ * Appends an explicit consumption log entry under `### Activity` in a media note and updates the
+ * matching scalar frontmatter date compatibly when the new date is at least as recent.
+ * Preserves existing YAML spelling (`Finshed` vs `Finished`), unrelated properties, and Thoughts.
+ * If the note previously held an earlier distinct scalar date without an `### Activity` log,
+ * retains that earlier scalar date as an honest date-only bullet so history is never lost.
+ */
+export function logMediaActivity(
+  noteText: string,
+  spec: KindSpec,
+  input: LogMediaActivityInput,
+): { text: string; entry: LibraryActivityEntry } {
+  const verb: LibraryActivityVerb = input.verb ?? (spec.dateLabel as LibraryActivityVerb);
+  let dayIso: string;
+  let atIso: string | undefined;
+  if (input.at !== undefined) {
+    if (!Number.isFinite(input.at)) throw new Error('Invalid activity timestamp.');
+    const formatted = formatLibraryOffsetIso(input.at, input.timeZone);
+    dayIso = formatted.dayIso;
+    atIso = formatted.iso;
+  } else if (input.date && isDate(input.date.trim())) {
+    dayIso = input.date.trim();
+  } else {
+    throw new Error('Provide either a valid timestamp or a YYYY-MM-DD date.');
+  }
+
+  const blockId = input.blockId?.trim() || libraryLogBlockId();
+  const cleanNote = input.note?.replace(/[\r\n]+/g, ' ').replace(/\[at::/gi, '').trim();
+
+  const { properties, body } = parseNote(noteText);
+  const existingLogs = parseLibraryActivity(body);
+
+  // Determine the matching scalar property (preserving note's own spelling)
+  const scalarKeySpec = verb === 'Started' ? spec.keys.started : spec.keys.date;
+  const existingSpelling = scalarKeySpec
+    ? keyIn(properties, scalarKeySpec) ?? (spec.kind === 'book' && verb === 'Finished' ? keyIn(properties, 'Finished') : undefined) ?? scalarKeySpec
+    : undefined;
+  const previousScalarDate = existingSpelling ? dateOf(field(properties, existingSpelling)) : undefined;
+
+  let next = noteText;
+  if (existingSpelling && (!previousScalarDate || dayIso >= previousScalarDate)) {
+    next = setProperty(next, existingSpelling, dayIso);
+  }
+
+  const eol = next.includes('\r\n') ? '\r\n' : '\n';
+  const trailingNewline = next.endsWith(eol);
+  const lines = next ? next.split(eol) : [];
+  if (trailingNewline && lines.length && lines[lines.length - 1] === '') lines.pop();
+
+  const newBullets: string[] = [];
+  // Retain an earlier distinct scalar date as honest date-only history when creating ### Activity.
+  if (
+    existingLogs.length === 0 &&
+    previousScalarDate &&
+    previousScalarDate !== dayIso &&
+    verb !== 'Started'
+  ) {
+    newBullets.push(`- ${verb} [at:: ${previousScalarDate}]`);
+  }
+
+  const fieldValue = atIso ?? dayIso;
+  const bullet = cleanNote
+    ? `- ${verb} ${cleanNote} [at:: ${fieldValue}] ^${blockId}`
+    : `- ${verb} [at:: ${fieldValue}] ^${blockId}`;
+  newBullets.push(bullet);
+
+  // Locate existing `### Activity` heading outside frontmatter and code fences
+  let frontmatter = /^\uFEFF?---[ \t]*$/.test(lines[0] ?? '');
+  let fence: { char: string; length: number } | undefined;
+  let activityStart = -1;
+  let activityLevel = 0;
+  let activityEnd = lines.length;
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i] ?? '';
+    if (frontmatter) {
+      if (i > 0 && /^---[ \t]*$/.test(raw)) frontmatter = false;
+      continue;
+    }
+    const trimmed = raw.trim();
+    const fenceMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    if (fence) {
+      if (fenceMatch && fenceMatch[1]![0] === fence.char && fenceMatch[1]!.length >= fence.length && !fenceMatch[2]!.trim()) fence = undefined;
+      continue;
+    }
+    if (fenceMatch) {
+      fence = { char: fenceMatch[1]![0]!, length: fenceMatch[1]!.length };
+      continue;
+    }
+    const heading = /^(#{1,6})[ \t]+(.+?)[ \t]*#*$/.exec(raw);
+    if (heading) {
+      const level = heading[1]!.length;
+      const title = heading[2]!.trim();
+      if (activityStart >= 0 && level <= activityLevel) {
+        activityEnd = i;
+        break;
+      }
+      if (activityStart < 0 && /^activity$/i.test(title)) {
+        activityStart = i + 1;
+        activityLevel = level;
+      }
+    }
+  }
+
+  let insertedLine: number;
+  if (activityStart >= 0) {
+    let insertAt = activityEnd;
+    while (insertAt > activityStart && !(lines[insertAt - 1] ?? '').trim()) insertAt -= 1;
+    const prefix = insertAt === activityStart ? [''] : [];
+    insertedLine = insertAt + prefix.length + newBullets.length - 1;
+    lines.splice(insertAt, 0, ...prefix, ...newBullets);
+  } else {
+    let insertAt = lines.length;
+    while (insertAt > 0 && !(lines[insertAt - 1] ?? '').trim()) insertAt -= 1;
+    const block: string[] = [];
+    if (insertAt > 0) block.push('');
+    block.push('### Activity', '', ...newBullets);
+    insertedLine = insertAt + block.length - 1;
+    lines.splice(insertAt, lines.length - insertAt, ...block);
+  }
+
+  const finalText = lines.join(eol) + (trailingNewline || next === '' ? eol : '');
+  const entry: LibraryActivityEntry = {
+    verb,
+    date: dayIso,
+    ...(atIso ? { at: atIso } : {}),
+    ...(cleanNote ? { note: cleanNote } : {}),
+    blockId,
+    line: insertedLine,
+  };
+  return { text: finalText, entry };
 }

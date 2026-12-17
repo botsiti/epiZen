@@ -772,3 +772,20 @@ no robotic system TTS playback. Reviewed essays render screenshot-clean marked c
 learner prose using `:root` `--metric-red` strikethrough cut pills and toggleable `--metric-green`
 add pills paired with a synchronized `312px` ADHD-friendly feedback rail (or inline inspector on the
 daily overview card and narrow panes, with zero `backdrop-filter`).
+
+## Daily Activity and Quick Entry
+
+- **Daily Activity** sits as the final `Section` at the bottom of `DayPage` Overview (outside the
+  Tasks condition), using one calm hairline list with no enclosing glass card, no colored category
+  badges and no vertical timeline spine. Rows align to Habits (`26px` leading mark/mini cover
+  gutter) and Tasks (`64px` right-aligned tabular `--font-mono` time), `44px` minimum height and
+  `1px --glass-line` between rows. Mini covers fit their natural aspect (`26×26` albums/podcasts,
+  `18×27` books/films, `26×15` videos) with `4px` corners and `KindMark` fallback. Show 6 rows by
+  default with an inline disclosure (`Show N more`), a compact `Filter` popover, `+ Add`, and an
+  inline click-to-inspect detail tray. Plain non-dashboard daily notes offer a quiet reading-mode
+  `Activity` disclosure without injecting dashboard properties.
+- **Quick Entry** uses a compact `480px` surface (`--surface-floating`, `--hairline-strong`,
+  `--radius-lg`, no full-window `backdrop-filter`) with one focused multiline field, explicit
+  clipboard-link action, `#tag` and `@mention` completions, destination chip (`Today · D MMM` with
+  date or project-note override), attachment tokens, draft retention on Escape, and zero focus theft
+  after save.

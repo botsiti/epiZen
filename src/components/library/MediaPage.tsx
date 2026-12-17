@@ -5,7 +5,10 @@ import type { VaultFile } from '../../lib/api';
 import type { VaultDelta } from '../../lib/vaultDelta';
 import type { LinkTarget } from '../../lib/completion';
 import { parseNote } from '../../lib/frontmatter';
-import { coverEmbed, field, keyIn, readEntry, type KindSpec } from '../../lib/library';
+import { coverEmbed, field, keyIn, readEntry, type KindSpec, type LogMediaActivityInput } from '../../lib/library';
+import { parseIsoTimestamp } from '../../lib/dailyActivity';
+import { systemCalendarZone } from '../../lib/calendarZone';
+import { DateField } from '../DateField';
 import { linkResolver } from '../../lib/links';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { order } from '../periodic/effects';
@@ -31,6 +34,8 @@ interface Props {
   onOpenLink: (target: string, fromPath: string, newTab?: boolean) => void;
   /** Writes one property of this note, over the note as it is on disk now. */
   onSetProperty: (key: string, value: string) => void;
+  /** Appends an explicit timed or date-only consumption log under `### Activity`. */
+  onLogActivity?: (input: LogMediaActivityInput) => Promise<void>;
   onSaveLists?: (changes: ListChange[]) => Promise<void>;
   /** Writes the note's own text, under its properties, link and cover, from `before` to `after`. */
   onSaveThoughts: (before: string, after: string) => Promise<void>;
@@ -57,7 +62,7 @@ const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.par
  * is written right there.
  */
 export function MediaPage(props: Props) {
-  const { spec, path, text, files, onOpenLink, onSetProperty, onSaveThoughts, onUnsavedThoughts, linkTargets, onEdit, onOpenLibrary, warning, onCoverSaved, onSaveLists } = props;
+  const { spec, path, text, files, onOpenLink, onSetProperty, onLogActivity, onSaveThoughts, onUnsavedThoughts, linkTargets, onEdit, onOpenLibrary, warning, onCoverSaved, onSaveLists } = props;
   const resolve = useMemo(() => linkResolver(files), [files]);
   const { properties, body } = useMemo(() => parseNote(text), [text]);
   const entry = useMemo(() => readEntry(path, text, resolve), [path, text, resolve]);
@@ -71,6 +76,29 @@ export function MediaPage(props: Props) {
   const edit = () => void (flushThoughts.current?.() ?? Promise.resolve(true)).then((saved) => saved && onEdit());
   // Finding a cover for it, or another one.
   const [finding, setFinding] = useState(false);
+  const [logBusy, setLogBusy] = useState(false);
+  const [logPastOpen, setLogPastOpen] = useState(false);
+  const [logPastDate, setLogPastDate] = useState('');
+  const [logError, setLogError] = useState<string>();
+  const runLogActivity = async (input: LogMediaActivityInput) => {
+    if (!onLogActivity || logBusy) return;
+    setLogBusy(true);
+    setLogError(undefined);
+    try {
+      const saved = await (flushThoughts.current?.() ?? Promise.resolve(true));
+      if (!saved) {
+        setLogError('Finish saving your thoughts before logging activity.');
+        return;
+      }
+      await onLogActivity(input);
+      setLogPastOpen(false);
+      setLogPastDate('');
+    } catch (err) {
+      setLogError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLogBusy(false);
+    }
+  };
   if (!entry) return null;
 
   // A value is written under the key the note already uses (`rating` or `Rating`), or the vault's usual one.
@@ -141,7 +169,49 @@ export function MediaPage(props: Props) {
               <ValueField label="Started" value={entry.started} kind="date" onCommit={(value) => onSetProperty(key(keys.started ?? 'Started'), value)} testId="media-started" />
             )}
             {took !== undefined && took >= 0 && <p className="media-took">read in {took === 1 ? 'a day' : `${took} days`}</p>}
+            {onLogActivity && (
+              <div className="media-log-actions">
+                <button
+                  type="button"
+                  className="nav-chip is-action"
+                  disabled={logBusy}
+                  data-testid="media-log-now"
+                  onClick={() => void runLogActivity({ at: Date.now() })}
+                >
+                  Log {spec.dateLabel.toLowerCase()} now
+                </button>
+                <button
+                  type="button"
+                  className="nav-chip"
+                  disabled={logBusy}
+                  data-testid="media-log-past-toggle"
+                  onClick={() => setLogPastOpen((open) => !open)}
+                >
+                  Log date
+                </button>
+              </div>
+            )}
           </div>
+          {logPastOpen && onLogActivity && (
+            <div className="media-log-past" data-testid="media-log-past">
+              <DateField
+                label={`Log ${spec.dateLabel.toLowerCase()} date`}
+                testId="media-log-past-date"
+                value={logPastDate}
+                onChange={setLogPastDate}
+              />
+              <button
+                type="button"
+                className="nav-chip is-action"
+                disabled={logBusy || !/^\d{4}-\d{2}-\d{2}$/.test(logPastDate.trim())}
+                data-testid="media-log-past-submit"
+                onClick={() => void runLogActivity({ date: logPastDate.trim() })}
+              >
+                Save log
+              </button>
+            </div>
+          )}
+          {logError && <p className="note-warning" role="alert" data-testid="media-log-error">{logError}</p>}
         </div>
 
         <div className="media-aside">
@@ -175,6 +245,40 @@ export function MediaPage(props: Props) {
         onUnsaved={onUnsavedThoughts}
         onFlush={holdFlush}
       />
+      {(entry.addedAt || (entry.activity && entry.activity.length > 0)) && (
+        <section className="media-activity" data-testid="media-activity">
+          <p className="tile-label">Activity</p>
+          <ul className="media-activity-list">
+            {(entry.activity ?? []).slice().reverse().map((item, idx) => {
+              const parsed = item.at ? parseIsoTimestamp(item.at, systemCalendarZone()) : undefined;
+              return (
+                <li key={item.blockId ?? `${item.date}-${idx}`} className="media-activity-row" data-testid="media-activity-row">
+                  <span className="media-activity-verb">{item.verb}</span>
+                  {item.note && <span className="media-activity-note">{item.note}</span>}
+                  <span className="media-activity-when">
+                    {parsed ? (
+                      <time dateTime={parsed.iso}>{parsed.day} · {parsed.clock}</time>
+                    ) : (
+                      <span>{item.date}</span>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
+            {entry.addedAt && (() => {
+              const parsed = parseIsoTimestamp(entry.addedAt, systemCalendarZone());
+              return (
+                <li className="media-activity-row" data-testid="media-activity-added">
+                  <span className="media-activity-verb">Added</span>
+                  <span className="media-activity-when">
+                    {parsed ? <time dateTime={parsed.iso}>{parsed.day} · {parsed.clock}</time> : <span>{entry.addedAt}</span>}
+                  </span>
+                </li>
+              );
+            })()}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }
