@@ -216,16 +216,20 @@ pub async fn assistant_respond(window: tauri::WebviewWindow, assistant: State<'_
     serde_json::from_slice(&bytes).map_err(|_| "The AI service returned unreadable data.".to_owned())
 }
 
-fn audio_body(audio: &[u8], mime: &str, model: &str) -> Result<(String, Vec<u8>), String> {
+fn validate_audio_input(audio: &[u8], mime: &str, model: &str) -> Result<(&'static str, &'static str), String> {
     voice::validate_model(model)?;
     if audio.is_empty() || audio.len() > 20 * 1024 * 1024 { return Err("Record up to 20 MB of audio at a time.".to_owned()); }
-    let (mime, extension) = match mime.split(';').next().unwrap_or("") {
-        "audio/mp4" | "video/mp4" => ("audio/mp4", "m4a"),
-        "audio/webm" | "video/webm" => ("audio/webm", "webm"),
-        "audio/wav" | "audio/x-wav" => ("audio/wav", "wav"),
-        "audio/ogg" => ("audio/ogg", "ogg"),
-        _ => return Err("This microphone recording format is unsupported.".to_owned()),
-    };
+    match mime.split(';').next().unwrap_or("") {
+        "audio/mp4" | "video/mp4" => Ok(("audio/mp4", "m4a")),
+        "audio/webm" | "video/webm" => Ok(("audio/webm", "webm")),
+        "audio/wav" | "audio/x-wav" => Ok(("audio/wav", "wav")),
+        "audio/ogg" => Ok(("audio/ogg", "ogg")),
+        _ => Err("This microphone recording format is unsupported.".to_owned()),
+    }
+}
+
+fn audio_body(audio: &[u8], mime: &str, model: &str) -> Result<(String, Vec<u8>), String> {
+    let (mime, extension) = validate_audio_input(audio, mime, model)?;
     let mut boundary = "epizen-audio-boundary".to_owned();
     while audio.windows(boundary.len()).any(|part| part == boundary.as_bytes()) { boundary.push('x'); }
     let mut body = format!("--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"recording.{extension}\"\r\nContent-Type: {mime}\r\n\r\n").into_bytes();
@@ -233,15 +237,27 @@ fn audio_body(audio: &[u8], mime: &str, model: &str) -> Result<(String, Vec<u8>)
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     Ok((format!("multipart/form-data; boundary={boundary}"), body))
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AudioMeta {
+    request_id: String,
+    mime: String,
+    provider: Option<Provider>,
+    voice: Option<voice::VoiceSettings>,
+}
+
 #[tauri::command]
-pub async fn assistant_transcribe(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, net: State<'_, Net>, settings: State<'_, crate::Settings>, request: AudioRequest, request_id: String) -> Result<String, String> {
+pub async fn assistant_transcribe(window: tauri::WebviewWindow, assistant: State<'_, Assistant>, net: State<'_, Net>, settings: State<'_, crate::Settings>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     workspace_only(&window)?;
-    let AudioRequest { audio, mime, provider, voice } = request;
+    let (meta, audio_slice): (AudioMeta, &[u8]) = crate::extract_raw_ipc(&request)?;
+    let AudioMeta { request_id, mime, provider, voice } = meta;
     let voice = voice.unwrap_or(voice::VoiceSettings { provider: if provider.unwrap_or_default() == Provider::Codex { voice::VoiceProvider::Local } else { voice::VoiceProvider::Openai }, model: "gpt-transcribe".to_owned() });
     let pending = assistant.begin(request_id)?;
-    let (content_type, body) = audio_body(&audio, &mime, if voice.provider == voice::VoiceProvider::Local { "local" } else { &voice.model })?;
+    let model = if voice.provider == voice::VoiceProvider::Local { "local" } else { &voice.model };
+    validate_audio_input(audio_slice, &mime, model)?;
     #[cfg(any(test, feature = "e2e"))]
-    if audio.starts_with(b"EPIZEN_LANGUAGE_VOICE_FIXTURE") {
+    if audio_slice.starts_with(b"EPIZEN_LANGUAGE_VOICE_FIXTURE") {
         return Ok("Remote work helps creative teams focus deeply, although teams sometimes do a mistake when they replace every discussion with short messages.".to_owned());
     }
     if voice.provider == voice::VoiceProvider::Local {
@@ -249,20 +265,16 @@ pub async fn assistant_transcribe(window: tauri::WebviewWindow, assistant: State
         if std::env::var("EPIZEN_LOCAL_SPEECH_CHECK").as_deref() != Ok("1") {
             return Err("No local speech fixture was provided.".to_owned());
         }
-        // Explicit local-only native verification can exercise Speech with generated audio.
-        // Normal unit/CI runs stay fake; remote-provider I/O remains disabled in all test builds.
-        return speech::transcribe(audio, mime, &pending.cancel, &settings.assistant_runtime_dir()).await;
+        // Local on-device speech skips multipart framing completely (zero wasted 20 MB copy).
+        return speech::transcribe(audio_slice.to_vec(), mime, &pending.cancel, &settings.assistant_runtime_dir()).await;
     }
+    let (content_type, body) = audio_body(audio_slice, &mime, &voice.model)?;
     let endpoint = if voice.provider == voice::VoiceProvider::Openrouter { "openrouter/transcriptions" } else { "audio/transcriptions" };
     let key = voice::key(&assistant, voice.provider)?.ok_or("Connect the selected voice provider in Language settings first.")?;
     let bytes = net.assistant_post(endpoint, &key, &content_type, body, &pending.cancel).await?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| "The transcription was unreadable.".to_owned())?;
     value["text"].as_str().map(str::to_owned).ok_or_else(|| "No speech was recognized in this recording.".to_owned())
 }
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AudioRequest { audio: Vec<u8>, mime: String, provider: Option<Provider>, voice: Option<voice::VoiceSettings> }
 
 /// Deterministic provider for disposable native journeys. Never compiled into a production app.
 #[cfg(any(test, feature = "e2e"))]
@@ -553,6 +565,14 @@ mod tests {
         request.model = "bad\nmodel".to_owned(); assert!(request.body().is_err());
         request.model = "valid-model".to_owned(); request.instructions = "x".repeat(100_001); assert!(request.body().is_err());
     }
+    #[test]
+    fn local_audio_validation_checks_size_and_mime_without_multipart_allocation() {
+        assert_eq!(validate_audio_input(b"audio-bytes", "audio/mp4;codecs=mp4a", "local").unwrap(), ("audio/mp4", "m4a"));
+        assert!(validate_audio_input(b"", "audio/mp4", "local").is_err());
+        assert!(validate_audio_input(b"audio-bytes", "application/octet-stream", "local").is_err());
+        assert!(validate_audio_input(&vec![0u8; 20 * 1024 * 1024 + 1], "audio/wav", "local").is_err());
+    }
+
     #[test]
     fn audio_has_format_metadata_and_refuses_header_injection_and_oversize_data() {
         let (content_type, body) = audio_body(b"recorded-audio", "audio/mp4;codecs=mp4a.40.2", "gpt-transcribe").unwrap();

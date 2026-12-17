@@ -43,9 +43,13 @@ export const writeNoteScoped = (root: string, path: string, text: string, expect
 export const readImage = (path: string) => invoke<ArrayBuffer>('read_image', { path });
 export const revealFile = (root: string, path: string) => invoke<void>('reveal_file', { root, path });
 export const revealFolder = (root: string, path: string) => invoke<void>('reveal_folder', { root, path });
-/** Saves a selected image without replacing any existing file. */
+const encodeIpcMeta = (value: unknown) => encodeURIComponent(JSON.stringify(value));
+
+/** Saves a selected image without replacing any existing file, using raw binary IPC. */
 export const saveExpensePhoto = (root: string, notePath: string, bytes: Uint8Array, folder?: string) =>
-  invoke<string>('save_expense_photo', { root, notePath, bytes: Array.from(bytes), folder });
+  invoke<string>('save_expense_photo', bytes, {
+    headers: { 'x-epizen-meta': encodeIpcMeta({ root, notePath, ...(folder !== undefined ? { folder } : {}) }) },
+  });
 
 /** Mirrors `NoteText` in src-tauri/src/vault.rs. */
 export interface NoteText {
@@ -90,7 +94,9 @@ export const lookupImage = (url: string) => invoke<ArrayBuffer>('lookup_image', 
 /** Saves a cover as a new image in the vault, never over a file. Returns the path it got (its extension is what the image is). */
 export const fetchImageIntoVault = (url: string, path: string, root?: string) => invoke<string>('fetch_image_into_vault', { url, path, root });
 export const saveMediaCover = (root: string, path: string, bytes: Uint8Array) =>
-  invoke<string>('save_media_cover', { root, path, bytes: Array.from(bytes) });
+  invoke<string>('save_media_cover', bytes, {
+    headers: { 'x-epizen-meta': encodeIpcMeta({ root, path }) },
+  });
 
 export const getSettings = () => invoke<Settings>('get_settings');
 /** Merges by top-level key; `null` removes a key. Returns every setting. */
@@ -115,7 +121,34 @@ async function assistantRequest<T>(command: string, args: Record<string, unknown
   finally { signal?.removeEventListener('abort', cancel); }
 }
 export const assistantRespond = (request: { provider?: 'openai' | 'codex'; model: string; effort?: 'default' | 'low' | 'medium' | 'high' | 'xhigh'; instructions: string; input: Record<string, unknown>[]; tools: Record<string, unknown>[] }, signal?: AbortSignal) => assistantRequest<unknown>('assistant_respond', { request }, signal);
-export const assistantTranscribe = (audio: Uint8Array, mime: string, signal?: AbortSignal, provider: 'openai' | 'codex' = 'openai', voice?: VoiceSettings) => assistantRequest<string>('assistant_transcribe', { request: { audio: Array.from(audio), mime, provider, ...(voice ? { voice } : {}) } }, signal);
+export const assistantTranscribe = async (
+  audio: Uint8Array,
+  mime: string,
+  signal?: AbortSignal,
+  provider: 'openai' | 'codex' = 'openai',
+  voice?: VoiceSettings,
+): Promise<string> => {
+  signal?.throwIfAborted();
+  const requestId = crypto.randomUUID();
+  const cancel = () => { void invoke('assistant_cancel', { requestId }).catch(() => undefined); };
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    const result = await invoke<string>('assistant_transcribe', audio, {
+      headers: {
+        'x-epizen-meta': encodeIpcMeta({
+          requestId,
+          mime,
+          provider,
+          ...(voice ? { voice } : {}),
+        }),
+      },
+    });
+    signal?.throwIfAborted();
+    return result;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+  }
+};
 export const voiceConnection = (provider: VoiceProvider) => invoke<{ configured: boolean }>('voice_connection', { provider });
 export const setVoiceKey = (provider: VoiceProvider, key: string | null) => invoke<void>('voice_set_key', { provider, key });
 /**

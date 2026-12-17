@@ -148,7 +148,7 @@ pub struct MediaResponse {
     pub body: Vec<u8>,
 }
 
-fn percent_decode(input: &str) -> Result<String, u16> {
+pub(crate) fn percent_decode(input: &str) -> Result<String, u16> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

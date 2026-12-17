@@ -2268,9 +2268,13 @@ describe('the demo vault', () => {
     const originalText = await $('[data-field="expenses"] textarea').getValue();
     const bytes = [...readFileSync(join(FIXTURES, 'cover-1.png'))];
     const wrongVault = await browser.execute(async (notePath, data) => {
-      const tauri = (window as unknown as { __TAURI__: { core: { invoke: (command: string, args: Record<string, unknown>) => Promise<unknown> } } }).__TAURI__;
-      try { await tauri.core.invoke('save_expense_photo', { root: '/not-the-open-vault', notePath, bytes: data }); return ''; }
-      catch (error) { return String(error); }
+      const tauri = (window as unknown as { __TAURI__: { core: { invoke: (command: string, args: Uint8Array, options?: { headers?: Record<string, string> }) => Promise<unknown> } } }).__TAURI__;
+      try {
+        await tauri.core.invoke('save_expense_photo', new Uint8Array(data), {
+          headers: { 'x-epizen-meta': encodeURIComponent(JSON.stringify({ root: '/not-the-open-vault', notePath })) },
+        });
+        return '';
+      } catch (error) { return String(error); }
     }, path, bytes);
     expect(wrongVault).toContain('open vault changed');
     expect(diffSnapshots(before, snapshotVault(vaultCopy()))).toEqual([]);
