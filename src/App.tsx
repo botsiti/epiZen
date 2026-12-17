@@ -1816,6 +1816,49 @@ export function App() {
         if (navigate) navigate();
         else openSettingsSection(plugin.id);
       },
+      openTarget: intent => {
+        if (intent.target === 'note' && intent.path) {
+          if (!texts.has(intent.path)) throw new Error('That note does not exist.');
+          openNote(intent.path);
+          return;
+        }
+        if (intent.target === 'base' && intent.path) {
+          if (!files.some((f) => f.path === intent.path && f.kind === 'base')) throw new Error('That Base does not exist.');
+          go({ kind: 'note', path: intent.path, ...(intent.view ? { baseView: intent.view } : {}) });
+          return;
+        }
+        if (intent.target === 'period' && intent.period && intent.dateIso) {
+          const targetDate = parseDate(intent.dateIso, 'YYYY-MM-DD') ?? now;
+          const existing = periodicNotes.get(periodKey(intent.period, targetDate));
+          if (!existing) throw new Error('That periodic note does not exist yet.');
+          openNote(existing);
+          return;
+        }
+        if (intent.target === 'library') { openLibrary(intent.tab ?? 'all'); return; }
+        if (intent.target === 'home') { go(HOME); return; }
+        if (intent.target === 'settings') { openSettingsSection('agents'); return; }
+        if (intent.target === 'calendar' || intent.target === 'quests' || intent.target === 'habits' || intent.target === 'statistics' || intent.target === 'graph') {
+          pluginCommands[intent.target]?.();
+        }
+      },
+      focusSearch: query => {
+        if (!plugins.search) throw new Error('Enable Search first.');
+        setLeftOpen(true);
+        setFinder({ mode: 'search', ...(query ? { initialQuery: query } : {}) });
+      },
+      showCapture: draft => {
+        if (captureOpen || captureBusy || captureDraft.text || captureDraft.url || captureDraft.urlTitle || captureDraft.files.length || captureDraft.mentions.length) {
+          throw new Error('Finish or discard the current Quick Entry draft first.');
+        }
+        setCaptureDraft({
+          ...createEmptyQuickEntryDraft(today()),
+          ...(draft.text ? { text: draft.text } : {}),
+          ...(draft.url ? { url: draft.url } : {}),
+          ...(draft.title ? { urlTitle: draft.title } : {}),
+        });
+        setCaptureError(undefined);
+        setCaptureOpen(true);
+      },
     }}>
     <PluginDisplayProvider value={pluginDisplay}><CategoryColors.Provider value={taskColor}><div className={['app', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
       onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
