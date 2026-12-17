@@ -158,6 +158,10 @@ describe('the panel’s commands', () => {
     // Without the day its task was listed on, a start can't be checked against today.
     expect(readCommand({ kind: 'start', task: { line: 7, text: '', label: 'x' }, mode: 'stopwatch' })).toBeUndefined();
     expect(readCommand({ kind: 'start', day: 'today', task: { line: 7, text: '', label: 'x' }, mode: 'stopwatch' })).toBeUndefined();
+    expect(readCommand({ kind: 'cancel' })).toEqual({ kind: 'cancel' });
+    expect(readCommand({ kind: 'stop-trimmed', minutes: 45 })).toEqual({ kind: 'stop-trimmed', minutes: 45 });
+    expect(readCommand({ kind: 'stop-trimmed', minutes: 0 })).toBeUndefined();
+    expect(readCommand({ kind: 'stop-trimmed', minutes: 1440 })).toBeUndefined();
     expect(readCommand({ kind: 'delete-everything' })).toBeUndefined();
     expect(readCommand('pause')).toBeUndefined();
     expect(readCommand(null)).toBeUndefined();

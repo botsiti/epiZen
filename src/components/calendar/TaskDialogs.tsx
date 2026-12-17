@@ -874,8 +874,25 @@ export function EditTask({
           />
         </label>
         <span className={`cal-editor-meta${number === undefined ? ' is-error' : ''}`}>
-          {number === undefined ? 'Enter a whole number from 0 to 1440' : formatMinutes(number)}
+          {number === undefined
+            ? savedBase.minutes > 1440
+              ? `Exceeds 24h (${formatMinutes(savedBase.minutes)}) — enter 0 to 1440 to fix`
+              : 'Enter a whole number from 0 to 1440'
+            : formatMinutes(number)}
         </span>
+        {savedBase.minutes > 1440 && number === undefined && (
+          <button
+            type="button"
+            className="step-button"
+            data-testid="edit-task-reset-minutes"
+            onClick={() => {
+              setMinutes('0');
+              commit({ done, words, category: chosen, minutesText: '0' }, true);
+            }}
+          >
+            Set 0m
+          </button>
+        )}
         {[15, 30, 60].map((step) => (
           <button
             key={step}

@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type FormEvent } from 'react';
 import { formatMinutes } from '../lib/day';
-import { CUSTOM_MINUTES, formatSeconds, POMODORO_PRESETS, type PendingBreak } from '../lib/timer';
+import { CUSTOM_MINUTES, elapsed, formatSeconds, POMODORO_PRESETS, RUNAWAY_STOPWATCH_SECONDS, type PendingBreak } from '../lib/timer';
 import { customMinutes, panelNow, startCommand, type PanelNow, type PanelTask, type PanelView, type RoundHow, type TrayCommand, type TrayDestination } from '../lib/tray';
 import { FocusSound } from './FocusSound';
 
@@ -37,7 +37,7 @@ export function TrayPanel({ view, now, send, onOpen, onQuit, problem }: Props) {
           {shown && view && (
             <header className="tray-head">
               <Head shown={shown} />
-              {view.options?.timer !== false && <Now view={view} shown={shown} send={send} />}
+              {view.options?.timer !== false && <Now view={view} shown={shown} now={now} send={send} />}
             </header>
           )}
           <nav className="tray-nav" aria-label="Menu bar shortcuts">
@@ -243,10 +243,20 @@ function Head({ shown }: { shown: PanelNow }) {
   );
 }
 
-function Now({ view, shown, send }: { view: PanelView; shown: PanelNow; send: Props['send'] }) {
+function Now({ view, shown, now, send }: { view: PanelView; shown: PanelNow; now: number; send: Props['send'] }) {
   const { session } = view;
   const { round, rest } = shown;
+  const [confirmingRunaway, setConfirmingRunaway] = useState(false);
+  const [trimInput, setTrimInput] = useState('45');
   const paused = round?.state === 'paused';
+  const elapsedSeconds = session ? Math.floor(elapsed(session, now) / 1000) : 0;
+  const elapsedMinutes = Math.max(1, Math.floor(elapsedSeconds / 60));
+  const isRunawayStopwatch = Boolean(session && session.mode === 'stopwatch' && !session.sleepGap && elapsedSeconds >= RUNAWAY_STOPWATCH_SECONDS);
+  if (confirmingRunaway && (!session || !isRunawayStopwatch)) setConfirmingRunaway(false);
+  const trimMinutes = (() => {
+    const parsed = Number(trimInput.trim());
+    return Number.isInteger(parsed) && parsed >= 1 && parsed < 24 * 60 && parsed < elapsedMinutes ? parsed : undefined;
+  })();
   const state = round ? (paused ? 'paused' : 'running') : rest ? 'rest' : 'idle';
   const progress = round?.progress ?? rest?.progress;
   const description = round ? (paused ? 'Paused' : round.kind) : rest ? (view.rest?.kind === 'long' ? 'Long break' : 'Rest') : undefined;
@@ -271,7 +281,31 @@ function Now({ view, shown, send }: { view: PanelView; shown: PanelNow; send: Pr
             {round ? (
               <>
                 <RoundButton kind={paused ? 'resume' : 'pause'} label={paused ? 'Resume' : 'Pause'} icon={paused ? 'play' : 'pause'} primary send={send} />
-                <RoundButton kind="stop" label="Stop" icon="stop" send={send} />
+                <button
+                  type="button"
+                  className="tray-button tray-round"
+                  onClick={() => {
+                    if (isRunawayStopwatch) setConfirmingRunaway(true);
+                    else send({ kind: 'stop' });
+                  }}
+                  data-testid="tray-stop"
+                >
+                  <TrayGlyph name="stop" size={11} />
+                  Stop
+                </button>
+                {session?.mode === 'stopwatch' && (
+                  <button
+                    type="button"
+                    className="tray-button tray-round"
+                    onClick={() => {
+                      setConfirmingRunaway(false);
+                      send({ kind: 'cancel' });
+                    }}
+                    data-testid="tray-discard"
+                  >
+                    Discard
+                  </button>
+                )}
               </>
             ) : (
               <RoundButton kind="skip-rest" label="Skip rest" primary send={send} />
@@ -299,6 +333,62 @@ function Now({ view, shown, send }: { view: PanelView; shown: PanelNow; send: Pr
         </div>
       )}
       {unlistedCurrent && <p className="tray-now-task" title={session?.label}>{session?.label || 'Untitled'}</p>}
+      {session?.sleepGap && (
+        <div className="tray-recovery" role="status" data-testid="tray-sleep-gap">
+          <p className="tray-caption">Paused before Mac slept ({formatMinutes(Math.floor(elapsed(session, now) / 60_000))} focused).</p>
+          <div className="tray-recovery-actions">
+            <button type="button" className="tray-button tray-round is-primary" onClick={() => send({ kind: 'stop' })} data-testid="tray-sleep-keep">
+              Keep {formatMinutes(Math.floor(elapsed(session, now) / 60_000))}
+            </button>
+            <button type="button" className="tray-button tray-round" onClick={() => send({ kind: 'resume' })} data-testid="tray-sleep-resume">
+              Resume
+            </button>
+            <button type="button" className="tray-button tray-round" onClick={() => send({ kind: 'cancel' })} data-testid="tray-sleep-discard">
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
+      {confirmingRunaway && session && (
+        <div className="tray-recovery" role="dialog" aria-label="Confirm long stopwatch session" data-testid="tray-runaway-confirm">
+          <p className="tray-caption">Ran for {formatMinutes(elapsedMinutes)}. Log all, trim, or discard?</p>
+          <div className="tray-recovery-trim">
+            <input
+              type="text"
+              inputMode="numeric"
+              value={trimInput}
+              onChange={(event) => setTrimInput(event.target.value)}
+              aria-label="Trim stopwatch to minutes"
+              data-testid="tray-runaway-trim-input"
+            />
+            <span className="tray-caption">min</span>
+            <button
+              type="button"
+              className="tray-button tray-round is-primary"
+              disabled={trimMinutes === undefined}
+              onClick={() => {
+                if (trimMinutes === undefined) return;
+                setConfirmingRunaway(false);
+                send({ kind: 'stop-trimmed', minutes: trimMinutes });
+              }}
+              data-testid="tray-runaway-trim"
+            >
+              Trim
+            </button>
+          </div>
+          <div className="tray-recovery-actions">
+            <button type="button" className="tray-button tray-round" onClick={() => { setConfirmingRunaway(false); send({ kind: 'stop' }); }} data-testid="tray-runaway-log-full">
+              Log {formatMinutes(elapsedMinutes)}
+            </button>
+            <button type="button" className="tray-button tray-round" onClick={() => { setConfirmingRunaway(false); send({ kind: 'cancel' }); }} data-testid="tray-runaway-discard">
+              Discard
+            </button>
+            <button type="button" className="tray-button tray-round" onClick={() => setConfirmingRunaway(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
       {progress !== undefined && <span className="tray-progress" style={{ '--progress': progress } as CSSProperties} aria-hidden="true" />}
     </section>
   );

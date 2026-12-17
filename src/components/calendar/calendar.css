@@ -304,6 +304,9 @@ section.timer-card[data-density="compact"] { padding: 8px 10px; gap: 3px; }
 .timer-task-label { font-weight: 450; }
 .timer-progress { height: 3px; margin-top: 3px; background: color-mix(in srgb, var(--tone) 15%, var(--surface)); border-radius: 2px; overflow: hidden; }
 .timer-progress > span { display: block; height: 100%; border-radius: inherit; background: var(--tone); }
+.timer-recovery { display: grid; gap: 6px; margin-top: 6px; padding: 8px 10px; border: 1px solid var(--hairline-subtle); border-left: 2.5px solid var(--accent); border-radius: 8px; background: var(--surface-recessed); }
+.timer-recovery-actions, .timer-recovery-trim { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.timer-recovery-trim input { width: 58px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
 .timer-card > .timer-presets { justify-content: flex-start; }
 
 .timer-presets {

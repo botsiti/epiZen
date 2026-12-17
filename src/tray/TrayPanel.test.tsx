@@ -1,8 +1,8 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { parseDay } from '../lib/day';
-import { initialTimer, pause, start, startRest, tick, type TimerState } from '../lib/timer';
+import { heartbeat, initialTimer, pause, start, startRest, tick, type TimerState } from '../lib/timer';
 import { panelView } from '../lib/tray';
 import { TrayPanel } from './TrayPanel';
 
@@ -231,4 +231,35 @@ it('shows only the available shortcuts and activities with an independent menu b
   rerender(<TrayPanel {...common} view={{ ...view, options: { ...options, sound: false, tasks: false } }} />);
   expect(screen.queryByRole('button', { name: 'Sound' })).toBeNull();
   expect(screen.queryByText('Today’s tasks')).toBeNull();
+});
+
+it('offers Stopwatch discard, sleep-gap recovery prompt, and runaway-stop trim confirmation in TrayPanel', () => {
+  const send = vi.fn();
+  const task = { path: PATH, day: '2026-09-01', line: 1, label: 'draft the weekly review', category: 'code' };
+  const started = start(initialTimer(), AT, { id: 'sw-1', task, mode: 'stopwatch' });
+
+  // 1. Runaway (>= 3h) stop opens trim/log/discard confirmation.
+  const fiveHoursLater = AT + 5 * 60 * 60_000;
+  const runawayView = panelView({ vault: 'demo', today: new Date(AT), path: PATH, day: parseDay(TEXT), text: TEXT, timer: started, unwritten: 0 });
+  const view = render(<TrayPanel view={runawayView} now={fiveHoursLater} send={send} onOpen={vi.fn()} onQuit={vi.fn()} />);
+  fireEvent.click(screen.getByTestId('tray-stop'));
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.getByTestId('tray-runaway-confirm')).toBeVisible();
+  fireEvent.change(screen.getByTestId('tray-runaway-trim-input'), { target: { value: '35' } });
+  fireEvent.click(screen.getByTestId('tray-runaway-trim'));
+  expect(send).toHaveBeenCalledWith({ kind: 'stop-trimmed', minutes: 35 });
+
+  // One-click Discard on active Stopwatch sends cancel.
+  fireEvent.click(screen.getByTestId('tray-discard'));
+  expect(send).toHaveBeenLastCalledWith({ kind: 'cancel' });
+
+  // 2. Sleep-gap recovery prompt offers Keep / Resume / Discard.
+  const slept = tick(heartbeat(started, AT + 45 * 60_000), AT + 5 * 60 * 60_000).state;
+  const sleepView = panelView({ vault: 'demo', today: new Date(AT), path: PATH, day: parseDay(TEXT), text: TEXT, timer: slept, unwritten: 0 });
+  view.rerender(<TrayPanel view={sleepView} now={AT + 5 * 60 * 60_000} send={send} onOpen={vi.fn()} onQuit={vi.fn()} />);
+  expect(screen.getByTestId('tray-sleep-gap')).toHaveTextContent('Paused before Mac slept (45m focused).');
+  fireEvent.click(screen.getByTestId('tray-sleep-keep'));
+  expect(send).toHaveBeenLastCalledWith({ kind: 'stop' });
+  fireEvent.click(screen.getByTestId('tray-sleep-discard'));
+  expect(send).toHaveBeenLastCalledWith({ kind: 'cancel' });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
+  cancel,
   clearTask,
   dismissPendingBreak,
   endRest,
@@ -18,6 +19,7 @@ import {
   start,
   startRest,
   stop,
+  stopTrimmed,
   tick,
   type BreakKind,
   type PendingBlock,
@@ -52,6 +54,8 @@ export interface TimerApi extends TimerView {
   pause: () => void;
   resume: () => void;
   stop: () => void;
+  stopTrimmed: (minutes: number) => void;
+  cancel: () => void;
   startRest: (seconds?: number, kind?: BreakKind) => void;
   endRest: () => void;
   dismissPendingBreak: () => void;
@@ -270,6 +274,8 @@ export function useTimer(deps: TimerDeps, stored: unknown, ready: boolean, enabl
       pause: () => runtime.apply(pause),
       resume: () => runtime.apply(resume),
       stop: () => runtime.apply(stop),
+      stopTrimmed: (minutes) => runtime.apply((state, now) => stopTrimmed(state, now, minutes)),
+      cancel: () => runtime.apply((state) => cancel(state)),
       startRest: (seconds, kind) => runtime.apply((state, now) => startRest(state, now, seconds, kind)),
       endRest: () => runtime.apply(endRest),
       dismissPendingBreak: () => runtime.apply(dismissPendingBreak),

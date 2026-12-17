@@ -233,7 +233,10 @@ body.tray-body {
 }
 
 .tray-side-divider { width: 1px; height: 24px; background: var(--tray-hairline); }
-.tray-now-actions { display: flex; flex: none; align-items: center; gap: 4px; }
+.tray-now-actions { display: flex; flex: none; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.tray-recovery { display: grid; gap: 6px; margin-top: 8px; padding: 7px 9px; border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--hairline-subtle)); border-left: 2.5px solid var(--accent); border-radius: 8px; background: var(--surface-recessed); }
+.tray-recovery-actions, .tray-recovery-trim { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.tray-recovery-trim input { width: 52px; padding: 2px 6px; border: 1px solid var(--tray-hairline); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .tray .tray-now-task {
   margin-top: 6px;

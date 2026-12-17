@@ -11,7 +11,7 @@ import type { TaskChoice } from '../calendar/types';
 import type { TimerApi } from '../calendar/useTimer';
 
 export interface TrayHandlers {
-  timer: Pick<TimerApi, 'pause' | 'resume' | 'stop' | 'startRest' | 'endRest' | 'dismissPendingBreak' | 'skipBreakToFocus'>;
+  timer: Pick<TimerApi, 'pause' | 'resume' | 'stop' | 'stopTrimmed' | 'cancel' | 'startRest' | 'endRest' | 'dismissPendingBreak' | 'skipBreakToFocus'>;
   /** Starts the timer on a task, as the calendar's menu does. */
   onStart: (choice: TaskChoice, how: FocusHow) => void;
   onOpen: (destination: TrayDestination) => void;
@@ -41,6 +41,10 @@ export function runCommand(command: TrayCommand, { timer, onStart, onStale, onOp
       return timer.resume();
     case 'stop':
       return timer.stop();
+    case 'stop-trimmed':
+      return timer.stopTrimmed(command.minutes);
+    case 'cancel':
+      return timer.cancel();
     case 'rest':
       primeChime();
       return timer.startRest();

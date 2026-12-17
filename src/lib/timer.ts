@@ -41,6 +41,10 @@ export const DEFAULT_LONG_BREAK_INTERVAL = 4;
 export const MICRO_PAUSE_SECONDS = 60;
 /** How often a running session is saved, so a crash or a quit loses at most this much. */
 export const HEARTBEAT_SECONDS = 30;
+/** Wall-clock jump indicating macOS slept while a Stopwatch was running (5 minutes). */
+export const SLEEP_GAP_MS = 5 * 60_000;
+/** Stopwatch threshold (3 hours) at which stopping asks whether to log, trim, or discard. */
+export const RUNAWAY_STOPWATCH_SECONDS = 3 * 3600;
 
 /** The task a session logs time on, as it read when the session started. */
 export interface TimerTask {
@@ -81,6 +85,8 @@ export interface Session {
   pausedAt?: number;
   /** The last moment the app was known to be running this session. */
   heartbeat: number;
+  /** Set when a running Stopwatch auto-paused at its last pre-sleep heartbeat after a Mac sleep gap. */
+  sleepGap?: { from: number; to: number };
 }
 
 export interface Rest {
@@ -206,7 +212,7 @@ const clampInterval = (count: number) =>
 const readMelody = (value: unknown): ChimeMelody => (typeof value === 'string' && MELODY_IDS.has(value) ? (value as ChimeMelody) : 'aurora');
 
 /** The part of a session its time is counted from: all the menu bar's panel is sent of it. */
-export type SessionTime = Pick<Session, 'mode' | 'planned' | 'accumulated' | 'segmentStartedAt' | 'pausedAt' | 'stretchStartedAt'>;
+export type SessionTime = Pick<Session, 'mode' | 'planned' | 'accumulated' | 'segmentStartedAt' | 'pausedAt' | 'stretchStartedAt' | 'sleepGap'>;
 
 /** Focus counted so far, in milliseconds: pauses don't count. */
 export const elapsed = (session: Pick<SessionTime, 'accumulated' | 'segmentStartedAt' | 'pausedAt'>, now: number) =>
@@ -374,7 +380,14 @@ export function resume(state: TimerState, now: number): TimerState {
   if (!session || session.pausedAt === undefined) return state;
   const real = now - session.pausedAt >= MICRO_PAUSE_SECONDS * 1000;
   const sealed = real ? seal(state, session, session.pausedAt) : state;
-  const resumed: Session = { ...session, pausedAt: undefined, segmentStartedAt: now, stretchStartedAt: real ? now : session.stretchStartedAt, heartbeat: now };
+  const resumed: Session = {
+    ...session,
+    pausedAt: undefined,
+    sleepGap: undefined,
+    segmentStartedAt: now,
+    stretchStartedAt: real ? now : session.stretchStartedAt,
+    heartbeat: now,
+  };
   return { ...sealed, session: resumed };
 }
 
@@ -383,6 +396,22 @@ export function stop(state: TimerState, now: number): TimerState {
   const session = state.session;
   if (!session) return state;
   return { ...seal(state, session, session.pausedAt ?? now), session: undefined };
+}
+
+/** Ends the session and writes a trimmed stretch of `minutes` (1..MAX_BLOCK_MINUTES) starting at `stretchStartedAt`. */
+export function stopTrimmed(state: TimerState, now: number, minutes: number): TimerState {
+  const session = state.session;
+  if (!session) return state;
+  const clamped = Math.min(MAX_BLOCK_MINUTES, Math.max(1, Math.round(minutes)));
+  const maxEnd = session.pausedAt ?? now;
+  const targetEnd = Math.min(maxEnd, session.stretchStartedAt + clamped * 60_000);
+  return { ...seal(state, session, targetEnd), session: undefined };
+}
+
+/** Discards the active/paused session without sealing or writing any timeblock to Markdown. */
+export function cancel(state: TimerState): TimerState {
+  if (!state.session) return state;
+  return { ...state, session: undefined };
 }
 
 /**
@@ -437,6 +466,18 @@ export function tick(state: TimerState, now: number, nextId?: () => string): { s
       minutes,
       cycleCompleted: completedInCycle,
       cycleTarget: target,
+    };
+  } else if (session && session.mode === 'stopwatch' && session.pausedAt === undefined && now - session.heartbeat >= SLEEP_GAP_MS) {
+    // Mac slept while a Stopwatch was running: auto-pause at the last pre-sleep heartbeat so sleep hours are never logged silently.
+    const cutoff = Math.min(now, Math.max(session.heartbeat, session.segmentStartedAt));
+    next = {
+      ...next,
+      session: {
+        ...session,
+        accumulated: elapsed(session, cutoff),
+        pausedAt: cutoff,
+        sleepGap: { from: cutoff, to: now },
+      },
     };
   } else if (session && session.pausedAt === undefined && now - session.heartbeat >= HEARTBEAT_SECONDS * 1000) {
     next = heartbeat(next, now);
@@ -561,7 +602,15 @@ function readSession(value: unknown): Session | undefined {
   const [startedAt, stretchStartedAt, segmentStartedAt, accumulated, beat] = times;
   if (!task || !id || !mode || startedAt === undefined || stretchStartedAt === undefined || segmentStartedAt === undefined || accumulated === undefined || beat === undefined) return undefined;
   const planned = num(value.planned);
-  return { id, task, mode, planned: mode === 'pomodoro' && planned ? planned : undefined, startedAt, stretchStartedAt, segmentStartedAt, accumulated, pausedAt: num(value.pausedAt), heartbeat: beat };
+  const rawGap = isRecord(value.sleepGap) ? value.sleepGap : undefined;
+  const gapFrom = num(rawGap?.from);
+  const gapTo = num(rawGap?.to);
+  const sleepGap = gapFrom !== undefined && gapTo !== undefined && gapTo >= gapFrom ? { from: gapFrom, to: gapTo } : undefined;
+  return {
+    id, task, mode, planned: mode === 'pomodoro' && planned ? planned : undefined,
+    startedAt, stretchStartedAt, segmentStartedAt, accumulated, pausedAt: num(value.pausedAt), heartbeat: beat,
+    ...(sleepGap ? { sleepGap } : {}),
+  };
 }
 
 function readPending(value: unknown): PendingBlock[] {

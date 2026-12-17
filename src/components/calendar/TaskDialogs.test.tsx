@@ -61,3 +61,12 @@ it('displays cross-midnight logged timeblocks with (+1) and supports inline Edit
   fireEvent.click(screen.getByTestId('delete-block-btn'));
   await waitFor(() => expect(onDeleteBlock).toHaveBeenCalledWith(task.blocks[0]));
 });
+
+it('lets the user recover a task whose logged minutes exceed 1440 down into 0..1440', async () => {
+  const task = parseDay('### Tasks\n- [ ] #daily/code — Runaway task [minutes::1800]\n').tasks[0]!;
+  const save = vi.fn().mockResolvedValue(undefined);
+  render(<EditTask task={task} categories={['code']} onCancel={vi.fn()} onSave={save} />);
+  expect(screen.getByText(/Exceeds 24h/)).toBeVisible();
+  fireEvent.click(screen.getByTestId('edit-task-reset-minutes'));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ words: 'Runaway task', category: 'code', minutes: 0 }, undefined));
+});
