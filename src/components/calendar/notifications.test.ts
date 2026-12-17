@@ -44,7 +44,7 @@ it('retires each break action as soon as another timer surface handles it', () =
   expect(isCurrentBreakAlert(testBreakAlert(4, 300), next)).toBe(true);
 });
 
-it('limits native Start break and Skip actions to the current pending round, vault and day', () => {
+it('limits native Start break and Skip actions to the current pending round and vault, while allowing post-midnight responses', () => {
   const state = initialTimer();
   const day = '2026-12-11', vault = '/copy';
   state.pendingBreak = { kind: 'short', seconds: 360, completedAt: 123, task: { day, vault, line: 1, path: 'day.md', label: 'Review' },
@@ -53,12 +53,15 @@ it('limits native Start break and Skip actions to the current pending round, vau
   const start = { action: 'start-break' as const, round: 123 };
   expect(applyBreakResponse({ ...start, round: 122 }, timer, vault, day)).toBe(false);
   expect(applyBreakResponse(start, timer, '/other', day)).toBe(false);
-  expect(applyBreakResponse(start, timer, vault, '2026-12-12')).toBe(false);
+  // Two days later is stale and ignored.
+  expect(applyBreakResponse(start, timer, vault, '2026-12-13')).toBe(false);
   expect(timer.startRest).not.toHaveBeenCalled();
-  expect(applyBreakResponse(start, timer, vault, day)).toBe(true);
+  // Same day and immediate next civil day (past midnight) both work.
+  expect(applyBreakResponse(start, timer, vault, '2026-12-12')).toBe(true);
   expect(timer.startRest).toHaveBeenCalledWith(360, 'short');
-  expect(applyBreakResponse({ ...start, action: 'skip-break' }, timer, vault, day)).toBe(true);
+  expect(applyBreakResponse({ ...start, action: 'skip-break' }, timer, vault, '2026-12-12')).toBe(true);
   expect(timer.skipBreakToFocus).toHaveBeenCalledOnce();
+  expect(applyBreakResponse(start, timer, vault, day)).toBe(true);
   state.pendingBreak = undefined;
   expect(applyBreakResponse(start, timer, vault, day)).toBe(false);
 });

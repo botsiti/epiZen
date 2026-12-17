@@ -36,10 +36,12 @@ export function confirmedStepLine(text: string, expected: DayTask['subtasks'][nu
   return { line: expected.line, text: text.split(/\r?\n/)[expected.line]! };
 }
 
-/** The last minute of a day. A block that would run past midnight stops here, as in Senioro. */
+/** The last minute of a day (`23:59`). A block may start up to here and wrap past midnight. */
 export const LAST_MINUTE = 24 * 60 - 1;
+/** Maximum unambiguous duration of a single `HH:MM–HH:MM` block (23h 59m). */
+export const MAX_BLOCK_MINUTES = 24 * 60 - 1;
 
-const MINUTES = /\[[ \t]*minutes::([^\]\r\n]*)\]/g;
+const MINUTES = /\[[ \t]*minutes::([^\]\r\n]*)\]/gi;
 
 const length = (block: { start: number; end: number }) => block.end - block.start;
 const range = (start: number, end: number) => `${clock(start)}–${clock(end)}`;
@@ -51,12 +53,16 @@ function split(text: string): { lines: string[]; eol: '\n' | '\r\n' } {
   return { lines: text.split(eol), eol };
 }
 
-/** A start and end in minutes since midnight, cut at 23:59. `undefined` when under a minute. */
+/**
+ * A start and end in minutes since midnight of the starting day. Uninterrupted blocks may cross
+ * midnight (`end` up to `start + MAX_BLOCK_MINUTES`, <= 2878). `undefined` when under a minute.
+ */
 function span(start: number, end: number): { start: number; end: number } | undefined {
   if (!Number.isInteger(start) || !Number.isInteger(end)) throw new Error('A block starts and ends on a whole minute.');
-  if (start < 0 || start > LAST_MINUTE || end < 0 || end > 24 * 60) throw new Error('A block stays inside its day.');
-  const cut = Math.min(end, LAST_MINUTE);
-  return cut - start >= 1 ? { start, end: cut } : undefined;
+  if (start < 0 || start > LAST_MINUTE || end < 0 || end > 48 * 60 || end - start > MAX_BLOCK_MINUTES) {
+    throw new Error('A block starts inside its day and lasts under 24 hours.');
+  }
+  return end - start >= 1 ? { start, end } : undefined;
 }
 
 /**
@@ -74,16 +80,17 @@ function taskAtRef(text: string, lines: string[], task: LineRef): Task {
 }
 
 /**
- * The task's minutes as Senioro counts them: a non-zero `[minutes::N]` is the total; a missing
- * or zero one means the blocks' sum. `field` is false when the line has no minutes field.
+ * The task's minutes: an explicit `[minutes::N]` (including `0`) is always authoritative and
+ * never resurrects old blocks; an absent or empty field falls back to the blocks' sum.
  */
-function minutesOf(line: string, blocks: TimeBlock[]): { total: number; field: boolean } {
+function minutesOf(line: string, blocks: TimeBlock[]): { total: number; field: boolean; explicit?: number } {
   const found = [...line.matchAll(MINUTES)];
   if (found.length > 1) throw new Error('That task has more than one minutes field, so Epizen leaves it to the editor');
   const raw = (found[0]?.[1] ?? '').trim();
   if (raw && !/^\d+$/.test(raw)) throw new Error('That task’s minutes aren’t a whole number, so Epizen leaves it to the editor');
-  const literal = raw ? Number(raw) : 0;
-  return { total: literal > 0 ? literal : blocks.reduce((sum, block) => sum + length(block), 0), field: found.length === 1 };
+  const explicit = raw ? Number(raw) : undefined;
+  const total = explicit !== undefined ? explicit : blocks.reduce((sum, block) => sum + length(block), 0);
+  return { total, field: found.length === 1, explicit };
 }
 
 /** The task line with `[minutes::N]`: the field rewritten, or added before a trailing comment or block id. */

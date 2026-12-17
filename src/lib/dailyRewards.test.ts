@@ -81,3 +81,13 @@ it('uses Unassigned for unknown categories and preserves archived categories’ 
   expect(result.areas.get('social')).toEqual(exactXp(15));
   expect(result.areas.get('unassigned')).toEqual(exactXp(5));
 });
+it('credits a 23:39–00:39 cross-midnight session fully to the starting day and prevents double-counting on the next day', () => {
+  const rules = settings();
+  const days = [
+    { path: '2026-12-17.md', date: '2026-12-17', tasks: parseDay('- [x] Deep work #daily/code [minutes::60]\n    - 23:39–00:39').tasks },
+    { path: '2026-12-18.md', date: '2026-12-18', tasks: parseDay('- [x] Overlapping morning #daily/code [minutes::50]\n    - 00:00–00:50').tasks },
+  ];
+  const result = scoreDailyHistory(days, rules);
+  expect(result.get('2026-12-17.md')?.logged).toBe(60);
+  expect(result.get('2026-12-18.md')?.logged).toBe(11);
+});

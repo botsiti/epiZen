@@ -1,7 +1,7 @@
 import { calendarMoment, calendarZonePreference, systemCalendarZone } from './calendarZone';
 import { formatDate } from './dates';
 import type { DayTask } from './day';
-import { LAST_MINUTE, taskLineFor } from './timeblocks';
+import { LAST_MINUTE, MAX_BLOCK_MINUTES, taskLineFor } from './timeblocks';
 
 // The focus timer, as Senioro runs it (AppController's start, pause, resume, commit and rest),
 // extended with Pomodoro cycles (short & long breaks, auto-start, melodies, notifications and
@@ -205,6 +205,19 @@ export function dayOfKey(key: string): Date {
   const [year, month, day] = key.split('-').map(Number);
   return new Date(year ?? 1970, (month ?? 1) - 1, day ?? 1);
 }
+
+/** True when `taskDay` is `today` or the immediately preceding civil day (post-midnight continuation). */
+export function isRecentDay(taskDay: string, today: string): boolean {
+  if (taskDay === today) return true;
+  const date = dayOfKey(today);
+  date.setDate(date.getDate() - 1);
+  return taskDay === dayKey(date);
+}
+
+function isRecentTaskDay(task: TimerTask, now: number): boolean {
+  const todayIso = calendarMoment(now, task.timeZone ?? systemCalendarZone()).toPlainDate().toString();
+  return isRecentDay(task.day, todayIso);
+}
 const clampMinutes = (minutes: number) => Math.min(CUSTOM_MINUTES.max, Math.max(CUSTOM_MINUTES.min, Math.round(minutes) || CUSTOM_MINUTES.min));
 const clampRest = (seconds: number) => Math.min(2 * 60 * 60, Math.max(10, Math.round(seconds) || DEFAULT_REST));
 const clampLongBreak = (seconds: number) =>
@@ -238,19 +251,17 @@ export function formatSeconds(total: number): string {
 }
 
 /**
- * The wall-clock stretch from `start` to `end` as minutes since midnight of the start's day.
- * Past midnight it stops at 23:59 of that day, and it never holds more minutes than really
- * passed. `undefined` when that is under a minute (SenioroCore's FocusBlockMath.block).
+ * The stretch from `start` to `end` as minutes since midnight of the start's civil day, using
+ * elapsed epoch minutes so cross-midnight and DST transitions never truncate or drop focus time.
+ * `undefined` when under a minute.
  */
 export function blockBetween(start: number, end: number, zone = systemCalendarZone()): { day: string; start: number; end: number } | undefined {
+  const duration = Math.min(MAX_BLOCK_MINUTES, Math.floor((end - start) / 60_000));
+  if (duration < 1) return undefined;
   const from = calendarMoment(start, zone);
-  const to = calendarMoment(end, zone);
   const first = from.hour * 60 + from.minute;
   const day = from.toPlainDate().toString();
-  const sameDay = day === to.toPlainDate().toString();
-  const last = sameDay ? to.hour * 60 + to.minute : end > start ? LAST_MINUTE : first;
-  const cut = Math.min(last, first + Math.max(0, Math.floor((end - start) / 60_000)));
-  return cut - first >= 1 ? { day, start: first, end: cut } : undefined;
+  return { day, start: first, end: first + duration };
 }
 
 /**
@@ -263,13 +274,14 @@ function cappedEnd(session: Session, end: number): number {
   return over > 0 ? end - over : end;
 }
 
-/** The open stretch, from its start to `end`, as a pending block, unless it is under a minute. */
+/** The open stretch, from its start to `end`, as a pending block attributed to `session.task.day`. */
 function seal(state: TimerState, session: Session, end: number): TimerState {
   const block = blockBetween(session.stretchStartedAt, cappedEnd(session, end), session.task.timeZone);
   if (!block) return state;
-  const id = `${session.id}@${block.day}T${block.start}-${block.end}`;
+  const day = session.task.day;
+  const id = `${session.id}@${day}T${block.start}-${block.end}`;
   if (state.pending.some((pending) => pending.id === id)) return state;
-  return { ...state, pending: [...state.pending, { id, task: session.task, ...block }] };
+  return { ...state, pending: [...state.pending, { id, task: session.task, day, start: block.start, end: block.end }] };
 }
 
 /** Records a completed Pomodoro in settings history so visual stats update immediately. */
@@ -279,7 +291,7 @@ function recordPomodoro(state: TimerState, session: Session, end: number): Pomod
   const minutes = Math.max(1, Math.round(session.planned / 60));
   const block = blockBetween(session.stretchStartedAt, effectiveEnd, session.task.timeZone);
   const moment = calendarMoment(effectiveEnd, session.task.timeZone ?? systemCalendarZone());
-  const day = block?.day ?? moment.toPlainDate().toString();
+  const day = session.task.day;
   const endMinute = block?.end ?? moment.hour * 60 + moment.minute;
   const startMinute = block?.start ?? Math.max(0, endMinute - minutes);
   const id = `${session.id}@${day}T${startMinute}-${endMinute}`;
@@ -407,12 +419,9 @@ export function tick(state: TimerState, now: number, nextId?: () => string): { s
     chime = 'rest';
     let autoStartedFocus = false;
     const task = next.lastTask;
-    if (next.prefs.autoStartPomodoro && task && !next.session) {
-      const todayIso = calendarMoment(now, task.timeZone ?? systemCalendarZone()).toPlainDate().toString();
-      if (task.day === todayIso) {
-        next = start(next, now, { id: nextId ? nextId() : `auto-${now}`, task, mode: 'pomodoro', minutes: next.prefs.minutes });
-        autoStartedFocus = true;
-      }
+    if (next.prefs.autoStartPomodoro && task && !next.session && isRecentTaskDay(task, now)) {
+      next = start(next, now, { id: nextId ? nextId() : `auto-${now}`, task, mode: 'pomodoro', minutes: next.prefs.minutes });
+      autoStartedFocus = true;
     }
     event = { kind: 'rest', breakKind: finishedKind, autoStartedFocus, task, nextMinutes: next.prefs.minutes };
   }
@@ -481,8 +490,7 @@ export function skipBreakToFocus(state: TimerState, now: number, id: string): Ti
   const task = state.pendingBreak?.task ?? state.lastTask;
   const cleared: TimerState = { ...state, rest: undefined, pendingBreak: undefined };
   if (!task || state.session) return cleared;
-  const todayIso = calendarMoment(now, task.timeZone ?? systemCalendarZone()).toPlainDate().toString();
-  if (task.day !== todayIso) return cleared;
+  if (!isRecentTaskDay(task, now)) return cleared;
   return start(cleared, now, { id, task, mode: 'pomodoro', minutes: cleared.prefs.minutes });
 }
 
@@ -626,7 +634,7 @@ function readHistory(value: unknown): PomodoroRecord[] {
       id,
       day,
       start: Math.max(0, Math.min(LAST_MINUTE, Math.round(start))),
-      end: Math.max(0, Math.min(24 * 60, Math.round(end))),
+      end: Math.max(0, Math.min(48 * 60, Math.round(end))),
       minutes: clampMinutes(minutes),
       completedAt,
       ...(category ? { category } : {}),

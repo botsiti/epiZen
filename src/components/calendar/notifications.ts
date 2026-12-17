@@ -1,7 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import type { TimerApi } from './useTimer';
 import { timerNotify, type BreakResponse } from '../../lib/api';
-import type { TimerEvent, TimerState } from '../../lib/timer';
+import { isRecentDay, type TimerEvent, type TimerState } from '../../lib/timer';
 
 export interface BreakAlert {
   id: number;
@@ -120,7 +120,7 @@ export function isCurrentBreakAlert(alert: BreakAlert, state: TimerState) {
 export function applyBreakResponse(response: BreakResponse, timer: Pick<TimerApi, 'state' | 'startRest' | 'skipBreakToFocus'>, vault: string | undefined, today: string) {
   const pending = timer.state.pendingBreak;
   if (!timer.state.prefs.breakNotifications || !pending || pending.completedAt !== response.round ||
-    pending.task.vault !== vault || pending.task.day !== today) return false;
+    pending.task.vault !== vault || !isRecentDay(pending.task.day, today)) return false;
   if (response.action === 'start-break') timer.startRest(pending.seconds, pending.kind);
   else if (response.action === 'skip-break') timer.skipBreakToFocus();
   else return false;

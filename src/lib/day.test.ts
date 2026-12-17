@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clock, formatMinutes, parseDay, taskLabel } from './day';
+import { clock, effectiveTaskMinutes, formatMinutes, parseDay, taskLabel } from './day';
 
 // demo-vault/Calendar/2026/days 2026/29.09.2026.md, as it is.
 const DAY = `---
@@ -202,5 +202,29 @@ describe('summary and plan done', () => {
       [false, 'Tag and publish build'],
     ]);
     expect(parsed.tasks[1]?.subtasks).toEqual([]);
+  });
+
+  it('resolves effectiveTaskMinutes consistently: explicit [minutes::0] never resurrects stale blocks, absent field sums valid blocks', () => {
+    const md = `### Tasks
+- [ ] #daily/code — zeroed [minutes::0]
+    - 14:00–19:00
+- [ ] #daily/code — blocks only
+    - 23:39–00:39
+- [ ] #daily/code — invalid blocks
+    - 25:99–26:00
+    - 12:60–13:00
+    - 23:39–23:39
+    - 23:59–00:59
+`;
+    const parsed = parseDay(md);
+    expect(parsed.tasks[0]?.explicitMinutes).toBe(0);
+    expect(parsed.tasks[0]?.minutes).toBeUndefined();
+    expect(effectiveTaskMinutes(parsed.tasks[0]!)).toBe(0);
+    expect(parsed.tasks[1]?.explicitMinutes).toBeUndefined();
+    expect(parsed.tasks[1]?.minutes).toBe(60);
+    expect(parsed.tasks[1]?.blocks).toEqual([{ start: 23 * 60 + 39, end: 24 * 60 + 39, line: 4 }]);
+    expect(parsed.tasks[2]?.blocks).toEqual([{ start: 23 * 60 + 59, end: 24 * 60 + 59, line: 9 }]);
+    expect(parsed.tasks[2]?.minutes).toBe(60);
+    expect(parsed.totals.logged).toBe(120);
   });
 });

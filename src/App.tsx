@@ -126,8 +126,8 @@ import { addDays, addMonths, formatDate, parseDate, startOfMonth, today } from '
 import { parseDay } from './lib/day';
 import { createDailyNoteReader } from './lib/dailyNoteIndex';
 import { addTask } from './lib/edits';
-import { addBlock, addTaskWithBlock, findTask, focusIdOf, hasTask, newTaskLabel } from './lib/timeblocks';
-import { dayKey, dayOfKey, type PendingBlock } from './lib/timer';
+import { addBlock, findTask, focusIdOf, hasTask, newTaskLabel } from './lib/timeblocks';
+import { dayKey, isRecentDay, type PendingBlock } from './lib/timer';
 import type { GraphNode } from './lib/graph';
 import { buildVaultGraph } from './lib/graphData';
 import { DEFAULT_LIFETIME_YEARS, parseBirthDate, validLifetimeYears } from './lib/home';
@@ -235,7 +235,9 @@ export function App() {
   const tab = activeTab(ws);
   const view = currentView(tab);
   const main = useRef<HTMLElement>(null);
-  const now = useToday();
+  const calendarTimeZone = useMemo(() => calendarZonePreference(settings.calendarTimeZone), [settings.calendarTimeZone]);
+  const now = useToday(calendarTimeZone);
+  const focusToday = now;
 
   useEffect(() => {
     let cancelled = false;
@@ -729,8 +731,6 @@ export function App() {
   // A day, week or month's note: the one it has, or one created with built-in starting text.
   // The calendar and the timer use this too, without opening the note.
   const changeNote = useNoteWriter(vault, texts, noteSaved);
-  const calendarTimeZone = useMemo(() => calendarZonePreference(settings.calendarTimeZone), [settings.calendarTimeZone]);
-  const focusToday = useToday(calendarTimeZone);
   const { create: createPeriodFile, newDayText, pending: missedImport, retry: retryImport, dismiss: dismissImport, retrying: retryingImport } =
     useDailyCalendarImport(vault, plugins.periodic && plugins.calendar, importRules, categories, calendarTimeZone, changeNote, periodic, recognition, occurrenceNotes);
   const ensurePeriodic = useCallback(
@@ -909,25 +909,17 @@ export function App() {
   useEffect(() => {
     editing.current = editingPath;
   }, [editingPath]);
-  // A finished stretch of focus goes under its task in its day's note. A stretch that began
-  // after midnight goes to that day's note, under the same task, added there if it isn't yet.
+  // Every stretch of an active session belongs to the task and daily note it started on,
+  // even after crossing midnight (including post-midnight pause/resume). Never duplicate tasks onto the next day.
   const writeBlock = useCallback(
     async (block: PendingBlock) => {
       if (!vault) throw new Error('no vault is open');
       if (block.task.vault !== vault) throw new Error('it was timed in another vault');
-      const own = block.day === block.task.day;
-      const date = dayOfKey(block.day);
-      const target = own ? block.task.path : (periodicNotes.get(periodKey('day', date)) ?? periodicPath('day', date, periodic));
+      const target = block.task.path;
       if (target === editing.current) throw new Error('its note is open in the editor; it goes in when you switch to reading mode');
-      const edit = (text: string) =>
-        own || hasTask(text, block.task)
-          ? addBlock(text, findTask(text, block.task), block.start, block.end)
-          : addTaskWithBlock(text, block.task.category ?? 'other', block.task.label, block.start, block.end);
-      // The task's own note is never created again if it has gone.
-      if (own) await changeNote(target, edit);
-      else await changeDay(date, edit);
+      await changeNote(target, (text) => addBlock(text, findTask(text, block.task), block.start, block.end));
     },
-    [changeDay, changeNote, periodic, periodicNotes, vault],
+    [changeNote, vault],
   );
   const [breakAlert, setBreakAlert] = useState<BreakAlert>();
   const breakAlertSeq = useRef(0);
@@ -1234,7 +1226,7 @@ export function App() {
     home: () => go(HOME),
     bases: () => go({ kind: 'new', item: 'base', folder: creationFolder(preferences.fileDefaults, 'note', currentNote) }),
     editingToolbar: () => go({ kind: 'settings', section: 'editor' }),
-    periodic: () => openPeriodicOrSay('day', today()),
+    periodic: () => openPeriodicOrSay('day', now),
     search: () => { setLeftOpen(true); setFinder({ mode: 'search' }); },
     language: () => {
       setAgentLanguage((previous) => ({ dateIso: formatDate(now, 'YYYY-MM-DD'), focus: { token: (previous?.focus.token ?? 0) + 1 } }));
@@ -1397,7 +1389,7 @@ export function App() {
             }}
             onStartNext={() => {
               const last = timer.state.lastTask;
-              if (last && last.vault === vault && last.day === dayKey(focusToday)) {
+              if (last && last.vault === vault && isRecentDay(last.day, dayKey(focusToday))) {
                 timer.start(last, 'pomodoro', timer.state.prefs.minutes);
               }
             }}

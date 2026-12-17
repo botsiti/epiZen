@@ -134,7 +134,7 @@ export function createSession(ports: Ports, access: Access) {
     if (tool === 'epizen_week') {
       exact(args, 'date image');
       if (args.image !== undefined && typeof args.image !== 'boolean') throw new Error('Specify image as true or false.');
-      const summary = weekSummary(work, relative(args.date, context.now));
+      const summary = weekSummary(work, relative(args.date, context.now, context.calendarTimeZone));
       return { ...summary, ...(args.image === true ? { image: ports.render(summary) } : {}) };
     }
     if (tool === 'epizen_query') exact(args, 'operation fields');
@@ -201,7 +201,7 @@ export function createSession(ports: Ports, access: Access) {
     if (receipts.size >= 256) throw new Error('Reconnect to start a new session.');
     if ('date' in fields && fields.date !== '' && operation !== 'log_media') {
       const now = operation === 'plan_block' ? calendarDay(context.now.getTime(), context.calendarTimeZone ?? systemCalendarZone()) : context.now;
-      fields.date = iso(relative(fields.date, now));
+      fields.date = iso(relative(fields.date, now, context.calendarTimeZone));
     }
     let planned: ToolResult = {};
     const file = operation === 'organize_note' ? organize(work, fields) : undefined;
@@ -214,7 +214,7 @@ export function createSession(ports: Ports, access: Access) {
       let seed: string | undefined;
       if (!available(work, operation)) throw new Error('Enable the required Core Plugin first.');
       if (operation === 'log_habit' || operation === 'check_in') {
-        const date = relative(fields.date, context.now);
+        const date = relative(fields.date, context.now, context.calendarTimeZone);
         const path = periodDestination(context, 'day', date);
         allowedPath(path);
         if (!context.texts.has(path)) seed = await ports.newDayText?.(date);

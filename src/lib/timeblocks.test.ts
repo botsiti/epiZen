@@ -58,9 +58,11 @@ describe('addBlock', () => {
     expect(addBlock(comment, ref(comment, 1), 60, 90)).toBe('### Tasks\n- [ ] #daily/code — x [minutes::30] <!-- focus-id: 1 -->\n    - 01:00–01:30\n');
   });
 
-  it('counts blocks under [minutes::0] as the total, as Senioro does', () => {
-    const zero = '### Tasks\n- [ ] #daily/code — backend [minutes::0]\n    - 09:00–09:42\n';
-    expect(lines(addBlock(zero, ref(zero, 1), min(10, 5), min(10, 47)))[1]).toBe('- [ ] #daily/code — backend [minutes::84]');
+  it('honors explicit [minutes::0] instead of resurrecting stale blocks, and falls back to blocks only when the field is absent', () => {
+    const zero = '### Tasks\n- [ ] #daily/code — backend [minutes::0]\n    - 14:00–19:00\n';
+    expect(lines(addBlock(zero, ref(zero, 1), min(10, 5), min(10, 20)))[1]).toBe('- [ ] #daily/code — backend [minutes::15]');
+    const missing = '### Tasks\n- [ ] #daily/code — backend\n    - 09:00–09:42\n';
+    expect(lines(addBlock(missing, ref(missing, 1), min(10, 5), min(10, 47)))[1]).toBe('- [ ] #daily/code — backend [minutes::84]');
   });
 
   it('skips a range the task already has, and a block under a minute', () => {
@@ -68,9 +70,22 @@ describe('addBlock', () => {
     expect(addBlock(DAY, ref(DAY, 5), min(12, 0), min(12, 0))).toBe(DAY);
   });
 
-  it('cuts a block at 23:59 of its day', () => {
-    expect(lines(addBlock(DAY, ref(DAY, 10), min(23, 30), 24 * 60))[11]).toBe('    - 23:30–23:59');
-    expect(() => addBlock(DAY, ref(DAY, 10), min(23, 30), 25 * 60)).toThrow(/inside its day/);
+  it('preserves uninterrupted blocks crossing midnight without truncating at 23:59', () => {
+    const toMidnight = addBlock(DAY, ref(DAY, 10), min(23, 30), 24 * 60);
+    expect(lines(toMidnight)[10]).toBe('- [ ] #daily/book — read [minutes::30]');
+    expect(lines(toMidnight)[11]).toBe('    - 23:30–00:00');
+    const crossHour = addBlock(DAY, ref(DAY, 10), min(23, 39), min(24, 39));
+    expect(lines(crossHour)[10]).toBe('- [ ] #daily/book — read [minutes::60]');
+    expect(lines(crossHour)[11]).toBe('    - 23:39–00:39');
+    expect(parseDay(crossHour).tasks[3]?.blocks).toEqual([{ start: min(23, 39), end: min(24, 39), line: 11 }]);
+    const at2359 = addBlock(DAY, ref(DAY, 10), min(23, 59), min(24, 59));
+    expect(lines(at2359)[10]).toBe('- [ ] #daily/book — read [minutes::60]');
+    expect(lines(at2359)[11]).toBe('    - 23:59–00:59');
+    // Replaying the same cross-midnight range is idempotent.
+    expect(addBlock(crossHour, ref(crossHour, 10), min(23, 39), min(24, 39))).toBe(crossHour);
+    // Rejects blocks >= 24h or starting outside 00:00–23:59.
+    expect(() => addBlock(DAY, ref(DAY, 10), min(10, 0), min(10, 0) + 24 * 60)).toThrow(/under 24 hours/);
+    expect(() => addBlock(DAY, ref(DAY, 10), 24 * 60, 24 * 60 + 30)).toThrow(/starts inside its day/);
   });
 
   it('keeps CRLF line endings, and keeps the task’s own indent', () => {

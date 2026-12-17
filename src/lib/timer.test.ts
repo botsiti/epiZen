@@ -153,14 +153,29 @@ describe('the timer', () => {
     expect(resetCycle(done.state).cycleCount).toBe(0);
   });
 
-  it('does not auto-start a next Pomodoro across midnight onto yesterday’s task', () => {
+  it('continues an active Pomodoro cycle across midnight onto the starting task, but ignores tasks from earlier days', () => {
     let state = setPrefs(initialTimer(), { minutes: 20, rest: 300, autoStartBreak: true, autoStartPomodoro: true });
     state = start(state, at(23, 38), { id: 'late', task: TASK, mode: 'pomodoro', minutes: 20 });
     const rested = tick(state, at(23, 58)).state;
-    const afterMidnight = tick(rested, at(0, 5, 0, 28));
+    const afterMidnight = tick(rested, at(0, 5, 0, 28), () => 'next-round');
     expect(afterMidnight.chime).toBe('rest');
-    expect(afterMidnight.event).toMatchObject({ kind: 'rest', autoStartedFocus: false });
-    expect(afterMidnight.state.session).toBeUndefined();
+    expect(afterMidnight.event).toMatchObject({ kind: 'rest', autoStartedFocus: true });
+    expect(afterMidnight.state.session).toMatchObject({ id: 'next-round', task: TASK });
+    // Two days later is stale and does not auto-start.
+    const stale = tick(rested, at(0, 5, 0, 29), () => 'stale-round');
+    expect(stale.event).toMatchObject({ kind: 'rest', autoStartedFocus: false });
+    expect(stale.state.session).toBeUndefined();
+    // Skipping a waiting break past midnight continues the active task cleanly.
+    let waiting = setPrefs(initialTimer(), { minutes: 60, rest: 300, autoStartBreak: false });
+    waiting = start(waiting, at(23, 39), { id: 'cross', task: TASK, mode: 'pomodoro', minutes: 60 });
+    const finished = tick(waiting, at(0, 39, 0, 28)).state;
+    expect(finished.pendingBreak?.task).toEqual(TASK);
+    const skipped = skipBreakToFocus(finished, at(0, 40, 0, 28), 'round-2');
+    expect(skipped.session).toMatchObject({ id: 'round-2', task: TASK, mode: 'pomodoro' });
+    // Stale skip two days later clears instead of starting.
+    const staleSkip = skipBreakToFocus(finished, at(0, 40, 0, 29), 'round-stale');
+    expect(staleSkip.session).toBeUndefined();
+    expect(staleSkip.pendingBreak).toBeUndefined();
   });
 
   it('counts a pomodoro’s pauses out of its round, and seals it where the round was reached', () => {
@@ -237,17 +252,38 @@ describe('the timer', () => {
     expect(block).toMatchObject({ task, day: task.day, start: 15, end: 40 });
   });
 
-  it('cuts a stretch past midnight at 23:59 of the day it began', () => {
-    const late = start(initialTimer(), at(23, 30), { id: 's3', task: TASK, mode: 'stopwatch' });
-    expect(blocks(stop(late, at(0, 20, 0, 28)))).toEqual([['2026-10-27', min(23, 30), min(23, 59)]]);
-    expect(blockBetween(at(23, 59, 30), at(0, 0, 40, 28))).toBeUndefined();
-    expect(blockBetween(at(23, 58, 30), at(0, 0, 10, 28))).toEqual({ day: '2026-10-27', start: min(23, 58), end: min(23, 59) });
-    // A stretch that begins after midnight belongs to the new day.
-    const resumed = resume(pause(late, at(23, 50)), at(0, 10, 0, 28));
-    expect(blocks(stop(resumed, at(0, 40, 0, 28)))).toEqual([
-      ['2026-10-27', min(23, 30), min(23, 50)],
-      ['2026-10-28', min(0, 10), min(0, 40)],
+  it('credits uninterrupted cross-midnight focus sessions (23:39→00:39, 23:59→00:59) and post-midnight resumes to the starting day', () => {
+    // Uninterrupted Stopwatch 23:39 → 00:39 (60m) stays on 2026-10-27.
+    const lateSw = start(initialTimer(), at(23, 39), { id: 's3', task: TASK, mode: 'stopwatch' });
+    expect(blocks(stop(lateSw, at(0, 39, 0, 28)))).toEqual([['2026-10-27', min(23, 39), min(24, 39)]]);
+    // Uninterrupted 60m Pomodoro 23:39 → 00:39 credits full 60m to 2026-10-27.
+    const latePomo = start(initialTimer(), at(23, 39), { id: 'p-cross', task: TASK, mode: 'pomodoro', minutes: 60 });
+    expect(blocks(tick(latePomo, at(0, 39, 0, 28)).state)).toEqual([['2026-10-27', min(23, 39), min(24, 39)]]);
+    // Starting at 23:59 → 00:59 logs full 60m instead of being dropped.
+    const at2359 = start(initialTimer(), at(23, 59), { id: 's4', task: TASK, mode: 'stopwatch' });
+    expect(blocks(stop(at2359, at(0, 59, 0, 28)))).toEqual([['2026-10-27', min(23, 59), min(24, 59)]]);
+    // Sub-minute vs 1-minute cross-midnight boundary.
+    expect(blockBetween(at(23, 59, 30), at(0, 0, 40, 28))).toEqual({ day: '2026-10-27', start: min(23, 59), end: 24 * 60 });
+    expect(blockBetween(at(23, 59, 30), at(0, 0, 10, 28))).toBeUndefined();
+    // Pausing >= 60s after midnight and resuming keeps ALL stretches bound to the starting task's day (no next-day duplication).
+    const resumed = resume(pause(lateSw, at(0, 5, 0, 28)), at(0, 7, 0, 28));
+    expect(blocks(stop(resumed, at(0, 39, 0, 28)))).toEqual([
+      ['2026-10-27', min(23, 39), min(24, 5)],
+      ['2026-10-27', min(0, 7), min(0, 39)],
     ]);
+  });
+
+  it('preserves exact elapsed minutes across DST Fall-Back and Spring-Forward transitions', () => {
+    // America/New_York Fall-Back on 2026-11-01: 01:30 EDT (05:30Z) → 01:30 EST (06:30Z) = 60 real minutes.
+    const fallStart = Date.parse('2026-11-01T05:30:00Z');
+    const fallEnd60 = Date.parse('2026-11-01T06:30:00Z');
+    const fallEnd45 = Date.parse('2026-11-01T06:15:00Z');
+    expect(blockBetween(fallStart, fallEnd60, 'America/New_York')).toEqual({ day: '2026-11-01', start: min(1, 30), end: min(2, 30) });
+    expect(blockBetween(fallStart, fallEnd45, 'America/New_York')).toEqual({ day: '2026-11-01', start: min(1, 30), end: min(2, 15) });
+    // America/New_York Spring-Forward on 2026-03-08: 01:30 EST (06:30Z) → 03:30 EDT (07:30Z) = 60 real minutes (not 120m).
+    const springStart = Date.parse('2026-03-08T06:30:00Z');
+    const springEnd60 = Date.parse('2026-03-08T07:30:00Z');
+    expect(blockBetween(springStart, springEnd60, 'America/New_York')).toEqual({ day: '2026-03-08', start: min(1, 30), end: min(2, 30) });
   });
 
   it('reads a day key back into its day', () => {
