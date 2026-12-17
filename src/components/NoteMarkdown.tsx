@@ -83,10 +83,10 @@ const components: Components = {
     if (embed?.kind !== 'embed') {
       const target = markdownLinkTarget(typeof src === 'string' ? src : undefined, path);
       const local = target && resolveLink(target, files, path);
-      return local && local.kind === 'image' ? <VaultImage path={local.path} alt={alt ?? local.path} /> : <span className="embed-missing">{alt}</span>;
+      return local && local.kind === 'image' ? <VaultImage path={local.path} alt={alt ?? local.path} lazy /> : <span className="embed-missing">{alt}</span>;
     }
     const file = resolveLink(embed.target, files, path);
-    if (file?.kind === 'image') return <VaultImage path={file.path} alt={alt ?? embed.target} width={width ? Number(width) : undefined} />;
+    if (file?.kind === 'image') return <VaultImage path={file.path} alt={alt ?? embed.target} width={width ? Number(width) : undefined} lazy />;
     if (file?.kind === 'base') return <ErrorBoundary label="This base"><BaseDocument key={file.path} embedded path={file.path} from={path} defaultView={typeof node?.properties.dataBaseView === 'string' ? node.properties.dataBaseView : undefined} onOpenLink={onOpenLink} onRecover={onRecoverBase ?? bases?.onRecover} /></ErrorBoundary>;
     return <EmbedLink target={embed.target} found={Boolean(file)} onOpen={(newTab) => onOpenLink(embed.target, path, newTab)} />;
   },

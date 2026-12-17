@@ -1,6 +1,6 @@
 import { metricColor, metricMean, metricStatus } from '../../lib/metricStatus';
 import { useMemo, useState } from 'react';
-import { day, formatDate, startOfMonth, addMonths } from '../../lib/dates';
+import { day, formatDate, startOfMonth } from '../../lib/dates';
 import { formatMinutes } from '../../lib/day';
 import { readMonthlySection, spendingLabel } from '../../lib/monthlyReview';
 import { DEFAULT_LIFETIME_YEARS, memento } from '../../lib/home';
@@ -21,16 +21,21 @@ export interface SummariesProps {
 /** Each month has its own note and a rollup of its daily notes; nothing here writes to the vault. */
 export function Summaries({ today, days, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, monthOf, onOpenPeriod, scales = {} }: SummariesProps) {
   const [year, setYear] = useState(today.getFullYear());
-  const rows = useMemo(() => Array.from({ length: 12 }, (_, index) => {
-    const month = day(year, index, 1);
-    const end = addMonths(month, 1);
-    const total = rollup(days.filter(({ date }) => date >= month && date < end));
-    const note = monthOf(month);
-    const summary = note.text === undefined ? undefined : readMonthlySection(note.text, 'summary');
-    const decisions = note.text === undefined ? undefined : readMonthlySection(note.text, 'decisions');
-    const spending = note.text === undefined ? undefined : readMonthlySection(note.text, 'spending');
-    return { month, total, note, summary, decisions, spending };
-  }), [year, days, monthOf]);
+  const rows = useMemo(() => {
+    const buckets: DayEntry[][] = Array.from({ length: 12 }, () => []);
+    for (const entry of days) {
+      if (entry.date.getFullYear() === year) buckets[entry.date.getMonth()]!.push(entry);
+    }
+    return Array.from({ length: 12 }, (_, index) => {
+      const month = day(year, index, 1);
+      const total = rollup(buckets[index]!);
+      const note = monthOf(month);
+      const summary = note.text === undefined ? undefined : readMonthlySection(note.text, 'summary');
+      const decisions = note.text === undefined ? undefined : readMonthlySection(note.text, 'decisions');
+      const spending = note.text === undefined ? undefined : readMonthlySection(note.text, 'spending');
+      return { month, total, note, summary, decisions, spending };
+    });
+  }, [year, days, monthOf]);
   const { spans, life } = memento(today, birthDate, lifetimeYears);
 
   return <div className="periodic-frame summaries" data-testid="summaries-page">

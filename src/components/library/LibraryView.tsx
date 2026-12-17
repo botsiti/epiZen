@@ -113,7 +113,11 @@ const results = (n: number) => `${n} ${n === 1 ? 'result' : 'results'}`;
  */
 export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onLayout, hidden, onHidden, filters, onFilters, filterError, onRetryFilters, today, podcastArtwork, sources = DEFAULT_SOURCES, onOpenNote, onCreated, onChanged, onDelete }: Props) {
   // Videos are read as pages, not shelved here: the library is what is rated and added.
-  const kinds = SHELVED_KINDS.map((kind) => ({ ...kindSpec(kind), source: kind === 'video' ? undefined : sources[kind] }));
+  const kinds = useMemo(
+    () => SHELVED_KINDS.map((kind) => ({ ...kindSpec(kind), source: kind === 'video' ? undefined : sources[kind] })),
+    [sources],
+  );
+  const tabLabels = useMemo(() => [ALL, ...kinds.map((candidate) => candidate.tab)], [kinds]);
   const spec = tab === 'all' ? undefined : kinds.find((candidate) => candidate.kind === tab);
   const shownTab: LibraryTab = spec?.kind ?? 'all';
   const [choice, setChoice] = useState<Choice>(() => chosen.get(shownTab) ?? { sort: 'recent' });
@@ -147,35 +151,50 @@ export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onL
   };
 
   const everything = useMemo(() => allEntries(library), [library]);
-  const onKinds = new Set(activeFilters.kinds ?? []);
+  const onKinds = useMemo(() => new Set(activeFilters.kinds ?? []), [activeFilters.kinds]);
   const entries = spec ? (library.get(spec.kind) ?? NONE) : everything;
   // On All, the kinds narrow the covers, the list and the calendar, as the genre does; the hero counts everything.
-  const listed = spec ? entries : allEntries(library, onKinds);
-  const stats = libraryStats(entries, today);
-  const filtered = filterEntries(entries, activeFilters, shownTab, today);
+  const listed = useMemo(() => (spec ? entries : allEntries(library, onKinds)), [spec, entries, library, onKinds]);
+  const stats = useMemo(() => libraryStats(entries, today), [entries, today]);
+  const filtered = useMemo(() => filterEntries(entries, activeFilters, shownTab, today), [entries, activeFilters, shownTab, today]);
   const selectedGenres = activeFilters.genres?.[shownTab] ?? [];
-  const genres = genreCounts(filterEntries(entries, activeFilters, shownTab, today, 'genres')).slice(0, 12);
+  const filterGenres = useMemo(
+    () => genreCounts(filterEntries(entries, activeFilters, shownTab, today, 'genres')),
+    [entries, activeFilters, shownTab, today],
+  );
+  const genres = useMemo(() => filterGenres.slice(0, 12), [filterGenres]);
   const list = layout === 'list';
   const search = choice.search ?? '';
   // The covers are the latest few; the list is all of them, sorted and searched.
   const direction = choice.direction ?? sortDirection(choice.sort);
-  const rules: LibrarySort[] = [{ field: choice.sort, direction }, ...(choice.secondary ? [choice.secondary] : choice.sort === 'recent' ? [{ field: 'rating', direction: 'desc' } as LibrarySort] : [])];
-  const shown = sortLibrary(searchEntries(filtered, search), rules);
+  const rules = useMemo<LibrarySort[]>(
+    () => [{ field: choice.sort, direction }, ...(choice.secondary ? [choice.secondary] : choice.sort === 'recent' ? [{ field: 'rating', direction: 'desc' } as LibrarySort] : [])],
+    [choice.sort, direction, choice.secondary],
+  );
+  const searched = useMemo(() => searchEntries(filtered, search), [filtered, search]);
+  const shown = useMemo(() => sortLibrary(searched, rules), [searched, rules]);
   const limit = choice.limit ?? LIST_PAGE_SIZE;
   const sortBy = (sort: SortOrder) => choose({ ...choice, sort, direction: sort === choice.sort ? (direction === 'asc' ? 'desc' : 'asc') : sortDirection(sort), limit: LIST_PAGE_SIZE });
   const coverKey = JSON.stringify([shownTab, activeFilters, choice.sort, direction, choice.secondary]);
   const covers = more?.key === coverKey ? more.count : LATEST;
-  const latest = list ? NONE : shown.slice(0, covers);
+  const latest = useMemo(() => (list ? NONE : shown.slice(0, covers)), [list, shown, covers]);
   const adder = adding ? kindSpec(adding) : undefined;
   // Those in view a cover can be looked up for: all that are filtered (and searched) to, not only the latest.
-  const coverless = shown.filter((entry) => !entry.cover && kindSpec(entry.kind).source);
+  const coverless = useMemo(() => shown.filter((entry) => !entry.cover && kindSpec(entry.kind).source), [shown]);
   const count = list ? (shown.length > limit ? `Showing ${limit} of ${shown.length}` : results(shown.length)) : coversCount({ by: choice.sort, reverse: direction !== sortDirection(choice.sort) }, latest.length, shown.length, spec);
   const rating = activeFilters.rating;
   const minimumRating = rating && rating !== 'unrated' ? rating.min : undefined;
   const summary = [...onKinds].map((kind) => kindSpec(kind).tab).concat(selectedGenres, activeFilters.years ?? [], minimumRating !== undefined ? [`Rating ≥ ${minimumRating}`] : [], rating === 'unrated' ? ['Not rated'] : []).join(' · ') || undefined;
-  const kindChoices = filterEntries(everything, activeFilters, 'all', today, 'kinds');
-  const filterKinds: [MediaKind, number][] = SHELVED_KINDS.map((kind) => [kind, kindChoices.filter((entry) => entry.kind === kind).length]);
-  const filterGenres = genreCounts(filterEntries(entries, activeFilters, shownTab, today, 'genres'));
+  const filterKinds = useMemo<[MediaKind, number][]>(() => {
+    const kindChoices = filterEntries(everything, activeFilters, 'all', today, 'kinds');
+    const counts = new Map<MediaKind, number>();
+    for (const entry of kindChoices) counts.set(entry.kind, (counts.get(entry.kind) ?? 0) + 1);
+    return SHELVED_KINDS.map((kind) => [kind, counts.get(kind) ?? 0]);
+  }, [everything, activeFilters, today]);
+  const kindCountList = useMemo(() => kindCounts(library), [library]);
+  const yearList = useMemo(() => libraryYears(listed), [listed]);
+  const datedYearList = useMemo(() => datedYears(entries), [entries]);
+  const decadeList = useMemo(() => releaseDecades(entries), [entries]);
 
   return (
     <div className="periodic-frame library-frame" data-testid="library" data-tab={shownTab} data-layout={layout} onContextMenu={(event) => {
@@ -211,7 +230,7 @@ export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onL
       </header>
 
       <Tabs
-        tabs={[ALL, ...kinds.map((candidate) => candidate.tab)]}
+        tabs={tabLabels}
         active={spec?.tab ?? ALL}
         onChange={(name) => onTab(kinds.find((candidate) => candidate.tab === name)?.kind ?? 'all')}
       />
@@ -219,21 +238,21 @@ export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onL
       {entries.length === 0 ? (
         spec ? <Empty spec={spec} onAdd={() => setAdding(spec.kind)} /> : <EmptyAll onAdd={setAdding} />
       ) : (
-        <div className="tab-panel" key={shownTab}>
+        <div className="tab-panel">
           <LibraryToolbar
             layout={layout}
             onLayout={showAs}
             count={count}
             summary={onFilters ? undefined : summary}
             spec={spec}
-            kinds={kindCounts(library)}
+            kinds={kindCountList}
             onKinds={onKinds}
             onToggleKind={(kind) => changeFilters({ ...activeFilters, kinds: onKinds.has(kind) ? [...onKinds].filter((other) => other !== kind) : [...onKinds, kind] })}
             genres={genres}
             selectedGenres={selectedGenres}
             onGenres={(next) => changeFilters({ ...activeFilters, genres: { ...activeFilters.genres, [shownTab]: next } })}
             onClear={() => { choose({ sort: choice.sort, direction, secondary: choice.secondary }); changeFilters({ period: 'all' }); }}
-            years={libraryYears(listed)} selectedYears={activeFilters.years ?? []} onYears={(years) => changeFilters({ ...activeFilters, period: years.length ? 'all' : activeFilters.period, years })}
+            years={yearList} selectedYears={activeFilters.years ?? []} onYears={(years) => changeFilters({ ...activeFilters, period: years.length ? 'all' : activeFilters.period, years })}
             minimumRating={minimumRating} ratingFilterPresent={Boolean(rating && (rating === 'unrated' || rating.min !== undefined || rating.max !== undefined))} onMinimumRating={(minimumRating) => { const next = { ...activeFilters }; if (minimumRating === undefined) delete next.rating; else next.rating = { min: minimumRating }; changeFilters(next); }}
             direction={direction} onDirection={(next) => choose({ ...choice, direction: next })}
             secondary={choice.secondary} onSecondary={(secondary) => choose({ ...choice, secondary })}
@@ -246,7 +265,7 @@ export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onL
             onSearch={(next) => choose({ ...choice, search: next })}
           />
 
-          {onFilters && <FilterBar filters={activeFilters} onFilters={changeFilters} tab={shownTab} spec={spec} years={datedYears(entries)} decades={releaseDecades(entries)} kinds={filterKinds} genres={filterGenres} />}
+          {onFilters && <FilterBar filters={activeFilters} onFilters={changeFilters} tab={shownTab} spec={spec} years={datedYearList} decades={decadeList} kinds={filterKinds} genres={filterGenres} />}
           {filterError && <p className="library-filter-error" role="alert">Couldn't save these filters: {filterError} {onRetryFilters && <button type="button" className="quiet-button" onClick={onRetryFilters}>Retry saving</button>}</p>}
 
           {coverless.length > 0 && (

@@ -8,6 +8,7 @@ import { WorkspaceCommands } from './components/workspace/WorkspaceCommands';
 import { CORE_PLUGINS, type PluginId } from './lib/pluginCatalog';
 import { editorPreferences } from './lib/editorPreferences';
 import { AutosaveRecovery } from './components/useAutosave';
+import { setVaultImageScope } from './components/useVaultImage';
 import { applyHabitRewards } from './lib/habitRewards';
 import { checkWallpaper } from './components/settings/checkWallpaper';
 import { LiveWallpaper } from './components/settings/WallpaperMedia';
@@ -183,6 +184,7 @@ export function App() {
   const [setup, setSetup] = useState<'existing' | 'create'>();
   const [status, setStatus] = useState<VaultStatus>();
   const vault = status?.state === 'open' ? status.root : undefined;
+  useEffect(() => { setVaultImageScope(vault); }, [vault]);
   const [files, setFiles] = useState<VaultFile[]>([]);
   const [fileMeta, setFileMeta] = useState<ReadonlyMap<string, FileMeta>>(() => new Map());
   const [folders, setFolders] = useState<string[]>([]);
