@@ -12,11 +12,63 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  verify-js:
+    name: verify-js
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - name: Cache ESLint and TypeScript incremental state
+        uses: actions/cache@v5
+        with:
+          path: |
+            node_modules/.cache/eslint
+            node_modules/.cache/tsc
+          key: js-lint-tsc-${{ runner.os }}-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json', 'e2e/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            js-lint-tsc-${{ runner.os }}-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json', 'e2e/tsconfig.json') }}-
+            js-lint-tsc-${{ runner.os }}-
+
+      - name: Verify release version and notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          npm run version:check
+          VERSION=$(node -p "require('./package.json').version")
+          test "$TAG" = "v$VERSION"
+          test -s "releases/$VERSION.md"
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: TypeScript check
+        run: npm run typecheck
+
+      - name: Vitest
+        run: npm run test
+
+      - name: MCP connector tests
+        run: python3 scripts/test-epizen-mcp.py
+
+      - name: Verify demo-vault untouched
+        run: |
+          git diff --exit-code -- demo-vault
+          test -z "$(git status --porcelain --untracked-files=all -- demo-vault)"
+
+  build:
+    name: build-macos
     runs-on: macos-26
     timeout-minutes: 60
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,6 +85,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+          shared-key: epizen-rust-v1
       - run: npm ci
       - name: Verify release version and integrated commit
         env:
@@ -43,7 +96,10 @@ jobs:
           test "$TAG" = "v$VERSION"
           test -s "releases/$VERSION.md"
           git merge-base --is-ancestor HEAD origin/main
-      - run: npm run check:fast
+      - name: Rust tests and Clippy
+        run: |
+          npm run test:rust
+          npm run lint:rust
       - name: Prepare Developer ID signing
         env:
           IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -91,16 +147,42 @@ jobs:
           (cd release-artifacts && shasum -a 256 -c SHA256SUMS)
           ditto -x -k release-artifacts/*_universal.zip "$RUNNER_TEMP/epizen-install"
           python3 scripts/smoke-release.py "$RUNNER_TEMP/epizen-install/Epizen.app"
+          VERSION=$(node -p "require('./package.json').version")
+          cp "releases/$VERSION.md" release-artifacts/epizen-notes.md
+          if [[ "$EPIZEN_NOTARIZED" == 1 ]]; then
+            echo "This universal macOS download is Developer ID signed and Apple notarized." >> release-artifacts/epizen-notes.md
+          else
+            echo "This universal macOS download is ad-hoc signed. Gatekeeper may require approval on first launch." >> release-artifacts/epizen-notes.md
+          fi
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-artifacts
+          path: release-artifacts/
+          retention-days: 1
+
+  publish:
+    name: publish-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [verify-js, build]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Download release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: release-artifacts
+          path: release-artifacts
       - name: Publish versioned release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          cp "releases/$VERSION.md" "$RUNNER_TEMP/epizen-notes.md"
-          if [[ "$EPIZEN_NOTARIZED" == 1 ]]; then
-            echo "This universal macOS download is Developer ID signed and Apple notarized." >> "$RUNNER_TEMP/epizen-notes.md"
-          else
-            echo "This universal macOS download is ad-hoc signed. Gatekeeper may require approval on first launch." >> "$RUNNER_TEMP/epizen-notes.md"
-          fi
-          gh release create "$TAG" "release-artifacts/Epizen_${VERSION}_macOS_universal.zip" release-artifacts/SHA256SUMS --verify-tag --title "Epizen $VERSION" --notes-file "$RUNNER_TEMP/epizen-notes.md" --latest
+          test "$TAG" = "v$VERSION"
+          (cd release-artifacts && sha256sum -c SHA256SUMS)
+          gh release create "$TAG" "release-artifacts/Epizen_${VERSION}_macOS_universal.zip" release-artifacts/SHA256SUMS --verify-tag --title "Epizen $VERSION" --notes-file release-artifacts/epizen-notes.md --latest
