@@ -77,17 +77,46 @@ export async function screenshot(name: string) {
   await browser.saveScreenshot(join(EVIDENCE, `${name}.png`));
 }
 
+// Large expanded trees mount only the rows near the viewport. Scroll the real
+// explorer in overlapping pages so navigation still goes through the sidebar.
+export async function revealTreeRow(selector: string) {
+  await $('.sidebar-explorer .tree').waitForExist();
+  await browser.execute(async (css) => {
+    const pane = document.querySelector<HTMLElement>('.sidebar-explorer')!;
+    const painted = () => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    if (!pane.querySelector(css)) {
+      pane.scrollTop = 0;
+      await painted();
+      while (!pane.querySelector(css)) {
+        const top = pane.scrollTop;
+        pane.scrollTop += Math.max(120, pane.clientHeight * 0.8);
+        await painted();
+        if (pane.scrollTop <= top) break;
+      }
+    }
+    const row = pane.querySelector(css);
+    if (!row) throw new Error(`Missing sidebar row after scrolling: ${css}`);
+    row.scrollIntoView({ block: 'center', behavior: 'instant' });
+    await painted();
+  }, selector);
+  await $(selector).waitForDisplayed();
+}
+
 /** Opens each folder in the sidebar unless it is open already. */
 export async function openFolders(...paths: string[]) {
   for (const path of paths) {
-    const folder = $(`[data-testid="tree-folder"][data-path="${path}"]`);
+    const selector = `[data-testid="tree-folder"][data-path="${path}"]`;
+    await revealTreeRow(selector);
+    const folder = $(selector);
     if ((await folder.getAttribute('data-open')) !== 'true') await folder.click();
   }
 }
 
 /** Opens a note from the sidebar and waits for it: its text, or the page of a daily, weekly or monthly note, or a rated note's media page. */
 export async function openNote(path: string) {
-  await $(`[data-testid="tree-note"][data-path="${path}"]`).click();
+  const selector = `[data-testid="tree-note"][data-path="${path}"]`;
+  await revealTreeRow(selector);
+  await $(selector).click();
   await waitForNote(path);
 }
 
@@ -156,6 +185,7 @@ export async function tabTitles(): Promise<string[]> {
  * through a click, so the page gets the event macOS would send it, as the right-click steps do.
  */
 export async function clickAs(selector: string, how: 'meta' | 'middle' | 'right') {
+  if (selector.startsWith('[data-testid="tree-note"]')) await revealTreeRow(selector);
   await browser.execute(
     (css, kind) => {
       const element = document.querySelector(css);

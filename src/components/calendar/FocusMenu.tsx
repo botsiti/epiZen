@@ -1,3 +1,5 @@
+// Daily tasks need menu and dialog styles even before the lazy Calendar view opens.
+import './calendar.css';
 import { useLayoutEffect, useRef } from 'react';
 import { POMODORO_PRESETS, type TimerMode } from '../../lib/timer';
 import { primeChime } from './chime';

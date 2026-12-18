@@ -24,6 +24,7 @@ import {
   prepareWindow,
   pressCommand,
   screenshot,
+  revealTreeRow,
   scrollIntoView,
   selectOption,
   setRightSidebar,
@@ -75,6 +76,36 @@ const ANTICS = 'Rating/music/Antics.md';
 const ANTICS_NOTE = '---\nArtist: Interpol\nYear:\nlistened: 2026-10-07\ngenre:\nrating: 77\nfavorite tracks:\n---\n[[00. Music 2026 MOC|music 2026]]\n';
 const IKIRU = 'Rating/kino/Ikiru.md';
 const IKIRU_NOTE = '---\nDirector:\nYear: 1952\nWatched: 2026-10-07\nGenre:\nRating: 90\n---\n[[00. Kino 2026]]\n';
+
+// Keep the original addition time fixed across later cover and date edits.
+const additions = new Map<string, string>();
+function expectedLibraryNote(path: string, expected: string) {
+  if (!additions.has(path)) {
+    const actual = readFileSync(join(vaultCopy(), path), 'utf8');
+    const stamp = /^addedAt: (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d)$/m.exec(actual)?.[1];
+    if (!stamp || !Number.isFinite(Date.parse(stamp))) throw new Error(`Missing or invalid addedAt in ${path}`);
+    additions.set(path, stamp);
+  }
+  return expected.replace('\n---\n', `\naddedAt: ${additions.get(path)}\n---\n`);
+}
+
+// Bring lazy covers into the viewport before checking the complete page.
+async function visitCovers(selector: string) {
+  await browser.execute(async (css) => {
+    const pane = document.querySelector<HTMLElement>('.main')!;
+    const initial = pane.scrollTop;
+    const painted = () => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    for (const row of document.querySelectorAll(css)) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > pane.getBoundingClientRect().bottom || rect.top < pane.getBoundingClientRect().top) {
+        row.scrollIntoView({ block: 'center', behavior: 'instant' });
+        await painted();
+      }
+    }
+    pane.scrollTo({ top: initial, behavior: 'instant' });
+    await painted();
+  }, selector);
+}
 
 /** Adds an album or a film from the library with "Enter it yourself", watched or listened to on 7 October 2026, and waits for its page. */
 async function addByHand(kind: 'album' | 'film', fields: { title: string; maker?: string; year?: string; rating: string }) {
@@ -295,6 +326,7 @@ describe('the demo vault', () => {
     // Covers load as they come near the screen: the first row's, at least.
     // The driver's action-based scroll can wait indefinitely for an inactive window's frames.
     await browser.execute(() => document.querySelector('[data-testid="library-card"]')?.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await visitCovers('[data-testid="library-card"]');
     await browser.waitUntil(async () => (await $$('.library-cover-image[data-testid="vault-image"]').length) >= 6, { timeoutMsg: 'the covers never loaded' });
     await browser.execute(() => document.querySelector('.main')?.scrollTo(0, 0));
     await screenshot('80-library-all');
@@ -306,6 +338,7 @@ describe('the demo vault', () => {
     expect(new Set(await browser.execute(() => [...document.querySelectorAll('[data-testid="library-card"]')].map((card) => card.getAttribute('data-kind'))))).toEqual(new Set(['film', 'book']));
     await expect($('[data-testid="filter-kinds"] .pill-value')).toHaveText('Films, Books');
     await expect($('[data-testid="library-count"]')).toHaveText('10 results');
+    await visitCovers('[data-testid="library-card"]');
     await browser.waitUntil(async () => (await $$('.library-cover-image[data-testid="vault-image"]').length) === 10, { timeoutMsg: 'the film and book covers never loaded' });
     await screenshot('81-library-all-kinds');
     await filterBy('[data-testid="filter-clear"]');
@@ -322,6 +355,7 @@ describe('the demo vault', () => {
     expect(await $$('[data-testid="library-card"]').length).toBe(15);
     await expect($('[data-testid="library-total"]')).toHaveText('20');
     await expect($('[data-testid="library-average"]')).toHaveText('77');
+    await visitCovers('[data-testid="library-card"]');
     await browser.waitUntil(async () => (await $$('.library-cover-image[data-testid="vault-image"]').length) >= 12, { timeoutMsg: 'the covers never loaded' });
     await screenshot('48-library-albums');
 
@@ -343,10 +377,12 @@ describe('the demo vault', () => {
     await showTab('Films');
     await expect(library).toHaveAttribute('data-tab', 'film');
     expect(await $$('[data-testid="library-card"]').length).toBe(4);
+    await visitCovers('[data-testid="library-card"]');
     await browser.waitUntil(async () => (await $$('.library-cover-image[data-testid="vault-image"]').length) === 4, { timeoutMsg: 'the posters never loaded' });
     await screenshot('49-library-films');
     await showTab('Books');
     expect(await $$('[data-testid="library-card"]').length).toBe(6);
+    await visitCovers('[data-testid="library-card"]');
     await browser.waitUntil(async () => (await $$('.library-cover-image[data-testid="vault-image"]').length) === 6, { timeoutMsg: 'the book covers never loaded' });
     await screenshot('50-library-books');
     await showTab('Podcasts');
@@ -377,6 +413,7 @@ describe('the demo vault', () => {
     // Kept in the app's settings, beside the vault copy, never in the vault.
     await browser.waitUntil(() => kept('libraryLayout') === 'list', { timeout: 5000, timeoutMsg: 'the list was never kept in the settings' });
     // Its covers small, loading as they come near the screen.
+    await visitCovers('[data-testid="library-row"]');
     await browser.waitUntil(async () => (await $$('[data-testid="library-row"] [data-testid="vault-image"]').length) >= 8, { timeoutMsg: "the rows' covers never loaded" });
     await expect(firstRow()).toHaveAttribute('data-path', 'Rating/music/Monastery Wi-Fi.md');
     await screenshot('98-library-list');
@@ -423,6 +460,7 @@ describe('the demo vault', () => {
     await showTab('Films');
     expect(await $$('[data-testid="library-row"]').length).toBe(4);
     expect(await heads()).toEqual(['Cover', 'Title', 'Director', 'Year', 'Genres', 'Rating', 'Watched']);
+    await visitCovers('[data-testid="library-row"]');
     await browser.waitUntil(async () => (await $$('[data-testid="library-row"] [data-testid="vault-image"]').length) === 4, { timeoutMsg: 'the posters never loaded' });
     await openTool('library-columns');
     await screenshot('99-library-list-films');
@@ -505,6 +543,8 @@ describe('the demo vault', () => {
 
     await $('[data-testid="add-result"][data-id="da15737e-3eb3-31e4-97f0-fe46299f75fb"]').click();
     await $('[data-testid="add-form"]').waitForDisplayed();
+    await expect($('[data-testid="add-mode-only"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect($('[data-testid="add-date"]')).toHaveValue('');
     await expect($('[data-testid="add-title"]')).toHaveValue('Dog Man Star');
     await expect($('[data-testid="add-maker"]')).toHaveValue('Suede');
     await expect($('[data-testid="add-year"]')).toHaveValue('1994');
@@ -526,7 +566,7 @@ describe('the demo vault', () => {
     const path = 'Rating/music/Dog Man Star.md';
     await $(`[data-testid="media-page"][data-path="${path}"]`).waitForDisplayed();
     expect(readFileSync(join(vaultCopy(), path), 'utf8')).toBe(
-      '---\nArtist: Suede\nYear: 1994\nlistened: 2026-10-07\ngenre:\n  - britpop\n  - glam rock\n  - art rock\nrating: 86\nfavorite tracks:\ntracks:\n  - Introducing the Band\n  - We Are the Pigs\n  - Heroine\n  - The Wild Ones\n  - Daddy\'s Speeding\n  - The Power\n  - New Generation\n  - This Hollywood Life\n  - The 2 of Us\n  - Black or Blue\n  - The Asphalt World\n  - Still Life\n---\n[[00. Music 2026 MOC|music 2026]]\n\n![[dog-man-star.png|240]]\n',
+      expectedLibraryNote(path, '---\nArtist: Suede\nYear: 1994\nlistened: 2026-10-07\ngenre:\n  - britpop\n  - glam rock\n  - art rock\nrating: 86\nfavorite tracks:\ntracks:\n  - Introducing the Band\n  - We Are the Pigs\n  - Heroine\n  - The Wild Ones\n  - Daddy\'s Speeding\n  - The Power\n  - New Generation\n  - This Hollywood Life\n  - The 2 of Us\n  - Black or Blue\n  - The Asphalt World\n  - Still Life\n---\n[[00. Music 2026 MOC|music 2026]]\n\n![[dog-man-star.png|240]]\n'),
     );
     await expect($('[data-testid="media-tracks"] [aria-label="Favorite Still Life"]')).toBeDisplayed();
     await screenshot('53-album-auto-tracks');
@@ -599,7 +639,7 @@ describe('the demo vault', () => {
     await $('[data-testid="add-save"]').click();
     await $(`[data-testid="media-page"][data-path="${EPISODE}"]`).waitForDisplayed();
     const file = join(vaultCopy(), EPISODE);
-    expect(readFileSync(file, 'utf8')).toBe(EPISODE_NOTE);
+    expect(readFileSync(file, 'utf8')).toBe(expectedLibraryNote(EPISODE, EPISODE_NOTE));
     const saved = readFileSync(join(vaultCopy(), EPISODE_COVER));
     expect(['cover-1.png', 'cover-2.png', 'cover-3.png'].some((name) => readFileSync(join(FIXTURES, name)).equals(saved))).toBe(true);
 
@@ -609,13 +649,13 @@ describe('the demo vault', () => {
     await expect($('[data-testid="date-picker-month"]')).toHaveText('September 2026');
     await screenshot('84-podcast-episode');
     await $('[data-testid="date-picker-day"][data-date="2026-09-22"]').click();
-    const moved = EPISODE_NOTE.replace('Listened: 2026-09-21', 'Listened: 2026-09-22');
+    const moved = expectedLibraryNote(EPISODE, EPISODE_NOTE).replace('Listened: 2026-09-21', 'Listened: 2026-09-22');
     await browser.waitUntil(() => readFileSync(file, 'utf8') === moved, { timeout: 5000, timeoutMsg: 'the picked day never reached the note' });
     await expect($('[data-testid="media-date"]')).toHaveValue('2026-09-22');
     await $('[data-testid="media-date"]').click();
     await picker().waitForDisplayed();
     await $('[data-testid="date-picker-day"][data-date="2026-09-21"]').click();
-    await browser.waitUntil(() => readFileSync(file, 'utf8') === EPISODE_NOTE, { timeout: 5000, timeoutMsg: 'the day picked back never reached the note' });
+    await browser.waitUntil(() => readFileSync(file, 'utf8') === expectedLibraryNote(EPISODE, EPISODE_NOTE), { timeout: 5000, timeoutMsg: 'the day picked back never reached the note' });
   });
 
   it('adds a film found on Wikipedia: its director, year and genre from Wikidata, its poster as the cover', async () => {
@@ -649,7 +689,7 @@ describe('the demo vault', () => {
     const path = 'Rating/kino/American Fiction.md';
     await $(`[data-testid="media-page"][data-path="${path}"]`).waitForDisplayed();
     expect(readFileSync(join(vaultCopy(), path), 'utf8')).toBe(
-      '---\nDirector: Cord Jefferson\nYear: 2023\nWatched: 2026-10-07\nGenre:\n  - drama\nRating: 80\n---\n[[00. Kino 2026]]\n\n![[american-fiction.png|200]]\n',
+      expectedLibraryNote(path, '---\nDirector: Cord Jefferson\nYear: 2023\nWatched: 2026-10-07\nGenre:\n  - drama\nRating: 80\n---\n[[00. Kino 2026]]\n\n![[american-fiction.png|200]]\n'),
     );
     const saved = readFileSync(join(vaultCopy(), 'Rating/kino/_attachments/american-fiction.png'));
     expect(['cover-1.png', 'cover-2.png', 'cover-3.png'].some((name) => readFileSync(join(FIXTURES, name)).equals(saved))).toBe(true);
@@ -706,10 +746,10 @@ describe('the demo vault', () => {
   it('finds covers for the notes without one, from the library: the sure ones ticked, each saved with what its note leaves empty', async () => {
     // Two notes as the vault's own are, without a cover: an album and a film, entered by hand.
     await addByHand('album', { title: 'Antics', maker: 'Interpol', rating: '77' });
-    expect(readFileSync(join(vaultCopy(), ANTICS), 'utf8')).toBe(ANTICS_NOTE);
+    expect(readFileSync(join(vaultCopy(), ANTICS), 'utf8')).toBe(expectedLibraryNote(ANTICS, ANTICS_NOTE));
     await expect($('[data-testid="find-cover-open"]')).toHaveText('Find cover');
     await addByHand('film', { title: 'Ikiru', year: '1952', rating: '90' });
-    expect(readFileSync(join(vaultCopy(), IKIRU), 'utf8')).toBe(IKIRU_NOTE);
+    expect(readFileSync(join(vaultCopy(), IKIRU), 'utf8')).toBe(expectedLibraryNote(IKIRU, IKIRU_NOTE));
 
     await $('[data-testid="open-library"]').click();
     await expect($('[data-testid="library"]')).toHaveAttribute('data-tab', 'all');
@@ -744,11 +784,11 @@ describe('the demo vault', () => {
     await expect($(`[data-testid="covers-row"][data-path="${ANTICS}"]`)).toHaveAttribute('data-status', 'saved');
     await screenshot('90-find-covers-saved');
     expect(readFileSync(join(vaultCopy(), ANTICS), 'utf8')).toBe(
-      '---\nArtist: Interpol\nYear: 2004\nlistened: 2026-10-07\ngenre:\nrating: 77\nfavorite tracks:\n---\n[[00. Music 2026 MOC|music 2026]]\n\n![[antics.png|240]]\n',
+      expectedLibraryNote(ANTICS, '---\nArtist: Interpol\nYear: 2004\nlistened: 2026-10-07\ngenre:\nrating: 77\nfavorite tracks:\n---\n[[00. Music 2026 MOC|music 2026]]\n\n![[antics.png|240]]\n'),
     );
     const saved = readFileSync(join(vaultCopy(), 'Rating/music/_attachments/antics.png'));
     expect(['cover-1.png', 'cover-2.png', 'cover-3.png'].some((name) => readFileSync(join(FIXTURES, name)).equals(saved))).toBe(true);
-    expect(readFileSync(join(vaultCopy(), IKIRU), 'utf8')).toBe(IKIRU_NOTE);
+    expect(readFileSync(join(vaultCopy(), IKIRU), 'utf8')).toBe(expectedLibraryNote(IKIRU, IKIRU_NOTE));
     await $('[data-testid="covers-done"]').click();
     await expect($('[data-testid="find-covers"]')).not.toBeExisting();
     await expect($('[data-testid="library-missing"]')).toHaveText('1 without a cover · Find covers');
@@ -767,7 +807,7 @@ describe('the demo vault', () => {
     await $('[data-testid="cover-save"]').click();
     await expect($('[data-testid="find-cover"]')).not.toBeExisting();
     const file = join(vaultCopy(), IKIRU);
-    const found = IKIRU_NOTE.replace('Director:\n', 'Director: Akira Kurosawa\n').replace('Genre:\n', 'Genre:\n  - drama\n').replace(/\n$/, '\n\n![[ikiru.png|200]]\n');
+    const found = expectedLibraryNote(IKIRU, IKIRU_NOTE).replace('Director:\n', 'Director: Akira Kurosawa\n').replace('Genre:\n', 'Genre:\n  - drama\n').replace(/\n$/, '\n\n![[ikiru.png|200]]\n');
     await browser.waitUntil(() => readFileSync(file, 'utf8') === found, { timeout: 5000, timeoutMsg: 'the cover never reached the note' });
     const cover = $('[data-testid="media-page"] [data-testid="vault-image"]');
     await browser.waitUntil(async () => Number(await cover.getProperty('naturalWidth')) > 0, { timeoutMsg: 'the cover never showed' });
@@ -853,7 +893,7 @@ describe('the demo vault', () => {
     await browser.waitUntil(() => saved() === typed, { timeout: 5000, timeoutMsg: 'the link was never completed and saved' });
     await expect($('[data-testid="save-state"]')).toHaveText('Saved');
     await expect(preview).toHaveText(expect.stringContaining('Hello from Epizen'));
-    await expect($('[data-testid="tree-note"][data-path="Inbox idea.md"]')).toBeDisplayed();
+    await revealTreeRow('[data-testid="tree-note"][data-path="Inbox idea.md"]');
     await $('[data-testid="edit-done"]').click();
     await expect($('[data-testid="note"] .note-body mark')).toHaveText('A quiet thought');
     await expect($('[data-testid="note"] .note-body u')).toHaveText('действие');
@@ -1201,6 +1241,24 @@ describe('the demo vault', () => {
     const file = join(vaultCopy(), `${DAYS}/14.08.2026.md`);
     const read = () => readFileSync(file, 'utf8');
     const before = read();
+    const addCapture = '[data-testid="activity-add-button"]';
+    const quickText = '[data-testid="quick-entry-text"]';
+    await $(addCapture).waitForExist();
+    await scrollIntoView(addCapture);
+    await screenshot('22a-daily-activity');
+    await $(addCapture).click();
+    await $(quickText).waitForDisplayed();
+    await $(quickText).setValue('Draft for the project meeting');
+    await screenshot('22b-quick-entry');
+    await browser.keys(['Escape']);
+    await expect($(quickText)).not.toBeExisting();
+    await $(addCapture).click();
+    await expect($(quickText)).toHaveValue('Draft for the project meeting');
+    await $('[data-testid="quick-entry-clear"]').click();
+    await $('.quick-entry-dialog [aria-label="Close"]').click();
+    await expect($(quickText)).not.toBeExisting();
+    expect(read()).toBe(before);
+    await scrollIntoView('[data-testid="tile-plan"]');
     const task = '- [ ] #daily/code — refactor the settings screen [minutes::58]';
     const line = before.split('\n').indexOf(task);
     expect(line).toBeGreaterThan(0);
@@ -1274,7 +1332,9 @@ describe('the demo vault', () => {
         document.querySelector(css)?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y }));
         return at;
       }, selector);
+    await scrollIntoView(evening);
     const clicked = await rightClick(evening);
+    await $('[data-testid="focus-menu"]').waitForDisplayed();
     // The menu opens at the pointer, not where the page's frame would put a fixed menu.
     const menu = await browser.execute(() => document.querySelector('[data-testid="focus-menu"]')?.getBoundingClientRect().toJSON() as { left: number; top: number } | undefined);
     expect(Math.abs((menu?.left ?? -999) - clicked.x)).toBeLessThan(2);
@@ -2046,6 +2106,7 @@ describe('the demo vault', () => {
     await openNote(index);
     await $('[data-testid="edit-note"]').click();
     await $('[data-testid="editor"] .cm-content').waitForDisplayed();
+    await revealTreeRow(`[data-testid="tree-note"][data-path="${ALBUM}"]`);
     await browser.execute((path) => {
       const row = [...document.querySelectorAll<HTMLElement>('[data-testid="tree-note"]')].find((item) => item.dataset.path === path);
       row?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 300 }));
@@ -2081,6 +2142,7 @@ describe('the demo vault', () => {
     const before = snapshotVault(vaultCopy());
     const original = readFileSync(join(vaultCopy(), ALBUM), 'utf8');
     const context = async (path: string) => {
+      await revealTreeRow(`[data-testid="tree-note"][data-path="${path}"]`);
       await browser.execute((notePath) => {
         const row = [...document.querySelectorAll<HTMLElement>('[data-testid="tree-note"]')].find((item) => item.dataset.path === notePath);
         if (!row) throw new Error('Missing note row');
