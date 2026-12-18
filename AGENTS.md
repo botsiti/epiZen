@@ -151,6 +151,7 @@ committed; Rust test/lint scripts use `--locked`.
 During implementation, examples from the current layout:
 
 ```sh
+npm run test:changed
 npm test -- src/lib/library.test.ts src/components/library/AddMedia.test.tsx
 npm run test:rust -- vault::tests
 npm run typecheck
@@ -225,8 +226,10 @@ Use the intended pushed branch in `--ref` if the work is not on `main`.
 
 ## CI and continuous delivery
 
-- `.github/workflows/check.yml` runs `check:fast` on macOS for each pull request and supports
-  manual dispatch. `.github/workflows/full-check.yml` is manual and includes E2E/screenshots.
+- `.github/workflows/check.yml` splits OS-independent JS/TS checks onto `ubuntu-latest`, runs
+  `macos-26` Rust/Swift checks when native/build/workflow files change and on every `main` push
+  (seeding shared caches), and reports the required `check` status context. `.github/workflows/full-check.yml`
+  is manual, builds E2E once, and runs parallel WDIO shards with all screenshot artifacts kept.
   Preserve those lanes and caches; do not make every feature wait for full desktop testing.
 - Treat the PR status named `check` as required for merge. Verify the latest revision is green;
   a local pass or an older commit's status is not enough. Never bypass a failed gate. When
