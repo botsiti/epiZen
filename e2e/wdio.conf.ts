@@ -15,6 +15,45 @@ import { assertTestDesktop } from './desktop';
 
 assertTestDesktop();
 
+const SHARDS = {
+  notes: [
+    './specs/no-vault.e2e.ts',
+    './specs/vault-error.e2e.ts',
+    './specs/vault-notes.e2e.ts',
+    './specs/graph-2000.e2e.ts',
+    './specs/library-filters.e2e.ts',
+    './specs/vault-manager.e2e.ts',
+    './specs/language.e2e.ts',
+  ],
+  periodic: [
+    './specs/vault-periodic.e2e.ts',
+  ],
+  'library-calendar': [
+    './specs/vault-library-calendar.e2e.ts',
+  ],
+  settings: [
+    './specs/preferences.e2e.ts',
+    './specs/bases.e2e.ts',
+    './specs/base-files.e2e.ts',
+    './specs/plugins.e2e.ts',
+    './specs/setup.e2e.ts',
+  ],
+} as const;
+
+type ShardName = keyof typeof SHARDS;
+
+function selectedSpecs(): Set<string> | null {
+  const shard = process.env.WDIO_SHARD?.trim();
+  if (!shard) return null;
+  if (!(shard in SHARDS)) {
+    throw new Error(`Unknown WDIO_SHARD=${shard}. Expected one of: ${Object.keys(SHARDS).join(', ')}`);
+  }
+  return new Set<string>(SHARDS[shard as ShardName]);
+}
+
+const activeSpecs = selectedSpecs();
+const needsSpec = (spec: string) => !activeSpecs || activeSpecs.has(spec);
+
 // Tests only ever touch a copy of the demo vault. The launcher makes the copy once;
 // the test workers it starts inherit the path through the environment.
 process.env.EPIZEN_E2E_VAULT ??= copyDemoVault();
@@ -28,40 +67,67 @@ process.env.EPIZEN_CONFIG_DIR = join(dirname(vaultCopy()), 'config');
 
 function copyDemoVault() {
   const copy = join(mkdtempSync(join(tmpdir(), COPY_PREFIX)), 'demo-vault');
-  cpSync(DEMO_VAULT, copy, { recursive: true });
-  cpSync(DEMO_VAULT, join(dirname(copy), 'preferences-vault'), { recursive: true });
-  cpSync(DEMO_VAULT, join(dirname(copy), 'bases-vault'), { recursive: true });
-  addBaseFixtures(join(dirname(copy), 'bases-vault'));
-  cpSync(DEMO_VAULT, join(dirname(copy), 'base-files-vault'), { recursive: true });
-  cpSync(DEMO_VAULT, join(dirname(copy), 'language-vault'), { recursive: true });
-  cpSync(DEMO_VAULT, join(dirname(copy), 'filters-vault'), { recursive: true });
-  addBaseFixtures(join(dirname(copy), 'base-files-vault'));
-  cpSync(DEMO_VAULT, join(dirname(copy), 'plugins-vault'), { recursive: true });
-  const journal = join(dirname(copy), 'plugins-vault', 'Journal');
-  mkdirSync(journal);
-  for (const [day, focus] of [[1, 2], [2, 4], [3, 5], [24, undefined]] as const) {
-    let text = builtInPeriodicText('day', new Date(2026, 10, day));
-    text = setProperty(text, 'mood', '4');
-    if (focus !== undefined) text = setProperty(text, 'focus', String(focus));
-    writeFileSync(join(journal, `${String(day).padStart(2, '0')}.11.2026.md`), text, { flag: 'wx' });
+  const parent = dirname(copy);
+  if (needsSpec('./specs/vault-notes.e2e.ts')) cpSync(DEMO_VAULT, copy, { recursive: true });
+  else mkdirSync(copy, { recursive: true });
+  if (needsSpec('./specs/vault-periodic.e2e.ts')) cpSync(DEMO_VAULT, join(parent, 'periodic-vault'), { recursive: true });
+  if (needsSpec('./specs/vault-library-calendar.e2e.ts')) cpSync(DEMO_VAULT, join(parent, 'library-calendar-vault'), { recursive: true });
+  if (needsSpec('./specs/preferences.e2e.ts')) cpSync(DEMO_VAULT, join(parent, 'preferences-vault'), { recursive: true });
+  if (needsSpec('./specs/bases.e2e.ts')) {
+    cpSync(DEMO_VAULT, join(parent, 'bases-vault'), { recursive: true });
+    addBaseFixtures(join(parent, 'bases-vault'));
+  }
+  if (needsSpec('./specs/base-files.e2e.ts')) {
+    cpSync(DEMO_VAULT, join(parent, 'base-files-vault'), { recursive: true });
+    addBaseFixtures(join(parent, 'base-files-vault'));
+  }
+  if (needsSpec('./specs/language.e2e.ts')) cpSync(DEMO_VAULT, join(parent, 'language-vault'), { recursive: true });
+  if (needsSpec('./specs/library-filters.e2e.ts')) cpSync(DEMO_VAULT, join(parent, 'filters-vault'), { recursive: true });
+  if (needsSpec('./specs/plugins.e2e.ts')) {
+    cpSync(DEMO_VAULT, join(parent, 'plugins-vault'), { recursive: true });
+    const journal = join(parent, 'plugins-vault', 'Journal');
+    mkdirSync(journal);
+    for (const [day, focus] of [[1, 2], [2, 4], [3, 5], [24, undefined]] as const) {
+      let text = builtInPeriodicText('day', new Date(2026, 10, day));
+      text = setProperty(text, 'mood', '4');
+      if (focus !== undefined) text = setProperty(text, 'focus', String(focus));
+      writeFileSync(join(journal, `${String(day).padStart(2, '0')}.11.2026.md`), text, { flag: 'wx' });
+    }
   }
   // The demo vault's periodic notes, set up the way a user would in Settings.
-  const config = join(dirname(copy), 'config');
+  const config = join(parent, 'config');
   mkdirSync(config);
   const media = readFileSync(join(DEMO_VAULT, '..', 'test', 'fixtures', 'wallpaper-motion.gif'));
   const wallpapers = join(config, 'wallpapers'); mkdirSync(wallpapers);
   writeFileSync(join(wallpapers, `${createHash('sha256').update(media).digest('hex')}--Test aurora.gif`), media, { flag: 'wx' });
   // Vault::open canonicalizes paths (on macOS, /var resolves to /private/var).
   // Settings must use the same roots or the test vaults appear to need first-run setup.
-  const canonicalParent = realpathSync(dirname(copy));
+  const canonicalParent = realpathSync(parent);
   const fieldNotes = join(canonicalParent, 'Field Notes');
   const readingRoom = join(canonicalParent, 'Reading Room');
   mkdirSync(fieldNotes);
   mkdirSync(readingRoom);
-  writeFileSync(join(config, 'settings.json'), JSON.stringify({ recentVaults: [fieldNotes, readingRoom], periodic: PERIODIC, legacyPeriodicVault: join(canonicalParent, 'demo-vault'), vaults: { [join(canonicalParent, 'preferences-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'bases-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'base-files-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'language-vault')]: { complete: true, periodic: rememberPeriodic(DEFAULT_PERIODIC, PERIODIC) }, [join(canonicalParent, 'filters-vault')]: { complete: true, periodic: PERIODIC }, [join(canonicalParent, 'big-vault')]: { complete: true, periodic: DEFAULT_PERIODIC } } }));
+  writeFileSync(
+    join(config, 'settings.json'),
+    JSON.stringify({
+      recentVaults: [fieldNotes, readingRoom],
+      periodic: PERIODIC,
+      legacyPeriodicVault: join(canonicalParent, 'demo-vault'),
+      vaults: {
+        [join(canonicalParent, 'periodic-vault')]: { complete: true, periodic: PERIODIC },
+        [join(canonicalParent, 'library-calendar-vault')]: { complete: true, periodic: PERIODIC },
+        [join(canonicalParent, 'preferences-vault')]: { complete: true, periodic: PERIODIC },
+        [join(canonicalParent, 'bases-vault')]: { complete: true, periodic: PERIODIC },
+        [join(canonicalParent, 'base-files-vault')]: { complete: true, periodic: PERIODIC },
+        [join(canonicalParent, 'language-vault')]: { complete: true, periodic: rememberPeriodic(DEFAULT_PERIODIC, PERIODIC) },
+        [join(canonicalParent, 'filters-vault')]: { complete: true, periodic: PERIODIC },
+        [join(canonicalParent, 'big-vault')]: { complete: true, periodic: DEFAULT_PERIODIC },
+      },
+    }),
+  );
   // A generated vault for the graph's 2,000-note check, beside the copy so it goes with it.
-  makeBigVault(join(dirname(copy), 'big-vault'));
-  mkdirSync(join(dirname(copy), 'starter-vault'));
+  if (needsSpec('./specs/graph-2000.e2e.ts')) makeBigVault(join(parent, 'big-vault'));
+  if (needsSpec('./specs/setup.e2e.ts')) mkdirSync(join(parent, 'starter-vault'));
   return copy;
 }
 
@@ -76,24 +142,33 @@ const launch = (port: number, spec: string, appArgs: string[]): TauriCapabilitie
   'wdio:specs': [spec],
 });
 
+const allCapabilities: TauriCapabilities[] = [
+  launch(4445, './specs/no-vault.e2e.ts', []),
+  launch(4446, './specs/vault-error.e2e.ts', ['--vault', join(tmpdir(), 'epizen-no-such-vault')]),
+  launch(4447, './specs/vault-notes.e2e.ts', ['--vault', vaultCopy()]),
+  launch(4458, './specs/vault-periodic.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'periodic-vault')]),
+  launch(4459, './specs/vault-library-calendar.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'library-calendar-vault')]),
+  launch(4448, './specs/graph-2000.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'big-vault')]),
+  launch(4450, './specs/preferences.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'preferences-vault')]),
+  launch(4451, './specs/bases.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'bases-vault')]),
+  launch(4452, './specs/base-files.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'base-files-vault')]),
+  launch(4453, './specs/plugins.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'plugins-vault')]),
+  launch(4455, './specs/library-filters.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'filters-vault')]),
+  launch(4449, './specs/setup.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'starter-vault')]),
+  launch(4456, './specs/vault-manager.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'Field Notes')]),
+  launch(4457, './specs/language.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'language-vault')]),
+];
+
 export const config: WebdriverIO.Config = {
   runner: 'local',
   specs: ['./specs/**/*.e2e.ts'],
   maxInstances: 1,
-  capabilities: [
-    launch(4445, './specs/no-vault.e2e.ts', []),
-    launch(4446, './specs/vault-error.e2e.ts', ['--vault', join(tmpdir(), 'epizen-no-such-vault')]),
-    launch(4447, './specs/vault.e2e.ts', ['--vault', vaultCopy()]),
-    launch(4448, './specs/graph-2000.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'big-vault')]),
-    launch(4450, './specs/preferences.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'preferences-vault')]),
-    launch(4451, './specs/bases.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'bases-vault')]),
-    launch(4452, './specs/base-files.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'base-files-vault')]),
-    launch(4453, './specs/plugins.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'plugins-vault')]),
-    launch(4455, './specs/library-filters.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'filters-vault')]),
-    launch(4449, './specs/setup.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'starter-vault')]),
-    launch(4456, './specs/vault-manager.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'Field Notes')]),
-    launch(4457, './specs/language.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'language-vault')]),
-  ],
+  capabilities: activeSpecs
+    ? allCapabilities.filter((cap) => {
+        const specs = (cap as Record<string, unknown>)['wdio:specs'] as string[] | undefined;
+        return Boolean(specs?.some((spec) => activeSpecs.has(spec)));
+      })
+    : allCapabilities,
   services: [['@wdio/tauri-service', { driverProvider: 'embedded' }]],
   framework: 'mocha',
   mochaOpts: { ui: 'bdd', timeout: 60_000 },
@@ -105,20 +180,11 @@ export const config: WebdriverIO.Config = {
     rmSync(EVIDENCE, { recursive: true, force: true });
     mkdirSync(EVIDENCE, { recursive: true });
   },
-  // Display selection runs in prepareWindow's Mocha before hook. WDIO logs and ignores
-  // errors from its own `before` hook, which could let a hidden-window run appear to pass.
-  // The service launches all test apps up front. Reorder the current test window at its
-  // floating level without activating it, so earlier windows or another Space cannot occlude
-  // its WebKit renderer and suspend animation frames.
+  // Display selection and floating window ordering run once per spec window in
+  // prepareWindow's Mocha before hook. Here we only recover from a failed
+  // secondary-window journey (prompt or tray) that could leave WebDriver targeting it.
   async beforeTest() {
-    // A failed secondary-window journey can leave WebDriver targeting the prompt or tray.
     if (await browser.getWindowHandle() !== 'main') await browser.switchToWindow('main');
-    await browser.execute(async () => {
-      const tauri = (window as unknown as { __TAURI__: { window: { getCurrentWindow: () => { setAlwaysOnTop: (value: boolean) => Promise<void> } } } }).__TAURI__;
-      const current = tauri.window.getCurrentWindow();
-      await current.setAlwaysOnTop(false);
-      await current.setAlwaysOnTop(true);
-    });
   },
   // The next worker gets the floating slot; leave the keyboard focus with the user.
   async after() {

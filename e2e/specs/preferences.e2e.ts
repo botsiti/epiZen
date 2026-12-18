@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { snapshotVault, diffSnapshots } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
-import { clickAs, clickInPage, prepareWindow, pressCommand, screenshot, scrollIntoView } from '../support';
+import { clickAs, clickInPage, prepareWindow, pressCommand, reloadWindow, screenshot, scrollIntoView } from '../support';
 
 const root = join(dirname(vaultCopy()), 'preferences-vault');
 async function select(css: string, value: string) {
@@ -95,7 +95,7 @@ describe('focused preferences and file creation', () => {
     await $('[data-testid="keyboard-shortcuts"] input').setValue('sidebar');
     await expect($('[data-testid="keyboard-shortcuts"]')).toHaveText(expect.stringContaining('⌘7'));
     await screenshot('163-settings-hotkeys');
-    await browser.refresh(); await prepareWindow();
+    await reloadWindow();
     await $('[data-testid="open-settings"]').click(); await section('home');
     await expect($('[data-testid="settings-birth-date"]')).toHaveValue('1995-01-02');
     await section('library');
@@ -146,7 +146,7 @@ describe('focused preferences and file creation', () => {
     }
     await section('timer');
     await $('[data-testid="timer-skip-rest"]').click();
-    await browser.refresh(); await prepareWindow();
+    await reloadWindow();
     await expect($('html')).toHaveAttribute('data-color-theme', 'Matrix');
     await expect($('[data-testid="open-library"]')).toBeDisplayed();
     await $('[data-testid="open-settings"]').click(); await section('appearance');
@@ -176,7 +176,7 @@ describe('focused preferences and file creation', () => {
     await expect($('[data-testid="spheres"] [data-sphere="Music"] .sphere-xp')).toHaveText('0 XP');
     await $('[aria-label="Edit life spheres"]').click();
     await expect($('[data-testid="life-sphere-list"]')).toBeDisplayed();
-    await browser.refresh(); await prepareWindow();
+    await reloadWindow();
     await $('[data-testid="open-settings"]').click(); await section('quests');
     await $('.reward-category-list').$('button=piano').click();
     await expect($('[aria-label="XP per minute"]')).toHaveValue('7');
@@ -233,7 +233,7 @@ describe('focused preferences and file creation', () => {
     await save();
     await screenshot('167-settings-files');
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
-    await browser.refresh(); await prepareWindow();
+    await reloadWindow();
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
     await $('[data-testid="open-settings"]').click(); await section('files');
     await expect($('[aria-label="New link paths"]')).toHaveValue('relative');

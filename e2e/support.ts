@@ -52,9 +52,53 @@ export async function prepareWindow() {
   });
   await browser.execute(() => {
     document.documentElement.dataset.motion = 'off';
-    const style = document.createElement('style');
-    style.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
-    document.head.append(style);
+    if (!document.getElementById('epizen-e2e-motion-off')) {
+      const style = document.createElement('style');
+      style.id = 'epizen-e2e-motion-off';
+      style.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+      document.head.append(style);
+    }
+  });
+}
+
+/**
+ * Reloads the current app window and waits for the new document and Tauri bridge to finish
+ * initializing before reapplying motion-off styles. Calling async Tauri window IPCs right
+ * after `browser.refresh()` races WKWebView teardown and hangs until the 30s script timeout.
+ */
+export async function reloadWindow() {
+  const token = `epizen-reload-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  await browser.execute((value) => {
+    (window as unknown as { __epizenReloadToken?: string }).__epizenReloadToken = value;
+  }, token);
+  await browser.refresh();
+  await browser.pause(150);
+  await browser.setTimeout({ script: 5000 });
+  try {
+    await browser.waitUntil(
+      async () => {
+        try {
+          return await browser.execute((previous) => {
+            const win = window as unknown as { __epizenReloadToken?: string; __TAURI__?: unknown };
+            return document.readyState === 'complete' && win.__epizenReloadToken !== previous && Boolean(win.__TAURI__);
+          }, token);
+        } catch {
+          return false;
+        }
+      },
+      { timeout: 15_000, interval: 100, timeoutMsg: 'Reloaded window did not become ready in time' },
+    );
+  } finally {
+    await browser.setTimeout({ script: 30_000 });
+  }
+  await browser.execute(() => {
+    document.documentElement.dataset.motion = 'off';
+    if (!document.getElementById('epizen-e2e-motion-off')) {
+      const style = document.createElement('style');
+      style.id = 'epizen-e2e-motion-off';
+      style.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+      document.head.append(style);
+    }
   });
 }
 

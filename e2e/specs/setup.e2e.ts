@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { snapshotVault, diffSnapshots } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
-import { openFolders, openNote, prepareWindow, screenshot, scrollIntoView, showMonth } from '../support';
+import { openFolders, openNote, prepareWindow, reloadWindow, screenshot, scrollIntoView, showMonth } from '../support';
 
 const root = join(dirname(vaultCopy()), 'starter-vault');
 
@@ -29,8 +29,7 @@ describe('vault setup and notes from other apps', () => {
     mkdirSync(config, { recursive: true });
     writeFileSync(join(config, 'daily-notes.json'), JSON.stringify({ folder: 'Calendar', format: 'YYYY/[days ]YYYY/DD.MM.YYYY' }), { flag: 'wx' });
     const before = snapshotVault(root);
-    await browser.refresh();
-    await prepareWindow();
+    await reloadWindow();
     await showMonth('January 2027');
     await $('[data-testid="calendar-day"][data-date="2027-01-02"]').click();
     const path = 'Calendar/2027/days 2027/02.01.2027.md';
@@ -48,8 +47,7 @@ describe('vault setup and notes from other apps', () => {
     ];
     for (const note of imported) writeFileSync(join(root, note.path), note.text, { flag: 'wx' });
     const before = snapshotVault(root);
-    await browser.refresh();
-    await prepareWindow();
+    await reloadWindow();
     await $('[data-testid="open-settings"]').click();
     await $('[data-testid="settings-nav-periodic"]').click();
     await $('[aria-label="Daily notes folder"]').setValue(folder);
@@ -86,8 +84,7 @@ describe('vault setup and notes from other apps', () => {
     writeFileSync(join(root, duplicate), '# Another version\n', { flag: 'wx' });
     writeFileSync(join(root, undated), '# An older entry\n\nMy original words.\n', { flag: 'wx' });
     const before = snapshotVault(root);
-    await browser.refresh();
-    await prepareWindow();
+    await reloadWindow();
     await showMonth('May 2025');
     await $('[data-testid="calendar-day"][data-date="2025-05-22"]').click();
     await $('[data-testid="settings"]').waitForDisplayed();

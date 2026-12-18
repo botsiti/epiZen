@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { diffSnapshots, snapshotVault } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
 import { MUSIC_FILE, MUSIC_FILE_SOURCE } from '../bases-fixture';
-import { openFolders, openNote, prepareWindow, screenshot, scrollIntoView } from '../support';
+import { openFolders, openNote, prepareWindow, reloadWindow, screenshot, scrollIntoView } from '../support';
 const root = join(dirname(vaultCopy()), 'base-files-vault');
 async function select(selector: string, value: string) {
   await browser.execute((css, value) => { const element = document.querySelector<HTMLSelectElement>(css); if (!element) throw new Error(`Missing ${css}`); element.value = value; element.dispatchEvent(new Event('change', { bubbles: true })); }, selector, value);
@@ -64,7 +64,7 @@ describe('Obsidian .base migration and editable views', () => {
     expect(source).toContain('# An existing Obsidian Base');
     expect(source).toContain('name: Listening list');
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([`changed: ${MUSIC_FILE}`]);
-    await browser.refresh(); await prepareWindow(); await base();
+    await reloadWindow(); await base();
     await expect($('.base-count')).toHaveText('8 notes');
     await expect($$('[aria-label="Table view"] option')).toBeElementsArrayOfSize(4);
   });

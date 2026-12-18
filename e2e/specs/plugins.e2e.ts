@@ -3,7 +3,7 @@ import type { StoredWorkspace } from '../../src/lib/tabs';
 import { dirname, join } from 'node:path';
 import { snapshotVault, diffSnapshots } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
-import { openFolders, openNote, prepareWindow, screenshot, scrollIntoView, showTab, selectOption } from '../support';
+import { openFolders, openNote, prepareWindow, reloadWindow, screenshot, scrollIntoView, selectOption, showTab } from '../support';
 const root = join(dirname(vaultCopy()), 'plugins-vault');
 const DAY = 'Journal/24.11.2026.md';
 async function save() { await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved'); }
@@ -57,7 +57,7 @@ describe('a Markdown core with optional workflows', () => {
     await scrollIntoView('[data-month="2026-11"]');
     await screenshot('205-sparse-month-statistics');
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
-    await browser.refresh(); await prepareWindow();
+    await reloadWindow();
     await $('[data-testid="open-settings"]').click();
     await expect($('[aria-label="Enable CBT"]')).not.toBeSelected();
     await toggle('Periodic notes'); await save();
@@ -92,7 +92,7 @@ describe('a Markdown core with optional workflows', () => {
     await expect($('[aria-label="Focus period"]').$('button=Yearly')).toHaveAttribute('class', expect.stringContaining('is-on'));
     await openFolders('Journal'); await openNote(DAY);
     await expect($('[data-testid="tab"][data-tab="Tasks"]')).toHaveAttribute('aria-selected', 'true');
-    await browser.refresh(); await prepareWindow();
+    await reloadWindow();
     await $('[data-testid="open-settings"]').click();
     await $('[aria-label="Configure Habits"]').click();
     await expect($('[aria-label="Habits layout"]')).toHaveValue('compact');
@@ -111,7 +111,7 @@ describe('a Markdown core with optional workflows', () => {
     expect(diffSnapshots(before, created)).toEqual([expect.stringMatching(/^added: Habits\/Take a midday walk-.*\.md$/)]);
     await toggle('Habits'); await save();
     await expect($('[data-testid="open-habits"]')).not.toBeExisting();
-    await browser.refresh(); await prepareWindow();
+    await reloadWindow();
     await $('[data-testid="open-settings"]').click();
     await $('[data-testid="settings-nav-habits"]').click();
     await toggle('Habits'); await save();
@@ -146,7 +146,7 @@ describe('a Markdown core with optional workflows', () => {
       const { workspace } = await core.invoke('get_settings');
       return workspace?.tabs[workspace.active]?.view.kind === 'calendar';
     }), { timeoutMsg: 'Calendar was not persisted as the active tab before reloading' });
-    await browser.refresh(); await prepareWindow();
+    await reloadWindow();
     await expect($('[data-testid="cal-view"]')).toBeDisplayed();
     await openFolders('Journal'); await openNote(DAY);
     await expect($('[data-testid="periodic"]')).not.toBeExisting();
@@ -172,8 +172,8 @@ describe('a Markdown core with optional workflows', () => {
     await browser.waitUntil(async () => browser.execute(() => document.documentElement.dataset.appearance === 'glass'));
     await browser.waitUntil(() => browser.execute(() => document.querySelector<HTMLCanvasElement>('.workspace-wallpaper canvas')?.width === 64));
     await screenshot('228-app-appearance');
-    await browser.refresh(); await prepareWindow();
-    expect(await browser.execute(() => document.documentElement.dataset.appearance)).toBe('glass');
+    await reloadWindow();
+    await expect($('html')).toHaveAttribute('data-appearance', 'glass');
     await $('[data-testid="settings-nav-appearance"]').click();
     await expect($('button=Test aurora')).toHaveAttribute('aria-pressed', 'true');
     await $('button=Window material').click();
