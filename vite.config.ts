@@ -2,6 +2,16 @@ import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
+const UI_TESTS = [
+  'src/**/*.test.tsx',
+  'test/**/*.test.tsx',
+  'src/**/use*.test.ts',
+  'src/lib/albumTracks.test.ts',
+  'src/components/library/remoteImage.test.ts',
+  'src/components/settings/windowTheme.test.ts',
+  'test/e2e-window.test.ts',
+];
+
 export default defineConfig({
   plugins: [react()],
   // Two pages: the app, and the menu bar item's panel (src-tauri/src/tray.rs opens tray.html).
@@ -22,8 +32,25 @@ export default defineConfig({
     watch: { ignored: ['**/src-tauri/**'] },
   },
   test: {
-    include: ['src/**/*.test.{ts,tsx}', 'test/**/*.test.ts'],
-    environment: 'jsdom',
-    setupFiles: ['test/setup.ts'],
+    projects: [
+      {
+        test: {
+          name: 'unit',
+          include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
+          exclude: UI_TESTS,
+          environment: 'node',
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'ui',
+          include: UI_TESTS,
+          environment: 'jsdom',
+          pool: 'vmThreads',
+          setupFiles: ['test/setup.ts'],
+        },
+      },
+    ],
   },
 });

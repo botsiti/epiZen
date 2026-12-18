@@ -1,4 +1,4 @@
-// @vitest-environment node
+/* @vitest-environment node */
 // The homepage's numbers, worked out on every daily note of a copy of the demo vault, with a
 // fixed "today". The expected totals were added up separately, from the notes' own
 // `[minutes::N]` fields and the categories' rates, not by this code.

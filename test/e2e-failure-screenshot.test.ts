@@ -1,4 +1,4 @@
-// @vitest-environment node
+/* @vitest-environment node */
 import { basename } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { failureScreenshotName } from '../e2e/failure-screenshot';

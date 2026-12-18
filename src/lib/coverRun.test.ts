@@ -1,4 +1,4 @@
-// @vitest-environment node
+/* @vitest-environment node */
 // The run behind "Find covers": paced per service, busy services asked again, each note searched
 // once, and saving that writes a note only while it holds what it held when it was searched.
 // The network and the disk are fakes here, answering from recordings (test/fixtures/covers/).

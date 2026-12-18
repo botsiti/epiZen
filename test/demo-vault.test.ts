@@ -1,4 +1,4 @@
-// @vitest-environment node
+/* @vitest-environment node */
 // The demo vault is the fixture every other test leans on, so check it is in the
 // right format. Like every test, this reads a copy and never the vault itself.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';

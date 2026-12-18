@@ -1,4 +1,4 @@
-// @vitest-environment node
+/* @vitest-environment node */
 import type { VaultFile } from '../api';
 import { describe, expect, it, vi } from 'vitest';
 import { baseRows, groupRows, parseBase, queryBase, summarize } from './bases';
