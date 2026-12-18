@@ -1,4 +1,4 @@
-// @vitest-environment node
+/* @vitest-environment node */
 import { expect, it } from 'vitest';
 import { day } from './dates';
 import { parseDay } from './day';

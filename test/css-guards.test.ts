@@ -1,4 +1,4 @@
-// @vitest-environment node
+/* @vitest-environment node */
 // Rules the CSS has to keep that no linter knows: here, that nothing as big as the window blurs
 // what is behind it. WebKit draws a backdrop-filter larger than 4096 device pixels (a full-screen
 // window on a 5K display) black, and everything inside it with it.

@@ -1,4 +1,4 @@
-// @vitest-environment node
+/* @vitest-environment node */
 // The e2e run deletes its vault copy when it ends. These pin down that it can only
 // ever accept, open and delete a temporary copy it made, never a folder you point it at.
 import { mkdtempSync, rmSync } from 'node:fs';

@@ -1,4 +1,4 @@
-// @vitest-environment node
+/* @vitest-environment node */
 // Recorded answers from each service, trimmed (test/fixtures/lookup/). Tests never go on the network.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';

@@ -1,4 +1,4 @@
-// @vitest-environment node
+/* @vitest-environment node */
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

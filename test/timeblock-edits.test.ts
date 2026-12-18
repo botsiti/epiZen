@@ -1,4 +1,4 @@
-// @vitest-environment node
+/* @vitest-environment node */
 // The timer's, the calendar's and the task menu's writes, run on every daily note of a copy of
 // the demo vault: each changes the lines it means to (a block and the task's minutes, a new task
 // and its block, a task's line, a task with its blocks, or a planned task's focus-id), in the one
@@ -7,13 +7,14 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { parseDay } from '../src/lib/day';
 import { addBlock, addSubtask, addTaskWithBlock, addTaskWithFocusId, deleteSubtask, deleteTask, editSubtask, editTask, withFocusId, type LineRef } from '../src/lib/timeblocks';
 
 const original = fileURLToPath(new URL('../demo-vault', import.meta.url));
 const DAYS = 'Calendar/2026/days 2026';
 let copy: string;
+const dirty = new Set<string>();
 
 const snapshot = (root: string) =>
   new Map(
@@ -25,38 +26,49 @@ const snapshot = (root: string) =>
       }),
   );
 
-beforeEach(() => {
+const originalSnapshot = snapshot(original);
+const originalKeys = [...originalSnapshot.keys()].sort();
+const cachedDays = readdirSync(join(original, DAYS)).filter((name) => name.endsWith('.md'));
+
+beforeAll(() => {
   copy = join(mkdtempSync(join(tmpdir(), 'epizen-blocks-')), 'demo-vault');
   cpSync(original, copy, { recursive: true });
 });
 
-afterEach(() => rmSync(join(copy, '..'), { recursive: true, force: true }));
+afterEach(() => {
+  for (const path of dirty) restore(path);
+});
+
+afterAll(() => rmSync(join(copy, '..'), { recursive: true, force: true }));
 
 /** Applies the change to one note of the copy, then compares the whole vault with the original. */
 function run(path: string, change: (text: string) => string) {
   const file = join(copy, path);
+  dirty.add(path);
   writeFileSync(file, change(readFileSync(file, 'utf8')));
-  const before = snapshot(original);
   const after = snapshot(copy);
-  expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
-  const differ = [...after].filter(([key, bytes]) => !bytes.equals(before.get(key) ?? Buffer.alloc(0))).map(([key]) => key);
-  return { differ, old: (before.get(path) ?? Buffer.alloc(0)).toString('utf8').split('\n'), now: (after.get(path) ?? Buffer.alloc(0)).toString('utf8').split('\n') };
+  expect([...after.keys()].sort()).toEqual(originalKeys);
+  const differ = [...after].filter(([key, bytes]) => !bytes.equals(originalSnapshot.get(key) ?? Buffer.alloc(0))).map(([key]) => key);
+  return { differ, old: (originalSnapshot.get(path) ?? Buffer.alloc(0)).toString('utf8').split('\n'), now: (after.get(path) ?? Buffer.alloc(0)).toString('utf8').split('\n') };
 }
 
-const days = () => readdirSync(join(original, DAYS)).filter((name) => name.endsWith('.md'));
-const read = (path: string) => readFileSync(join(original, path), 'utf8');
+const days = () => cachedDays;
+const read = (path: string) => (originalSnapshot.get(path) ?? Buffer.alloc(0)).toString('utf8');
 const ref = (text: string, line: number): LineRef => ({ line, text: text.split('\n')[line] ?? '' });
-const restore = (path: string) => cpSync(join(original, path), join(copy, path));
+const restore = (path: string) => {
+  const bytes = originalSnapshot.get(path);
+  if (bytes) writeFileSync(join(copy, path), bytes);
+  dirty.delete(path);
+};
 
 /** Each daily note's first task that has a time block and a minutes field. */
-function trackedTasks() {
-  return days().flatMap((name) => {
-    const path = `${DAYS}/${name}`;
-    const text = read(path);
-    const task = parseDay(text).tasks.find((t) => t.blocks.length && t.minutes);
-    return task ? [{ path, text, task }] : [];
-  });
-}
+const cachedTrackedTasks = cachedDays.flatMap((name) => {
+  const path = `${DAYS}/${name}`;
+  const text = read(path);
+  const task = parseDay(text).tasks.find((t) => t.blocks.length && t.minutes);
+  return task ? [{ path, text, task }] : [];
+});
+const trackedTasks = () => cachedTrackedTasks;
 
 describe('time block writes on a copy of the demo vault', () => {
   it('has daily notes with time blocks to run on', () => {

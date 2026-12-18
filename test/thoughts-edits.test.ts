@@ -1,4 +1,4 @@
-// @vitest-environment node
+/* @vitest-environment node */
 // The media page's writing, run on a copy of the demo vault: every album, film, book and podcast
 // note has its text rewritten, cleared and written anew. Each write changes only that note's
 // text, never its properties, its overview link or its cover, and nothing else in the vault.
@@ -6,12 +6,13 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, wri
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { KINDS, LIBRARY_ROOT, kindOfPath, mediaNoteText } from '../src/lib/library';
 import { firstThoughtLead, replaceThoughts, splitThoughts } from '../src/lib/thoughts';
 
 const original = fileURLToPath(new URL('../demo-vault', import.meta.url));
 let copy: string;
+const dirty = new Set<string>();
 
 const snapshot = (root: string) =>
   new Map(
@@ -23,12 +24,24 @@ const snapshot = (root: string) =>
       }),
   );
 
-beforeEach(() => {
+const originalSnapshot = snapshot(original);
+const originalKeys = [...originalSnapshot.keys()].sort();
+const restore = (path: string) => {
+  const bytes = originalSnapshot.get(path);
+  if (bytes) writeFileSync(join(copy, path), bytes);
+  dirty.delete(path);
+};
+
+beforeAll(() => {
   copy = join(mkdtempSync(join(tmpdir(), 'epizen-thoughts-')), 'demo-vault');
   cpSync(original, copy, { recursive: true });
 });
 
-afterEach(() => rmSync(join(copy, '..'), { recursive: true, force: true }));
+afterEach(() => {
+  for (const path of dirty) restore(path);
+});
+
+afterAll(() => rmSync(join(copy, '..'), { recursive: true, force: true }));
 
 /** Every rated note in the demo vault's library folders. */
 const mediaNotes = () =>
@@ -41,13 +54,13 @@ const mediaNotes = () =>
 /** Writes the change into one note of the copy, then names every file of the vault that differs from the original. */
 function run(path: string, change: (text: string) => string) {
   const file = join(copy, path);
+  dirty.add(path);
   const before = readFileSync(file, 'utf8');
   const after = change(before);
   writeFileSync(file, after);
-  const was = snapshot(original);
   const now = snapshot(copy);
-  expect([...now.keys()].sort()).toEqual([...was.keys()].sort());
-  return { before, after, differ: [...now].filter(([key, bytes]) => !bytes.equals(was.get(key) ?? Buffer.alloc(0))).map(([key]) => key) };
+  expect([...now.keys()].sort()).toEqual(originalKeys);
+  return { before, after, differ: [...now].filter(([key, bytes]) => !bytes.equals(originalSnapshot.get(key) ?? Buffer.alloc(0))).map(([key]) => key) };
 }
 
 const headOf = (text: string) => {
@@ -68,7 +81,7 @@ describe('thoughts written on a copy of the demo vault', () => {
       expect(differ, path).toEqual(splitThoughts(before).thoughts === 'Better the second time.\nThe [[Static Orchard]] of films.\n' ? [] : [path]);
       expect(headOf(after), path).toBe(headOf(before));
       expect(after.endsWith('Better the second time.\nThe [[Static Orchard]] of films.\n'), path).toBe(true);
-      cpSync(join(original, path), join(copy, path));
+      restore(path);
     }
   });
 
@@ -84,7 +97,7 @@ describe('thoughts written on a copy of the demo vault', () => {
       expect(splitThoughts(written.after).thoughts, path).toBe('Weird and lovely.');
       const erased = run(path, (text) => replaceThoughts(text, `${lead}Weird and lovely.`, ''));
       expect(erased.after, path).toBe(cleared.after);
-      cpSync(join(original, path), join(copy, path));
+      restore(path);
     }
   });
 

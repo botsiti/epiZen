@@ -1,4 +1,4 @@
-// @vitest-environment node
+/* @vitest-environment node */
 // Finding covers for notes the vault already has, held against what each note says. Real titles
 // from the vault, and real answers recorded from each service (test/fixtures/covers/, indexed by
 // the URL that asked; the Life 3.0 and Lex Fridman answers are Add's, in test/fixtures/lookup/).

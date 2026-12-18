@@ -1,4 +1,4 @@
-// @vitest-environment node
+/* @vitest-environment node */
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MUSIC_BASE, MUSIC_DATAVIEW, GENRE_DATAVIEW } from '../../../test/fixtures/music-base';
