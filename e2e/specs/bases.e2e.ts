@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { diffSnapshots, snapshotVault } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
 import { CINEMA_MOC, MUSIC_MOC, MUSIC_TEXT } from '../bases-fixture';
-import { openFolders, openNote, prepareWindow, screenshot, scrollIntoView } from '../support';
+import { openFolders, openNote, prepareWindow, reloadWindow, screenshot, scrollIntoView } from '../support';
 
 const root = join(dirname(vaultCopy()), 'bases-vault');
 async function select(selector: string, value: string) {
@@ -47,7 +47,7 @@ describe('vault-backed music tables', () => {
   });
   it('remembers disabled epiBase after restarting and opens its enable switch from the note', async () => {
     const before = snapshotVault(root);
-    await browser.refresh(); await prepareWindow();
+    await reloadWindow();
     await openFolders('Rating', 'Rating/kino'); await openNote(CINEMA_MOC);
     await expect($('.base-message')).toHaveText(expect.stringContaining('epiBase is disabled.'));
     await expect($('.base-block table')).not.toBeExisting();
@@ -62,7 +62,7 @@ describe('vault-backed music tables', () => {
   });
   it('remembers enabled epiBase after restarting and restores the cinema table without writing', async () => {
     const before = snapshotVault(root);
-    await browser.refresh(); await prepareWindow();
+    await reloadWindow();
     await openFolders('Rating', 'Rating/kino'); await openNote(CINEMA_MOC);
     await expect($('.base-count')).toHaveText('4 notes');
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
@@ -100,7 +100,7 @@ describe('vault-backed music tables', () => {
     expect(saved.startsWith(MUSIC_TEXT)).toBe(true);
     expect(saved).toContain('name: Favorites');
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([`changed: ${MUSIC_MOC}`]);
-    await browser.refresh(); await prepareWindow();
+    await reloadWindow();
     await openFolders('Rating', 'Rating/music'); await openNote(MUSIC_MOC);
     await expect($$('.base-block table')).toBeElementsArrayOfSize(4);
     const favorites = $$('.base-block')[3];

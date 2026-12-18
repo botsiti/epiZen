@@ -1,6 +1,6 @@
 name: full check
 
-# Everything, the e2e run included (`npm run check`), with the screenshots kept. Started by
+# Everything, the sharded e2e run included, with every screenshot artifact kept. Started by
 # hand, e.g. in the evening for the day's work: `gh workflow run full-check.yml --ref main`.
 on:
   workflow_dispatch:
@@ -13,10 +13,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  full:
-    name: full check
+  js-checks:
+    name: js-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - name: Cache ESLint and TypeScript incremental state
+        uses: actions/cache@v5
+        with:
+          path: |
+            node_modules/.cache/eslint
+            node_modules/.cache/tsc
+          key: js-lint-tsc-${{ runner.os }}-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json', 'e2e/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            js-lint-tsc-${{ runner.os }}-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json', 'e2e/tsconfig.json') }}-
+            js-lint-tsc-${{ runner.os }}-
+
+      - name: Verify versions
+        run: npm run version:check
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: TypeScript check
+        run: npm run typecheck
+
+      - name: Vitest
+        run: npm run test
+
+      - name: MCP connector tests
+        run: python3 scripts/test-epizen-mcp.py
+
+      - name: Verify demo-vault untouched
+        run: |
+          git diff --exit-code -- demo-vault
+          test -z "$(git status --porcelain --untracked-files=all -- demo-vault)"
+
+  build-e2e:
+    name: build-e2e
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
 
@@ -35,12 +80,71 @@ jobs:
 
       - run: npm ci
 
-      - run: npm run check
+      - name: Rust tests and Clippy
+        run: |
+          npm run test:rust
+          npm run lint:rust
 
-      - name: Upload screenshots
+      - name: Build E2E debug binary
+        run: npm run build:e2e
+
+      - name: Verify demo-vault untouched
+        run: |
+          git diff --exit-code -- demo-vault
+          test -z "$(git status --porcelain --untracked-files=all -- demo-vault)"
+
+      - name: Upload E2E build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-build
+          path: |
+            src-tauri/target/debug/epizen
+            src-tauri/target/debug/epizen-local-speech
+            dist/
+          retention-days: 1
+
+  e2e:
+    name: e2e (${{ matrix.shard }})
+    needs: [build-e2e]
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [notes, periodic, library-calendar, settings]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - name: Download E2E build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-build
+          path: .
+
+      - name: Restore executable permissions
+        run: chmod +x src-tauri/target/debug/epizen src-tauri/target/debug/epizen-local-speech
+
+      - name: Run WDIO shard (${{ matrix.shard }})
+        env:
+          WDIO_SHARD: ${{ matrix.shard }}
+        run: npx wdio run e2e/wdio.conf.ts
+
+      - name: Verify demo-vault untouched
+        run: |
+          git diff --exit-code -- demo-vault
+          test -z "$(git status --porcelain --untracked-files=all -- demo-vault)"
+
+      - name: Upload screenshots (${{ matrix.shard }})
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: evidence
+          name: evidence-${{ matrix.shard }}
           path: evidence/
           if-no-files-found: ignore

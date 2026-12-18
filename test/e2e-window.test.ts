@@ -1,14 +1,29 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type {} from 'webdriverio';
-import { prepareWindow } from '../e2e/support';
+import { prepareWindow, reloadWindow } from '../e2e/support';
 import { assertTestDesktop } from '../e2e/desktop';
 
 vi.mock('../e2e/paths', () => ({ EVIDENCE: '/unused-e2e-evidence' }));
 vi.mock('../e2e/desktop', () => ({ assertTestDesktop: vi.fn() }));
+
+const refresh = vi.fn<() => void>();
+const pause = vi.fn<(ms: number) => void>();
+const setTimeout = vi.fn<(timeouts: Record<string, number>) => void>();
+const waitUntil = vi.fn(async (condition: () => Promise<boolean>) => {
+  for (let i = 0; i < 10; i += 1) {
+    if (await condition()) return true;
+  }
+  throw new Error('waitUntil timed out');
+});
+
 vi.mock('@wdio/globals', () => ({
   browser: {
     execute: (fn: (...args: unknown[]) => unknown, ...args: unknown[]) => fn(...args),
     setWindowSize: vi.fn(),
+    refresh: () => refresh(),
+    pause: (ms: number) => pause(ms),
+    setTimeout: (timeouts: Record<string, number>) => setTimeout(timeouts),
+    waitUntil: (condition: () => Promise<boolean>) => waitUntil(condition),
   },
   $: vi.fn(), $$: vi.fn(), expect: vi.fn(),
 }));
@@ -36,6 +51,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   delete document.documentElement.dataset.motion;
+  delete (window as unknown as { __epizenReloadToken?: string }).__epizenReloadToken;
   document.head.querySelectorAll('style').forEach((style) => style.remove());
 });
 
@@ -68,4 +84,22 @@ it('positions the requested Retina panel before showing the window without focus
   expect(show).toHaveBeenCalledOnce();
   expect(setPosition.mock.invocationCallOrder[0]).toBeLessThan(show.mock.invocationCallOrder[0]!);
   expect(setAlwaysOnTop).toHaveBeenCalledExactlyOnceWith(true);
+});
+
+it('reloads the window, waits for the new document without native IPC, and reapplies motion-off styles', async () => {
+  refresh.mockImplementationOnce(() => {
+    // Simulate WKWebView loading a fresh document where the sentinel is gone and motion styles were cleared.
+    delete (window as unknown as { __epizenReloadToken?: string }).__epizenReloadToken;
+    delete document.documentElement.dataset.motion;
+    document.head.querySelectorAll('style').forEach((style) => style.remove());
+  });
+  await reloadWindow();
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(setTimeout).toHaveBeenNthCalledWith(1, { script: 5000 });
+  expect(setTimeout).toHaveBeenNthCalledWith(2, { script: 30_000 });
+  expect(document.documentElement.dataset.motion).toBe('off');
+  expect(document.getElementById('epizen-e2e-motion-off')).not.toBeNull();
+  expect(show).not.toHaveBeenCalled();
+  expect(setPosition).not.toHaveBeenCalled();
+  expect(setAlwaysOnTop).not.toHaveBeenCalled();
 });

@@ -2,7 +2,7 @@ import { $, $$, browser, expect } from '@wdio/globals';
 import { dirname, join } from 'node:path';
 import { diffSnapshots, snapshotVault } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
-import { addFilter, closeTool, prepareWindow, screenshot } from '../support';
+import { addFilter, closeTool, prepareWindow, reloadWindow, screenshot } from '../support';
 
 const root = join(dirname(vaultCopy()), 'filters-vault');
 
@@ -28,7 +28,7 @@ describe('advanced library filters', () => {
     await browser.setWindowSize(880, 760);
     await screenshot('231-library-advanced-filters');
     expect(await browser.execute(() => document.querySelector('.main')!.scrollWidth <= document.querySelector('.main')!.clientWidth)).toBe(true);
-    await browser.refresh(); await prepareWindow();
+    await reloadWindow();
     await $('[data-testid="open-library"]').click();
     await expect($('[data-testid="filter-rating"]')).toHaveText(expect.stringContaining('90+'));
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
