@@ -1,11 +1,13 @@
 name: check
 
-# Pull requests and versioned delivery branches run the fast gate (`npm run check:fast`).
+# Pull requests and main pushes run the fast gate: OS-independent JS/TS checks run on
+# ubuntu-latest with zero macOS queue wait, while native Rust/Swift checks run on macos-26
+# when native/build/workflow files change and on every push to main (also seeding caches).
 # The full run, e2e included, is `full-check.yml`, started by hand.
 on:
   pull_request:
   push:
-    branches: ['release/**']
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -13,14 +15,50 @@ permissions:
 
 concurrency:
   group: check-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  check:
-    # Branch protection requires a status called "check". Rename both together.
-    name: check
-    runs-on: macos-26
-    timeout-minutes: 45
+  changes:
+    name: detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v7
+        if: ${{ github.event_name == 'pull_request' }}
+        with:
+          fetch-depth: 0
+
+      - name: Detect native, build or workflow changes
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            echo "Event is $EVENT_NAME; running Rust checks."
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! files=$(git diff --name-only "$BASE_SHA...$HEAD_SHA"); then
+            echo "Could not compute PR diff; running Rust checks safely."
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if printf '%s\n' "$files" | grep -Eq '^(src-tauri/|\.cargo/|rust-toolchain\.toml$|package\.json$|package-lock\.json$|\.github/workflows/|scripts/check.*\.mjs$)'; then
+            echo "Native, build or workflow files changed; running Rust checks."
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No native, build or workflow files changed; skipping macOS Rust checks on PR."
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  js-checks:
+    name: js-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -29,13 +67,99 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
+      - run: npm ci
+
+      - name: Cache ESLint and TypeScript incremental state
+        uses: actions/cache@v5
+        with:
+          path: |
+            node_modules/.cache/eslint
+            node_modules/.cache/tsc
+          key: js-lint-tsc-${{ runner.os }}-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json', 'e2e/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            js-lint-tsc-${{ runner.os }}-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json', 'e2e/tsconfig.json') }}-
+            js-lint-tsc-${{ runner.os }}-
+
+      - name: Verify versions
+        run: npm run version:check
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: TypeScript check
+        run: npm run typecheck
+
+      - name: Vitest
+        run: npm run test
+
+      - name: MCP connector tests
+        run: python3 scripts/test-epizen-mcp.py
+
+      - name: Verify demo-vault untouched
+        run: |
+          git diff --exit-code -- demo-vault
+          test -z "$(git status --porcelain --untracked-files=all -- demo-vault)"
+
+  rust-checks:
+    name: rust-checks
+    needs: [changes]
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true' }}
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+          shared-key: epizen-rust-v1
 
-      - run: npm ci
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
-      - run: npm run check:fast
+      - name: Rust Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features --locked -- -D warnings
+
+      - name: Verify demo-vault untouched
+        run: |
+          git diff --exit-code -- demo-vault
+          test -z "$(git status --porcelain --untracked-files=all -- demo-vault)"
+
+  check:
+    # Branch protection requires a status called "check". Rename both together.
+    name: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    needs: [changes, js-checks, rust-checks]
+    steps:
+      - name: Verify required checks passed
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUST_NEEDED: ${{ needs.changes.outputs.rust }}
+          JS_RESULT: ${{ needs.js-checks.result }}
+          RUST_RESULT: ${{ needs.rust-checks.result }}
+        run: |
+          echo "event=$EVENT_NAME changes=$CHANGES_RESULT rust_needed=$RUST_NEEDED js-checks=$JS_RESULT rust-checks=$RUST_RESULT"
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
+            echo "Error: changes detection failed ($CHANGES_RESULT)."
+            exit 1
+          fi
+          if [[ "$JS_RESULT" != "success" ]]; then
+            echo "Error: js-checks did not succeed ($JS_RESULT)."
+            exit 1
+          fi
+          if [[ "$RUST_RESULT" == "success" ]]; then
+            echo "All required checks passed."
+            exit 0
+          fi
+          if [[ "$RUST_RESULT" == "skipped" && "$RUST_NEEDED" == "false" && "$EVENT_NAME" == "pull_request" ]]; then
+            echo "All required checks passed (rust-checks skipped for non-native PR)."
+            exit 0
+          fi
+          echo "Error: rust-checks was required and did not succeed ($RUST_RESULT)."
+          exit 1
