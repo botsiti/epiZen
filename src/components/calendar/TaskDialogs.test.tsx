@@ -58,7 +58,7 @@ it('displays cross-midnight logged timeblocks with (+1) and supports inline Edit
   fireEvent.change(screen.getByTestId('edit-block-end'), { target: { value: '00:15' } });
   fireEvent.click(screen.getByTestId('edit-block-save'));
   await waitFor(() => expect(onEditBlock).toHaveBeenCalledWith(task.blocks[0], 23 * 60 + 39, 24 * 60 + 15));
-  fireEvent.click(screen.getByTestId('delete-block-btn'));
+  fireEvent.click(await screen.findByTestId('delete-block-btn'));
   await waitFor(() => expect(onDeleteBlock).toHaveBeenCalledWith(task.blocks[0]));
 });
 

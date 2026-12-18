@@ -3,6 +3,17 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.32.0 — 2026-12-18
+
+Daily Activity shows captures, new notes and Library history. Quick Entry saves Markdown,
+links and attachments from the workspace, a floating window, macOS Services or a reviewed
+deep link. Library separates adding an item from logging each listen, watch or finish.
+
+The local MCP connector adds targeted note reads, search projections, Base and Library
+filters, daily digests and captures, conditional patches, single-note batches and row edits.
+The three-tool compact profile and live app control are optional.
+[Release notes](releases/0.32.0.md).
+
 ## 0.31.0 — 2026-12-17
 
 Cross-midnight focus sessions credit cleanly to their starting day, Daily Note Markdown is
