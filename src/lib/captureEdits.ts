@@ -41,6 +41,9 @@ const BARE_URL = /\bhttps?:\/\/[^\s<>()]+/i;
 const WIKILINK = /(!?)\[\[([^|\]]+)(?:\|([^\]]*))?\]\]/g;
 const CONTINUATION = /^(?:[ \t]{2,}|\t)/;
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
+/** An indented line holding only a capture's `[thumb:: …]` / `[channel:: …]` fields: metadata, not its note. */
+const META_LINE = /^[ \t]*(?:\[(?:thumb|channel)::[^\]\n]*\][ \t]*)+$/i;
+const FIELD_NAMES = /\[(captured|minutes|at|thumb|channel)::/gi;
 
 interface Bullet {
   marker: string;
@@ -93,7 +96,7 @@ const dedent = (lines: readonly string[]) => lines.map((line) => line.replace(/^
 export function readCaptureFields(bulletLine: string, continuations: readonly string[]): CaptureFields {
   const bullet = splitBullet(bulletLine);
   const time = bullet.clock ?? (bullet.captured ? clockOf(bullet.captured) : '') ?? '';
-  const note = dedent(continuations);
+  const note = dedent(continuations.filter((line) => !META_LINE.test(line)));
   const link = linkIn(bullet.middle);
   if (link) return { kind: 'link', title: link.title, titleEditable: true, url: link.url, note, time };
   const files = attachmentLinks(bullet.middle);
@@ -128,7 +131,7 @@ function retime(iso: string, time: string, shown: string): string {
 function inlineWords(raw: string): string {
   return raw
     .replace(/[\r\n\t]+/g, ' ')
-    .replace(/\[(captured|minutes|at)::/gi, '[$1\\::')
+    .replace(FIELD_NAMES, '[$1\\::')
     .replace(/(^|\s)\^([A-Za-z0-9-]+)\s*$/, '$1\\^$2')
     .replace(/\s+/g, ' ')
     .trim();
@@ -151,7 +154,7 @@ function noteLines(note: string): string[] {
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
-    .map((line) => line.replace(/\[(captured|minutes|at)::/gi, '[$1\\::'))
+    .map((line) => line.replace(FIELD_NAMES, '[$1\\::'))
     .map((line) => (/^(?:[-*+]\s+|#{1,6}\s+|\d+\.\s+|>)/.test(line) ? `\\${line}` : line))
     .map((line) => `  ${line}`);
 }
@@ -262,7 +265,8 @@ export function editCaptureInNote(text: string, ref: CaptureRef, edit: CaptureEd
   }
 
   if (noteChanged) {
-    continuations = noteLines(edit.note ?? '');
+    // The capture's metadata lines stay, after the new note.
+    continuations = [...noteLines(edit.note ?? ''), ...continuations.filter((line) => META_LINE.test(line))];
   }
 
   if (!bullet.middle && !continuations.length && before.kind !== 'files') {
