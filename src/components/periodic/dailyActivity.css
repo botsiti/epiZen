@@ -1,6 +1,8 @@
 /* Daily Activity — calm hairline list aligned to Habits (26px mark) and Tasks (64px right column). */
 
+/* Positioned so its screen-reader live region stays inside the section (and the page's one scroller). */
 .activity-section {
+  position: relative;
   container-type: inline-size;
 }
 
