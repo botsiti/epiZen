@@ -137,6 +137,46 @@ it('keeps the daily task and break prompt in sync with a menu bar Pomodoro', asy
   } finally { vi.useRealTimers(); }
 });
 
+it('pauses, resumes and finishes the running round from the Daily Note task row, in step with the menu bar', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const now = Date.parse('2026-11-25T21:15:00Z');
+    vi.setSystemTime(now);
+    const text = '- [ ] #daily/code — Plan [minutes::0]';
+    const daily = builtInPeriodicText('day', new Date(2026, 10, 26)).replace('### Tasks', '### Tasks\n' + text);
+    const { notes, user, panel } = workspace([[target, daily]], false, undefined, 'Europe/Moscow');
+    await screen.findByTestId('markdown-home');
+    const tray = async (payload: TrayCommand) => act(async () => {
+      await emit('epizen://tray-command', { ...payload, scope: root });
+    });
+    await waitFor(() => expect(panel()?.tasks[0]?.label).toBe('Plan'));
+    const view = panel()!;
+    await tray(startCommand(view.day, view.tasks[0]!, { mode: 'stopwatch' }));
+    await waitFor(() => expect(panel()?.tasks[0]?.current).toBe(true));
+    await tray({ kind: 'open', destination: 'daily-note' });
+    await user.click(await screen.findByRole('tab', { name: 'Tasks' }));
+
+    vi.setSystemTime(now + 10 * 60_000);
+    await user.click(await screen.findByRole('button', { name: 'Pause focus on Plan' }));
+    await waitFor(() => expect(panel()?.session?.pausedAt).toBe(now + 10 * 60_000));
+    expect(screen.getByTestId('task-focus-time')).toHaveTextContent('Paused 10:00');
+    // The menu bar resumes it, and the row follows.
+    await tray({ kind: 'resume' });
+    expect(await screen.findByRole('button', { name: 'Pause focus on Plan' })).toBeInTheDocument();
+    await tray({ kind: 'pause' });
+    await user.click(await screen.findByRole('button', { name: 'Resume focus on Plan' }));
+    await waitFor(() => expect(panel()?.session?.pausedAt).toBeUndefined());
+
+    vi.setSystemTime(now + 20 * 60_000);
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+    await user.click(await screen.findByRole('button', { name: 'Finish focus on Plan and log the time' }));
+    await waitFor(() => expect(notes.get(target)).toContain('Plan [minutes::20]\n    - 00:15–00:35'));
+    await waitFor(() => expect(panel()?.session).toBeUndefined());
+    expect(screen.queryByTestId('task-focus')).toBeNull();
+    expect(screen.getByTestId('dash-task')).not.toBeChecked();
+  } finally { vi.useRealTimers(); }
+});
+
 it('starts and logs focus against the calendar day when its date differs from the Mac', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   try {

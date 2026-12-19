@@ -25,7 +25,8 @@ import { QuestBoard } from './Quests';
 import { FocusMenu } from '../calendar/FocusMenu';
 import { DeleteTask, EditTask } from '../calendar/TaskDialogs';
 import { DailyActivitySection } from './DailyActivity';
-import { DailyTasksView, TaskFocusTime } from './DailyTasks';
+import { DailyTasksView } from './DailyTasks';
+import { TaskFocusControl } from './TaskFocusControl';
 import { Tags, ThoughtWizard } from './ThoughtWizard';
 import type { PeriodicActions, PeriodicSpec } from './types';
 import { SleepField } from './SleepField';
@@ -394,7 +395,7 @@ const Overview = memo(function Overview({
         <Section title="Tasks" note={`${day.tasks.filter((task) => task.done).length} of ${day.tasks.length} done`} i={6}>
           <ul className="task-list">
             {day.tasks.map((task) => (
-              <TaskRow key={task.line} task={task} focus={actions.activeFocus?.line === task.line ? actions.activeFocus.session : undefined} onToggle={actions.onToggle} onMenu={menuOn(task, setOpen)} />
+              <TaskRow key={task.line} task={task} focus={actions.activeFocus?.line === task.line ? actions.activeFocus.session : undefined} actions={actions} onToggle={actions.onToggle} onMenu={menuOn(task, setOpen)} />
             ))}
           </ul>
           {day.gratitude && (
@@ -650,29 +651,39 @@ function TaskActions({ open, tasks, isToday, categories, actions, onOpen }: { op
   );
 }
 
-/** A task to tick: the tick writes that one box back to the note. */
-function TaskRow({ task, focus, onToggle, onMenu }: { task: DayTask; focus?: SessionTime; onToggle: (task: DayTask) => void; onMenu: (event: MouseEvent) => void }) {
+/**
+ * A task to tick: the tick writes that one box back to the note. The active focus session's
+ * controls sit outside the row's label, so pausing or finishing never ticks the box.
+ */
+function TaskRow({ task, focus, actions, onToggle, onMenu }: { task: DayTask; focus?: SessionTime; actions: PeriodicActions; onToggle: (task: DayTask) => void; onMenu: (event: MouseEvent) => void }) {
   const taskColor = useTaskColor();
   const color = taskColor(task.category?.name);
   const doneSteps = task.subtasks.filter((step) => step.done).length;
+  const tick = (
+    <label>
+      <input
+        type="checkbox"
+        checked={task.done}
+        onChange={() => onToggle(task)}
+        data-testid="dash-task"
+        data-line={task.line}
+      />
+      <span className="task-text">{task.label || <span className="faint">untitled</span>}</span>
+      {task.subtasks.length > 0 && (
+        <span className="task-row-steps" title={`${doneSteps} of ${task.subtasks.length} steps complete`}>
+          {doneSteps}/{task.subtasks.length}
+        </span>
+      )}
+    </label>
+  );
   return (
     <li className={task.done ? 'task-row is-done' : 'task-row'} style={{ '--tone': color } as CSSProperties} onContextMenu={onMenu}>
-      <label>
-        <input
-          type="checkbox"
-          checked={task.done}
-          onChange={() => onToggle(task)}
-          data-testid="dash-task"
-          data-line={task.line}
-        />
-        <span className="task-text">{task.label || <span className="faint">untitled</span>}</span>
-        {focus && <TaskFocusTime session={focus} />}
-        {task.subtasks.length > 0 && (
-          <span className="task-row-steps" title={`${doneSteps} of ${task.subtasks.length} steps complete`}>
-            {doneSteps}/{task.subtasks.length}
-          </span>
-        )}
-      </label>
+      {focus ? (
+        <div className="task-row-main">
+          {tick}
+          <TaskFocusControl session={focus} label={task.label} actions={actions} />
+        </div>
+      ) : tick}
       {task.category && <span className="chip">{task.category.name}</span>}
       <span className="task-minutes">{task.minutes ? formatMinutes(task.minutes) : ''}</span>
     </li>

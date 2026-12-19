@@ -100,6 +100,14 @@ export interface PeriodicActions {
   onDeleteTask: (task: Pick<DayTask, 'line' | 'text' | 'done'>) => Promise<void>;
   /** A focus round on one of today's tasks (the timer logs into today's note). */
   onFocus: (task: { line: number; label: string; category?: string }, how: FocusHow) => void;
+  /**
+   * The running session, driven from its task row through the one app timer (the same steps as
+   * the Calendar card, menu bar and sidebar pill), so every surface stays in step. Finish stops
+   * the session and writes its block into the note, exactly like Stop elsewhere.
+   */
+  onPauseFocus?: () => void;
+  onResumeFocus?: () => void;
+  onFinishFocus?: () => void;
   /** The day's summary, the text of its `[!tldr]` callout. */
   onSetSummary: (summary: string, expected: string) => Promise<string | undefined>;
   /** Thought records in the day's stream: a new row, a rewritten row, a row taken out. */

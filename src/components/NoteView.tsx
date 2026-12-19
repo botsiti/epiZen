@@ -84,6 +84,8 @@ interface ViewProps extends NoteProps {
   onQuestChange: PeriodicActions['onQuestChange'];
   /** Starts the timer on a task of today's note. */
   onStartTimer: (choice: TaskChoice, how?: FocusHow) => void;
+  /** The app timer's own steps, so a Daily Note task row can pause, resume or finish its running session. */
+  focusControls?: { pause: () => void; resume: () => void; stop: () => void };
   /** A task of this note was edited: the timer and the task's plans follow it. */
   onTaskChanged: (change: TaskChange) => void;
   onDeleteDailyTask: DeleteDailyTask;
@@ -103,7 +105,7 @@ interface ViewProps extends NoteProps {
 /** Loads a note from the vault and shows it, or edits it. */
 export function NoteView(props: ViewProps) {
   const { path, files, onOpenLink, editing, onEditingChange, onSaved, onUnsaved, linkTargets, periodic, media, onOpenNote, onOpenPeriod, known, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onRefreshVault, onOpenSettings } = props;
-  const { onDeleteDailyTask, onAddCapture } = props;
+  const { onDeleteDailyTask, onAddCapture, focusControls } = props;
   // Paint immediately from in-memory `known` on tab switch (0ms, zero blank flash) while
   // background `readNote` reconciles any external disk edits back to App state.
   const [note, setNote] = useState<{ path: string; text?: string; error?: string }>(() => ({ path, text: known }));
@@ -281,6 +283,9 @@ export function NoteView(props: ViewProps) {
         await onDeleteDailyTask({ path, date: periodic.date, ref: { line: task.line, text: seenLine(task.line) } });
       },
       onFocus: (task, how) => onStartTimer({ kind: 'task', ref: { line: task.line, text: seenLine(task.line) }, label: task.label, category: task.category }, how),
+      onPauseFocus: focusControls?.pause,
+      onResumeFocus: focusControls?.resume,
+      onFinishFocus: focusControls?.stop,
       onAddRecord: (input) => {
         const now = new Date();
         const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -326,7 +331,7 @@ export function NoteView(props: ViewProps) {
       onOpenSettings,
       onAddCapture,
     }),
-    [change, onEditingChange, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onSaved, onRefreshVault, onOpenSettings, onAddCapture],
+    [change, onEditingChange, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onSaved, onRefreshVault, onOpenSettings, onAddCapture, focusControls],
   );
 
   // Read once the saves under way have landed: the editor this note was last open in (here, or in
