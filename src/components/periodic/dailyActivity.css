@@ -106,6 +106,7 @@
 }
 
 .activity-row {
+  position: relative;
   display: grid;
   grid-template-columns: 26px minmax(0, 1fr) auto 64px;
   gap: var(--space-3);
@@ -122,8 +123,182 @@
   }
 }
 
-.activity-row.is-expanded {
+.activity-row.is-expanded,
+.activity-row.is-active {
   background: var(--surface-interactive);
+}
+
+/*
+ * Row actions float over the verb column on hover or keyboard focus: a small capsule, so the row
+ * never reflows and the time column stays aligned with Tasks.
+ */
+.activity-row-actions {
+  position: absolute;
+  top: 50%;
+  right: calc(64px + var(--space-2) + var(--space-3));
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--hairline-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-floating);
+  box-shadow: var(--rim-specular-soft, none);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) scale(0.98);
+  transition: opacity var(--dur-fast) var(--ease-press), transform var(--dur-fast) var(--ease-press);
+}
+
+.activity-row:hover .activity-row-actions,
+.activity-row:focus-within .activity-row-actions,
+.activity-row.is-active .activity-row-actions {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%) scale(1);
+}
+
+@media (hover: none) {
+  .activity-row-actions {
+    opacity: 0.85;
+    pointer-events: auto;
+    transform: translateY(-50%);
+  }
+}
+
+.activity-row-action {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  transition: background-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press);
+}
+
+.activity-row-action:hover {
+  background: var(--surface-interactive-hover);
+  color: var(--text);
+}
+
+.activity-row-action.is-danger:hover,
+.activity-detail-action.is-danger:hover {
+  color: var(--danger, #e4877d);
+}
+
+.activity-row-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The inline capture editor and the delete question, set in place under their row. */
+.activity-editor,
+.activity-confirm {
+  margin: 0 0 var(--space-2) 38px;
+  padding: var(--space-3);
+  border: 1px solid var(--hairline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  animation: activity-editor-in var(--dur-state, 200ms) var(--ease-press) both;
+}
+
+.activity-editor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px;
+  gap: var(--space-2) var(--space-3);
+}
+
+.activity-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.activity-editor-field.is-wide {
+  grid-column: 1 / -1;
+}
+
+.activity-editor-field > span {
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: var(--track-ui);
+  text-transform: uppercase;
+}
+
+.activity-editor-field input,
+.activity-editor-field textarea {
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--text);
+  font: 13.5px/1.4 var(--font-ui);
+  resize: vertical;
+  transition: border-color var(--dur-fast) var(--ease-press), box-shadow var(--dur-fast) var(--ease-press);
+}
+
+.activity-editor-field.is-time input {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.activity-editor-field input:focus,
+.activity-editor-field textarea:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--hairline));
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 16%);
+}
+
+.activity-editor-problem {
+  margin: 0;
+  color: var(--danger, #e4877d);
+  font-size: 12.5px;
+}
+
+.activity-editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.activity-editor-hint {
+  margin-right: auto;
+  color: var(--text-faint);
+  font-size: 11.5px;
+}
+
+.activity-confirm p {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.activity-confirm-note {
+  color: var(--text-muted);
+}
+
+/* A muted clay red: a deliberate act, not an alarm. */
+.activity-confirm .primary-button.is-danger {
+  background: linear-gradient(180deg, #e8a49b, #d27d71);
+}
+
+@keyframes activity-editor-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-editor,
+  .activity-confirm { animation: none; }
 }
 
 .activity-mark {
@@ -428,6 +603,10 @@
 @container (max-width: 620px) {
   .activity-row {
     grid-template-columns: 26px minmax(0, 1fr) 64px;
+  }
+
+  .activity-editor-grid {
+    grid-template-columns: minmax(0, 1fr) 72px;
   }
 
   .activity-verb {

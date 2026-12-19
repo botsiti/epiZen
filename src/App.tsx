@@ -2044,6 +2044,7 @@ export function App() {
                 onRefreshVault={refresh}
                 onOpenSettings={openSettingsSection}
                 onAddCapture={openQuickEntry}
+                onNoteAction={chooseNoteAction}
                 onUnsaved={onAutosaveRecover}
                 linkTargets={linkTargets}
                 periodic={activePeriodicWithFocus}

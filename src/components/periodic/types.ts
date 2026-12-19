@@ -15,6 +15,7 @@ import type { LanguageAiConfig } from '../../lib/language/ai';
 import type { LanguageSettings } from '../../lib/language/types';
 import type { LanguageTabFocus } from '../language/LanguageTab';
 import type { DailyActivityProjection } from '../../lib/dailyActivity';
+import type { CaptureEdit, CaptureRef } from '../../lib/captureEdits';
 
 /** What a periodic page reads besides its own note. Built by App from the vault; nothing in the note is code. */
 export interface PeriodicSpec {
@@ -135,4 +136,10 @@ export interface PeriodicActions {
   onRefreshVault?: () => Promise<void>;
   onOpenSettings?: (section?: string) => void;
   onAddCapture?: (date: Date) => void;
+  /** Rewrites one capture under `### Captures` in place; settles with why it wasn't written, if it wasn't. */
+  onEditCapture?: (capture: CaptureRef, edit: CaptureEdit) => Promise<string | undefined>;
+  /** Takes one capture out of `### Captures`. Its attachment files stay in the vault. */
+  onDeleteCapture?: (capture: CaptureRef) => Promise<string | undefined>;
+  /** The app's own note actions for an Activity row's note: rename and delete ask first in their dialogs. */
+  onNoteAction?: (path: string, action: 'rename' | 'delete' | 'reveal') => void;
 }

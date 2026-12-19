@@ -410,6 +410,9 @@ const Overview = memo(function Overview({
         vaultRoot={spec.vaultRoot}
         onOpenNote={actions.onOpenNote}
         onAddCapture={actions.onAddCapture ? () => actions.onAddCapture!(spec.date) : undefined}
+        onEditCapture={actions.onEditCapture}
+        onDeleteCapture={actions.onDeleteCapture}
+        onNoteAction={actions.onNoteAction}
         focusToken={spec.focusActivity}
         sectionId="daily-activity-section"
       />
