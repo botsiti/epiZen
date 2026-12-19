@@ -1101,6 +1101,8 @@ export function App() {
   const timerDeps = useMemo((): TimerDeps => ({ save: (state) => updateSettings({ timer: state }), write: writeBlock, chime, onEvent: handleTimerEvent }), [writeBlock, handleTimerEvent]);
   const timer = useTimerController(timerDeps, settings.timer, status?.state === 'open', plugins.timer);
   const focusSession = useTimerFocusSession(timer, vault, plugins.timer);
+  // Daily Note task rows drive the same timer steps as the Calendar card, menu bar and sidebar pill.
+  const focusControls = useMemo(() => ({ pause: timer.pause, resume: timer.resume, stop: timer.stop }), [timer]);
   const handleBreakResponse = useEffectEvent((response: BreakResponse) => {
     if (plugins.timer && applyBreakResponse(response, timer.getApi(), vault, dayKey(focusToday))) setBreakAlert(undefined);
   });
@@ -2060,6 +2062,7 @@ export function App() {
                 onOpenNote={openNote}
                 onOpenPeriod={openPeriodicOrSay}
                 onStartTimer={(choice, how) => periodicPage && void startTimer(periodicPage.date, choice, how, view.path)}
+                focusControls={plugins.timer ? focusControls : undefined}
                 onTaskChanged={(change) => void taskChanged(change)}
                 onDeleteDailyTask={deleteDailyTask}
                 known={texts.get(view.path)}
