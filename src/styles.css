@@ -162,6 +162,18 @@ body,
   margin: 0;
 }
 
+/*
+ * The app window never scrolls as a page: only its panes do. Without this, anything that reached
+ * past the shell (a positioned element escaping its pane) gave the window a second scrollbar and
+ * let it slide the sidebar out of view. The tray and Quick Entry windows share this sheet, so the
+ * lock applies only to the document that holds the app shell.
+ */
+html:has(> body > #root > .app),
+html:has(> body > #root > .app) > body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 body {
   background: var(--palette-bg);
   color: var(--text);
@@ -192,10 +204,19 @@ code {
 
 /* Layout */
 
+/*
+ * The shell is exactly the window: one row, clipped. `overflow: clip` (not `hidden`) makes it no
+ * scroll container at all, so even `scrollIntoView` can never move the sidebar or tab bar off
+ * screen. Each pane below scrolls on its own, with `min-height: 0` so it can shrink to the row.
+ */
 .app {
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  overflow: clip;
 }
 
 /* The right sidebar, when it is open, as wide as the left one. */
@@ -206,7 +227,14 @@ code {
 .app.without-left { grid-template-columns: minmax(0, 1fr); }
 .app.without-left.has-right { grid-template-columns: minmax(0, 1fr) var(--sidebar-width); }
 
+/*
+ * The one scroll container for whatever the tab shows. It is positioned so absolutely positioned
+ * descendants (screen-reader live regions, tooltips) belong to it and are clipped by it, instead
+ * of escaping to the workspace and stretching the window into a second scrollbar.
+ */
 .main {
+  position: relative;
+  min-height: 0;
   overflow-y: auto;
   padding: var(--space-9) var(--space-8) var(--space-9);
 }
@@ -214,6 +242,7 @@ code {
 /* Sidebar */
 
 .sidebar {
+  min-height: 0;
   overflow-y: auto;
   background: var(--glass-sheen), var(--bg-sidebar);
   border-right: 1px solid var(--border);
@@ -1292,7 +1321,7 @@ button.dash-row:hover {
 :root[data-appearance="glass"] .main { background: var(--surface-canvas); }
 :root[data-appearance="glass"] .main.is-calendar { background: transparent; }
 :root[data-appearance="glass"] .app:not(:has(.workspace-wallpaper))::before { content: ''; position: absolute; z-index: -1; inset: 0; pointer-events: none; background: radial-gradient(90% 60% at 18% -8%, rgb(var(--accent-rgb) / 14%), transparent 62%), radial-gradient(70% 55% at 88% 12%, rgb(var(--scheme-tint) / 5%), transparent 58%), radial-gradient(80% 65% at 72% 108%, rgb(var(--accent-rgb) / 8%), transparent 64%); }
-:root[data-ambient="true"] .app { position: relative; isolation: isolate; overflow: hidden; }
+:root[data-ambient="true"] .app { position: relative; isolation: isolate; overflow: hidden; overflow: clip; }
 :root[data-ambient="true"] .app::before { content: ''; position: absolute; z-index: -1; inset: -20%; pointer-events: none; background: radial-gradient(ellipse at 18% 22%, rgb(var(--accent-rgb) / 14%), transparent 52%), radial-gradient(ellipse at 82% 76%, color-mix(in srgb, rgb(var(--accent-rgb) / 11%) 55%, rgb(var(--scheme-tint) / 9%)), transparent 56%); will-change: transform; animation: epizen-ambient 24s ease-in-out infinite alternate; }
 @keyframes epizen-ambient { from { transform: translate3d(-4%, -4%, 0); } to { transform: translate3d(4%, 4%, 0); } }
 @media (prefers-reduced-motion: reduce) { :root[data-ambient="true"] .app::before { animation: none; } }
