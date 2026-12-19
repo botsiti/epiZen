@@ -12,6 +12,14 @@ export { validateExternalUrl };
 
 export type ActivityCategory = 'shared' | 'note' | 'library';
 
+/** What a shared capture holds, for the shelf and the filter: a photo, a video link, a web clip or words. */
+export type ShareKind = 'photo' | 'video' | 'clip' | 'text';
+
+/** The filter's buckets: every Activity row falls in exactly one. */
+export type ActivityKind = 'photo' | 'video' | 'clip' | 'library' | 'note';
+export type ActivityKindFilter = 'all' | ActivityKind;
+export const ACTIVITY_KINDS: readonly ActivityKind[] = ['photo', 'video', 'clip', 'library', 'note'];
+
 export type ActivityVerb = 'Shared' | 'Created' | 'Added' | 'Listened' | 'Watched' | 'Finished' | 'Started';
 
 export type TimeProvenance =
@@ -64,6 +72,17 @@ export interface ActivityItem {
   blockId?: string;
   /** For a capture in `### Captures`: where it is in the note and what its editor opens on. */
   capture?: { ref: CaptureRef; fields: CaptureFields };
+  /** Shared captures only: what the capture holds. */
+  shareKind?: ShareKind;
+  /** A video link's site and, for YouTube, its 11-character video ID. */
+  video?: { site: 'youtube' | 'vimeo'; id?: string };
+  /** A cached thumbnail in the vault, from the capture's `[thumb:: …]` field. */
+  thumb?: string;
+  /** A video's channel, from the capture's `[channel:: …]` field. */
+  channel?: string;
+  /** Created notes only: the start of the note's text, and how many words it has. */
+  excerpt?: string;
+  wordCount?: number;
   details: ActivityDetail[];
   order: number;
 }
@@ -180,6 +199,92 @@ function extractTags(text: string): string[] {
   return [...found];
 }
 
+const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
+const YOUTUBE_HOSTS = new Set(['youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtube-nocookie.com']);
+
+/** The 11-character video ID of a YouTube link (`watch?v=`, `youtu.be/`, `shorts/`, `embed/`, `live/`), if it is one. */
+export function youtubeVideoId(href: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+  const host = url.hostname.toLowerCase().replace(/^www\./, '');
+  const parts = url.pathname.split('/').filter(Boolean);
+  let id: string | undefined;
+  if (host === 'youtu.be') id = parts[0];
+  else if (YOUTUBE_HOSTS.has(host)) {
+    if (parts[0] === 'watch' && parts.length === 1) id = url.searchParams.get('v') ?? undefined;
+    else if (['shorts', 'embed', 'live', 'v'].includes(parts[0] ?? '')) id = parts[1];
+  }
+  return id && YOUTUBE_ID.test(id) ? id : undefined;
+}
+
+/** A link to a YouTube or Vimeo video, or undefined for any other link. */
+export function videoLink(href: string): ActivityItem['video'] | undefined {
+  const id = youtubeVideoId(href);
+  if (id) return { site: 'youtube', id };
+  try {
+    const url = new URL(href);
+    const host = url.hostname.toLowerCase().replace(/^www\./, '');
+    if ((host === 'vimeo.com' || host === 'player.vimeo.com') && url.pathname.split('/').some((part) => /^\d{5,}$/.test(part))) {
+      return { site: 'vimeo' };
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp']);
+
+/** A plain vault-relative image path: no scheme, no absolute or parent segments, no hidden folders. */
+export function vaultImagePath(raw: string): string | undefined {
+  const path = raw.trim();
+  if (!path || path.length > 512 || /[\\:\0<>|?*]/.test(path)) return undefined;
+  const segments = path.split('/');
+  if (segments.some((part) => !part || part === '.' || part === '..' || part.startsWith('.'))) return undefined;
+  const extension = fileExtension(path);
+  return extension && IMAGE_EXTENSIONS.has(extension) ? path : undefined;
+}
+
+const META_FIELD = /\[(thumb|channel)::[ \t]*([^\]\n]*)\]/gi;
+
+/** Takes a capture's `[thumb:: …]` and `[channel:: …]` fields out of a line, returning what is left. */
+function takeCaptureMeta(line: string, meta: { thumb?: string; channel?: string }): string {
+  return line.replace(META_FIELD, (_whole, key: string, value: string) => {
+    const clean = value.trim();
+    if (key.toLowerCase() === 'thumb') meta.thumb ??= clean;
+    else if (clean) meta.channel ??= clean.replace(/\s+/g, ' ').slice(0, 120);
+    return '';
+  });
+}
+
+/** The start of a note's text as plain words (no frontmatter, Markdown marks or links), and its word count. */
+export function noteExcerpt(text: string, max = 140): { excerpt?: string; words: number } {
+  const { body } = parseNote(text);
+  const plain = body
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/^(`{3,}|~{3,})[\s\S]*?^\1[ \t]*$/gm, ' ')
+    .replace(/!\[\[[^\]]*\]\]/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[\[([^|\]]+)(?:\|([^\]]*))?\]\]/g, (_whole, target: string, alias?: string) => alias?.trim() || noteTitle(target))
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\[[\w-]+::[^\]]*\]/g, ' ')
+    .replace(/^[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+(?:\[.\][ \t]+)?|\d+[.)][ \t]+)/gm, '')
+    .replace(/[*_~`=]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const words = plain ? plain.split(' ').filter((word) => /[\p{L}\p{N}]/u.test(word)).length : 0;
+  if (!plain) return { words };
+  if (plain.length <= max) return { excerpt: plain, words };
+  const cut = plain.slice(0, max + 1);
+  const space = cut.lastIndexOf(' ');
+  return { excerpt: `${(space > max * 0.6 ? cut.slice(0, space) : cut.slice(0, max)).replace(/[\s,;:.—-]+$/, '')}…`, words };
+}
+
 function stripTagsAndFields(text: string): string {
   return text
     .replace(/\[captured::\s*[^\]]+\]/gi, '')
@@ -191,15 +296,18 @@ function stripTagsAndFields(text: string): string {
 
 function parseCaptureEntry(
   rawLine: string,
-  continuations: string[],
+  rawContinuations: string[],
   index: number,
   dayPath: string,
   resolve: (target: string, from: string) => VaultFile | undefined,
   zone: string,
   isExcluded?: (path: string) => boolean,
 ): ActivityItem | undefined {
-  let body = rawLine.replace(/^[ \t]*-[ \t]+/, '').trim();
+  const meta: { thumb?: string; channel?: string } = {};
+  let body = takeCaptureMeta(rawLine.replace(/^[ \t]*-[ \t]+/, ''), meta).trim();
   if (!body) return undefined;
+  // Metadata lines (`  [thumb:: …]`) describe the capture; they are not its caption.
+  const continuations = rawContinuations.map((line) => takeCaptureMeta(line, meta)).filter((line) => line.trim());
 
   let blockId: string | undefined;
   const blockMatch = /(?:^|\s)\^(cap-[A-Za-z0-9-]+|[A-Za-z0-9-]+)$/.exec(body);
@@ -298,6 +406,18 @@ function parseCaptureEntry(
   let path: string | undefined;
   let fileKind: VaultFile['kind'] | undefined;
 
+  const video = url ? videoLink(url) : undefined;
+  const shareKind: ShareKind = video
+    ? 'video'
+    : attachments.some((attachment) => attachment.kind === 'image' && attachment.path)
+      ? 'photo'
+      : url
+        ? 'clip'
+        : 'text';
+  const thumbPath = meta.thumb ? vaultImagePath(meta.thumb) : undefined;
+  const thumb = video && thumbPath && !isExcluded?.(thumbPath) ? thumbPath : undefined;
+  const channel = video ? meta.channel : undefined;
+
   if (attachments.length > 0 && !url) {
     const first = attachments[0]!;
     path = first.path;
@@ -313,7 +433,7 @@ function parseCaptureEntry(
   } else if (url) {
     title = linkTitle || urlHost(url) || url;
     const host = urlHost(url);
-    subtitle = host && host !== title ? host : undefined;
+    subtitle = channel ? channel : host && host !== title ? host : undefined;
   } else {
     title = cleanBody || 'Captured note';
     if (continuations.length) {
@@ -346,6 +466,7 @@ function parseCaptureEntry(
     details.push({ label: 'Time', value: 'Not recorded' });
   }
   if (url) details.push({ label: 'Link', value: url });
+  if (channel) details.push({ label: 'Channel', value: channel });
   if (path) details.push({ label: 'Location', value: path });
   if (attachments.length > 1) {
     details.push({ label: 'Files', value: `${attachments.length} items in batch` });
@@ -373,6 +494,10 @@ function parseCaptureEntry(
       : 'Shared in daily note (time not recorded)',
     ...(clockMismatch ? { clockMismatch: true } : {}),
     ...(blockId ? { blockId } : {}),
+    shareKind,
+    ...(video ? { video } : {}),
+    ...(thumb ? { thumb } : {}),
+    ...(channel ? { channel } : {}),
     details,
     order: index,
   };
@@ -827,10 +952,12 @@ export function projectDailyActivity(input: DailyActivityInput): DailyActivityPr
     if (!created || created.day !== dateIso) continue;
 
     const folder = noteFolder(file.path);
+    const { excerpt, words } = noteText === undefined ? { excerpt: undefined, words: undefined } : noteExcerpt(noteText);
     const details: ActivityDetail[] = [
       { label: 'Source', value: created.clock ? `${created.label} · ${created.clock}` : created.label },
       { label: 'Location', value: file.path },
     ];
+    if (words) details.push({ label: 'Words', value: String(words) });
     items.push({
       id: `note:${file.path}`,
       category: 'note',
@@ -842,6 +969,8 @@ export function projectDailyActivity(input: DailyActivityInput): DailyActivityPr
       ...(created.timestamp !== undefined ? { timestamp: created.timestamp, isoTimestamp: created.iso, clock: created.clock } : {}),
       provenance: created.provenance,
       provenanceLabel: created.label,
+      ...(excerpt ? { excerpt } : {}),
+      ...(words !== undefined ? { wordCount: words } : {}),
       details,
       order: order++,
     });
@@ -898,4 +1027,102 @@ export function hiddenActivitySummary(items: readonly ActivityItem[], visibleCou
   return hiddenOnlyParts.length
     ? `Show ${remaining} more · ${hiddenOnlyParts.join(', ')}`
     : `Show ${remaining} more`;
+}
+
+/** The filter bucket a row falls in: a shared capture by what it holds, words-only captures with notes. */
+export function activityKind(item: ActivityItem): ActivityKind {
+  if (item.category === 'library') return 'library';
+  if (item.category === 'shared' && item.shareKind && item.shareKind !== 'text') return item.shareKind;
+  return 'note';
+}
+
+export function activityKindCounts(items: readonly ActivityItem[]): Record<ActivityKindFilter, number> {
+  const counts: Record<ActivityKindFilter, number> = { all: items.length, photo: 0, video: 0, clip: 0, library: 0, note: 0 };
+  for (const item of items) counts[activityKind(item)] += 1;
+  return counts;
+}
+
+export function filterActivityByKind(items: readonly ActivityItem[], kind: ActivityKindFilter): ActivityItem[] {
+  return kind === 'all' ? [...items] : items.filter((item) => activityKind(item) === kind);
+}
+
+/**
+ * The filter pills a day earns: only the buckets that have rows, led by All. A day with rows of one
+ * kind only (or none) gets no pills at all, since a filter there could only show the same list.
+ */
+export function activityFilterOptions(counts: Record<ActivityKindFilter, number>): ActivityKindFilter[] {
+  const present = ACTIVITY_KINDS.filter((kind) => counts[kind] > 0);
+  return present.length > 1 ? ['all', ...present] : [];
+}
+
+export interface DaySummary {
+  /** `A quiet day:` for one or two rows, `A day of` otherwise. */
+  lead: string;
+  /** Each counted phrase, e.g. `2 photos`, `an album`. */
+  parts: string[];
+  text: string;
+}
+
+const LIBRARY_NOUN: Partial<Record<MediaKind, string>> = { album: 'album', book: 'book', film: 'film', podcast: 'podcast' };
+
+function counted(count: number, noun: string, plural = `${noun}s`): string {
+  if (count !== 1) return `${count} ${plural}`;
+  return `${/^[aeiou]/i.test(noun) ? 'an' : 'a'} ${noun}`;
+}
+
+/**
+ * One quiet sentence for the day, in plain English: "A day of 2 photos, a video, an album and 2 new
+ * notes." Empty kinds are left out; a day of one or two rows reads "A quiet day: \u2026".
+ */
+export function daySummary(items: readonly ActivityItem[]): DaySummary | undefined {
+  let photos = 0;
+  let videos = 0;
+  let clips = 0;
+  let files = 0;
+  let thoughts = 0;
+  let notes = 0;
+  let libraryOther = 0;
+  const library = new Map<string, number>();
+  for (const item of items) {
+    if (item.category === 'library') {
+      if (item.mediaKind === 'video') videos += 1;
+      else if (item.mediaKind && LIBRARY_NOUN[item.mediaKind]) library.set(LIBRARY_NOUN[item.mediaKind]!, (library.get(LIBRARY_NOUN[item.mediaKind]!) ?? 0) + 1);
+      else libraryOther += 1;
+      continue;
+    }
+    if (item.category === 'note') {
+      if (item.verb === 'Created') notes += 1;
+      continue;
+    }
+    switch (item.shareKind) {
+      case 'photo':
+        photos += Math.max(1, (item.attachments ?? []).filter((attachment) => attachment.kind === 'image' && attachment.path).length);
+        break;
+      case 'video':
+        videos += 1;
+        break;
+      case 'clip':
+        clips += 1;
+        break;
+      default:
+        if (item.attachments?.length) files += item.attachments.length;
+        else thoughts += 1;
+    }
+  }
+  const parts: string[] = [];
+  if (photos) parts.push(counted(photos, 'photo'));
+  if (videos) parts.push(counted(videos, 'video'));
+  if (clips) parts.push(counted(clips, 'saved link'));
+  for (const noun of ['album', 'book', 'film', 'podcast']) {
+    const count = library.get(noun);
+    if (count) parts.push(counted(count, noun));
+  }
+  if (libraryOther) parts.push(counted(libraryOther, 'library entry', 'library entries'));
+  if (files) parts.push(counted(files, 'file'));
+  if (thoughts) parts.push(counted(thoughts, 'thought'));
+  if (notes) parts.push(counted(notes, 'new note'));
+  if (!parts.length) return undefined;
+  const lead = items.length <= 2 ? 'A quiet day:' : 'A day of';
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)!}` : parts[0]!;
+  return { lead, parts, text: `${lead} ${list}.` };
 }
