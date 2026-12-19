@@ -2,6 +2,8 @@ import { projectDailyActivity } from './lib/dailyActivity';
 import { appendCaptureToNote, collectVaultTags, formatOffsetIso } from './lib/capture';
 import { createEmptyQuickEntryDraft, type QuickEntryDraftState } from './components/capture/quickEntryDraft';
 import { CaptureToast, QuickEntryDialog, type CaptureNotice } from './components/capture/QuickEntryDialog';
+import { ClipReviewDialog, type ClipSaveInput } from './components/capture/ClipReviewDialog';
+import { LIBRARY_MEDIA_LABEL } from './lib/clip';
 import { excludedFromVault } from './lib/vaultExclusions';
 import { ControlBridge } from './components/control/useControlBridge';
 import { AgentAccessProvider, AgentStatus } from './components/connector/AgentAccess';
@@ -128,9 +130,15 @@ import {
   capturePickFiles,
   captureStageFile,
   captureListPending,
+  clipAckPending,
+  clipCommitNote,
+  clipListPending,
+  clipReadClipboard,
+  onClipPending,
   onQuickEntrySubmit,
   quickEntryPublish,
   showQuickEntry,
+  type PendingClipRequest,
   type QuickEntrySubmissionPayload,
   updateSettings,
   vaultStatus,
@@ -226,6 +234,9 @@ export function App() {
   const [captureBusy, setCaptureBusy] = useState(false);
   const [captureError, setCaptureError] = useState<string>();
   const [captureNotice, setCaptureNotice] = useState<CaptureNotice>();
+  const [pendingClips, setPendingClips] = useState<PendingClipRequest[]>([]);
+  const [clipBusy, setClipBusy] = useState(false);
+  const [clipError, setClipError] = useState<string>();
   const [activityFocus, setActivityFocus] = useState<{ path: string; token: number }>();
   const [searchJump, setSearchJump] = useState<{ root: string; path: string; location: SearchLocation }>();
   const [finder, setFinder] = useState<{ mode: 'recent' | 'search'; initialQuery?: string; folder?: string }>();
@@ -1603,6 +1614,118 @@ export function App() {
       void Promise.resolve(listener).then((unlisten) => { if (typeof unlisten === 'function') unlisten(); }, () => undefined);
     };
   }, []);
+
+  // Enqueue validated epizen://clip requests (both cold-start inbox drain and warm deep-link events).
+  const enqueuePendingClips = useCallback((incoming: readonly PendingClipRequest[]) => {
+    if (!incoming.length) return;
+    setPendingClips((prev) => {
+      const seen = new Set(prev.map((item) => item.id));
+      const added = incoming.filter((item) => !seen.has(item.id));
+      return added.length ? [...prev, ...added] : prev;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!vault) return;
+    void Promise.resolve(clipListPending()).then((items) => {
+      if (Array.isArray(items) && items.length > 0) enqueuePendingClips(items);
+    }, () => undefined);
+  }, [vault, enqueuePendingClips]);
+
+  useEffect(() => {
+    let active = true;
+    const listener = onClipPending((clip: PendingClipRequest) => {
+      if (!active) return;
+      enqueuePendingClips([clip]);
+    });
+    return () => {
+      active = false;
+      void Promise.resolve(listener).then((unlisten) => { if (typeof unlisten === 'function') unlisten(); }, () => undefined);
+    };
+  }, [enqueuePendingClips]);
+
+  const readClipClipboard = useCallback(async (): Promise<string | undefined> => {
+    try {
+      const nativeText = await clipReadClipboard();
+      if (typeof nativeText === 'string') return nativeText.trim() ? nativeText : undefined;
+      if (nativeText === null) return undefined;
+    } catch (err) {
+      const msg = reason(err);
+      if (msg.includes('KB') || msg.includes('control characters') || msg.includes('UTF-8')) {
+        throw new Error(msg, { cause: err });
+      }
+    }
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+      const raw = await navigator.clipboard.readText();
+      return raw.trim() ? raw : undefined;
+    }
+    return undefined;
+  }, []);
+
+  const activePendingClip = pendingClips[0];
+  const defaultClipNoteFolder = preferences.fileDefaults.notes === 'folder' ? preferences.fileDefaults.noteFolder : '';
+
+  const discardPendingClip = useCallback(() => {
+    if (!activePendingClip || clipBusy) return;
+    const discardedId = activePendingClip.id;
+    setClipError(undefined);
+    setPendingClips((prev) => prev.filter((item) => item.id !== discardedId));
+    void Promise.resolve(clipAckPending(discardedId)).catch(() => undefined);
+  }, [activePendingClip, clipBusy]);
+
+  const savePendingClip = useCallback(async (input: ClipSaveInput) => {
+    if (!vault || !activePendingClip || clipBusy) return;
+    setClipBusy(true);
+    setClipError(undefined);
+    const current = activePendingClip;
+    try {
+      const committed = await clipCommitNote({
+        root: vault,
+        kind: current.kind,
+        media: current.media,
+        folder: current.kind === 'note' ? (input.folder || undefined) : undefined,
+        title: input.title,
+        content: input.content,
+      });
+      upsertVaultFile({ path: committed.path, kind: 'note', size: committed.size }, committed.content);
+      setPendingClips((prev) => prev.filter((item) => item.id !== current.id));
+      void Promise.resolve(clipAckPending(current.id)).catch(() => undefined);
+
+      if (current.open) openNote(committed.path);
+
+      if (current.kind === 'library' && current.media) {
+        const media = current.media;
+        const tabLabel = LIBRARY_MEDIA_LABEL[media];
+        setCaptureNotice({
+          message: `Saved to Library · ${tabLabel}`,
+          actionLabel: current.open ? 'Open Library' : 'Open',
+          onAction: () => {
+            setCaptureNotice(undefined);
+            if (current.open) openLibrary(media);
+            else openNote(committed.path);
+          },
+        });
+      } else {
+        setCaptureNotice({
+          message: `Saved clip to ${committed.path}`,
+          ...(current.open
+            ? {}
+            : {
+                actionLabel: 'Open',
+                onAction: () => {
+                  setCaptureNotice(undefined);
+                  openNote(committed.path);
+                },
+              }),
+        });
+      }
+    } catch (err) {
+      setClipError(reason(err));
+    } finally {
+      setClipBusy(false);
+    }
+  }, [vault, activePendingClip, clipBusy, upsertVaultFile, openNote, openLibrary]);
+
   const openLocal = useCallback((path: string) => go({ kind: 'graph', center: path }, true), [go]);
   const openNode = useCallback((node: GraphNode, newTab: boolean) => {
     if (node.kind === 'missing') {
@@ -1887,6 +2010,20 @@ export function App() {
           today={now}
           busy={captureBusy}
           error={captureError}
+        />
+      )}
+      {activePendingClip && (
+        <ClipReviewDialog
+          key={activePendingClip.id}
+          clip={activePendingClip}
+          vaultName={vaultName}
+          defaultNoteFolder={defaultClipNoteFolder}
+          files={files}
+          busy={clipBusy}
+          error={clipError}
+          onReadClipboard={readClipClipboard}
+          onSave={savePendingClip}
+          onDiscard={discardPendingClip}
         />
       )}
       {captureNotice && <CaptureToast notice={captureNotice} onDismiss={() => setCaptureNotice(undefined)} />}

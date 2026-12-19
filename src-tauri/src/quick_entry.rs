@@ -302,6 +302,29 @@ pub fn enqueue_deep_link(config_dir: &Path, raw_url: &str) -> Result<PendingInbo
     Ok(batch)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeepLinkRoute {
+    Capture(PendingInboxBatch),
+    Clip(crate::clip::PendingClipRequest),
+}
+
+/// Dispatches an incoming `epizen://` URL to its strictly validated route (`capture` or `clip`).
+pub fn route_deep_link(config_dir: &Path, raw_url: &str) -> Result<DeepLinkRoute, String> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() || trimmed.len() > crate::clip::MAX_CLIP_URI_BYTES || trimmed.chars().any(|c| c.is_control()) {
+        return Err("Deep link is empty or exceeds size limits.".to_owned());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "Malformed deep link URL.".to_owned())?;
+    if parsed.scheme() != "epizen" {
+        return Err("Only epizen:// links are accepted here.".to_owned());
+    }
+    match parsed.host_str() {
+        Some("capture") => enqueue_deep_link(config_dir, trimmed).map(DeepLinkRoute::Capture),
+        Some("clip") => crate::clip::enqueue_clip_deep_link(config_dir, trimmed).map(DeepLinkRoute::Clip),
+        _ => Err("Unsupported epizen:// route.".to_owned()),
+    }
+}
+
 fn desktop_only() -> bool {
     cfg!(feature = "e2e") || std::env::var_os("EPIZEN_PREVIEW_DESKTOP_ONLY").is_some()
 }
@@ -416,11 +439,23 @@ extern "C" fn on_url_received(url_ptr: *const c_char) {
     let Some(config_dir) = CONFIG_DIR.get() else {
         return;
     };
-    if let Ok(batch) = enqueue_deep_link(config_dir, &raw)
-        && let Some(app) = APP_HANDLE.get()
-    {
-        let _ = app.emit(PENDING_EVENT, &batch);
-        let _ = show_window(app);
+    let Some(app) = APP_HANDLE.get() else {
+        return;
+    };
+    match route_deep_link(config_dir, &raw) {
+        Ok(DeepLinkRoute::Capture(batch)) => {
+            let _ = app.emit(PENDING_EVENT, &batch);
+            let _ = show_window(app);
+        }
+        Ok(DeepLinkRoute::Clip(clip)) => {
+            let _ = app.emit_to(crate::tray::MAIN, crate::clip::PENDING_EVENT, &clip);
+            if let Some(main) = app.get_webview_window(crate::tray::MAIN) {
+                let _ = main.unminimize();
+                let _ = main.show();
+                let _ = main.set_focus();
+            }
+        }
+        Err(_) => {}
     }
 }
 
@@ -624,5 +659,27 @@ mod tests {
         assert!(normalize_service_payload(cfg.path(), &folder_json).is_err());
         let bad_url_json = serde_json::json!({ "url": "javascript:alert(1)" }).to_string();
         assert!(normalize_service_payload(cfg.path(), &bad_url_json).is_err());
+    }
+
+    #[test]
+    fn routes_capture_and_clip_deep_links_and_rejects_unknown_hosts() {
+        let cfg = tempfile::tempdir().unwrap();
+
+        let cap = route_deep_link(
+            cfg.path(),
+            "epizen://capture?text=Hello%20today",
+        )
+        .unwrap();
+        assert!(matches!(cap, DeepLinkRoute::Capture(_)));
+
+        let clip = route_deep_link(
+            cfg.path(),
+            "epizen://clip?kind=note&folder=Clippings&title=Test&content=Body",
+        )
+        .unwrap();
+        assert!(matches!(clip, DeepLinkRoute::Clip(_)));
+
+        assert!(route_deep_link(cfg.path(), "epizen://unknown?text=hi").is_err());
+        assert!(route_deep_link(cfg.path(), "epizen://clip?kind=note&folder=../bad&title=A&content=B").is_err());
     }
 }

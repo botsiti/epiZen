@@ -8,6 +8,7 @@ mod assistant;
 mod export;
 mod assistant_writes;
 pub mod capture;
+pub mod clip;
 mod calendar;
 mod calendar_workspace;
 use calendar_workspace::CalendarWorkspace;
@@ -1114,7 +1115,11 @@ pub fn run() {
             quick_entry::capture_list_pending,
             quick_entry::capture_ack_pending,
             quick_entry::get_global_capture_shortcut,
-            quick_entry::set_global_capture_shortcut
+            quick_entry::set_global_capture_shortcut,
+            clip::clip_list_pending,
+            clip::clip_ack_pending,
+            clip::clip_read_clipboard,
+            clip::clip_commit_note
             ];
             #[cfg(feature = "e2e")]
             let test_dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![tray::tray_test_show];
