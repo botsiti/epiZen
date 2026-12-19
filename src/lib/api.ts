@@ -136,6 +136,46 @@ export const onQuickEntrySubmit = (fn: (payload: QuickEntrySubmissionPayload) =>
   listen<QuickEntrySubmissionPayload>('epizen://quick-entry-submit', ({ payload }) => fn(payload));
 export const onCapturePending = (fn: (batch: PendingInboxBatch) => void) =>
   listen<PendingInboxBatch>('epizen://capture-pending', ({ payload }) => fn(payload));
+
+export type ClipKind = 'note' | 'library';
+export type ClipLibraryMedia = 'book' | 'film' | 'album' | 'podcast' | 'video';
+export type ClipSource = 'inline' | 'clipboard';
+
+export interface PendingClipRequest {
+  version: number;
+  id: string;
+  createdAtMs: number;
+  kind: ClipKind;
+  media?: ClipLibraryMedia;
+  folder?: string;
+  title: string;
+  source: ClipSource;
+  content?: string;
+  url?: string;
+  open: boolean;
+}
+
+export interface CommitClipRequest {
+  root: string;
+  kind: ClipKind;
+  media?: ClipLibraryMedia;
+  folder?: string;
+  title: string;
+  content: string;
+}
+
+export interface CommittedClipNote {
+  path: string;
+  content: string;
+  size: number;
+}
+
+export const clipListPending = () => invoke<PendingClipRequest[]>('clip_list_pending');
+export const clipAckPending = (clipId: string) => invoke<void>('clip_ack_pending', { clipId });
+export const clipReadClipboard = () => invoke<string | null>('clip_read_clipboard');
+export const clipCommitNote = (request: CommitClipRequest) => invoke<CommittedClipNote>('clip_commit_note', { request });
+export const onClipPending = (fn: (clip: PendingClipRequest) => void) =>
+  listen<PendingClipRequest>('epizen://clip-pending', ({ payload }) => fn(payload));
 export const revealFolder = (root: string, path: string) => invoke<void>('reveal_folder', { root, path });
 const encodeIpcMeta = (value: unknown) => encodeURIComponent(JSON.stringify(value));
 

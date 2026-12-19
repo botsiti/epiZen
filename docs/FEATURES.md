@@ -180,9 +180,11 @@ synthesizing clocks for date-only records.
   batch, stored via your attachment folder preference), paste or choose a clipboard link, and target
   Today, another day, or a specific project note. Captures save as portable Obsidian Markdown under
   `### Captures` with offset-aware timestamps and crash-recoverable receipts.
-- **macOS Services & deep link**: select files, links or text in Finder or another app and choose
-  **Services → Save to Epizen Today**, or send bounded web links via `epizen://capture?url=…&title=…&text=…`
-  for explicit review in Quick Entry before anything is written to your vault.
+- **macOS Services & deep links**: select files, links or text in Finder or another app and choose
+  **Services → Save to Epizen Today**, send bounded Today captures via `epizen://capture?url=…&title=…&text=…`
+  for explicit review in Quick Entry, or clip standalone Note and Library Markdown notes via
+  `epizen://clip?kind=note|library&title=…&content=…` (or `source=clipboard` for full articles up to
+  512 KiB) with explicit review, automatic collision deduplication, and zero silent vault writes.
 
 ## Library Add vs Log and repeat history
 

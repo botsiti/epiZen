@@ -217,3 +217,31 @@ void epizen_install_url_handler(UrlCallback cb) {
                  andEventID:kAEGetURL];
     });
 }
+
+int32_t epizen_read_clipboard_utf8(uint8_t *out_buf, size_t out_cap, size_t *out_len) {
+    if (out_buf == NULL || out_cap == 0 || out_len == NULL) {
+        return -1;
+    }
+    *out_len = 0;
+    __block NSString *text = nil;
+    if ([NSThread isMainThread]) {
+        text = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            text = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+        });
+    }
+    if (text == nil || text.length == 0) {
+        return 0;
+    }
+    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    if (data == nil) {
+        return -1;
+    }
+    if (data.length > out_cap) {
+        return -2;
+    }
+    memcpy(out_buf, data.bytes, data.length);
+    *out_len = data.length;
+    return 1;
+}

@@ -327,3 +327,63 @@ unsaved or saving note with `code: "editing"` and never silently overwrites a us
 
 Surgical edits stay small on the wire, preserve ordinary Markdown fidelity, never clobber unsaved
 editor drafts across tabs, and return minimal structured receipts (`{id, status, path, rev, line?, changed?}`).
+
+
+## ADR-0010 · Validated `epizen://clip` deep-link route for Note and Library clips
+
+Recorded 2026-12-19. In effect.
+
+### Context
+
+`epizen://capture` (ADR-0006) routes short links and notes into Quick Entry (`### Captures` bullets
+in Today or an existing note). Browser clippers also produce full standalone Markdown notes with
+YAML frontmatter — both general vault notes and Library entries under `Rating/` — that often exceed
+ordinary URL query ceilings when clipping full articles.
+
+### Decision
+
+Add a strictly validated `epizen://clip` route alongside `epizen://capture`, preserving ADR-0006's
+zero-silent-write security posture:
+
+- **Explicit review before disk writes:** Incoming `epizen://clip` URIs are validated in Rust
+  (`src-tauri/src/clip.rs`), durably enqueued under `clip-inbox/pending/` for warm or cold-start
+  delivery, and surfaced in a compact **Review web clip** dialog in the main window (`⌘↵` / `Enter`
+  to save, `Esc` to discard with zero vault writes).
+- **Exact query parameter whitelist** (duplicate, unknown, or local parameters such as `file`,
+  `files`, `path`, `attachment`, `command`, `vault` are rejected; credentials, ports, URL paths,
+  and fragments are rejected):
+  - `kind` *(required)*: `note` or `library`.
+  - `media` *(required for `library`, forbidden for `note`)*: `book` (`books`) → `Rating/books`,
+    `film` (`films`, `kino`) → `Rating/kino`, `album` (`albums`, `music`) → `Rating/music`,
+    `podcast` (`podcasts`) → `Rating/podcasts`, `video` (`videos`, `youtube`) → `Rating/youtube`
+    (matching `src/lib/library.ts`).
+  - `folder` *(optional for `note`, forbidden for `library`)*: vault-relative folder (`<= 240`
+    UTF-8 bytes, max depth 8); rejects leading/trailing `/`, empty segments, `..`, `.`, hidden
+    dot-segments (`.git`, `.epizen`), `\`, `:`, NUL/control characters, forbidden path characters,
+    and reserved system names. Defaults to Epizen's configured new-note folder or vault root.
+  - `title` *(required)*: single-line title (`<= 200` UTF-8 bytes), deterministically sanitized to a
+    safe `.md` stem (`<= 120` chars, stripping trailing `.md`, leading dots, and forbidden/wikilink
+    characters).
+  - `source` *(optional, default `inline`)*: `inline` or `clipboard`.
+  - `content` *(required when `source=inline`, forbidden when `source=clipboard`)*: inline Markdown
+    (`<= 24 KiB` decoded UTF-8, no NUL or non-whitespace control characters).
+  - `url` *(optional)*: `http://` or `https://` source attribution URL without credentials
+    (`<= 4096` bytes).
+  - `open` *(optional, default `1`)*: `1`/`true` opens the created note immediately after saving;
+    `0`/`false` saves quietly with an **Open** action in the confirmation toast.
+- **Byte ceilings & clipboard handoff:** Raw `epizen://clip` URIs are capped at `64 KiB` (`65,536`
+  bytes); inline `content` is capped at `24 KiB` (`24,576` bytes). For longer full-article or
+  Library clips, callers copy full Markdown to the clipboard and dispatch `source=clipboard`; the
+  review dialog loads clipboard UTF-8 text (capped at `512 KiB` / `524,288` bytes) for inspection
+  before saving.
+- **Defense-in-depth atomic vault creation:** On confirmation, `clip_commit_note` re-validates all
+  parameters in Rust, rejects symbolic links anywhere along the destination folder chain, and creates
+  the note atomically via `Vault::create_note` (`create_new`), deduplicating collisions
+  (`Title.md` → `Title (2).md`, up to 1,000 attempts) so existing vault notes are never overwritten.
+  The frontend immediately updates `VaultIndex` / Library state via `upsertVaultFile`.
+
+### Consequences
+
+Browser clippers can deliver 1-step full Note and Library clips of arbitrary article length without
+truncating URLs, without a Native Messaging daemon, and without allowing untrusted webpages to
+write silently into the vault.

@@ -327,3 +327,101 @@
   gap: var(--space-2);
   flex-shrink: 0;
 }
+
+/* Clip review dialog — calm web-clip confirmation matching Quick Entry tokens. */
+.clip-review-dialog {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.clip-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.clip-review-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.clip-review-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid rgb(var(--accent-rgb) / 35%);
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.clip-review-muted {
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.clip-review-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.clip-review-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.clip-review-label {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  letter-spacing: var(--track-ui);
+}
+
+.clip-review-destination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 7px 10px;
+  border: 1px solid var(--hairline-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+}
+
+.clip-review-path {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.clip-review-dedup {
+  color: var(--accent);
+  font-size: 11.5px;
+}
+
+.clip-review-body-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.clip-review-textarea {
+  min-height: 190px;
+  max-height: 340px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.clip-review-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
