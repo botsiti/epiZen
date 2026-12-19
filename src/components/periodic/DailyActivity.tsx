@@ -1,5 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { openExternalUrl, revealFile } from '../../lib/api';
+import type { CaptureEdit, CaptureRef } from '../../lib/captureEdits';
 import {
   filterDailyActivity,
   hiddenActivitySummary,
@@ -11,6 +12,8 @@ import type { MediaKind } from '../../lib/library';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { KindMark } from '../library/marks';
 import { VaultImage } from '../VaultImage';
+import { FileMenu, type FileMenuAction } from '../workspace/FileMenu';
+import { CaptureDeleteConfirm, CaptureEditor } from './ActivityEditor';
 import { Section } from './parts';
 import './dailyActivity.css';
 
@@ -25,6 +28,9 @@ interface Props {
   focusToken?: number;
   sectionId?: string;
   compactHeader?: boolean;
+  onEditCapture?: (capture: CaptureRef, edit: CaptureEdit) => Promise<string | undefined>;
+  onDeleteCapture?: (capture: CaptureRef) => Promise<string | undefined>;
+  onNoteAction?: (path: string, action: 'rename' | 'delete' | 'reveal') => void;
 }
 
 function coverShape(kind?: MediaKind): 'is-square' | 'is-portrait' | 'is-landscape' {
@@ -76,6 +82,33 @@ function ChevronIcon({ open }: { open: boolean }) {
       style={open ? { transform: 'rotate(180deg)' } : undefined}
     >
       <path d="M4.5 6.5L8 10l3.5-3.5" />
+    </svg>
+  );
+}
+
+function PencilIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10.6 2.9l2.5 2.5-7.4 7.4-3 .5.5-3z" />
+      <path d="M9.4 4.1l2.5 2.5" />
+    </svg>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
+    </svg>
+  );
+}
+
+function MoreIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+      <circle cx="3.5" cy="8" r="1.2" />
+      <circle cx="8" cy="8" r="1.2" />
+      <circle cx="12.5" cy="8" r="1.2" />
     </svg>
   );
 }
@@ -132,12 +165,16 @@ function filterLabel(filter: ActivityFilter): string | undefined {
   return 'Library';
 }
 
-function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, focusToken, sectionId }: Props) {
+function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, focusToken, sectionId, onEditCapture, onDeleteCapture, onNoteAction }: Props) {
   const [filter, setFilter] = useState<ActivityFilter>({ category: 'all' });
   const [filterOpen, setFilterOpen] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_LIMIT);
   const [expandedId, setExpandedId] = useState<string>();
   const [statusMessage, setStatusMessage] = useState('');
+  // One row at a time is edited, asked about, or has its menu open.
+  const [editingId, setEditingId] = useState<string>();
+  const [deletingId, setDeletingId] = useState<string>();
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; returnFocus?: HTMLElement }>();
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const filterWrapRef = useRef<HTMLDivElement>(null);
   const sectionRef = useRef<HTMLDivElement>(null);
@@ -215,6 +252,60 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
       setStatusMessage(err instanceof Error ? err.message : String(err));
     }
   };
+
+  const editable = (item: ActivityItem) => Boolean(item.capture && onEditCapture);
+  const deletable = (item: ActivityItem) => Boolean(item.capture && onDeleteCapture);
+
+  const startEdit = (item: ActivityItem) => {
+    setDeletingId(undefined);
+    setExpandedId(undefined);
+    setEditingId(item.id);
+  };
+
+  const askDelete = (item: ActivityItem) => {
+    setEditingId(undefined);
+    setExpandedId(undefined);
+    setDeletingId(item.id);
+  };
+
+  const backToRow = (item: ActivityItem) => {
+    queueMicrotask(() => inspectRefs.current.get(item.id)?.focus({ preventScroll: true }));
+  };
+
+  /**
+   * What a row offers, honest to where it comes from: a capture is edited and deleted in this
+   * daily note; a created note opens, renames or goes to the trash through the app's own dialogs;
+   * a Library entry opens in its note, where its log lives.
+   */
+  const menuGroups = (item: ActivityItem): FileMenuAction[][] => {
+    const open: FileMenuAction[] = [];
+    if (editable(item)) open.push({ label: 'Edit…', run: () => startEdit(item) });
+    if (item.url) open.push({ label: 'Open link', run: () => void openPrimary({ ...item, path: undefined }) });
+    if (item.path) open.push({ label: item.category === 'shared' ? 'Open file' : 'Open note', run: () => onOpenNote(item.path!) });
+    const copy: FileMenuAction[] = [{ label: item.url ? 'Copy URL' : 'Copy link', run: () => void copyReference(item) }];
+    if (item.path && vaultRoot) copy.push({ label: 'Reveal in Finder', run: () => void revealInFinder(item.path!) });
+    const change: FileMenuAction[] = [];
+    if (deletable(item)) change.push({ label: 'Delete…', run: () => askDelete(item) });
+    else if (item.category === 'note' && item.verb === 'Created' && item.path && onNoteAction) {
+      change.push({ label: 'Rename note…', run: () => onNoteAction(item.path!, 'rename') });
+      change.push({ label: 'Delete note…', run: () => onNoteAction(item.path!, 'delete') });
+    }
+    return [open, copy, change];
+  };
+
+  const openMenu = (item: ActivityItem, event: ReactMouseEvent<HTMLElement>, fromButton = false) => {
+    if (!fromButton) {
+      // Text fields keep the system's own copy and paste menu.
+      if ((event.target as HTMLElement).closest('input, textarea')) return;
+      event.preventDefault();
+      setMenu({ id: item.id, x: event.clientX, y: event.clientY, returnFocus: inspectRefs.current.get(item.id) ?? undefined });
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    setMenu({ id: item.id, x: rect.right - 180, y: rect.bottom + 6, returnFocus: event.currentTarget });
+  };
+
+  const menuItem = menu ? items.find((item) => item.id === menu.id) : undefined;
 
   const selectFilter = (next: ActivityFilter) => {
     setFilter(next);
@@ -334,9 +425,10 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
                 const detailId = `activity-detail-${item.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
                 const actionable = Boolean(item.path || item.url);
                 return (
-                  <li key={item.id} className="activity-entry" data-testid="activity-row" data-category={item.category}>
+                  <li key={item.id} className="activity-entry" data-testid="activity-row" data-category={item.category}
+                    onContextMenu={(event) => openMenu(item, event)}>
                     <div
-                      className={isExpanded ? 'activity-row is-expanded' : 'activity-row'}
+                      className={['activity-row', isExpanded && 'is-expanded', (editingId === item.id || deletingId === item.id) && 'is-active'].filter(Boolean).join(' ')}
                       onKeyDown={(event) => {
                         if (event.key === ' ' && event.target === event.currentTarget) {
                           event.preventDefault();
@@ -373,6 +465,25 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
                         <span className="activity-verb-inline">· {item.verb}</span>
                       </div>
                       <span className="activity-verb">{item.verb}</span>
+                      <div className="activity-row-actions" role="group" aria-label={`Actions for ${item.title}`}>
+                        {editable(item) && (
+                          <button type="button" className="activity-row-action" aria-label={`Edit ${item.title}`} title="Edit"
+                            onClick={() => startEdit(item)} data-testid="activity-edit-button">
+                            <PencilIcon />
+                          </button>
+                        )}
+                        {deletable(item) && (
+                          <button type="button" className="activity-row-action is-danger" aria-label={`Delete ${item.title}`} title="Delete"
+                            onClick={() => askDelete(item)} data-testid="activity-delete-button">
+                            <TrashIcon />
+                          </button>
+                        )}
+                        <button type="button" className="activity-row-action" aria-label={`More actions for ${item.title}`} title="More"
+                          aria-haspopup="menu" aria-expanded={menu?.id === item.id}
+                          onClick={(event) => openMenu(item, event, true)} data-testid="activity-more-button">
+                          <MoreIcon />
+                        </button>
+                      </div>
                       <div className="activity-time-cell">
                         {item.clock ? (
                           <time
@@ -468,8 +579,49 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
                               Reveal in Finder
                             </button>
                           )}
+                          {editable(item) && (
+                            <button type="button" className="activity-detail-action" onClick={() => startEdit(item)}>
+                              Edit
+                            </button>
+                          )}
+                          {deletable(item) && (
+                            <button type="button" className="activity-detail-action is-danger" onClick={() => askDelete(item)}>
+                              Delete
+                            </button>
+                          )}
                         </div>
                       </div>
+                    )}
+                    {editingId === item.id && item.capture && onEditCapture && (
+                      <CaptureEditor
+                        key={item.capture.ref.raw}
+                        fields={item.capture.fields}
+                        onCancel={() => { setEditingId(undefined); backToRow(item); }}
+                        onSave={async (edit) => {
+                          const problem = await onEditCapture(item.capture!.ref, edit);
+                          if (!problem) {
+                            setEditingId(undefined);
+                            setStatusMessage(`Saved ${item.title}.`);
+                            backToRow(item);
+                          }
+                          return problem;
+                        }}
+                      />
+                    )}
+                    {deletingId === item.id && item.capture && onDeleteCapture && (
+                      <CaptureDeleteConfirm
+                        title={item.title}
+                        files={Boolean(item.attachments?.length)}
+                        onCancel={() => { setDeletingId(undefined); backToRow(item); }}
+                        onConfirm={async () => {
+                          const problem = await onDeleteCapture(item.capture!.ref);
+                          if (!problem) {
+                            setDeletingId(undefined);
+                            setStatusMessage(`Deleted ${item.title} from the daily note.`);
+                          }
+                          return problem;
+                        }}
+                      />
                     )}
                   </li>
                 );
@@ -501,6 +653,17 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
           </>
         )}
       </Section>
+      {menu && menuItem && (
+        <FileMenu
+          label={`Actions for ${menuItem.title}`}
+          x={menu.x}
+          y={menu.y}
+          testId="activity-menu"
+          groups={menuGroups(menuItem)}
+          returnFocus={menu.returnFocus}
+          onClose={() => setMenu(undefined)}
+        />
+      )}
     </div>
   );
 }

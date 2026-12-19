@@ -38,6 +38,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { LessonNotePage } from './language/LessonNotePage';
 import { StudyNotePage } from './language/StudyNotePage';
 import { isLanguageLessonNote, isLanguageStudyNote, upsertDailyNoteLanguageLink } from '../lib/language/markdown';
+import { deleteCaptureFromNote, editCaptureInNote } from '../lib/captureEdits';
 import type { LanguageAiConfig } from '../lib/language/ai';
 import type { LanguageSettings } from '../lib/language/types';
 
@@ -93,6 +94,8 @@ interface ViewProps extends NoteProps {
   onRefreshVault?: () => Promise<void>;
   onOpenSettings?: (section?: string) => void;
   onAddCapture?: (date: Date) => void;
+  /** The app's note actions (rename, delete with confirmation, reveal) for notes listed in a day's Activity. */
+  onNoteAction?: PeriodicActions['onNoteAction'];
   /** Optional context for rendering `language-study-note` and `language-lesson` notes richly. */
   languageNote?: {
     enabled: boolean;
@@ -105,7 +108,7 @@ interface ViewProps extends NoteProps {
 /** Loads a note from the vault and shows it, or edits it. */
 export function NoteView(props: ViewProps) {
   const { path, files, onOpenLink, editing, onEditingChange, onSaved, onUnsaved, linkTargets, periodic, media, onOpenNote, onOpenPeriod, known, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onRefreshVault, onOpenSettings } = props;
-  const { onDeleteDailyTask, onAddCapture, focusControls } = props;
+  const { onDeleteDailyTask, onAddCapture, focusControls, onNoteAction } = props;
   // Paint immediately from in-memory `known` on tab switch (0ms, zero blank flash) while
   // background `readNote` reconciles any external disk edits back to App state.
   const [note, setNote] = useState<{ path: string; text?: string; error?: string }>(() => ({ path, text: known }));
@@ -330,8 +333,11 @@ export function NoteView(props: ViewProps) {
       onRefreshVault,
       onOpenSettings,
       onAddCapture,
+      onEditCapture: (capture, edit) => new Promise((settle) => change((text) => editCaptureInNote(text, capture, edit), undefined, undefined, settle)),
+      onDeleteCapture: (capture) => new Promise((settle) => change((text) => deleteCaptureFromNote(text, capture), undefined, undefined, settle)),
+      onNoteAction,
     }),
-    [change, onEditingChange, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onSaved, onRefreshVault, onOpenSettings, onAddCapture, focusControls],
+    [change, onEditingChange, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onSaved, onRefreshVault, onOpenSettings, onAddCapture, focusControls, onNoteAction],
   );
 
   // Read once the saves under way have landed: the editor this note was last open in (here, or in
@@ -504,6 +510,9 @@ export function NoteView(props: ViewProps) {
                 vaultRoot={periodic.vaultRoot ?? vaultRoot}
                 onOpenNote={onOpenNote}
                 onAddCapture={onAddCapture ? () => onAddCapture(periodic.date) : undefined}
+                onEditCapture={actions.onEditCapture}
+                onDeleteCapture={actions.onDeleteCapture}
+                onNoteAction={onNoteAction}
               />
             </div>
           )}
