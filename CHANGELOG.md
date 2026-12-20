@@ -3,6 +3,12 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.33.1 — 2026-12-20
+
+Fixes a regression in Daily Notes where the summary `<textarea>` remained visible underneath
+the static summary display after editing, so the summary now edits strictly in place.
+[Release notes](releases/0.33.1.md).
+
 ## 0.33.0 — 2026-12-20
 
 Daily Activity introduces a Shelf & Feed dashboard with share-kind classification, a serif
