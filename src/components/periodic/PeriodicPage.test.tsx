@@ -190,13 +190,41 @@ describe('the day page', () => {
     const user = userEvent.setup();
     const act = actions();
     render(<PeriodicPage spec={spec('day')} path="d.md" text={DAY} actions={act} />);
+    expect(screen.getByTestId('summary')).toBeInTheDocument();
+    expect(screen.queryByTestId('summary-field')).not.toBeInTheDocument();
+
     await user.click(screen.getByTestId('summary'));
     const field = screen.getByTestId('summary-field');
+    expect(screen.queryByTestId('summary')).not.toBeInTheDocument();
     expect(field).toHaveValue('Busy but calm.');
+
     await user.clear(field);
     await user.type(field, 'Shipped the page.');
     await user.tab();
     await waitFor(() => expect(act.onSetSummary).toHaveBeenCalledWith('Shipped the page.', 'Busy but calm.'));
+    await waitFor(() => {
+      expect(screen.getByTestId('summary')).toBeInTheDocument();
+      expect(screen.queryByTestId('summary-field')).not.toBeInTheDocument();
+    });
+
+    // Re-opening and closing with Escape or Cmd+Enter never leaves both elements mounted.
+    await user.click(screen.getByTestId('summary'));
+    expect(screen.getByTestId('summary-field')).toBeInTheDocument();
+    expect(screen.queryByTestId('summary')).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.getByTestId('summary')).toBeInTheDocument();
+      expect(screen.queryByTestId('summary-field')).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByTestId('summary'));
+    expect(screen.getByTestId('summary-field')).toBeInTheDocument();
+    expect(screen.queryByTestId('summary')).not.toBeInTheDocument();
+    await user.keyboard('{Meta>}{Enter}{/Meta}');
+    await waitFor(() => {
+      expect(screen.getByTestId('summary')).toBeInTheDocument();
+      expect(screen.queryByTestId('summary-field')).not.toBeInTheDocument();
+    });
   });
 
   it('ticks a task, and adds one in the chosen category', async () => {
