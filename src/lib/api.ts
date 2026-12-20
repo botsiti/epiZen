@@ -494,3 +494,53 @@ export const stopControl = (scope: string) => invoke<void>('control_stop', { sco
 export const replyControl = (scope: string, serial: number, result: Record<string, unknown>) => invoke<void>('control_reply', { scope, serial, result });
 export const onControl = (fn: (request: AgentRequest) => void) =>
   listen<AgentRequest>('epizen://control-request', ({ payload }) => fn(payload));
+
+export interface PlatformInfo {
+  os: string;
+  isMobile: boolean;
+}
+
+export interface MobileVaultLocation {
+  id: string;
+  label: string;
+  path: string;
+  kind: 'documents' | 'icloud' | 'app_data' | 'recent';
+  exists: boolean;
+  active: boolean;
+}
+
+export interface GitSyncStatus {
+  connected: boolean;
+  owner?: string | null;
+  repo?: string | null;
+  branch?: string | null;
+  hasToken: boolean;
+  lastCommitSha?: string | null;
+  lastSyncAt?: string | null;
+  conflicts: string[];
+  pendingLocalChanges: number;
+}
+
+export interface GitSyncResult {
+  pulled: number;
+  pushed: number;
+  deletedLocal: number;
+  conflicts: string[];
+  commitSha?: string | null;
+  syncedAt: string;
+}
+
+export const platformInfo = () => invoke<PlatformInfo>('platform_info');
+export const mobileVaultLocations = () => invoke<MobileVaultLocation[]>('mobile_vault_locations');
+export const openMobileVault = (path: string) => invoke<VaultStatus>('open_mobile_vault', { path });
+export const ensureMobileDefaultVault = () => invoke<VaultStatus>('ensure_mobile_default_vault');
+
+export const gitSyncStatus = () => invoke<GitSyncStatus>('git_sync_status');
+export const gitSyncConnect = (owner: string, repo: string, branch: string, token?: string) =>
+  invoke<GitSyncStatus>('git_sync_connect', { owner, repo, branch, token: token || undefined });
+export const gitSyncDisconnect = () => invoke<GitSyncStatus>('git_sync_disconnect');
+export const gitSyncPull = () => invoke<GitSyncResult>('git_sync_pull');
+export const gitSyncPush = (commitMessage?: string) =>
+  invoke<GitSyncResult>('git_sync_push', { commitMessage: commitMessage || undefined });
+export const gitSyncNow = (commitMessage?: string) =>
+  invoke<GitSyncResult>('git_sync_now', { commitMessage: commitMessage || undefined });
