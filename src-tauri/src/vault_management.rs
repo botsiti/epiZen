@@ -4,6 +4,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use tauri::{AppHandle, Manager};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Serialize)]
@@ -44,10 +45,24 @@ fn allowed(root: &str, state: &VaultState, settings: &Settings) -> Result<(), St
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn pick_folder(app: &AppHandle, title: &str) -> Result<Option<PathBuf>, String> {
     let mut picker = app.dialog().file().set_title(title);
     if let Some(window) = app.get_webview_window("main") { picker = picker.set_parent(&window); }
     picker.blocking_pick_folder().map(|picked| picked.into_path().map_err(|err| err.to_string())).transpose()
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn pick_folder(app: &AppHandle, _title: &str) -> Result<Option<PathBuf>, String> {
+    let base = app
+        .path()
+        .document_dir()
+        .ok()
+        .or_else(|| app.path().app_data_dir().ok())
+        .ok_or("Use Vault Sync to choose a local, iCloud Drive, or GitHub vault on mobile.")?;
+    let folder = base.join(crate::mobile::DEFAULT_VAULT_FOLDER);
+    crate::mobile::seed_starter_vault(&folder)?;
+    Ok(Some(folder))
 }
 
 #[tauri::command]
@@ -82,6 +97,7 @@ pub(crate) async fn open_recent_vault(window: tauri::WebviewWindow, app: AppHand
     .await
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 pub(crate) fn refresh_menu<R: tauri::Runtime>(app: &AppHandle<R>, settings: &Settings, state: &VaultState) {
     #[cfg(target_os = "macos")]
     {

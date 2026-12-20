@@ -1,7 +1,9 @@
 use crate::{SharedSettings, run_blocking};
 use serde_json::Value;
 use std::sync::Arc;
-use tauri::{Window, window::Color};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use tauri::window::Color;
+use tauri::Window;
 
 #[tauri::command]
 pub async fn get_appearance(settings: SharedSettings<'_>) -> Result<Option<Value>, String> {
@@ -16,8 +18,18 @@ pub fn apply_appearance(window: Window, background: [u8; 3]) -> Result<(), Strin
     if window.label() != "main" {
         return Err("Only the workspace may change its appearance.".into());
     }
-    let [red, green, blue] = background;
-    window.set_background_color(Some(Color(red, green, blue, 255))).map_err(|error| error.to_string())
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let [red, green, blue] = background;
+        window
+            .set_background_color(Some(Color(red, green, blue, 255)))
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = background;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

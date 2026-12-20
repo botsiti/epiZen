@@ -16,19 +16,26 @@ use calendar_workspace::CalendarWorkspace;
 mod eventkit;
 #[cfg(target_os = "macos")]
 mod menu;
+mod mobile;
 mod net;
 mod photos;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod window_display;
 mod appearance;
 mod wallpapers;
 mod rewards;
 mod settings;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod quick_entry;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod tray;
 mod timer_notifications;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod connector;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod local_socket;
 mod media;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod control;
 mod vault;
 mod vault_management;
@@ -41,7 +48,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::ipc::Response;
-use tauri::{Emitter, Manager, RunEvent, State, WindowEvent};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use tauri::WindowEvent;
+use tauri::{Emitter, Manager, RunEvent, State};
 
 pub use calendar::{Access, CalendarInfo, Calendars, Event, EventChange, MemoryCalendars, NewEvent, Occurrence};
 pub use net::{Net, NetError, store_image};
@@ -545,18 +554,26 @@ async fn capture_pick_files(
     settings: SharedSettings<'_>,
     batch_id: String,
 ) -> Result<Vec<capture::StagedFileToken>, String> {
-    let dir = settings.config_dir();
-    run_blocking_result(move || {
-        use tauri_plugin_dialog::DialogExt;
-        let picked = app.dialog().file().blocking_pick_files();
-        let Some(files) = picked else { return Ok(Vec::new()); };
-        let mut paths = Vec::with_capacity(files.len());
-        for file in files {
-            let path = file.into_path().map_err(|_| "Only local files can be attached.".to_owned())?;
-            paths.push(path);
-        }
-        capture::stage_native_paths(&dir, &batch_id, &paths)
-    }).await
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let dir = settings.config_dir();
+        run_blocking_result(move || {
+            use tauri_plugin_dialog::DialogExt;
+            let picked = app.dialog().file().blocking_pick_files();
+            let Some(files) = picked else { return Ok(Vec::new()); };
+            let mut paths = Vec::with_capacity(files.len());
+            for file in files {
+                let path = file.into_path().map_err(|_| "Only local files can be attached.".to_owned())?;
+                paths.push(path);
+            }
+            capture::stage_native_paths(&dir, &batch_id, &paths)
+        }).await
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (app, settings, batch_id);
+        Ok(Vec::new())
+    }
 }
 
 #[tauri::command]
@@ -631,6 +648,7 @@ async fn capture_mark_failed(
 async fn open_external_url(window: tauri::WebviewWindow, url: String) -> Result<(), String> {
     require_main_window(&window)?;
     run_blocking_result(move || {
+        #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
         let safe = validate_external_url(&url)?;
         if cfg!(feature = "e2e") {
             return Ok(());
@@ -712,7 +730,7 @@ async fn trash_note_with_edits(
     expected: String,
     edits: Vec<NoteEdit>,
 ) -> Result<String, String> {
-    if window.label() != tray::MAIN {
+    if window.label() != "main" {
         return Err("Delete habits from the main workspace.".to_owned());
     }
     let state = Arc::clone(&*state);
@@ -1012,6 +1030,7 @@ async fn calendar_connect(calendar: Calendar<'_>, id: String, enabled: bool) -> 
 
 /// Opens System Settings at Privacy & Security, Calendars: the only place a refusal is undone.
 #[tauri::command]
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 async fn calendar_open_settings(accounts: Option<bool>) -> Result<(), String> {
     if cfg!(feature = "e2e") { return Ok(()); }
     run_blocking_result(move || {
@@ -1084,11 +1103,14 @@ fn trailing_debounce(
     }
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // A background smoke check uses a normal bundled webview. Configure it
     // before Tao can order or activate the window, even for a single frame.
     let background = std::env::var_os("EPIZEN_BACKGROUND_PREVIEW").is_some();
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(unused_mut))]
     let mut context = tauri::generate_context!();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if background {
         if std::env::var_os("EPIZEN_CONFIG_DIR").is_none_or(|dir| dir.is_empty())
             || vault_arg(std::env::args_os()).is_none()
@@ -1105,19 +1127,21 @@ pub fn run() {
     }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(control::Control::default())
-        .manage(connector::Connector::default())
         .manage(Closing::default())
         .manage(Arc::new(assistant::Assistant::default()))
-
         .manage(Net::new().expect("couldn't set up the lookups' HTTP client"))
-        .manage(tray::Tray::default())
         .register_asynchronous_uri_scheme_protocol("epizen-media", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
                 responder.respond(media::handle_protocol_request(&app, &request));
             });
-        })
+        });
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder
+        .manage(control::Control::default())
+        .manage(connector::Connector::default())
+        .manage(tray::Tray::default())
         .manage(quick_entry::QuickEntry::default())
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. }
@@ -1141,7 +1165,9 @@ pub fn run() {
                 quick_entry::handle_dropped_paths(window.app_handle(), &settings.config_dir(), &batch_id, paths);
             },
             _ => {}
-        })
+        });
+
+    let builder = builder
         .setup(move |app| {
             timer_notifications::install(app.handle(), background);
             // Tests point this at a temporary folder, so they never read or change real settings.
@@ -1154,11 +1180,21 @@ pub fn run() {
             } else { calendars() };
             app.manage(Arc::new(CalendarWorkspace::new(provider, dir.clone())));
             let settings = Settings::new(dir);
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             let state = VaultState::from_startup(
                 std::env::args_os(),
                 std::env::var_os("EPIZEN_VAULT"),
                 settings.last_vault(),
             );
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let state = match VaultState::from_startup(
+                std::env::args_os(),
+                std::env::var_os("EPIZEN_VAULT"),
+                settings.last_vault(),
+            ) {
+                VaultState::NoVault => mobile::bootstrap_mobile_vault(app.handle(), &settings),
+                other => other,
+            };
             vault_management::refresh_menu(app.handle(), &settings, &state);
             let thumbs_dir = match std::env::var_os("EPIZEN_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
                 Some(dir) => PathBuf::from(dir).join("thumbs"),
@@ -1166,6 +1202,7 @@ pub fn run() {
             };
             app.manage(media::MediaCache::new(thumbs_dir));
             app.manage(Arc::new(RwLock::new(state)));
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             quick_entry::install(app.handle(), &settings, background);
             app.manage(Arc::new(settings));
             Ok(())
@@ -1244,10 +1281,21 @@ pub fn run() {
             calendar_update,
             calendar_delete,
             calendar_open_settings,
-            control::control_start, control::control_reply, control::control_stop,
-            connector::connector_start, connector::connector_stop, connector::connector_reply,
+            mobile::platform_info,
+            mobile::mobile_vault_locations,
+            mobile::open_mobile_vault,
+            mobile::ensure_mobile_default_vault,
             timer_notifications::prepare_timer_notifications, timer_notifications::open_notification_settings,
             timer_notifications::timer_notify, timer_notifications::take_break_response,
+            clip::clip_list_pending,
+            clip::clip_ack_pending,
+            clip::clip_read_clipboard,
+            clip::clip_commit_note
+            ];
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            let platform_dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+            control::control_start, control::control_reply, control::control_stop,
+            connector::connector_start, connector::connector_stop, connector::connector_reply,
             tray::tray_publish,
             tray::tray_state,
             tray::tray_recording,
@@ -1263,11 +1311,28 @@ pub fn run() {
             quick_entry::capture_list_pending,
             quick_entry::capture_ack_pending,
             quick_entry::get_global_capture_shortcut,
-            quick_entry::set_global_capture_shortcut,
-            clip::clip_list_pending,
-            clip::clip_ack_pending,
-            clip::clip_read_clipboard,
-            clip::clip_commit_note
+            quick_entry::set_global_capture_shortcut
+            ];
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let platform_dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+            mobile::stubs::control_start, mobile::stubs::control_reply, mobile::stubs::control_stop,
+            mobile::stubs::connector_start, mobile::stubs::connector_stop, mobile::stubs::connector_reply,
+            mobile::stubs::tray_publish,
+            mobile::stubs::tray_state,
+            mobile::stubs::tray_recording,
+            mobile::stubs::tray_command,
+            mobile::stubs::tray_open_main,
+            mobile::stubs::tray_hide,
+            mobile::stubs::tray_quit,
+            mobile::stubs::quick_entry_show,
+            mobile::stubs::quick_entry_hide,
+            mobile::stubs::quick_entry_state,
+            mobile::stubs::quick_entry_publish,
+            mobile::stubs::quick_entry_submit,
+            mobile::stubs::capture_list_pending,
+            mobile::stubs::capture_ack_pending,
+            mobile::stubs::get_global_capture_shortcut,
+            mobile::stubs::set_global_capture_shortcut
             ];
             #[cfg(feature = "e2e")]
             let test_dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![tray::tray_test_show];
@@ -1286,6 +1351,19 @@ pub fn run() {
                 if invoke.message.command() == "tray_test_show" {
                     return test_dispatch(invoke);
                 }
+                if matches!(
+                    invoke.message.command(),
+                    "control_start" | "control_reply" | "control_stop"
+                    | "connector_start" | "connector_stop" | "connector_reply"
+                    | "tray_publish" | "tray_state" | "tray_recording" | "tray_command"
+                    | "tray_open_main" | "tray_hide" | "tray_quit"
+                    | "quick_entry_show" | "quick_entry_hide" | "quick_entry_state"
+                    | "quick_entry_publish" | "quick_entry_submit"
+                    | "capture_list_pending" | "capture_ack_pending"
+                    | "get_global_capture_shortcut" | "set_global_capture_shortcut"
+                ) {
+                    return platform_dispatch(invoke);
+                }
                 dispatch(invoke)
             }
         });
@@ -1303,6 +1381,7 @@ pub fn run() {
 
     #[cfg(target_os = "macos")]
     let builder = builder.activate_ignoring_other_apps(!background);
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app = builder.build(context).expect("error while building Epizen");
     #[cfg(target_os = "macos")]
     if background { app.set_activation_policy(tauri::ActivationPolicy::Prohibited); }
@@ -1315,6 +1394,7 @@ pub fn run() {
         eventkit::observe_changes(debounced)
     });
     app.run(move |app, event| {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let RunEvent::Exit = event {
             app.state::<control::Control>().shutdown();
             quick_entry::shutdown();

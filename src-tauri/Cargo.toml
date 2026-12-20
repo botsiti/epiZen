@@ -7,21 +7,18 @@ publish = false
 
 [lib]
 name = "epizen_lib"
-crate-type = ["rlib"]
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 cc = "1"
 tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
-# `tray-icon` for the menu bar item (src/tray.rs). Pinned to the minor: the item reaches the
-# `tray-icon` crate under Tauri for its font and its panel's place, which a minor may change.
-tauri = { version = "~2.12", features = ["tray-icon", "protocol-asset"] }
+tauri = { version = "~2.12", features = ["protocol-asset"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "=0.10.9"
 tauri-plugin-dialog = "2.8"
-xattr = "1"
 # Lookups for the library (src/net.rs): https only, to a fixed list of hosts. Pinned, with rustls
 # and the system's certificate store, and no cookies, proxies' auth or anything else.
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
@@ -29,9 +26,17 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"]
 tokio = { version = "1", features = ["sync", "time", "macros", "process", "io-util", "net"] }
 tempfile = "3"
 
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# `tray-icon` for the menu bar item (src/tray.rs). Pinned to the minor: the item reaches the
+# `tray-icon` crate under Tauri for its font and its panel's place, which a minor may change.
+tauri = { version = "~2.12", features = ["tray-icon", "protocol-asset"] }
+xattr = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "=3.7.0"
-libc = "0.2"
 # Apple Calendar, through EventKit (src/eventkit.rs).
 block2 = "0.6"
 objc2 = "0.6"

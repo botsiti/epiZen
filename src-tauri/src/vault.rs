@@ -1332,6 +1332,7 @@ fn create_temp(real: &Path) -> io::Result<(PathBuf, fs::File)> {
 /// permissions, in that order, since a read-only mode would refuse the attributes. An attribute
 /// the system won't let us set is skipped rather than failing the save.
 fn copy_metadata(from: &Path, to: &Path, file: &fs::File) -> io::Result<()> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Ok(names) = xattr::list(from) {
         for name in names {
             if let Ok(Some(value)) = xattr::get(from, &name) {
@@ -1339,6 +1340,8 @@ fn copy_metadata(from: &Path, to: &Path, file: &fs::File) -> io::Result<()> {
             }
         }
     }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = to;
     let metadata = fs::metadata(from)?;
     #[cfg(target_os = "macos")]
     if let Ok(created) = metadata.created() {
