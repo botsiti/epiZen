@@ -220,11 +220,11 @@ export function DayPage({ spec, path, text, actions }: Props) {
  * for writing. Pausing or leaving saves it into the note's summary callout.
  */
 function Summary({ path, text, onSave }: { path: string; text?: string; onSave: PeriodicActions['onSetSummary'] }) {
-  const [opened, setOpened] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(text ?? '');
   const [error, setError] = useState('');
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const hasOpened = useRef(false);
   const expected = useRef(text ?? '');
   const latest = useRef(text ?? '');
   const focused = useRef(false);
@@ -232,12 +232,12 @@ function Summary({ path, text, onSave }: { path: string; text?: string; onSave: 
 
   const open = () => {
     const incoming = text ?? '';
-    if (!opened || incoming !== expected.current) {
+    if (!hasOpened.current || incoming !== expected.current) {
       expected.current = incoming;
       latest.current = incoming;
       setDraft(incoming);
     }
-    setOpened(true);
+    hasOpened.current = true;
     setEditing(true);
     queueMicrotask(() => fieldRef.current?.focus());
   };
@@ -272,40 +272,40 @@ function Summary({ path, text, onSave }: { path: string; text?: string; onSave: 
 
   return (
     <div>
-      {!editing && (
+      {editing ? (
+        <>
+          <textarea
+            ref={fieldRef}
+            className="hero-summary summary-field"
+            autoFocus
+            rows={Math.max(2, draft.split('\n').length)}
+            value={draft}
+            placeholder="A few words about the day"
+            aria-label="Summary of the day"
+            data-testid="summary-field"
+            onChange={event => change(event.target.value)}
+            onFocus={() => { focused.current = true; }}
+            onBlur={handleBlur}
+            onKeyDown={event => {
+              if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && (event.code === 'KeyS' || event.key.toLowerCase() === 's')) {
+                event.preventDefault();
+                event.stopPropagation();
+                void flush();
+                return;
+              }
+              if (event.key === 'Escape' || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
+                event.currentTarget.blur();
+              }
+            }}
+          />
+          {error && <p role="alert">{error} <button type="button" onClick={() => change(draft)}>Retry</button></p>}
+        </>
+      ) : (
         <button type="button" className="summary-button" onClick={open} title="Write about the day" data-testid="summary">
           {/* The day's own words, the first thing to read on its page: there at once, never revealed word by word. */}
           {text ? <span className="hero-summary">{text}</span> : <span className="hero-summary faint">Write a few words about the day…</span>}
         </button>
       )}
-      {opened && (
-        <textarea
-          ref={fieldRef}
-          hidden={!editing}
-          className="hero-summary summary-field"
-          autoFocus
-          rows={2}
-          value={draft}
-          placeholder="A few words about the day"
-          aria-label="Summary of the day"
-          data-testid="summary-field"
-          onChange={event => change(event.target.value)}
-          onFocus={() => { focused.current = true; }}
-          onBlur={handleBlur}
-          onKeyDown={event => {
-            if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && (event.code === 'KeyS' || event.key.toLowerCase() === 's')) {
-              event.preventDefault();
-              event.stopPropagation();
-              void flush();
-              return;
-            }
-            if (event.key === 'Escape' || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
-              event.currentTarget.blur();
-            }
-          }}
-        />
-      )}
-      {editing && error && <p role="alert">{error} <button type="button" onClick={() => change(draft)}>Retry</button></p>}
     </div>
   );
 }
