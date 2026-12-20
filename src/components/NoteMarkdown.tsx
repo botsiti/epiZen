@@ -12,6 +12,7 @@ import { openClicks } from './workspace/clicks';
 import { BaseBlock } from './bases/BaseBlock';
 const BaseDocument = lazy(() => import('./bases/BaseDocument').then((m) => ({ default: m.BaseDocument })));
 import { ErrorBoundary } from './ErrorBoundary';
+import { MermaidBlock } from './editor/MermaidBlock';
 import { useBases } from './bases/context';
 import { baseBlockOccurrence } from '../lib/bases/document';
 
@@ -47,6 +48,10 @@ const components: Components = {
     if (searchVault && Array.isArray(languages) && languages.includes('language-query') && code?.type === 'element') {
       const query = code.children.filter((child) => child.type === 'text').map((child) => child.value).join('').trim();
       return <ErrorBoundary label="Embedded search"><EmbeddedSearch vault={searchVault} query={query} onOpen={(target, newTab) => onOpenLink('/' + target, path, newTab)} /></ErrorBoundary>;
+    }
+    if (Array.isArray(languages) && languages.includes('language-mermaid') && code?.type === 'element') {
+      const source = code.children.filter((child) => child.type === 'text').map((child) => child.value).join('').replace(/\n$/, '');
+      return <ErrorBoundary label="Mermaid diagram"><MermaidBlock source={source} /></ErrorBoundary>;
     }
     const language = Array.isArray(languages) && languages.includes('language-base') ? 'base' : Array.isArray(languages) && languages.includes('language-dataview') ? 'dataview' : undefined;
     if (language && (enabled || language === 'base') && code?.type === 'element') {
