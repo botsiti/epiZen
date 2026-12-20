@@ -80,7 +80,7 @@ describe('focus sounds', () => {
     const show = (timer: TimerState) => <TrayPanel now={now} send={vi.fn()} onOpen={vi.fn()} onQuit={vi.fn()}
       view={panelView({ vault: 'demo', today: new Date(now), timer, unwritten: 0 })} />;
     const { rerender } = render(show(running));
-    await user.click(screen.getByRole('button', { name: 'Sound' }));
+    await user.click(screen.getByRole('button', { name: 'Focus sound' }));
     await user.click(screen.getByRole('button', { name: 'Play Brown noise' }));
     await screen.findByRole('button', { name: 'Pause Brown noise' });
     fireEvent.change(screen.getByRole('slider'), { target: { value: '62' } });

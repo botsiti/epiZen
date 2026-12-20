@@ -73,15 +73,17 @@ const PLAY_PATH = 'M5.1 3.7a.85.85 0 0 1 1.29-.73l6.15 4.31a.85.85 0 0 1 0 1.44l
 const PAUSE_PATH = 'M4.25 3.85a.85.85 0 0 1 .85-.85h.9a.85.85 0 0 1 .85.85v8.3a.85.85 0 0 1-.85.85h-.9a.85.85 0 0 1-.85-.85z M9.15 3.85a.85.85 0 0 1 .85-.85h.9a.85.85 0 0 1 .85.85v8.3a.85.85 0 0 1-.85.85h-.9a.85.85 0 0 1-.85-.85z';
 
 /** Hiding the sound controls leaves the player alive. Changing vault or disabling sound disposes it. */
-export function FocusSound({ expanded, phase = 'idle', onPlaybackChange }: {
+export function FocusSound({ expanded, phase = 'idle', onPlaybackChange, onSelectedChange }: {
   expanded: boolean;
   phase?: 'idle' | 'pomodoro' | 'break';
   onPlaybackChange?: (playing: boolean) => void;
+  onSelectedChange?: (label: string) => void;
 }) {
   const player = useRef<Player>(undefined);
   const generation = useRef(0);
   const resumeOnFocus = useRef(false);
   const notifyPlayback = useRef(onPlaybackChange);
+  const notifySelected = useRef(onSelectedChange);
   const wasPlaying = useRef(false);
   const [selected, setSelected] = useState<Sound>('brown');
   const [playback, setPlayback] = useState<'idle' | 'loading' | 'playing' | 'waiting'>('idle');
@@ -90,6 +92,8 @@ export function FocusSound({ expanded, phase = 'idle', onPlaybackChange }: {
   const playing = playback === 'playing';
   const active = playing || playback === 'loading';
   useEffect(() => { notifyPlayback.current = onPlaybackChange; }, [onPlaybackChange]);
+  useEffect(() => { notifySelected.current = onSelectedChange; }, [onSelectedChange]);
+  useEffect(() => { notifySelected.current?.(SOUNDS[selected]); }, [selected]);
   useEffect(() => {
     if (wasPlaying.current === playing) return;
     wasPlaying.current = playing;
@@ -167,22 +171,27 @@ export function FocusSound({ expanded, phase = 'idle', onPlaybackChange }: {
     setPlayback('idle');
   }
 
+  const subtitle = playback === 'waiting' ? 'Resumes with focus'
+    : playback === 'playing' ? 'Playing'
+    : playback === 'loading' ? 'Starting…'
+    : 'Focus sound';
+
   return (
     <section className="tray-sounds" id="tray-sounds" hidden={!expanded} data-playback={playback} aria-label="Focus sounds">
       <div className="tray-sound-player">
         <button className="tray-transport" type="button" aria-label={`${playback === 'playing' ? 'Pause' : playback === 'loading' ? 'Cancel loading' : 'Play'} ${SOUNDS[selected]}`} onClick={transport}>
-          <svg aria-hidden="true" viewBox="0 0 16 16" width="15" height="15" fill="currentColor">
+          <svg aria-hidden="true" viewBox="0 0 16 16" width="13" height="13" fill="currentColor">
             <path d={active ? PAUSE_PATH : PLAY_PATH} />
           </svg>
         </button>
         <div className="tray-sound-title">
-          <small>{playback === 'waiting' ? 'Resumes with focus' : 'Focus sound'}</small>
           <strong>{SOUNDS[selected]}</strong>
+          <small>{subtitle}</small>
         </div>
         <div className="tray-volume-wrap">
           <div className="tray-volume-head" aria-hidden="true">
             <span>Volume</span>
-            <span>{volume}%</span>
+            <span className="tray-volume-value">{volume}%</span>
           </div>
           <input
             className="tray-volume"

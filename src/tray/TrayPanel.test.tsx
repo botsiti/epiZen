@@ -21,12 +21,12 @@ function dayView(text = TEXT, timer: TimerState = initialTimer()) {
   return panelView({ vault: 'demo', navigation: { dailyNote: true, calendar: true }, today: new Date(2026, 8, 1), path: PATH, text, day: parseDay(text), timer, unwritten: 0 });
 }
 
-function setup(timer: TimerState = initialTimer(), now = AT) {
+function setup(timer: TimerState = initialTimer(), now = AT, extra?: { onQuickEntry?: () => void; problem?: string }) {
   const view = dayView(TEXT, timer);
   const send = vi.fn();
   const onOpen = vi.fn();
   const onQuit = vi.fn();
-  render(<TrayPanel view={view} now={now} send={send} onOpen={onOpen} onQuit={onQuit} />);
+  render(<TrayPanel view={view} now={now} send={send} onOpen={onOpen} onQuit={onQuit} onQuickEntry={extra?.onQuickEntry} problem={extra?.problem} />);
   return { send, onOpen, onQuit, user: userEvent.setup() };
 }
 
@@ -150,13 +150,16 @@ describe('the menu bar’s panel', () => {
     expect(send).toHaveBeenLastCalledWith({ kind: 'dismiss-break' });
   });
 
-  it('opens today’s note, calendar and Epizen, and quits', async () => {
-    const { onOpen, onQuit, user } = setup();
+  it('opens today’s note, calendar, Quick Entry and Epizen, and quits', async () => {
+    const onQuickEntry = vi.fn();
+    const { onOpen, onQuit, user } = setup(initialTimer(), AT, { onQuickEntry });
     await user.click(screen.getByRole('button', { name: 'Daily note' }));
     await user.click(screen.getByRole('button', { name: 'Calendar' }));
+    await user.click(screen.getByRole('button', { name: 'Quick Entry' }));
     await user.click(screen.getByTestId('tray-open'));
     await user.click(screen.getByTestId('tray-quit'));
     expect(onOpen.mock.calls).toEqual([['daily-note'], ['calendar'], []]);
+    expect(onQuickEntry).toHaveBeenCalledTimes(1);
     expect(onQuit).toHaveBeenCalledTimes(1);
   });
 
@@ -168,21 +171,34 @@ describe('the menu bar’s panel', () => {
     expect(screen.getByRole('button', { name: 'Calendar' })).toBeDisabled();
   });
 
-  it('places Rest inside the idle focus capsule and keeps shortcut buttons steady when running', () => {
-    const props = { now: AT, send: vi.fn(), onOpen: vi.fn(), onQuit: vi.fn() };
+  it('places Rest inside the idle focus capsule and keeps shortcut buttons steady with an icon-only Sound toggle', () => {
+    const props = { now: AT, send: vi.fn(), onOpen: vi.fn(), onQuickEntry: vi.fn(), onQuit: vi.fn() };
     const { rerender } = render(<TrayPanel {...props} view={dayView()} />);
     const nav = screen.getByRole('navigation', { name: 'Menu bar shortcuts' });
     expect(screen.queryByTestId('tray-time')).toBeNull();
     expect(within(screen.getByTestId('tray-now')).getByTestId('tray-rest')).toBeVisible();
     expect(within(nav).queryByTestId('tray-rest')).toBeNull();
-    expect(within(nav).getAllByRole('button').map((button) => button.textContent?.trim())).toEqual(['Daily note', 'Calendar', 'Sound']);
+    const soundToggle = within(nav).getByRole('button', { name: 'Focus sound' });
+    expect(soundToggle.textContent?.trim()).toBe('');
+    expect(soundToggle).toHaveAttribute('title', 'Focus sound');
+    expect(within(nav).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent?.trim())).toEqual([
+      'Daily note',
+      'Calendar',
+      'Quick Entry',
+      'Focus sound',
+    ]);
     const running = start(initialTimer(), AT, { id: 's', task: REVIEW, mode: 'pomodoro', minutes: 25 });
     rerender(<TrayPanel {...props} view={dayView(TEXT, running)} />);
     expect(screen.queryByTestId('tray-rest')).toBeNull();
-    expect(within(nav).getAllByRole('button').map((button) => button.textContent?.trim())).toEqual(['Daily note', 'Calendar', 'Sound']);
+    expect(within(nav).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent?.trim())).toEqual([
+      'Daily note',
+      'Calendar',
+      'Quick Entry',
+      'Focus sound',
+    ]);
   });
 
-  it('shows an aria-hidden playing dot on Sound when collapsed during playback', async () => {
+  it('renders an icon-only Focus sound toggle with active tooltip and collapsed playing dot', async () => {
     const gain = { gain: { value: 0, setTargetAtTime: vi.fn() }, connect: vi.fn() };
     const source = { buffer: undefined as unknown, loop: false, connect: vi.fn(), start: vi.fn() };
     class FakeAudioContext {
@@ -199,19 +215,46 @@ describe('the menu bar’s panel', () => {
     vi.stubGlobal('AudioContext', FakeAudioContext);
     try {
       const { user } = setup();
-      const toggle = screen.getByRole('button', { name: 'Sound' });
+      const toggle = screen.getByRole('button', { name: 'Focus sound' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(toggle).toHaveAttribute('title', 'Focus sound');
+      expect(toggle.textContent?.trim()).toBe('');
       expect(toggle).not.toHaveAttribute('data-playing');
+
       await user.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await user.click(screen.getByRole('button', { name: 'Play Brown noise' }));
       expect(await screen.findByRole('button', { name: 'Pause Brown noise' })).toBeVisible();
       expect(toggle).toHaveAttribute('data-playing', 'true');
+      expect(toggle).toHaveAttribute('aria-label', 'Focus sound: Brown noise');
+      expect(toggle).toHaveAttribute('title', 'Focus sound: Brown noise');
+      expect(toggle.querySelector('.tray-sound-dot')).toBeNull();
+
       await user.click(toggle);
-      expect(screen.getByRole('button', { name: 'Sound' })).toHaveAttribute('data-playing', 'true');
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getByRole('button', { name: 'Focus sound: Brown noise' })).toHaveAttribute('data-playing', 'true');
       expect(toggle.querySelector('.tray-sound-dot')).not.toBeNull();
-      expect(toggle.textContent?.trim()).toBe('Sound');
+      expect(toggle.textContent?.trim()).toBe('');
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('shows a compact inline notice banner that can be dismissed and reappears for a new warning', async () => {
+    const user = userEvent.setup();
+    const props = { now: AT, send: vi.fn(), onOpen: vi.fn(), onQuit: vi.fn() };
+    const view = dayView();
+    const { rerender } = render(
+      <TrayPanel {...props} view={{ ...view, warning: 'Turn on Allow notifications for Epizen in System Settings → Notifications.' }} />,
+    );
+    const notice = screen.getByTestId('tray-warning');
+    expect(notice).toHaveAttribute('role', 'status');
+    expect(notice).toHaveTextContent('Turn on Allow notifications for Epizen in System Settings → Notifications.');
+    await user.click(within(notice).getByRole('button', { name: 'Dismiss notice' }));
+    expect(screen.queryByTestId('tray-warning')).toBeNull();
+
+    rerender(<TrayPanel {...props} view={{ ...view, warning: 'The timer didn’t respond. Try again.' }} />);
+    expect(screen.getByTestId('tray-warning')).toHaveTextContent('The timer didn’t respond. Try again.');
   });
 });
 
@@ -222,14 +265,14 @@ it('shows only the available shortcuts and activities with an independent menu b
   const { rerender } = render(<TrayPanel {...common} view={view} />);
   expect(screen.getByTestId('tray-open-calendar')).toBeDisabled();
   expect(screen.getByTestId('tray-open-daily')).toBeEnabled();
-  expect(screen.getByRole('button', { name: 'Sound' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Focus sound' })).toBeEnabled();
   expect(screen.getByText('draft the weekly review')).toBeVisible();
   expect(screen.getByText('Completed')).toHaveTextContent('Completed 1');
   expect(screen.queryByTestId('tray-now')).toBeNull();
   expect(screen.queryByTestId('tray-start-25')).toBeNull();
   expect(screen.getByTestId('tray')).toHaveAttribute('data-density', 'compact');
   rerender(<TrayPanel {...common} view={{ ...view, options: { ...options, sound: false, tasks: false } }} />);
-  expect(screen.queryByRole('button', { name: 'Sound' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Focus sound' })).toBeNull();
   expect(screen.queryByText('Today’s tasks')).toBeNull();
 });
 

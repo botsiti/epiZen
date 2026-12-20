@@ -20,8 +20,15 @@ export function TrayPanel({ view, now, send, onOpen, onQuickEntry, onQuit, probl
   const shown = view && panelNow(view, now);
   const [sounds, setSounds] = useState(false);
   const [soundPlaying, setSoundPlaying] = useState(false);
+  const [soundLabel, setSoundLabel] = useState('Brown noise');
+  const [dismissedNotice, setDismissedNotice] = useState<string>();
   const soundEnabled = !!view && view.options?.sound !== false;
   const activeSoundDot = soundEnabled && soundPlaying && !sounds;
+  const soundControlLabel = soundPlaying ? `Focus sound: ${soundLabel}` : 'Focus sound';
+
+  const notice = problem ?? view?.warning;
+  if (dismissedNotice && dismissedNotice !== notice) setDismissedNotice(undefined);
+  const showNotice = Boolean(notice && notice !== dismissedNotice);
 
   const pendingBreak = view?.options?.timer !== false && !view?.session && !view?.rest ? view?.pendingBreak : undefined;
 
@@ -44,33 +51,66 @@ export function TrayPanel({ view, now, send, onOpen, onQuickEntry, onQuit, probl
           <nav className="tray-nav" aria-label="Menu bar shortcuts">
             <div className="tray-nav-group">
               <button type="button" className="tray-button tray-nav-item" disabled={!view?.navigation?.dailyNote} onClick={() => onOpen('daily-note')} data-testid="tray-open-daily">
-                <TrayGlyph name="note" /> Daily note
+                <TrayGlyph name="note" size={13} /> Daily note
               </button>
               <span className="tray-nav-divider" aria-hidden="true" />
               <button type="button" className="tray-button tray-nav-item" disabled={!view?.navigation?.calendar} onClick={() => onOpen('calendar')} data-testid="tray-open-calendar">
-                <TrayGlyph name="calendar" /> Calendar
+                <TrayGlyph name="calendar" size={13} /> Calendar
               </button>
               {onQuickEntry && (
                 <>
                   <span className="tray-nav-divider" aria-hidden="true" />
                   <button type="button" className="tray-button tray-nav-item" onClick={onQuickEntry} data-testid="tray-quick-entry">
-                    + Quick Entry
+                    <TrayGlyph name="plus" size={12} /> Quick Entry
                   </button>
                 </>
               )}
             </div>
             {soundEnabled && (
-              <button type="button" className="tray-button tray-sound-toggle" aria-expanded={sounds} aria-controls="tray-sounds" data-playing={soundPlaying ? 'true' : undefined} onClick={() => setSounds(!sounds)}>
-                <TrayGlyph name="sound" /> Sound{activeSoundDot && <span className="tray-sound-dot" aria-hidden="true" />}
+              <button
+                type="button"
+                className="tray-button tray-sound-toggle"
+                aria-label={soundControlLabel}
+                title={soundControlLabel}
+                aria-expanded={sounds}
+                aria-controls="tray-sounds"
+                data-playing={soundPlaying ? 'true' : undefined}
+                data-testid="tray-sound-toggle"
+                onClick={() => setSounds(!sounds)}
+              >
+                <TrayGlyph name="sound" size={15} />
+                {activeSoundDot && <span className="tray-sound-dot" aria-hidden="true" />}
               </button>
             )}
           </nav>
         </>
       )}
-      {soundEnabled && <FocusSound key={view?.scope ?? view?.vault} expanded={sounds && !pendingBreak} phase={soundPhase} onPlaybackChange={setSoundPlaying} />}
+      {soundEnabled && (
+        <FocusSound
+          key={view?.scope ?? view?.vault}
+          expanded={sounds && !pendingBreak}
+          phase={soundPhase}
+          onPlaybackChange={setSoundPlaying}
+          onSelectedChange={setSoundLabel}
+        />
+      )}
       {!pendingBreak && (
         <>
-          {(problem || view?.warning) && <p className="tray-warning" role="status">{problem ?? view?.warning}</p>}
+          {showNotice && notice && (
+            <div className="tray-warning" role="status" data-testid="tray-warning">
+              <span className="tray-warning-icon" aria-hidden="true"><TrayGlyph name="notice" size={13} /></span>
+              <p className="tray-warning-text">{notice}</p>
+              <button
+                type="button"
+                className="tray-warning-dismiss"
+                aria-label="Dismiss notice"
+                title="Dismiss"
+                onClick={() => setDismissedNotice(notice)}
+              >
+                <TrayGlyph name="close" size={10} />
+              </button>
+            </div>
+          )}
           <span className="tray-divider" aria-hidden="true" />
           {shown && view ? (
             <div className="tray-scroll">
@@ -200,7 +240,10 @@ function BreakPrompt({ pending, nextMinutes, send }: { pending: PendingBreak; ne
 const STROKE_GLYPHS = {
   note: 'M4.25 2.5h5.25l2.75 2.75v8.25a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z M9.25 2.5v3h3 M6 8.5h4 M6 11h2.75',
   calendar: 'M2.75 4.75a1.25 1.25 0 0 1 1.25-1.25h8a1.25 1.25 0 0 1 1.25 1.25v7.5a1.25 1.25 0 0 1-1.25 1.25h-8a1.25 1.25 0 0 1-1.25-1.25z M5.5 2.25v2.25 M10.5 2.25v2.25 M2.75 7.25h10.5',
+  plus: 'M8 3.25v9.5 M3.25 8h9.5',
   sound: 'M2.5 7v2 M5.25 4.75v6.5 M8 2.75v10.5 M10.75 4.75v6.5 M13.5 7v2',
+  notice: 'M8 2.25a5.75 5.75 0 1 0 0 11.5a5.75 5.75 0 1 0 0-11.5z M8 7.4v3.35 M8 5.25h.01',
+  close: 'M4.25 4.25l7.5 7.5 M11.75 4.25l-7.5 7.5',
   open: 'M4.5 11.5l7-7 M6 4.5h5.5V10',
   rest: 'M11.85 9.95A4.65 4.65 0 0 1 6.05 4.15a4.85 4.85 0 1 0 5.8 5.8z',
   clock: 'M8 2.25a5.75 5.75 0 1 0 0 11.5a5.75 5.75 0 1 0 0-11.5z M8 4.75v3.25l2.35 1.45',
