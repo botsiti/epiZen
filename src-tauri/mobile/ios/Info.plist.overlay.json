@@ -1,0 +1,21 @@
+{
+  "LSSupportsOpeningDocumentsInPlace": true,
+  "UIFileSharingEnabled": true,
+  "UIUserInterfaceStyle": "Dark",
+  "CFBundleURLTypes": [
+    {
+      "CFBundleTypeRole": "Editor",
+      "CFBundleURLName": "dev.epizen.desktop",
+      "CFBundleURLSchemes": [
+        "epizen"
+      ]
+    }
+  ],
+  "NSUbiquitousContainers": {
+    "iCloud.dev.epizen.desktop": {
+      "NSUbiquitousContainerIsDocumentScopePublic": true,
+      "NSUbiquitousContainerName": "Epizen",
+      "NSUbiquitousContainerSupportedFolderLevels": "Any"
+    }
+  }
+}

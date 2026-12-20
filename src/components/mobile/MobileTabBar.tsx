@@ -16,7 +16,7 @@ export function MobileTabBar({ active, onSelect, onQuickCapture }: MobileTabBarP
         onClick={() => onSelect('today')}
         data-testid="mobile-tab-today"
       >
-        <span className="mobile-tab-icon" aria-hidden="true">☀</span>
+        <span className="mobile-tab-icon" aria-hidden="true">◉</span>
         <span>Today</span>
       </button>
 

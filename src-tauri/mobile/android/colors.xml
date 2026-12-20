@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="epizen_bg">#121416</color>
+    <color name="epizen_surface">#171a1d</color>
+    <color name="epizen_accent">#8fbcaa</color>
+</resources>
