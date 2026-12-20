@@ -1,0 +1,171 @@
+.mermaid-card {
+  position: relative;
+  margin: 16px 0;
+  padding: 18px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--surface-recessed);
+  box-shadow: var(--rim-specular-soft);
+  overflow: hidden;
+}
+
+.mermaid-card--interactive {
+  cursor: pointer;
+}
+
+.mermaid-card--interactive:hover {
+  border-color: var(--hairline-accent);
+}
+
+.mermaid-toolbar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 140ms ease;
+  z-index: 2;
+}
+
+.mermaid-card:hover .mermaid-toolbar,
+.mermaid-card:focus-within .mermaid-toolbar {
+  opacity: 1;
+}
+
+.mermaid-tool-btn {
+  padding: 4px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline);
+  background: var(--surface-card);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.mermaid-tool-btn:hover {
+  color: var(--text);
+  border-color: var(--hairline-accent);
+  background: var(--surface-elevated);
+}
+
+.mermaid-stage {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow-x: auto;
+  min-height: 48px;
+}
+
+.mermaid-stage svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+.mermaid-loading {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 12px;
+  text-align: center;
+}
+
+.mermaid-error {
+  display: grid;
+  gap: 10px;
+}
+
+.mermaid-error-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.mermaid-error-note strong {
+  color: var(--metric-yellow);
+  font-weight: 600;
+}
+
+.mermaid-error-source {
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline-subtle);
+  background: var(--surface-canvas);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+
+.mermaid-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(var(--scheme-shade) / 76%);
+}
+
+.mermaid-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(92vw, 1180px);
+  max-height: 88vh;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-canvas);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+}
+
+.mermaid-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface-card);
+}
+
+.mermaid-modal-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mermaid-modal-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mermaid-modal-canvas {
+  flex: 1;
+  overflow: auto;
+  padding: 24px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  background: var(--surface-recessed);
+}
+
+.mermaid-modal-inner {
+  transform-origin: top center;
+  transition: transform 120ms ease;
+}
+
+.mermaid-modal-inner svg {
+  max-width: none;
+  height: auto;
+  display: block;
+}

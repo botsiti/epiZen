@@ -1,7 +1,9 @@
 import { studyTag, highlightInk } from '../../lib/highlights';
 import { syntaxTree } from '@codemirror/language';
-import type { EditorState, Range } from '@codemirror/state';
-import { Decoration, EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import { StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
+import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from '@codemirror/view';
+import { isMermaidLanguage, renderMermaidDiagram } from './mermaidLoader';
+import './mermaidBlock.css';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 
 const highlightDelimiter = { resolve: 'Highlight', mark: 'HighlightMark' };
@@ -101,10 +103,134 @@ function preview(view: EditorView) {
   return Decoration.set(marks, true);
 }
 
-export const livePreview = ViewPlugin.fromClass(class {
+class MermaidPreviewWidget extends WidgetType {
+  readonly source: string;
+  readonly codeFrom: number;
+
+  constructor(source: string, codeFrom: number) {
+    super();
+    this.source = source;
+    this.codeFrom = codeFrom;
+  }
+
+  override eq(other: MermaidPreviewWidget) {
+    return this.source === other.source && this.codeFrom === other.codeFrom;
+  }
+
+  override toDOM(view: EditorView) {
+    const card = document.createElement('div');
+    card.className = 'mermaid-card mermaid-card--interactive';
+    card.title = 'Click to edit Mermaid source';
+    const stage = document.createElement('div');
+    stage.className = 'mermaid-stage';
+    const loading = document.createElement('p');
+    loading.className = 'mermaid-loading';
+    loading.textContent = 'Rendering diagram…';
+    stage.appendChild(loading);
+    card.appendChild(stage);
+
+    let active = true;
+    card.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      view.focus();
+      view.dispatch({
+        selection: { anchor: this.codeFrom },
+        scrollIntoView: true,
+      });
+    });
+
+    void renderMermaidDiagram(this.source).then(
+      ({ svg }) => {
+        if (!active) return;
+        stage.innerHTML = svg;
+      },
+      (err: unknown) => {
+        if (!active) return;
+        card.innerHTML = '';
+        const box = document.createElement('div');
+        box.className = 'mermaid-error';
+        const note = document.createElement('p');
+        note.className = 'mermaid-error-note';
+        const strong = document.createElement('strong');
+        strong.textContent = 'Mermaid syntax error: ';
+        note.appendChild(strong);
+        note.appendChild(document.createTextNode(err instanceof Error ? err.message : String(err)));
+        const pre = document.createElement('pre');
+        pre.className = 'mermaid-error-source';
+        const code = document.createElement('code');
+        code.textContent = this.source;
+        pre.appendChild(code);
+        box.appendChild(note);
+        box.appendChild(pre);
+        card.appendChild(box);
+      },
+    );
+
+    (card as HTMLDivElement & { __epizenCancel?: () => void }).__epizenCancel = () => {
+      active = false;
+    };
+    return card;
+  }
+
+  override destroy(dom: HTMLElement) {
+    (dom as HTMLElement & { __epizenCancel?: () => void }).__epizenCancel?.();
+  }
+
+  override ignoreEvent() {
+    return true;
+  }
+}
+
+function buildMermaidDecorations(state: EditorState): DecorationSet {
+  const marks: Range<Decoration>[] = [];
+  const tree = syntaxTree(state);
+  const edited = (from: number, to: number) =>
+    state.selection.ranges.some((range) => range.from <= to && range.to >= from);
+
+  tree.iterate({
+    enter(node) {
+      if (node.name !== 'FencedCode') return;
+      const info = node.node.getChild('CodeInfo');
+      if (!info) return;
+      const lang = state.sliceDoc(info.from, info.to);
+      if (!isMermaidLanguage(lang)) return;
+      if (edited(node.from, node.to)) return false;
+
+      const textNode = node.node.getChild('CodeText');
+      const source = textNode ? state.sliceDoc(textNode.from, textNode.to) : '';
+      const codeFrom = textNode ? textNode.from : node.from;
+      marks.push(
+        Decoration.replace({
+          widget: new MermaidPreviewWidget(source, codeFrom),
+          block: true,
+        }).range(node.from, node.to),
+      );
+      return false;
+    },
+  });
+
+  return Decoration.set(marks, true);
+}
+
+const mermaidPreviewField = StateField.define<DecorationSet>({
+  create(state) {
+    return buildMermaidDecorations(state);
+  },
+  update(value, tr) {
+    if (tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
+      return buildMermaidDecorations(tr.state);
+    }
+    return value;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+const livePreviewPlugin = ViewPlugin.fromClass(class {
   decorations;
   constructor(view: EditorView) { this.decorations = preview(view); }
   update(update: ViewUpdate) {
     if (update.docChanged || update.selectionSet || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) this.decorations = preview(update.view);
   }
 }, { decorations: plugin => plugin.decorations });
+
+export const livePreview: Extension = [livePreviewPlugin, mermaidPreviewField];
