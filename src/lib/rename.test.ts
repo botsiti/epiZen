@@ -59,4 +59,22 @@ describe('renaming note links', () => {
     expect(relocate('[[./Other]] ![[./image.png|220]] ![Picture](./image.png) [self](./Old.md)', 'Notes/Old.md')).toBe('[[../Notes/Other]] ![[../Notes/image.png|220]] ![Picture](../Notes/image.png) [self](./Old.md)');
     expect(relocate('[Other](Other.md)', 'Notes/Old.md')).toBe('[Other](../Notes/Other.md)');
   });
+
+  it('preserves #Heading and |Label suffixes when renaming notes, including notes with # in their title', () => {
+    const hashFiles = [
+      ...files,
+      { path: 'Programming/C# Notes.md', kind: 'note' as const },
+    ];
+    expect(change('See [[Notes/Old#Section|Alias]] and [[Old#Other]].', 'Notes/Index.md'))
+      .toBe('See [[Notes/New name#Section|Alias]] and [[New name#Other]].');
+    expect(
+      renameLinks(
+        'Read [[C# Notes]], [[C# Notes|CS]], and [[C# Notes#Generics|Gen]].',
+        'Index.md',
+        'Programming/C# Notes.md',
+        'Programming/CSharp Notes.md',
+        hashFiles,
+      ),
+    ).toBe('Read [[CSharp Notes]], [[CSharp Notes|CS]], and [[CSharp Notes#Generics|Gen]].');
+  });
 });

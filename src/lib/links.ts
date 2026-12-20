@@ -5,6 +5,8 @@ export interface Wikilink {
   target: string;
   heading?: string;
   alias?: string;
+  /** Exact trimmed destination between `[[` and `|` / `]]`, preserving `#` in note titles. */
+  rawDestination?: string;
   /** `![[...]]`: show the file in place instead of linking to it. */
   embed: boolean;
 }
@@ -18,14 +20,20 @@ export interface WikilinkMatch extends Wikilink {
 const WIKILINK = /(!?)\[\[([^[\]|#\n]*)(?:#([^[\]|\n]*))?(?:\|([^[\]\n]*))?\]\]/g;
 
 export function findWikilinks(text: string): WikilinkMatch[] {
-  return Array.from(text.matchAll(WIKILINK), (match) => ({
-    target: (match[2] ?? '').trim(),
-    heading: match[3]?.trim() || undefined,
-    alias: match[4]?.trim() || undefined,
-    embed: match[1] === '!',
-    index: match.index,
-    length: match[0].length,
-  }));
+  return Array.from(text.matchAll(WIKILINK), (match) => {
+    const inner = match[0].slice(match[1] ? 3 : 2, -2);
+    const pipe = inner.indexOf('|');
+    const rawDestination = (pipe < 0 ? inner : inner.slice(0, pipe)).trim();
+    return {
+      target: (match[2] ?? '').trim(),
+      heading: match[3]?.trim() || undefined,
+      alias: match[4]?.trim() || undefined,
+      rawDestination,
+      embed: match[1] === '!',
+      index: match.index,
+      length: match[0].length,
+    };
+  });
 }
 
 const KNOWN_EXTENSION = /\.(md|base|svg|png|jpe?g|gif|webp)$/i;

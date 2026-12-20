@@ -2,6 +2,7 @@ import { CompletionContext, type CompletionResult } from '@codemirror/autocomple
 import { EditorState } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
 import { wikilinkSource } from './completion';
+import { extractHeadings } from './headingLinks';
 
 const source = wikilinkSource(() => [
   { label: 'Glasshouse Weather', detail: 'Rating/music' },
@@ -29,5 +30,47 @@ describe('wikilinkSource', () => {
     expect(complete('plain text')).toBeNull();
     expect(complete('[[Glasshouse Weather|alb')).toBeNull();
     expect(complete('[[Glasshouse Weather#Tra')).toBeNull();
+  });
+
+  it('autocompletes headings after [[Note# and [[#, and falls back to # note titles when no note matches left of #', () => {
+    const withHeadings = wikilinkSource(
+      () => [
+        { label: 'Meditations', detail: 'Philosophy' },
+        { label: 'C# Notes', detail: 'Programming' },
+      ],
+      (noteQuery, doc) => {
+        if (!noteQuery) return extractHeadings(doc);
+        if (noteQuery === 'Meditations') return extractHeadings('# Book I\n## 🏛 On Anger!\n### Practice');
+        if (noteQuery === 'C# Notes') return extractHeadings('## Generics');
+        return [];
+      },
+    );
+    const run = (doc: string, pos = doc.length) =>
+      withHeadings(new CompletionContext(EditorState.create({ doc }), pos, false)) as CompletionResult | null;
+
+    const noteHeading = run('See [[Meditations#On');
+    expect(noteHeading?.from).toBe('See [[Meditations#'.length);
+    expect(noteHeading?.options.map((o) => ({ label: o.label, detail: o.detail, apply: o.apply }))).toEqual([
+      { label: 'Book I', detail: 'H1', apply: 'Book I]]' },
+      { label: '🏛 On Anger!', detail: 'H2', apply: '🏛 On Anger!]]' },
+      { label: 'Practice', detail: 'H3', apply: 'Practice]]' },
+    ]);
+
+    const sameNote = run('# Intro\n## Local Heading\nLink: [[#Loc');
+    expect(sameNote?.from).toBe('# Intro\n## Local Heading\nLink: [[#'.length);
+    expect(sameNote?.options.map((o) => o.label)).toEqual(['Intro', 'Local Heading']);
+
+    // Already followed by | or ]] -> do not append extra ]]
+    expect(run('[[Meditations#On|Anger]]', '[[Meditations#On'.length)?.options[1]?.apply).toBe('🏛 On Anger!');
+
+    // Typing [[C# falls back to note targets because no note named "C" exists
+    const hashTitle = run('[[C#');
+    expect(hashTitle?.from).toBe('[['.length);
+    expect(hashTitle?.options.map((o) => o.label)).toContain('C# Notes');
+
+    // Typing [[C# Notes# completes headings of C# Notes
+    const hashTitleHeading = run('[[C# Notes#Gen');
+    expect(hashTitleHeading?.from).toBe('[[C# Notes#'.length);
+    expect(hashTitleHeading?.options.map((o) => o.label)).toEqual(['Generics']);
   });
 });

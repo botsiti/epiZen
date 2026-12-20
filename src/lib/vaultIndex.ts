@@ -507,3 +507,5 @@ export function createLanguageTextsCache() {
     return current;
   };
 }
+
+export { createHeadingIndex, type HeadingIndex, type NoteHeading } from './headingLinks';

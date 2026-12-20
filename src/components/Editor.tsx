@@ -1,7 +1,9 @@
 import type { SearchLocation } from '../lib/fileSearch';
 import { autocompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { livePreview, noteMarkdown } from './editor/livePreview';
+import { createLivePreview, noteMarkdown, type LivePreviewLinkResolver } from './editor/livePreview';
+import { extractHeadings, findHeadingMatch } from '../lib/headingLinks';
+import type { HeadingJump } from './NoteMarkdown';
 import { usePluginDisplay } from './workspace/PluginDisplay';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
@@ -10,7 +12,7 @@ import { tags } from '@lezer/highlight';
 import { createPortal } from 'react-dom';
 import { selectionMenu } from './editor/formatMenu';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { wikilinkSource, type LinkTarget } from '../lib/completion';
+import { wikilinkSource, type HeadingTargetLookup, type LinkTarget } from '../lib/completion';
 import { MARKDOWN_KEYS } from './workspace/markdownKeys';
 import { NoteFormatting } from './NoteFormatting';
 
@@ -32,6 +34,12 @@ interface Props {
   onDirty?: (read: () => string) => void;
   /** What `[[` offers. Kept current without rebuilding the editor. */
   linkTargets?: LinkTarget[];
+  /** What `[[Note#` and `[[#` offer. Kept current without rebuilding the editor. */
+  headingsFor?: HeadingTargetLookup;
+  /** Optional resolver so live preview renders heading links and missing-heading states. */
+  resolvePreviewLink?: LivePreviewLinkResolver;
+  /** Scroll smoothly to a matching heading in the document. */
+  scrollToHeading?: HeadingJump;
   /** More CodeMirror extensions. */
   extensions?: Extension[];
   /** What an empty editor shows. */
@@ -81,7 +89,7 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ searchLocation, formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], extensions, placeholder: empty = 'Start writing…' }: Props) {
+export function Editor({ searchLocation, scrollToHeading, formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, resolvePreviewLink, extensions, placeholder: empty = 'Start writing…' }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
@@ -94,16 +102,22 @@ export function Editor({ searchLocation, formatting, live = false, onOpenWikiLin
   const report = useRef(onChange);
   const reportDirty = useRef(onDirty);
   const targets = useRef(linkTargets);
+  const headingsLookup = useRef(headingsFor);
+  const previewLinkResolver = useRef(resolvePreviewLink);
+  const livePlugin = useRef<ReturnType<typeof createLivePreview> | null>(null);
   useEffect(() => {
     report.current = onChange;
     reportDirty.current = onDirty;
     targets.current = linkTargets;
-  }, [onChange, onDirty, linkTargets]);
+    headingsLookup.current = headingsFor;
+    previewLinkResolver.current = resolvePreviewLink;
+  }, [onChange, onDirty, linkTargets, headingsFor, resolvePreviewLink]);
 
   // Built once per mount: the parent remounts the editor (with `key`) to show another note.
   const setup = useRef({ initial, lineSeparator, extensions, empty });
   useEffect(() => {
     const { initial: doc, lineSeparator: separator, extensions: extra = [], empty: hint } = setup.current;
+    livePlugin.current = createLivePreview((destination, docText) => previewLinkResolver.current?.(destination, docText));
     const view = new EditorView({
       parent: host.current ?? undefined,
       state: EditorState.create({
@@ -122,7 +136,7 @@ export function Editor({ searchLocation, formatting, live = false, onOpenWikiLin
             event.preventDefault(); openWiki.current(target); return true;
           } }),
           placeholder(hint),
-          autocompletion({ override: [wikilinkSource(() => targets.current)], icons: false }),
+          autocompletion({ override: [wikilinkSource(() => targets.current, (noteQuery, doc) => headingsLookup.current ? headingsLookup.current(noteQuery, doc) : (!noteQuery ? extractHeadings(doc) : []))], icons: false }),
           theme,
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return;
@@ -150,7 +164,15 @@ export function Editor({ searchLocation, formatting, live = false, onOpenWikiLin
     return () => { menu.current?.close(); menu.current = undefined; editor.current = null; view.destroy(); };
   }, []);
 
-  useEffect(() => { editor.current?.dispatch({ effects: mode.current.reconfigure(live ? livePreview : []) }); }, [live]);
+  useEffect(() => { editor.current?.dispatch({ effects: mode.current.reconfigure(live && livePlugin.current ? livePlugin.current : []) }); }, [live]);
+  useEffect(() => {
+    const view = editor.current;
+    if (!scrollToHeading || !view) return;
+    const matched = findHeadingMatch(extractHeadings(view.state.doc.toString()), scrollToHeading.heading);
+    if (!matched) return;
+    const line = view.state.doc.line(Math.min(matched.line, view.state.doc.lines));
+    view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: 'start', yMargin: 24 }) });
+  }, [scrollToHeading]);
   useEffect(() => {
     const view = editor.current;
     if (!searchLocation || !view) return;

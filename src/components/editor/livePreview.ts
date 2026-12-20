@@ -1,7 +1,8 @@
-import { studyTag, highlightInk } from '../../lib/highlights';
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
 import { StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from '@codemirror/view';
+import { highlightInk, studyTag } from '../../lib/highlights';
 import {
   createMermaidSvgBlobUrl,
   extractSvgLabel,
@@ -11,15 +12,40 @@ import {
   revokeMermaidSvgBlobUrl,
 } from './mermaidLoader';
 import './mermaidBlock.css';
-import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+
+export interface LivePreviewLinkInfo {
+  /** Resolved note exists in the vault. */
+  noteExists: boolean;
+  /** Heading part when split (undefined when link points to a whole note, including `#`-in-title notes). */
+  heading?: string;
+  /** True when `heading` is set and does not match any heading in the target note yet. */
+  missingHeading?: boolean;
+  /** Note target portion before `#` (empty string for same-note `[[#Heading]]`). */
+  target?: string;
+  /** True for same-note `[[#Heading]]`. */
+  isSameNote?: boolean;
+}
+
+export type LivePreviewLinkResolver = (rawDestination: string, currentDoc: string) => LivePreviewLinkInfo | undefined;
+
+class HeadingSeparatorWidget extends WidgetType {
+  toDOM() {
+    const span = document.createElement('span');
+    span.className = 'cm-note-link-sep';
+    span.textContent = ' › ';
+    return span;
+  }
+  ignoreEvent() { return false; }
+}
+
+const headingSeparator = new HeadingSeparatorWidget();
 
 const highlightDelimiter = { resolve: 'Highlight', mark: 'HighlightMark' };
-
 export const noteMarkdown = markdown({ base: markdownLanguage, extensions: [{
-  defineNodes: ['Highlight', 'HighlightMark', 'WikiLink'],
+  defineNodes: [{ name: 'Highlight' }, { name: 'HighlightMark' }, { name: 'WikiLink' }],
   parseInline: [
-    { name: 'Highlight', parse(cx, next, pos) {
-      if (next !== 61 || cx.char(pos + 1) !== 61) return -1;
+    { name: 'Highlight', before: 'Emphasis', parse(cx, next, pos) {
+      if (next !== 61 || cx.char(pos + 1) !== 61 || cx.char(pos + 2) === 61 || cx.char(pos - 1) === 61) return -1;
       return cx.addDelimiter(highlightDelimiter, pos, pos + 2, !/\s/.test(cx.slice(pos + 2, pos + 3)), !/\s/.test(cx.slice(pos - 1, pos)));
     } },
     { name: 'WikiLink', before: 'Link', parse(cx, next, pos) {
@@ -69,12 +95,14 @@ function decorateStudyTags(state: EditorState, tags: Span[], marks: Range<Decora
   }
 }
 
-function preview(view: EditorView) {
+function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
   const marks: Range<Decoration>[] = [];
   const { state } = view;
   const tree = syntaxTree(state);
   const edited = (from: number, to: number) => state.selection.ranges.some(range => range.from <= to && range.to >= from);
   const hide = (from: number, to: number) => { if (from < to) marks.push(Decoration.replace({}).range(from, to)); };
+  let docText: string | undefined;
+  const currentDoc = () => (docText ??= state.doc.toString());
   // Inspect complete phrasing parents so both tags can be paired even at a viewport edge.
   // Only parsed HTMLTag children participate. Code, escapes and raw HTML blocks stay literal.
   const visited = new Set<string>();
@@ -91,12 +119,62 @@ function preview(view: EditorView) {
       }
       if (name === 'Highlight') marks.push(Decoration.mark({ tagName: 'mark', class: 'cm-note-highlight' }).range(from, to));
       if (name === 'WikiLink') {
-        const target = state.sliceDoc(from + 2, to - 2).split('|')[0]!;
-        marks.push(Decoration.mark({ class: 'cm-note-link', attributes: { 'data-wikilink': target, title: '⌘-click to open ' + target } }).range(from, to));
+        const rawInner = state.sliceDoc(from + 2, to - 2);
+        const pipe = rawInner.indexOf('|');
+        const destination = (pipe < 0 ? rawInner : rawInner.slice(0, pipe)).trim();
+        const info = resolveLink?.(destination, currentDoc());
+        const classes = ['cm-note-link'];
+        if (info && !info.noteExists) classes.push('cm-note-link-missing');
+        else if (info?.missingHeading) classes.push('cm-note-link-missing-heading');
+        const title = info?.missingHeading
+          ? `Heading not found yet · ⌘-click to open ${info.target || destination}`
+          : '⌘-click to open ' + destination;
+        marks.push(Decoration.mark({
+          class: classes.join(' '),
+          attributes: { 'data-wikilink': destination, title },
+        }).range(from, to));
         if (!edited(from, to)) {
-          const alias = state.sliceDoc(from, to).indexOf('|');
-          hide(from, alias < 0 ? from + 2 : from + alias + 1);
-          hide(to - 2, to);
+          if (pipe >= 0) {
+            hide(from, from + 2 + pipe + 1);
+            hide(to - 2, to);
+          } else {
+            const hasHeading = info ? Boolean(info.heading) : rawInner.includes('#');
+            if (hasHeading) {
+              const isSameNote = info ? Boolean(info.isSameNote) : rawInner.trimStart().startsWith('#');
+              const hashIdx = isSameNote
+                ? rawInner.indexOf('#')
+                : (() => {
+                    if (info?.target) {
+                      let cursor = rawInner.lastIndexOf('#');
+                      while (cursor > 0) {
+                        if (rawInner.slice(0, cursor).trim() === info.target) return cursor;
+                        cursor = rawInner.lastIndexOf('#', cursor - 1);
+                      }
+                    }
+                    return rawInner.lastIndexOf('#');
+                  })();
+              if (hashIdx >= 0) {
+                if (isSameNote) {
+                  hide(from, from + 2 + hashIdx + 1);
+                } else {
+                  // Hide opening `[[` and any leading folder prefix (`path/`) so `[[path/Note#Heading]]` renders `Note › Heading`.
+                  const beforeHash = rawInner.slice(0, hashIdx);
+                  const slash = beforeHash.lastIndexOf('/');
+                  hide(from, slash >= 0 ? from + 2 + slash + 1 : from + 2);
+                  // Replace `#` (plus adjacent single spaces around `#`) with ` › `.
+                  let sepFrom = from + 2 + hashIdx;
+                  let sepTo = sepFrom + 1;
+                  while (sepFrom > from + 2 && state.sliceDoc(sepFrom - 1, sepFrom) === ' ') sepFrom -= 1;
+                  while (sepTo < to - 2 && state.sliceDoc(sepTo, sepTo + 1) === ' ') sepTo += 1;
+                  marks.push(Decoration.replace({ widget: headingSeparator }).range(sepFrom, sepTo));
+                }
+                hide(to - 2, to);
+                return;
+              }
+            }
+            hide(from, from + 2);
+            hide(to - 2, to);
+          }
         }
         return;
       }
@@ -276,12 +354,18 @@ const mermaidPreviewField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-const livePreviewPlugin = ViewPlugin.fromClass(class {
-  decorations;
-  constructor(view: EditorView) { this.decorations = preview(view); }
-  update(update: ViewUpdate) {
-    if (update.docChanged || update.selectionSet || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) this.decorations = preview(update.view);
-  }
-}, { decorations: plugin => plugin.decorations });
+export function createLivePreview(resolveLink?: LivePreviewLinkResolver): Extension {
+  const livePreviewPlugin = ViewPlugin.fromClass(class {
+    decorations;
+    constructor(view: EditorView) { this.decorations = preview(view, resolveLink); }
+    update(update: ViewUpdate) {
+      if (update.docChanged || update.selectionSet || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+        this.decorations = preview(update.view, resolveLink);
+      }
+    }
+  }, { decorations: plugin => plugin.decorations });
 
-export const livePreview: Extension = [livePreviewPlugin, mermaidPreviewField];
+  return [livePreviewPlugin, mermaidPreviewField];
+}
+
+export const livePreview: Extension = createLivePreview();

@@ -603,6 +603,18 @@ code {
   text-underline-offset: 3px;
 }
 
+.note-body a.is-missing-heading {
+  color: var(--text-muted);
+  text-decoration: underline dashed var(--text-faint);
+  text-underline-offset: 3px;
+}
+
+.note-body .is-heading-target {
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  transition: background-color 0.6s ease;
+}
+
 .callout {
   margin: 0 0 var(--space-5);
   padding: var(--space-4) var(--space-5);
@@ -1341,3 +1353,6 @@ button.dash-row:hover {
 .note-writing-surface { min-width: 0; }
 .cm-note-highlight { background: var(--accent-soft); color: var(--text); border-radius: 3px; }
 .cm-note-link { color: var(--accent); }
+.cm-note-link-missing { color: var(--text-muted); text-decoration: underline dotted var(--text-faint); text-underline-offset: 3px; }
+.cm-note-link-missing-heading { color: var(--text-muted); text-decoration: underline dashed var(--text-faint); text-underline-offset: 3px; }
+.cm-note-link-sep { color: var(--text-faint); }

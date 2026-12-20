@@ -53,8 +53,14 @@ export function remarkWikilinks() {
 }
 
 function linkNode(link: WikilinkMatch): Link {
+  const destination = link.rawDestination ?? (link.heading ? `${link.target}#${link.heading}` : link.target);
   const label = link.alias ?? (link.heading ? [link.target, link.heading].filter(Boolean).join(' › ') : link.target);
-  return { type: 'link', url: LINK + encodeURIComponent(link.target + (/\.base$/i.test(link.target) && link.heading ? `#${link.heading}` : '')), children: [{ type: 'text', value: label }] };
+  return {
+    type: 'link',
+    url: LINK + encodeURIComponent(destination),
+    children: [{ type: 'text', value: label }],
+    ...(link.alias ? { data: { hProperties: { dataWikilinkAlias: '1' } } } : {}),
+  };
 }
 
 function embedNode(link: WikilinkMatch): Image {

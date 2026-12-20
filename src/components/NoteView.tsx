@@ -18,7 +18,14 @@ import type { FocusHow } from './calendar/FocusMenu';
 import type { DeleteDailyTask, TaskChange, TaskChoice } from './calendar/types';
 import { formatValue, parseNote, type ParsedNote, type Properties } from '../lib/frontmatter';
 import { isMediaNote, logMediaActivity, type KindSpec } from '../lib/library';
-import { noteFolder, noteTitle } from '../lib/links';
+import {
+  extractHeadings,
+  findHeadingMatch,
+  resolveHeadingWikilink,
+  type HeadingIndex,
+  type NoteHeading,
+} from '../lib/headingLinks';
+import { linkResolver, noteFolder, noteTitle } from '../lib/links';
 import { flushBeforeClose, isDiskConflict, registerNoteDraft, serializeByPath, trackSave, whenSaved } from '../lib/saving';
 import { lineEnding } from '../lib/text';
 import type { EditorPreferences } from '../lib/editorPreferences';
@@ -27,7 +34,7 @@ import type { SearchLocation } from '../lib/fileSearch';
 import { Editor } from './Editor';
 import { NoteTitle } from './workspace/NoteTitle';
 import { MediaPage } from './library/MediaPage';
-import { NoteMarkdown } from './NoteMarkdown';
+import { NoteMarkdown, type HeadingJump } from './NoteMarkdown';
 import { TableBuilder } from './bases/TableBuilder';
 import { appendBase } from '../lib/bases/bases';
 import { replaceBaseBlock } from '../lib/bases/document';
@@ -52,6 +59,10 @@ interface NoteProps {
   expenseAttachmentFolder?: string;
   onImageAdded?: (path: string) => void;
   files: VaultFile[];
+  /** Per-note heading index for heading wikilink status and autocomplete. */
+  headings?: HeadingIndex;
+  /** Smoothly scroll to a target heading in reading or editing mode. */
+  scrollToHeading?: HeadingJump;
   /** A [[link]] was clicked; `newTab` for a ⌘-click or a middle click. */
   onOpenLink: (target: string, fromPath: string, newTab?: boolean) => void;
 }
@@ -63,6 +74,8 @@ interface ViewProps extends NoteProps {
   onRename: () => void;
   /** A save reached the note. */
   onSaved: (path: string, text: string) => void;
+  /** Called once when the editor settles on exit/leave so single heading rewrites can propagate safely. */
+  onHeadingSettled?: (path: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => void;
   /** A save failed after the editor was closed: the text that didn't reach the note. */
   onUnsaved: (path: string, text: string, message: string) => void;
   /** What `[[` offers in the editor. */
@@ -412,12 +425,15 @@ export function NoteView(props: ViewProps) {
         path={path}
         text={note.text}
         files={files}
+        headings={props.headings}
+        scrollToHeading={props.scrollToHeading}
         onOpenLink={onOpenLink}
         onSaved={(text) => {
           latest.current = text;
-            setNote({ path, text });
+          setNote({ path, text });
           onSaved(path, text);
         }}
+        onHeadingSettled={props.onHeadingSettled}
         onDone={() => onEditingChange(false)}
         onRename={props.onRename}
         onUnsaved={(text, message) => onUnsaved(path, text, message)}
@@ -503,6 +519,8 @@ export function NoteView(props: ViewProps) {
       text={note.text}
       parsed={parsedNote}
       files={files}
+      headings={props.headings}
+      scrollToHeading={props.scrollToHeading}
       onOpenLink={onOpenLink}
       actions={edit}
       onRename={props.onRename}
@@ -574,6 +592,7 @@ interface EditorProps extends NoteProps {
   onRename: () => void;
   text: string;
   onSaved: (text: string) => void;
+  onHeadingSettled?: (path: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => void;
   onDone: () => void;
   onUnsaved: (text: string, message: string) => void;
   linkTargets: LinkTarget[];
@@ -585,7 +604,7 @@ interface EditorProps extends NoteProps {
  * meanwhile, saving stops and says so; nothing is overwritten, and the text that wasn't saved
  * is never dropped without a word: Done stays put, and leaving hands it to `onUnsaved`.
  */
-function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, path, vaultRoot, text, onOpenLink, onSaved, onDone, onUnsaved, linkTargets, onRename }: EditorProps) {
+function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, onOpenLink, onSaved, onHeadingSettled, onDone, onUnsaved, linkTargets, onRename }: EditorProps) {
   // Decided once: saves keep the note's line ending, so it can't change under the editor.
   const [separator] = useState(() => lineEnding(text));
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
@@ -598,10 +617,12 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, path
   const draining = useRef(false);
   const failure = useRef<string | undefined>(undefined);
   const mounted = useRef(true);
-  const report = useRef({ onSaved, onUnsaved });
+  const initialHeadings = useRef<readonly NoteHeading[]>(extractHeadings(text));
+  const headingSettled = useRef(false);
+  const report = useRef({ onSaved, onUnsaved, onHeadingSettled });
   useEffect(() => {
-    report.current = { onSaved, onUnsaved };
-  }, [onSaved, onUnsaved]);
+    report.current = { onSaved, onUnsaved, onHeadingSettled };
+  }, [onSaved, onUnsaved, onHeadingSettled]);
   useEffect(() => {
     // Set here too: StrictMode runs this cleanup once before the editor is really gone.
     mounted.current = true;
@@ -681,14 +702,27 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, path
     const nextState = state.kind === 'failed' ? 'unsaved' : state.kind === 'saving' ? 'saving' : dirty.current || latest.current !== saved.current ? 'dirty' : 'editing';
     draftHandle.current?.update(nextState);
   }, [state.kind]);
+  const settleHeadings = useCallback(() => {
+    if (headingSettled.current || failure.current !== undefined) return;
+    headingSettled.current = true;
+    const after = extractHeadings(saved.current);
+    report.current.onHeadingSettled?.(path, initialHeadings.current, after);
+  }, [path]);
+
   // Leaving the note saves what is left, or hands it on if it can't be saved.
   // Tracked, so a quit right after leaving waits for this save too.
   useEffect(() => () => {
     clearTimeout(timer.current);
-    void trackSave(save(true).then(unsaved), 'note', path);
-  }, [path, save, unsaved]);
+    void trackSave(save(true).then(() => {
+      settleHeadings();
+      return unsaved();
+    }), 'note', path);
+  }, [path, save, settleHeadings, unsaved]);
   // So does closing the window or quitting, which never unmounts the editor.
-  useEffect(() => flushBeforeClose(() => save(true).then(unsaved)), [save, unsaved]);
+  useEffect(() => flushBeforeClose(() => save(true).then(() => {
+    settleHeadings();
+    return unsaved();
+  })), [save, settleHeadings, unsaved]);
 
   const markDirty = useCallback((read: () => string) => {
     draftHandle.current?.update('dirty');
@@ -700,8 +734,38 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, path
   // Done closes the editor only once everything typed is in the note.
   const done = () =>
     void save(true).then(() => {
-      if (failure.current === undefined) onDone();
+      if (failure.current === undefined) {
+        settleHeadings();
+        onDone();
+      }
     });
+
+  const resolveFile = useMemo(() => linkResolver(files), [files]);
+  const headingsFor = useCallback((noteQuery: string, currentDoc: string): readonly NoteHeading[] => {
+    if (!noteQuery) return extractHeadings(currentDoc);
+    const target = resolveFile(noteQuery, path);
+    if (!target || target.kind !== 'note') return [];
+    if (target.path === path) return extractHeadings(currentDoc);
+    return headings?.get(target.path) ?? [];
+  }, [resolveFile, path, headings]);
+  const resolvePreviewLink = useCallback((rawDestination: string, currentDoc: string) => {
+    const resolved = resolveHeadingWikilink(rawDestination, resolveFile, path);
+    const noteExists = Boolean(resolved.file);
+    let missingHeading = false;
+    if (resolved.file && resolved.file.kind === 'note' && resolved.heading) {
+      const targetHeadings = resolved.file.path === path ? extractHeadings(currentDoc) : headings?.get(resolved.file.path);
+      if (resolved.file.path === path || headings) {
+        missingHeading = !findHeadingMatch(targetHeadings, resolved.heading);
+      }
+    }
+    return {
+      noteExists,
+      heading: resolved.heading,
+      missingHeading,
+      target: resolved.target,
+      isSameNote: resolved.isSameNote,
+    };
+  }, [resolveFile, path, headings]);
 
   const folder = noteFolder(path);
   const label = { idle: '', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];
@@ -733,7 +797,8 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, path
       )}
       {separator ? (
         <Editor formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
-          initial={text} searchLocation={searchLocation} lineSeparator={separator} onDirty={markDirty} linkTargets={linkTargets} />
+          initial={text} searchLocation={searchLocation} scrollToHeading={scrollToHeading} lineSeparator={separator} onDirty={markDirty}
+          linkTargets={linkTargets} headingsFor={headingsFor} resolvePreviewLink={resolvePreviewLink} />
       ) : (
         <p className="note-warning" data-testid="mixed-line-endings">
           This note mixes line endings, so Epizen won't edit it: saving would change lines you didn't touch.
@@ -743,7 +808,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, path
   );
 }
 
-export function NoteContent({ path, text, parsed, files, onOpenLink, actions, onRename, beforeBody, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote; actions?: ReactNode; onRename?: () => void; beforeBody?: ReactNode }) {
+export function NoteContent({ path, text, parsed, files, headings, scrollToHeading, onOpenLink, actions, onRename, beforeBody, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote; actions?: ReactNode; onRename?: () => void; beforeBody?: ReactNode }) {
   const folder = noteFolder(path);
   return (
     <article className="note" data-testid="note" data-path={path}>
@@ -755,20 +820,20 @@ export function NoteContent({ path, text, parsed, files, onOpenLink, actions, on
         </div>
       </header>
       {beforeBody}
-      <NoteBody path={path} text={text} parsed={parsed} files={files} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
+      <NoteBody path={path} text={text} parsed={parsed} files={files} headings={headings} scrollToHeading={scrollToHeading} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
     </article>
   );
 }
 
 /** A note's properties and Markdown, rendered. */
-function NoteBody({ path, text, parsed, files, onOpenLink, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote }) {
+function NoteBody({ path, text, parsed, files, headings, scrollToHeading, onOpenLink, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote }) {
   const fallback = useMemo(() => (parsed ? undefined : parseNote(text)), [parsed, text]);
   const { properties, body, error } = parsed ?? fallback!;
   return (
     <>
       {error && <p className="note-warning">These properties aren't valid YAML, so the note is shown as written.</p>}
       <PropertyList properties={properties} />
-      <NoteMarkdown path={path} body={body} files={files} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
+      <NoteMarkdown path={path} body={body} files={files} headings={headings} scrollToHeading={scrollToHeading} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
     </>
   );
 }
