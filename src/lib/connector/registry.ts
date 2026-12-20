@@ -27,6 +27,13 @@ export const OPERATIONS: Readonly<Record<string, OperationDescriptor>> = {
     sig: 'op?, full?',
     ex: { op: 'note' },
   },
+  instructions: {
+    name: 'instructions',
+    group: 'read',
+    scope: 'read',
+    sig: 'if_hash?',
+    ex: {},
+  },
   note: {
     name: 'note',
     group: 'read',

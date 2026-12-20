@@ -5,6 +5,7 @@ import { parseIsoTimestamp, projectDailyActivity } from '../dailyActivity';
 import type { MediaEntry } from '../library';
 import { excludedFromVault } from '../vaultExclusions';
 import { ConnectorError } from './errors';
+import { instructionsHash, resolveVaultAgentsText } from './agentInstructions';
 import { noteRevision } from './notes';
 import { int, iso, page, relative, string, type Fields, type Workspace } from './queries';
 
@@ -603,6 +604,10 @@ export function dailyDigest(work: Workspace, args: Fields, cursors: CursorStore)
 
   const out: Record<string, unknown> = { date: dateIso };
   if (dayEntry.path) out.path = dayEntry.path;
+  const agents = resolveVaultAgentsText(context.files, context.texts, work.exclusions);
+  if (agents.present && agents.text !== undefined) {
+    out.instructionsHash = instructionsHash(agents.text);
+  }
 
   let hasMore = false;
   const totals: Record<string, number> = {};

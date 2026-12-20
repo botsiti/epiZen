@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { onAgentRequest, replyToAgent, startAgentAccess, stopAgentAccess } from '../../lib/api';
+import { createNote, onAgentRequest, replyToAgent, startAgentAccess, stopAgentAccess, writeNote } from '../../lib/api';
+import { AGENT_INSTRUCTIONS_PATH, canWriteDefaultAgentsMd, classifyAgentInstructions, defaultVaultAgentsMd, type AgentInstructionsStatus } from '../../lib/connector/agentInstructions';
 import { buildClientSnippet, CLIENT_IDS, type ClientId, type ConnectorProfile } from '../../lib/connector/clientSnippets';
 import { createSession, type Access, type Review } from '../../lib/connector/session';
 import { LibraryDialog } from '../library/LibraryDialog';
@@ -31,6 +32,10 @@ interface Controls {
   resolve: (accept: boolean) => void;
   testConnection: () => void;
   checkResult?: ConnectionCheck;
+  agentsMdStatus: AgentInstructionsStatus;
+  agentsMdBusy: boolean;
+  agentsMdNote?: string;
+  writeAgentsMd: (forceOverwriteCustom?: boolean) => void;
   proposal?: Review;
   error?: string;
 }
@@ -49,6 +54,8 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
   const [proposal, setProposal] = useState<Review>();
   const [error, setError] = useState<string>();
   const [checkResult, setCheckResult] = useState<ConnectionCheck>();
+  const [agentsMdBusy, setAgentsMdBusy] = useState(false);
+  const [agentsMdNote, setAgentsMdNote] = useState<string>();
   useLayoutEffect(() => { current.current = host; }, [host]);
   useLayoutEffect(() => () => {
     const prior = link.current;
@@ -125,12 +132,43 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
     }
   };
 
-  const handlers = useRef({ connect, disconnect, resolve, testConnection });
-  useLayoutEffect(() => { handlers.current = { connect, disconnect, resolve, testConnection }; });
+  const vaultLabel = host.context.root.split('/').at(-1)!;
+  const agentsMdStatus = classifyAgentInstructions(host.context.texts.get(AGENT_INSTRUCTIONS_PATH));
+  const writeAgentsMd = async (forceOverwriteCustom = false) => {
+    if (agentsMdBusy) return;
+    const activeHost = current.current;
+    const existing = activeHost.context.texts.get(AGENT_INSTRUCTIONS_PATH);
+    const guard = canWriteDefaultAgentsMd(existing, forceOverwriteCustom);
+    if (!guard.allowed) {
+      setAgentsMdNote(guard.reason);
+      return;
+    }
+    setAgentsMdBusy(true);
+    setAgentsMdNote(undefined);
+    const root = activeHost.context.root;
+    const template = defaultVaultAgentsMd(root.split('/').at(-1));
+    try {
+      if (existing === undefined) {
+        await createNote(AGENT_INSTRUCTIONS_PATH, template, root);
+        activeHost.upsertFile?.({ path: AGENT_INSTRUCTIONS_PATH, kind: 'note' }, template);
+      } else {
+        await writeNote(AGENT_INSTRUCTIONS_PATH, template, existing, root);
+      }
+      activeHost.saved(AGENT_INSTRUCTIONS_PATH, template);
+      setAgentsMdNote(existing === undefined ? 'Created vault-root AGENTS.md.' : 'Restored default AGENTS.md.');
+    } catch (e) {
+      setAgentsMdNote(reason(e));
+    } finally {
+      setAgentsMdBusy(false);
+    }
+  };
+
+  const handlers = useRef({ connect, disconnect, resolve, testConnection, writeAgentsMd });
+  useLayoutEffect(() => { handlers.current = { connect, disconnect, resolve, testConnection, writeAgentsMd }; });
   const triggerConnect = useCallback(() => { void handlers.current.connect(); }, []);
   const triggerDisconnect = useCallback(() => { void handlers.current.disconnect(); }, []);
   const triggerResolve = useCallback((yes: boolean) => { void handlers.current.resolve(yes); }, []);
-  const vaultLabel = host.context.root.split('/').at(-1)!;
+  const triggerWriteAgentsMd = useCallback((force = false) => { void handlers.current.writeAgentsMd(force); }, []);
   const controls = useMemo((): Controls => ({
     name: vaultLabel,
     mode,
@@ -139,6 +177,10 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
     liveControlChange: setLiveControl,
     testConnection: () => void handlers.current.testConnection(),
     checkResult,
+    agentsMdStatus,
+    agentsMdBusy,
+    agentsMdNote,
+    writeAgentsMd: triggerWriteAgentsMd,
     enabled,
     busy,
     error,
@@ -146,7 +188,7 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
     disconnect: triggerDisconnect,
     proposal,
     resolve: triggerResolve,
-  }), [vaultLabel, mode, liveControl, checkResult, enabled, busy, error, triggerConnect, triggerDisconnect, proposal, triggerResolve]);
+  }), [vaultLabel, mode, liveControl, checkResult, agentsMdStatus, agentsMdBusy, agentsMdNote, triggerWriteAgentsMd, enabled, busy, error, triggerConnect, triggerDisconnect, proposal, triggerResolve]);
   return <AccessContext value={controls}>{children}</AccessContext>;
 }
 
@@ -182,9 +224,15 @@ export function AgentAccess() {
   const [selectedClient, setSelectedClient] = useState<ClientId>('claude-desktop');
   const [profile, setProfile] = useState<ConnectorProfile>('compact');
   const [copied, setCopied] = useState(false);
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
 
   if (!controls) return <p>Open a vault to connect a local agent.</p>;
-  const { name, enabled, mode, liveControl, busy, error, proposal, resolve, checkResult } = controls;
+  const { name, enabled, mode, liveControl, busy, error, proposal, resolve, checkResult, agentsMdStatus, agentsMdBusy, agentsMdNote } = controls;
+  const agentsStatusLabel = agentsMdStatus === 'custom'
+    ? 'Present (custom)'
+    : agentsMdStatus === 'managed'
+      ? 'Present (managed)'
+      : 'Not created yet';
   const change = proposal?.change;
   const snippet = buildClientSnippet(selectedClient, profile);
 
@@ -241,6 +289,49 @@ export function AgentAccess() {
       <button className="quiet-button" type="button" disabled={busy} onClick={() => resolve(false)}>Decline</button>
       <button className="primary-button" type="button" disabled={busy} onClick={() => resolve(true)}>Apply</button>
     </section>}
+    <h3>Vault instructions (AGENTS.md)</h3>
+    <p>Optional vault-root <code>AGENTS.md</code> auto-loaded on compact MCP overview calls (bounded to 8 KiB) so agents follow your vault’s Markdown conventions.</p>
+    <div className="preferences-card agent-instructions-card">
+      <div>
+        <strong>AGENTS.md</strong>
+        <p role="status" className="agent-instructions-status">{agentsStatusLabel}</p>
+      </div>
+      {!confirmOverwrite ? (
+        <button
+          type="button"
+          className="quiet-button"
+          disabled={agentsMdBusy}
+          onClick={() => {
+            if (agentsMdStatus === 'custom') {
+              setConfirmOverwrite(true);
+            } else {
+              controls.writeAgentsMd(false);
+            }
+          }}
+        >
+          {agentsMdStatus === 'missing' ? 'Create AGENTS.md' : 'Restore AGENTS.md'}
+        </button>
+      ) : (
+        <div className="agent-instructions-confirm">
+          <span>Overwrite your custom AGENTS.md with the default template?</span>
+          <button type="button" className="quiet-button" disabled={agentsMdBusy} onClick={() => setConfirmOverwrite(false)}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="primary-button"
+            disabled={agentsMdBusy}
+            onClick={() => {
+              setConfirmOverwrite(false);
+              controls.writeAgentsMd(true);
+            }}
+          >
+            Overwrite AGENTS.md
+          </button>
+        </div>
+      )}
+    </div>
+    {agentsMdNote && <p role="status" className="agent-instructions-note">{agentsMdNote}</p>}
     <h3>Connect an agent</h3>
     <p>Choose your local MCP client and tool profile. Compact uses 3 grouped tools (~56% fewer cold schema tokens) while Default keeps the 5-tool v1 contract.</p>
     <div className="preferences-card agent-client-card">

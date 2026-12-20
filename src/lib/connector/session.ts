@@ -6,6 +6,7 @@ import { excludedFromVault } from '../vaultExclusions';
 import { calendarDay, systemCalendarZone } from '../calendarZone';
 import { CORE_PLUGINS, type PluginId } from '../pluginCatalog';
 import { parseAppIntent, type AppIntent } from '../control/intents';
+import { AGENT_INSTRUCTIONS_PATH, buildAgentInstructions, resolveVaultAgentsText, type AgentInstructionsPayload } from './agentInstructions';
 import { changeDaily, editFields, exact, logMedia, organize, propertyChange, type FilePlan } from './changes';
 import { CursorStore, dailyDigest, queryBaseCollection, queryLibraryCollection } from './collections';
 import { ConnectorError, sanitizeMessage, toErrorPayload } from './errors';
@@ -33,13 +34,14 @@ export interface Ports extends AssistantToolPorts {
   review: (proposal?: Review) => void;
 }
 
-const queries = ['find', 'search', 'base', 'note', 'read_note', 'day', 'daily_digest', 'quests', 'links', 'library', 'timer', 'list_calendars', 'list_events', 'lookup_media', 'status'];
+const queries = ['instructions', 'find', 'search', 'base', 'note', 'read_note', 'day', 'daily_digest', 'quests', 'links', 'library', 'timer', 'list_calendars', 'list_events', 'lookup_media', 'status'];
 const custom: Record<string, string> = {
   search: 'query (vault syntax: path:, file:, content:, tag:, task-todo:, [property:value], OR), fields?, context_chars?, offset?, limit?',
   find: 'query, fields?, context_chars?, offset?, limit?, cursor? (all words, titles first)',
   note: 'path, section?|line_range?|block_id?|offset?, max_chars?, if_rev?, include_heading?',
   read_note: 'path, offset? in characters, limit? up to 6000',
   base: 'path, view? (name), filter?, fields?, format?, from?, through?, offset?, limit?, cursor?',
+  instructions: 'if_hash? (omit to fetch vault-root AGENTS.md)',
   daily_digest: 'date?, include?, limit?, cursor?',
   organize_note: 'path, command (move, duplicate, rename, trash), name (new title or destination folder, empty for root, omit for trash). Always reviewed.',
   set_property: 'path, key, before (null if absent), after (scalar or list)',
@@ -158,12 +160,37 @@ export function createSession(ports: Ports, access: Access, options: SessionOpti
     } finally { saving = false; }
   }
 
+  async function loadVaultAgentsInstructions(work: Workspace): Promise<AgentInstructionsPayload | undefined> {
+    const resolved = resolveVaultAgentsText(work.context.files, work.context.texts, work.exclusions);
+    if (!resolved.present) return undefined;
+    if (resolved.text !== undefined) return buildAgentInstructions(resolved.text);
+    const loaded = await ports.readNote(root, AGENT_INSTRUCTIONS_PATH);
+    active();
+    return buildAgentInstructions(loaded);
+  }
+
   async function runQuery(work: Workspace, operation: string, fields: Fields, compactMode: boolean): Promise<Fields> {
     const { context, plugins } = work;
     if (!queries.includes(operation)) throw new ConnectorError('invalid', 'This is not a query.');
     if (operation === 'status') {
       const lookupId = fields.id !== undefined ? string(fields.id, 'id', 100) : string(fields.requestId, 'requestId', 100);
       return receipts.get(lookupId)?.response ?? { status: 'unknown' };
+    }
+    if (operation === 'instructions') {
+      exact(fields, 'if_hash');
+      const payload = await loadVaultAgentsInstructions(work);
+      if (!payload) return { path: AGENT_INSTRUCTIONS_PATH, present: false };
+      if (fields.if_hash !== undefined && string(fields.if_hash, 'if_hash', 64) === payload.hash) {
+        return { path: payload.path, hash: payload.hash, unchanged: true };
+      }
+      return {
+        path: payload.path,
+        hash: payload.hash,
+        content: payload.content,
+        truncated: payload.truncated,
+        totalBytes: payload.totalBytes,
+        managed: payload.managed,
+      };
     }
     if (operation === 'search') {
       if (!plugins.search) throw new ConnectorError('disabled', 'Enable Search first.');
@@ -462,6 +489,7 @@ export function createSession(ports: Ports, access: Access, options: SessionOpti
         }
         const specs = listed(work);
         const changeOps = ['capture_to_daily', 'patch', 'batch', 'set_row', 'add_row', 'log_media', 'set_property', 'organize_note', ...Object.keys(editFields), ...specs.map(t => String(t.name)).filter(n => !queries.includes(n))];
+        const agents = await loadVaultAgentsInstructions(work);
         return {
           vault: root.split('/').at(-1),
           access,
@@ -471,6 +499,15 @@ export function createSession(ports: Ports, access: Access, options: SessionOpti
           read: [...queries, 'week'].filter(name => name === 'week' ? plugins.periodic : available(work, name)),
           change: access === 'read' ? [] : [...new Set(changeOps)].filter(name => available(work, name)),
           app: liveAllowed ? controls.filter(name => (name !== 'focus' || access !== 'read') && available(work, name)) : [],
+          ...(agents ? {
+            agentInstructions: {
+              path: agents.path,
+              hash: agents.hash,
+              content: agents.content,
+              truncated: agents.truncated,
+              totalBytes: agents.totalBytes,
+            },
+          } : {}),
         };
       }
       if (op === 'week') {
@@ -504,6 +541,7 @@ export function createSession(ports: Ports, access: Access, options: SessionOpti
         if (!detail) throw new ConnectorError('not_found', 'Unknown operation.');
         return { operation, description: detail.description, schema: detail.parameters };
       }
+      const agents = await loadVaultAgentsInstructions(work);
       return {
         vault: root.split('/').at(-1), access, today: iso(relative('today', context.now, context.calendarTimeZone)), timeZone: context.calendarTimeZone,
         plugins: CORE_PLUGINS.filter(p => plugins[p.id]).map(p => p.id),
@@ -513,6 +551,15 @@ export function createSession(ports: Ports, access: Access, options: SessionOpti
         liveControl: liveAllowed,
         checkIns: plugins.checkins ? Object.fromEntries(work.metrics.map(key => [key, key === 'sleep' ? 24 : work.scales[key] ?? 5])) : undefined,
         categories: work.categories.slice(0, 32), dates: 'YYYY-MM-DD, today, yesterday, tomorrow, last-week. Counts are [done,total].',
+        ...(agents ? {
+          agentInstructions: {
+            path: agents.path,
+            hash: agents.hash,
+            content: agents.content,
+            truncated: agents.truncated,
+            totalBytes: agents.totalBytes,
+          },
+        } : {}),
       };
     }
     if (tool === 'epizen_week') {
@@ -551,6 +598,11 @@ export function createSession(ports: Ports, access: Access, options: SessionOpti
         active();
         const metadata = { ...value };
         delete metadata.image;
+        // Vault-root AGENTS.md enforces its own strict 8 KiB UTF-8 byte cap.
+        delete metadata.agentInstructions;
+        if (metadata.path === AGENT_INSTRUCTIONS_PATH && typeof metadata.content === 'string') {
+          delete metadata.content;
+        }
         if (JSON.stringify(metadata).length > 12000) {
           throw new ConnectorError('too_large', 'Result too large. Reduce limit or narrow the query.');
         }
