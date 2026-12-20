@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deleteCaptureFromNote, editCaptureInNote, readCaptureFields, type CaptureRef } from './captureEdits';
+import { deleteCaptureFromNote, editCaptureInNote, readCaptureFields, removeCaptureFromNote, restoreCaptureInNote, type CaptureRef } from './captureEdits';
 import { parseCapturesSection } from './dailyActivity';
 
 const LINK = '- 09:12 [Release notes](https://example.com/notes) #work [captured:: 2026-12-19T09:12:41+03:00] ^cap-aaaaaaaaaaaa';
@@ -168,5 +168,42 @@ describe('deleting a capture', () => {
     const text = `### Tasks\n${TEXT}\n\n### Captures\n\n${TEXT}\n`;
     const next = deleteCaptureFromNote(text, refOf(text, 'call the plumber about the sink'));
     expect(next).toBe(`### Tasks\n${TEXT}\n\n### Captures\n\n`);
+  });
+});
+
+describe('restoreCaptureInNote (Undo)', () => {
+  it('puts a deleted capture back byte for byte, with CRLF and BOM kept', () => {
+    for (const text of [NOTE, `\uFEFF${NOTE.replace(/\n/g, '\r\n')}`]) {
+      for (const title of ['Release notes', 'call the plumber about the sink', 'scan.pdf']) {
+        const { text: after, removed } = removeCaptureFromNote(text, refOf(text, title));
+        expect(after).toBe(deleteCaptureFromNote(text, refOf(text, title)));
+        expect(restoreCaptureInNote(after, removed)).toBe(text);
+      }
+    }
+  });
+
+  it('brings back the blank line a lone capture took with it', () => {
+    const text = `### Captures\n\n${TEXT}\n\n### stream of consciousness\nQuiet.\n`;
+    const { text: after, removed } = removeCaptureFromNote(text, refOf(text, 'call the plumber about the sink'));
+    expect(removed.joinedBlank).toBe(true);
+    expect(after).toBe('### Captures\n\n### stream of consciousness\nQuiet.\n');
+    expect(restoreCaptureInNote(after, removed)).toBe(text);
+  });
+
+  it('returns to its line after other edits, or after the last capture when that line moved', () => {
+    const { text: after, removed } = removeCaptureFromNote(NOTE, refOf(NOTE, 'call the plumber about the sink'));
+    // A line added above the captures shifts everything; the old line is now inside another capture.
+    const shifted = after.replace('### Tasks\n', '### Tasks\n- [ ] a new task\n');
+    const restored = restoreCaptureInNote(shifted, removed);
+    expect(restored.split('\n').filter((line) => line === TEXT)).toHaveLength(1);
+    expect(restored.replace(`${TEXT}\n`, '')).toBe(shifted);
+    expect(parseCapturesSection(restored, 'day.md', [], 'UTC').items.map((item) => item.blockId)).toContain('cap-bbbbbbbbbbbb');
+  });
+
+  it('leaves a capture that is already back alone, and refuses a note without Captures', () => {
+    const { text: after, removed } = removeCaptureFromNote(NOTE, refOf(NOTE, 'Release notes'));
+    const back = restoreCaptureInNote(after, removed);
+    expect(restoreCaptureInNote(back, removed)).toBe(back);
+    expect(() => restoreCaptureInNote('# Just a note\n', removed)).toThrow(/Captures heading/);
   });
 });

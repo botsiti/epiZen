@@ -96,7 +96,7 @@ function makeProjection(extraNotes = 0) {
 }
 
 describe('DailyActivitySection', () => {
-  it('renders Activity at the bottom of Overview even when Tasks is empty, with 6-row truncation and filter popover', async () => {
+  it('renders Activity at the bottom of Overview even when Tasks is empty, with 6-row truncation and filter pills', async () => {
     const user = userEvent.setup();
     const actions = makeActions();
     const projection = makeProjection(6); // 7 notes + 1 library = 8 rows
@@ -132,10 +132,11 @@ describe('DailyActivitySection', () => {
     expect(within(activity).getByText('time unknown')).toBeInTheDocument();
     expect(within(activity).queryByText('00:00')).not.toBeInTheDocument();
 
-    // Filter popover narrows to Library
-    await user.click(within(activity).getByTestId('activity-filter-button'));
-    const menu = screen.getByTestId('activity-filter-menu');
-    await user.click(within(menu).getByRole('menuitemradio', { name: /Library/i }));
+    // The day's kinds become inline pills; Library narrows the list to its one row.
+    const pills = within(activity).getByTestId('activity-filter-pills');
+    expect(within(pills).getAllByRole('button').map((pill) => pill.textContent)).toEqual(['All8', 'Library1', 'Notes7']);
+    await user.click(within(pills).getByRole('button', { name: /^Library/ }));
+    expect(within(pills).getByRole('button', { name: /^Library/ })).toHaveAttribute('aria-pressed', 'true');
     expect(within(activity).getAllByTestId('activity-row')).toHaveLength(1);
     expect(within(activity).getByText('Small Hours')).toBeInTheDocument();
 
