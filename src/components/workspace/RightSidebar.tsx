@@ -34,6 +34,10 @@ interface Props {
   onOpenLink?: (target: string, fromPath: string, newTab: boolean) => void;
   onAddRelationship?: (field: string, targetLink: string) => Promise<void> | void;
   onRemoveRelationship?: (field: string, rawTarget: string) => Promise<void> | void;
+  /** When active, renders Neighborhood Mode inside the right sidebar. */
+  neighborhoodPanel?: ReactNode;
+  neighborhoodOpen?: boolean;
+  onToggleNeighborhood?: () => void;
 }
 
 /** Beside the main pane, for the note in front: relationships, what links to it, and its local graph. */
@@ -52,6 +56,9 @@ export const RightSidebar = memo(function RightSidebar({
   onOpenLink,
   onAddRelationship,
   onRemoveRelationship,
+  neighborhoodPanel,
+  neighborhoodOpen = false,
+  onToggleNeighborhood,
   shortcuts,
 }: Props) {
   const neighbours = graph ? Math.max(0, graph.nodes.length - 1) : 0;
@@ -66,8 +73,24 @@ export const RightSidebar = memo(function RightSidebar({
         <p className="eyebrow" title={note}>
           {note ? noteTitle(note) : 'No note in front'}
         </p>
+        {onToggleNeighborhood && (note || neighborhoodOpen) && (
+          <button
+            type="button"
+            className={neighborhoodOpen ? 'right-sidebar-mode-btn is-active' : 'right-sidebar-mode-btn'}
+            aria-pressed={neighborhoodOpen}
+            onClick={onToggleNeighborhood}
+            title="Neighborhood Mode (⇧⌘N)"
+            data-testid="right-sidebar-neighborhood-toggle"
+          >
+            Neighborhood
+          </button>
+        )}
       </div>
       {shortcuts}
+      {neighborhoodPanel ? (
+        neighborhoodPanel
+      ) : (
+        <>
       <Panel
         id="relationships"
         title="Relationships"
@@ -104,6 +127,8 @@ export const RightSidebar = memo(function RightSidebar({
           <p className="panel-quiet">Open a note to see its neighbours.</p>
         )}
       </Panel>}
+        </>
+      )}
     </aside>
   );
 });
