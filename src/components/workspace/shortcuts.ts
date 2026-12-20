@@ -17,6 +17,7 @@ export const SHORTCUTS = [
   { action: 'closeTab', label: 'Close current tab', key: 'w', keys: '⌘W' },
   { action: 'closeOthers', label: 'Close all other unpinned tabs', key: 'o', control: true, shift: true, keys: '⌃⇧O' },
   { action: 'editNote', label: 'Switch between reading and editing', key: 'e', keys: '⌘E' },
+  { action: 'inlineSynthesis', label: 'Inline Synthesis', key: 'k', shift: true, keys: '⇧⌘K' },
 ] as const satisfies readonly { action: string; label: string; key: string; keys: string; control?: boolean; alt?: boolean; shift?: boolean }[];
 
 export type ShortcutAction = typeof SHORTCUTS[number]['action'];
@@ -24,7 +25,7 @@ export type ShortcutAction = typeof SHORTCUTS[number]['action'];
 const shortcutGroup: Record<ShortcutAction, string> = {
   collapseFolders: 'Workspace', toggleLeftSidebar: 'Workspace', toggleRightSidebar: 'Workspace',
   commands: 'Workspace', neighborhood: 'Navigation', newNote: 'Workspace', settings: 'Navigation', home: 'Navigation', library: 'Navigation', today: 'Navigation',
-  newTab: 'Tabs', closeTab: 'Tabs', closeOthers: 'Tabs', editNote: 'Markdown',
+  newTab: 'Tabs', closeTab: 'Tabs', closeOthers: 'Tabs', editNote: 'Markdown', inlineSynthesis: 'Markdown',
 };
 export const SHORTCUT_REFERENCE = [
   ...SHORTCUTS.map((item) => ({ ...item, group: shortcutGroup[item.action] })),

@@ -158,3 +158,12 @@ it('uses a newly displayed binding before passive effects run', () => {
   rerender({ keys: changed });
   expect(callbacks.recentFiles).toHaveBeenCalledOnce();
 });
+
+it('dispatches inlineSynthesis on Shift+Cmd+K without claiming plain Cmd+K', () => {
+  const callbacks = { ...actions(), inlineSynthesis: vi.fn() };
+  renderHook(() => useShortcuts(callbacks));
+  command('k');
+  expect(callbacks.inlineSynthesis).not.toHaveBeenCalled();
+  command('k', { shiftKey: true });
+  expect(callbacks.inlineSynthesis).toHaveBeenCalledOnce();
+});

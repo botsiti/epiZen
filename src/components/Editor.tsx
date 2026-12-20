@@ -11,12 +11,19 @@ import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { createPortal } from 'react-dom';
 import { selectionMenu } from './editor/formatMenu';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { wikilinkSource, type HeadingTargetLookup, type LinkTarget } from '../lib/completion';
 import { MARKDOWN_KEYS } from './workspace/markdownKeys';
 import { NoteFormatting } from './NoteFormatting';
 
+export interface EditorHandle {
+  getSelection: () => { from: number; to: number; text: string };
+  insertAtCursor: (markdown: string) => void;
+  appendSection: (title: string, markdown: string) => void;
+}
+
 interface Props {
+  editorRef?: Ref<EditorHandle>;
   searchLocation?: SearchLocation;
   formatting?: boolean;
   live?: boolean;
@@ -89,7 +96,7 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ searchLocation, scrollToHeading, formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, resolvePreviewLink, extensions, placeholder: empty = 'Start writing…' }: Props) {
+export function Editor({ editorRef, searchLocation, scrollToHeading, formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, resolvePreviewLink, extensions, placeholder: empty = 'Start writing…' }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
@@ -182,6 +189,52 @@ export function Editor({ searchLocation, scrollToHeading, formatting, live = fal
     view.dispatch({ selection: { anchor, head }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) });
     view.focus();
   }, [searchLocation]);
+  useImperativeHandle(
+    editorRef,
+    () => ({
+      getSelection: () => {
+        const view = editor.current;
+        if (!view) return { from: 0, to: 0, text: '' };
+        const { from, to } = view.state.selection.main;
+        return { from, to, text: view.state.sliceDoc(from, to) };
+      },
+      insertAtCursor: (markdown: string) => {
+        const view = editor.current;
+        const clean = markdown.trim();
+        if (!view || !clean) return;
+        const { from, to } = view.state.selection.main;
+        const pos = Math.max(from, to);
+        const before = view.state.sliceDoc(Math.max(0, pos - 2), pos);
+        const after = view.state.sliceDoc(pos, Math.min(view.state.doc.length, pos + 2));
+        const lead = pos === 0 || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+        const trail = pos === view.state.doc.length ? '\n' : after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+        const insert = `${lead}${clean}${trail}`;
+        view.dispatch({
+          changes: { from: pos, to: pos, insert },
+          selection: { anchor: pos + insert.length },
+          userEvent: 'input.synthesis',
+        });
+        view.focus();
+      },
+      appendSection: (title: string, markdown: string) => {
+        const view = editor.current;
+        const clean = markdown.trim();
+        if (!view || !clean) return;
+        const docLen = view.state.doc.length;
+        const tail = view.state.sliceDoc(Math.max(0, docLen - 2), docLen);
+        const lead = docLen === 0 ? '' : tail === '\n\n' ? '' : tail.endsWith('\n') ? '\n' : '\n\n';
+        const heading = title.trim() || 'Synthesis';
+        const insert = `${lead}## ${heading}\n\n${clean}\n`;
+        view.dispatch({
+          changes: { from: docLen, to: docLen, insert },
+          selection: { anchor: docLen + insert.length },
+          userEvent: 'input.synthesis',
+        });
+        view.focus();
+      },
+    }),
+    [],
+  );
   const focusEditor = useCallback(() => editor.current?.focus(), []);
   const controls = toolbar && <NoteFormatting density={density} returnFocus={focusEditor} apply={(command) => {
     if (editor.current) { command(editor.current); editor.current.focus(); }

@@ -1,7 +1,7 @@
 import type { VaultDelta } from '../lib/vaultDelta';
 import { hasPeriodicDashboard } from '../lib/periodic';
 import { setMediaLists } from '../lib/mediaProperties';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { readNote, saveExpensePhoto, writeNote, type VaultFile } from '../lib/api';
 import type { LinkTarget } from '../lib/completion';
 import { parseDay, type DayTask } from '../lib/day';
@@ -31,7 +31,7 @@ import { lineEnding } from '../lib/text';
 import type { EditorPreferences } from '../lib/editorPreferences';
 import { NoteViewToggle } from './editor/NoteViewToggle';
 import type { SearchLocation } from '../lib/fileSearch';
-import { Editor } from './Editor';
+import { Editor, type EditorHandle } from './Editor';
 import { NoteTitle } from './workspace/NoteTitle';
 import { MediaPage } from './library/MediaPage';
 import { NoteMarkdown, type HeadingJump } from './NoteMarkdown';
@@ -65,6 +65,10 @@ interface NoteProps {
   scrollToHeading?: HeadingJump;
   /** A [[link]] was clicked; `newTab` for a ⌘-click or a middle click. */
   onOpenLink: (target: string, fromPath: string, newTab?: boolean) => void;
+  /** Quiet trigger for Inline Synthesis (⇧⌘K). */
+  onOpenSynthesis?: () => void;
+  /** Live CodeMirror editor handle for cursor-aware synthesis insertion. */
+  editorRef?: Ref<EditorHandle>;
 }
 
 interface ViewProps extends NoteProps {
@@ -438,6 +442,8 @@ export function NoteView(props: ViewProps) {
         onRename={props.onRename}
         onUnsaved={(text, message) => onUnsaved(path, text, message)}
         linkTargets={linkTargets}
+        onOpenSynthesis={props.onOpenSynthesis}
+        editorRef={props.editorRef}
       />
     );
   }
@@ -510,6 +516,17 @@ export function NoteView(props: ViewProps) {
     )}
     {props.basesEnabled !== false && <button type="button" className="quiet-button" onClick={() => setAddingTable(true)} data-testid="add-table">Add table</button>}
     {periodic?.period === 'month' && <button type="button" className="quiet-button" onClick={() => setReviewPath(path)} data-testid="open-month-review">Monthly review</button>}
+    {props.onOpenSynthesis && (
+      <button
+        type="button"
+        className="quiet-button"
+        onClick={props.onOpenSynthesis}
+        title="Inline Synthesis (⇧⌘K)"
+        data-testid="open-inline-synthesis"
+      >
+        Synthesize
+      </button>
+    )}
     <NoteViewToggle editing={false} onClick={() => onEditingChange(true)} />
   </>);
   const plainNote = (
@@ -604,7 +621,7 @@ interface EditorProps extends NoteProps {
  * meanwhile, saving stops and says so; nothing is overwritten, and the text that wasn't saved
  * is never dropped without a word: Done stays put, and leaving hands it to `onUnsaved`.
  */
-function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, onOpenLink, onSaved, onHeadingSettled, onDone, onUnsaved, linkTargets, onRename }: EditorProps) {
+function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, onOpenLink, onSaved, onHeadingSettled, onDone, onUnsaved, linkTargets, onRename, onOpenSynthesis, editorRef }: EditorProps) {
   // Decided once: saves keep the note's line ending, so it can't change under the editor.
   const [separator] = useState(() => lineEnding(text));
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
@@ -782,6 +799,17 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
           <span className="save-state" data-testid="save-state">
             {label}
           </span>
+          {onOpenSynthesis && (
+            <button
+              type="button"
+              className="quiet-button"
+              onClick={onOpenSynthesis}
+              title="Inline Synthesis (⇧⌘K)"
+              data-testid="open-inline-synthesis"
+            >
+              Synthesize
+            </button>
+          )}
           <NoteViewToggle editing onClick={done} />
         </div>
       </header>
@@ -791,7 +819,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
         </p>
       )}
       {separator ? (
-        <Editor formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
+        <Editor editorRef={editorRef} formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
           initial={text} searchLocation={searchLocation} scrollToHeading={scrollToHeading} lineSeparator={separator} onDirty={markDirty}
           linkTargets={linkTargets} headingsFor={headingsFor} resolvePreviewLink={resolvePreviewLink} />
       ) : (
