@@ -16,6 +16,7 @@ use calendar_workspace::CalendarWorkspace;
 mod eventkit;
 #[cfg(target_os = "macos")]
 mod menu;
+mod git_sync;
 mod mobile;
 mod net;
 mod photos;
@@ -1285,6 +1286,12 @@ pub fn run() {
             mobile::mobile_vault_locations,
             mobile::open_mobile_vault,
             mobile::ensure_mobile_default_vault,
+            git_sync::git_sync_status,
+            git_sync::git_sync_connect,
+            git_sync::git_sync_disconnect,
+            git_sync::git_sync_pull,
+            git_sync::git_sync_push,
+            git_sync::git_sync_now,
             timer_notifications::prepare_timer_notifications, timer_notifications::open_notification_settings,
             timer_notifications::timer_notify, timer_notifications::take_break_response,
             clip::clip_list_pending,
