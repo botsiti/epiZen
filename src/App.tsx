@@ -90,6 +90,20 @@ import { Sidebar } from './components/Sidebar';
 import { NoteActionDialog, NoteMenu, type NoteAction } from './components/workspace/NoteActions';
 import { useTrayTaskColors } from './components/tray/useTrayTaskColors';
 const NeighborhoodPanel = lazy(() => import('./components/neighborhood/NeighborhoodPanel').then((m) => ({ default: m.NeighborhoodPanel })));
+import { TriageInbox } from './components/triage/TriageInbox';
+import {
+  attachLinkToCapture,
+  buildEvergreenNoteFromCapture,
+  createTriageInboxIndex,
+  markCaptureTriageField,
+  markNoteTriageField,
+  undoCaptureTriageField,
+  undoNoteTriageField,
+  type PromoteCaptureInput,
+  type TriageCaptureItem,
+  type TriageItem,
+  type TriageUndoPayload,
+} from './lib/triageInbox';
 import { RightSidebar } from './components/workspace/RightSidebar';
 import { LanguageReviewSettings } from './components/language/LanguageReviewSettings';
 import { vaultReviewSettings, reviewPreferencesPatch } from './lib/assistant/types';
@@ -963,7 +977,7 @@ export function App() {
       if (frontNote) go({ kind: 'graph', center: frontNote }, true);
       else { changeRight({ open: true, closed: right.closed.filter((panel) => panel !== 'graph') }); }
     },
-    editNote: () => { if (view.kind === 'note' && /\.md$/i.test(view.path)) setEditing(tab.id, !editingNote); },
+    editNote: view.kind === 'triage' ? undefined : () => { if (view.kind === 'note' && /\.md$/i.test(view.path)) setEditing(tab.id, !editingNote); },
     toggleLeftSidebar: toggleLeft,
     toggleRightSidebar: toggleRight,
     newFolder: () => showFiles('folder'),
@@ -1509,6 +1523,21 @@ export function App() {
     if (destination === 'calendar' && navigation.calendar) go({ kind: 'calendar' });
   }, [focusToday, go, openPeriodicOrSay]);
   const textOf = useCallback((path: string) => texts.get(path), [texts]);
+  const todayIso = formatDate(now, 'YYYY-MM-DD');
+  const readTriage = useMemo(() => createTriageInboxIndex(), []);
+  const triageItems = useMemo(
+    () =>
+      readTriage({
+        files: filesWithMeta,
+        texts,
+        periodicNotes,
+        todayIso,
+        inboxFolder: reviewSettings.inboxFolder,
+        zone: calendarTimeZone,
+        isExcluded: isExcludedPath,
+      }),
+    [readTriage, filesWithMeta, texts, periodicNotes, todayIso, reviewSettings.inboxFolder, calendarTimeZone, isExcludedPath],
+  );
   const vaultTags = useMemo(() => (captureOpen ? collectVaultTags(texts, isExcludedPath) : EMPTY_TAGS), [captureOpen, texts, isExcludedPath]);
   const openQuickEntry = useCallback((date?: Date) => {
     setCaptureError(undefined);
@@ -1920,6 +1949,7 @@ export function App() {
   const onSidebarQuests = useCallback((newTab?: boolean) => go({ kind: 'quests' }, newTab), [go]);
   const onSidebarHabits = useCallback((newTab?: boolean) => go({ kind: 'habits' }, newTab), [go]);
   const onSidebarStatistics = useCallback((newTab?: boolean) => go({ kind: 'statistics' }, newTab), [go]);
+  const onSidebarTriage = useCallback((newTab?: boolean) => go({ kind: 'triage' }, newTab), [go]);
   const onSidebarNoteMenu = useCallback((path: string, x: number, y: number) => { if (!/\.base$/i.test(path)) setNoteMenu({ path, x, y }); }, []);
   const onSidebarSearchFiles = useCallback((folder?: string) => setFinder({ mode: 'search', folder }), []);
   const onSidebarRevealInFinder = useCallback((path: string) => (vault ? revealFolder(vault, path) : Promise.resolve()), [vault]);
@@ -2044,6 +2074,93 @@ export function App() {
     },
     [frontNote, editNote, resolveVaultLink],
   );
+  const handleTriageMarkOrganized = useCallback(
+    async (item: TriageItem): Promise<TriageUndoPayload | undefined> => {
+      let undo: TriageUndoPayload | undefined;
+      const problem = await editNote(
+        item.path,
+        (current) => {
+          if (item.kind === 'capture') {
+            const res = markCaptureTriageField(current, item.path, item.captureRef, 'triaged');
+            undo = res.undo;
+            return res.text;
+          }
+          const res = markNoteTriageField(current, item.path, '_organized');
+          undo = res.undo;
+          return res.text;
+        },
+        'Couldn’t mark item organized',
+      );
+      if (problem) throw new Error(problem);
+      return undo;
+    },
+    [editNote],
+  );
+  const handleTriageDismiss = useCallback(
+    async (item: TriageItem): Promise<TriageUndoPayload | undefined> => {
+      let undo: TriageUndoPayload | undefined;
+      const problem = await editNote(
+        item.path,
+        (current) => {
+          if (item.kind === 'capture') {
+            const res = markCaptureTriageField(current, item.path, item.captureRef, 'dismissed');
+            undo = res.undo;
+            return res.text;
+          }
+          const res = markNoteTriageField(current, item.path, '_dismissed');
+          undo = res.undo;
+          return res.text;
+        },
+        'Couldn’t dismiss item',
+      );
+      if (problem) throw new Error(problem);
+      return undo;
+    },
+    [editNote],
+  );
+  const handleTriageUndo = useCallback(
+    async (undo: TriageUndoPayload): Promise<void> => {
+      const problem = await editNote(
+        undo.path,
+        (current) =>
+          undo.kind === 'capture' ? undoCaptureTriageField(current, undo) : undoNoteTriageField(current, undo),
+        'Couldn’t undo triage action',
+      );
+      if (problem) throw new Error(problem);
+    },
+    [editNote],
+  );
+  const handleTriagePromoteCapture = useCallback(
+    async (item: TriageCaptureItem, input: PromoteCaptureInput): Promise<string> => {
+      if (!vault) throw new Error('No vault is open.');
+      const existingPaths = new Set(files.map((file) => file.path));
+      const built = buildEvergreenNoteFromCapture(item, input, existingPaths, resolveVaultLink);
+      await createNote(built.path, built.text, vault);
+      upsertVaultFile({ path: built.path, kind: 'note', modified: Date.now(), size: new TextEncoder().encode(built.text).length }, built.text);
+      const problem = await editNote(
+        item.path,
+        (current) => markCaptureTriageField(current, item.path, item.captureRef, 'triaged').text,
+        'Created the Evergreen note, but couldn’t mark the source capture triaged',
+      );
+      if (problem) throw new Error(problem);
+      return built.path;
+    },
+    [vault, files, resolveVaultLink, upsertVaultFile, editNote],
+  );
+  const handleTriageAttachRelationship = useCallback(
+    async (item: TriageItem, field: string, targetLink: string): Promise<void> => {
+      const problem = await editNote(
+        item.path,
+        (current) =>
+          item.kind === 'capture'
+            ? attachLinkToCapture(current, item.captureRef, targetLink)
+            : addRelationshipToFrontmatter(current, field, targetLink, { fromPath: item.path, resolve: resolveVaultLink }),
+        'Couldn’t attach link',
+      );
+      if (problem) throw new Error(problem);
+    },
+    [editNote, resolveVaultLink],
+  );
   const handleRemoveRelationship = useCallback(
     async (field: string, rawTarget: string) => {
       if (!frontNote) return;
@@ -2105,6 +2222,7 @@ export function App() {
   };
   const commands = [
     { name: 'Quick Entry', run: () => openQuickEntry() },
+    { name: 'Open Knowledge Triage Inbox', run: () => go({ kind: 'triage' }) },
     ...(frontNote || neighborhood ? [{ name: 'Open Neighborhood', run: () => openNeighborhoodMode() }] : []),
     { name: 'Settings', run: () => go({ kind: 'settings' }) },
     { name: 'Agent access', run: () => go({ kind: 'settings', section: 'agents' }) },
@@ -2327,6 +2445,8 @@ export function App() {
         onQuests={onSidebarQuests}
         onHabits={onSidebarHabits}
         onStatistics={onSidebarStatistics}
+        onTriage={onSidebarTriage}
+        triageCount={triageItems.length}
         onNoteMenu={onSidebarNoteMenu}
         timer={plugins.timer && <SidebarTimerPill onOpen={onOpenTimerScreen} />}
         calendar={
@@ -2410,6 +2530,20 @@ export function App() {
             {view.kind === 'habits' && <HabitsPage enabled={features.habits} onOpenSettings={() => go({ kind: 'settings' })} habits={habitCatalog.habits} problems={habitCatalog.problems} days={recordedDays} today={todayNote.date} areas={rewards?.areas} {...habitActions} onOpenDay={(date) => openPeriodicOrSay('day', date)} onOpenNote={openNote} />}
             {view.kind === 'statistics' && <StatisticsPage showQuestXp={plugins.quests} rewards={rewards} days={dailyNotes} dayOf={dayOf} today={todayNote.date} showHabits={features.habits} />}
             {view.kind === 'summaries' && <Summaries scales={dailyFacts.scales} today={todayNote.date} days={dailyNotes} lifetimeYears={lifetimeYears} birthDate={birthDate} monthOf={monthOf} onOpenPeriod={openPeriodicOrSay} />}
+            {view.kind === 'triage' && (
+              <TriageInbox
+                items={triageItems}
+                availableNotes={files}
+                folders={folders}
+                defaultPromoteFolder={creationFolder(preferences.fileDefaults, 'note', currentNote)}
+                onMarkOrganized={handleTriageMarkOrganized}
+                onDismiss={handleTriageDismiss}
+                onUndo={handleTriageUndo}
+                onPromoteCapture={handleTriagePromoteCapture}
+                onAttachRelationship={handleTriageAttachRelationship}
+                onOpenNote={openNote}
+              />
+            )}
             {fileActionError && <p className="note-warning" role="alert">{fileActionError}</p>}
             {editError && (
               <p className="note-warning" data-testid="edit-warning">
