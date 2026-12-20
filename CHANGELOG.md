@@ -3,6 +3,16 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.33.0 — 2026-12-20
+
+Daily Activity introduces a Shelf & Feed dashboard with share-kind classification, a serif
+day summary, filter pills, lightbox previews, and inline item edit/delete with Undo.
+YouTube captures can cache oEmbed metadata and thumbnails into `_attachments` with a
+Settings toggle. Validated `epizen://clip` deep links support Note and Library clips.
+Daily Notes add inline focus pause/finish controls and eliminate double vertical scrollbars,
+and the menu bar popover replaces the clipped Sound label with a minimalist icon.
+[Release notes](releases/0.33.0.md).
+
 ## 0.32.0 — 2026-12-18
 
 Daily Activity shows captures, new notes and Library history. Quick Entry saves Markdown,
