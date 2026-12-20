@@ -77,6 +77,10 @@ const LibraryView = lazy(() => import('./components/library/LibraryView').then((
 import { useLibraryFilters } from './components/library/useLibraryFilters';
 import type { PeriodicSpec } from './components/periodic/types';
 import { MissingNote, NoVault, Problem, Unsaved } from './components/Screens';
+import { MobileShell } from './components/mobile/MobileShell';
+import type { MobileModuleId } from './components/mobile/MobileMoreDrawer';
+import type { MobilePeriod } from './components/mobile/MobilePeriodicView';
+import { useMobileMode } from './components/mobile/useMobileMode';
 import { VaultSetup } from './components/workspace/VaultSetup';
 import { VaultManager, type VaultOperation } from './components/workspace/VaultManager';
 import { changedPeriodicLocations, calendarLocations, createStarterVault, starterNotes, vaultPreferences, vaultPreferencesPatch } from './lib/vaultSetup';
@@ -255,6 +259,7 @@ const EMPTY_GENRES: string[] = [];
 const EMPTY_TAGS: string[] = [];
 
 export function App() {
+  const mobileMode = useMobileMode();
   const [setup, setSetup] = useState<'existing' | 'create'>();
   const [status, setStatus] = useState<VaultStatus>();
   const vault = status?.state === 'open' ? status.root : undefined;
@@ -2338,6 +2343,94 @@ export function App() {
     },
     [frontNote, editNote, resolveVaultLink],
   );
+
+  const resolveMobilePeriodicPath = useCallback(
+    (period: MobilePeriod, date: Date) => periodicPath(period, date, periodic),
+    [periodic],
+  );
+
+  const handleMobileSavePeriodic = useCallback(
+    async (path: string, nextText: string, expected: string, existsOnDisk: boolean) => {
+      if (!vault) return;
+      if (existsOnDisk) {
+        await writeNoteScoped(vault, path, nextText, expected);
+      } else {
+        await createNote(path, nextText, vault);
+        upsertVaultFile({ path, kind: 'note' });
+      }
+      noteSaved(path, nextText);
+    },
+    [vault, upsertVaultFile, noteSaved],
+  );
+
+  const handleMobileSaveNote = useCallback(
+    async (path: string, nextText: string, expected: string) => {
+      if (!vault) return;
+      await writeNoteScoped(vault, path, nextText, expected);
+      noteSaved(path, nextText);
+    },
+    [vault, noteSaved],
+  );
+
+  const handleMobileCreateNote = useCallback(
+    async (title: string): Promise<string | undefined> => {
+      if (!vault) return undefined;
+      const safe = title.replace(/[\\/:*?"<>|]/g, '-').trim();
+      if (!safe) return undefined;
+      const path = `${safe}.md`;
+      const initial = `# ${safe}\n\n`;
+      await createNote(path, initial, vault);
+      upsertVaultFile({ path, kind: 'note' });
+      noteSaved(path, initial);
+      return path;
+    },
+    [vault, upsertVaultFile, noteSaved],
+  );
+
+  const mobileHabits = useMemo(() => {
+    const todayText = todayNote.path ? (texts.get(todayNote.path) ?? '') : '';
+    return habitCatalog.habits.slice(0, 8).map((habit) => ({
+      id: habit.id,
+      name: habit.name,
+      done: new RegExp(`\\b${habit.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b.*?(true|✓|done|1)`, 'i').test(todayText),
+    }));
+  }, [habitCatalog.habits, texts, todayNote.path]);
+
+  const handleMobileOpenModule = useCallback(
+    (module: Exclude<MobileModuleId, 'sync'>) => {
+      switch (module) {
+        case 'calendar':
+          go({ kind: 'calendar' });
+          break;
+        case 'habits':
+          go({ kind: 'habits' });
+          break;
+        case 'quests':
+          go({ kind: 'quests' });
+          break;
+        case 'library':
+          go({ kind: 'library', tab: 'all' });
+          break;
+        case 'cbt':
+          openPeriodicOrSay('day', now);
+          break;
+        case 'language':
+          openPeriodicOrSay('day', now);
+          break;
+        case 'epibase':
+          go({ kind: 'new', item: 'base', folder: '' });
+          break;
+        case 'graph':
+          go({ kind: 'graph' });
+          break;
+        case 'settings':
+          go({ kind: 'settings' });
+          break;
+      }
+    },
+    [go, now, openPeriodicOrSay],
+  );
+
   if (!status) return null;
   const vaultPanel = vaultManager && <VaultManager current={vault} startCreating={vaultManager.create} requestedRoot={vaultManager.recent}
     onRun={switchVault} onClose={() => showVaultManager(undefined)} />;
@@ -2412,244 +2505,7 @@ export function App() {
     if (existingDayPath) openNote(existingDayPath);
     else if (plugins.periodic) openPeriodicOrSay('day', targetDate);
   };
-  return (
-    <TimerProvider controller={timer}>
-    <TimerTraySync
-      enabled={!!vault && plugins.menubar}
-      vault={vault}
-      vaultName={vaultName}
-      setup={setup}
-      menubarDisplay={pluginDisplay.menubar}
-      timerEnabled={plugins.timer}
-      periodicEnabled={plugins.periodic}
-      calendarEnabled={plugins.calendar}
-      focusToday={focusToday}
-      calendarTimeZone={calendarTimeZone}
-      trayColors={trayColors}
-      taskColor={taskColor}
-      todayEntry={todayEntry}
-      todayText={todayEntry.path === undefined ? undefined : texts.get(todayEntry.path)}
-      startProblem={startProblem}
-      onStart={startFromTray}
-      onStale={staleFromTray}
-      onOpenDestination={openFromTray}
-      onMenuBarChange={handleMenuBarChange}
-    />
-    <ControlBridge host={{
-      root: status.root, get timer() { return timer.getApi(); }, enabled: plugins.timer,
-      allowComplete: settings.controlAllowComplete === true,
-      settings: () => openSettingsSection('timer'),
-      notes: plugins.periodic ? {
-        zone: calendarTimeZone, hidden: importRules.calendarOnlyCategories ?? [], editing: editingPath,
-        path: (period, date) => periodicNotes.get(periodKey(period, date)),
-        validate: (period, date, path, text) => assertPeriodicNote(path, text, period, date, periodic, recognition),
-        color: taskColor, open: openNote, known: texts, saved: noteSaved, refresh,
-      } : undefined,
-    }} />
-    <AgentAccessProvider key={status.root} host={{
-      context: agentContext, plugins, dayOf, links, library, habits: habitCatalog.habits, quests, categories,
-      metrics: features.checkIns.metrics, scales: dailyFacts.scales, exclusions: inheritedExclusions, get timer() { return timer.getApi().state; }, get clock() { return timer.getApi(); }, editing: editingPath, newDayText,
-      isPathDirty: (target: string) => {
-        if (target === editingPath || isNotePathBusy(target)) return true;
-        for (const t of ws.tabs) {
-          const v = currentView(t);
-          if (v.kind === 'unsaved' && v.path === target) return true;
-          if (v.kind === 'note' && v.path === target && v.editing === true) return true;
-          if (t.history.some((entry) => entry.kind === 'unsaved' && entry.path === target)) return true;
-        }
-        return false;
-      },
-      saved: indexSavedNote, upsertFile: upsertVaultFile, folders, refresh,
-      file: plan => runNoteAction(plan.action, plan.path, plan.name, plan.before),
-      open: result => {
-        if (result.openLanguage) openLanguage(result.openLanguage);
-        else if (result.openPath) {
-          if (result.openCbt) setAgentCbt({ path: result.openPath, token: Date.now(), start: result.startCbt });
-          openNote(result.openPath);
-        }
-      },
-      navigate: id => {
-        if (id === 'settings') { openSettingsSection('plugins'); return; }
-        const plugin = CORE_PLUGINS.find(p => p.id === id);
-        if (!plugin || !plugins[plugin.id]) throw new Error('Choose an enabled Core Plugin.');
-        if (['cbt', 'periodic', 'language'].includes(plugin.id)) throw new Error('Use start_cbt, open_period or open_language.');
-        const navigate = pluginCommands[plugin.id];
-        if (navigate) navigate();
-        else openSettingsSection(plugin.id);
-      },
-      openTarget: intent => {
-        if (intent.target === 'note' && intent.path) {
-          if (!texts.has(intent.path)) throw new Error('That note does not exist.');
-          openNote(intent.path);
-          return;
-        }
-        if (intent.target === 'base' && intent.path) {
-          if (!files.some((f) => f.path === intent.path && f.kind === 'base')) throw new Error('That Base does not exist.');
-          go({ kind: 'note', path: intent.path, ...(intent.view ? { baseView: intent.view } : {}) });
-          return;
-        }
-        if (intent.target === 'period' && intent.period && intent.dateIso) {
-          const targetDate = parseDate(intent.dateIso, 'YYYY-MM-DD') ?? now;
-          const existing = periodicNotes.get(periodKey(intent.period, targetDate));
-          if (!existing) throw new Error('That periodic note does not exist yet.');
-          openNote(existing);
-          return;
-        }
-        if (intent.target === 'library') { openLibrary(intent.tab ?? 'all'); return; }
-        if (intent.target === 'home') { go(HOME); return; }
-        if (intent.target === 'settings') { openSettingsSection('agents'); return; }
-        if (intent.target === 'calendar' || intent.target === 'quests' || intent.target === 'habits' || intent.target === 'statistics' || intent.target === 'graph') {
-          pluginCommands[intent.target]?.();
-        }
-      },
-      focusSearch: query => {
-        if (!plugins.search) throw new Error('Enable Search first.');
-        setLeftOpen(true);
-        setFinder({ mode: 'search', ...(query ? { initialQuery: query } : {}) });
-      },
-      showCapture: draft => {
-        if (captureOpen || captureBusy || captureDraft.text || captureDraft.url || captureDraft.urlTitle || captureDraft.files.length || captureDraft.mentions.length) {
-          throw new Error('Finish or discard the current Quick Entry draft first.');
-        }
-        setCaptureDraft({
-          ...createEmptyQuickEntryDraft(today()),
-          ...(draft.text ? { text: draft.text } : {}),
-          ...(draft.url ? { url: draft.url } : {}),
-          ...(draft.title ? { urlTitle: draft.title } : {}),
-        });
-        setCaptureError(undefined);
-        setCaptureOpen(true);
-      },
-    }}>
-    <PluginDisplayProvider value={pluginDisplay}><CategoryColors.Provider value={taskColor}><div className={['app', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
-      onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
-      onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
-      {vaultPanel}
-      {wallpaper && <LiveWallpaper item={wallpaper} still={appearance.wallpaperStill} />}
-      {finder?.mode === 'recent' && <ErrorBoundary label="Recent files"><FileFinder mode="recent" root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} /></ErrorBoundary>}
-      {commandsOpen && <WorkspaceCommands commands={commands} onClose={() => setCommandsOpen(false)} />}
-      {captureOpen && (
-        <Suspense fallback={null}>
-          <QuickEntryDialog
-            draft={captureDraft}
-            onChange={setCaptureDraft}
-            onSubmit={submitQuickEntry}
-            onClose={() => setCaptureOpen(false)}
-            onPickFiles={() => void pickCaptureFiles()}
-            onDropFiles={(dropped) => void dropCaptureFiles(dropped)}
-            onClear={() => {
-              void captureDiscardBatch(captureDraft.batchId).catch(() => undefined);
-              setCaptureError(undefined);
-              setCaptureDraft(createEmptyQuickEntryDraft(now));
-            }}
-            vaultName={status.name}
-            files={files}
-            vaultTags={vaultTags}
-            isExcluded={isExcludedPath}
-            today={now}
-            busy={captureBusy}
-            error={captureError}
-          />
-        </Suspense>
-      )}
-      {activePendingClip && (
-        <ClipReviewDialog
-          key={activePendingClip.id}
-          clip={activePendingClip}
-          vaultName={vaultName}
-          defaultNoteFolder={defaultClipNoteFolder}
-          files={files}
-          busy={clipBusy}
-          error={clipError}
-          onReadClipboard={readClipClipboard}
-          onSave={savePendingClip}
-          onDiscard={discardPendingClip}
-        />
-      )}
-      {captureNotice && <CaptureToast notice={captureNotice} onDismiss={() => setCaptureNotice(undefined)} />}
-      {leftOpen && <Sidebar ref={sidebar} revealedFile={revealedFile}
-        searchPanel={finder?.mode === 'search' && plugins.search && <ErrorBoundary label="File search"><FileFinder key={status.root + ':' + (finder.folder ?? '') + ':' + (finder.initialQuery ?? '')} {...finder} focus={finder} history={ws.recentSearches}
-          onRemember={(query) => { if (query.length <= 2048) update((old) => ({ ...old, recentSearches: query ? [query, ...(old.recentSearches ?? []).filter((item) => item !== query)].slice(0, 10) : [] })); }}
-          exclusions={inheritedExclusions} root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)}
-          onOpen={(path, location) => {
-            if (location && /\.md$/i.test(path)) {
-              setSearchJump({ root: status.root, path, location });
-              go({ kind: 'note', path, editing: true });
-            } else {
-              setSearchJump(undefined);
-              openNote(path);
-            }
-          }} /></ErrorBoundary>}
-        currentView={view.kind}
-        onCommands={onSidebarCommands}
-        pluginDisplay={pluginDisplay}
-        plugins={plugins}
-        vaultName={status.name}
-        tree={tree}
-        selected={view.kind === 'note' ? view.path : undefined}
-        isFolderOpen={explorer.isOpen}
-        onToggleFolder={explorer.toggle}
-        onCollapseFolders={explorer.collapseAll}
-        onSearchFiles={plugins.search ? onSidebarSearchFiles : undefined}
-        onOpenNote={openNote}
-        onHome={onSidebarHome}
-        onNewNote={onSidebarNewNote}
-        folderParent={creationFolder(preferences.fileDefaults, 'folder', currentNote)}
-        onCreateFolder={createExplorerFolder}
-        onRevealFolder={revealExplorerFolder}
-        onRevealInFinder={onSidebarRevealInFinder}
-        onMoveNote={moveFromExplorer}
-        onNewBase={plugins.bases ? onSidebarNewBase : undefined}
-        onOpenFolder={onSidebarOpenFolder}
-        onSettings={onSidebarSettings}
-        onGraph={onSidebarGraph}
-        onCalendar={onSidebarCalendar}
-        onLibrary={onSidebarLibrary}
-        onQuests={onSidebarQuests}
-        onHabits={onSidebarHabits}
-        onStatistics={onSidebarStatistics}
-        onTriage={onSidebarTriage}
-        triageCount={triageItems.length}
-        onNoteMenu={onSidebarNoteMenu}
-        timer={plugins.timer && <SidebarTimerPill onOpen={onOpenTimerScreen} />}
-        calendar={
-          plugins.periodic && <Calendar
-            calendarEnabled={plugins.calendar}
-            month={month}
-            onMonthChange={setMonth}
-            has={calendarHas}
-            selected={view.kind === 'note' ? catalog.byPath.get(view.path) : undefined}
-            onOpen={openPeriodicOrSay}
-            onOpenCalendar={onSidebarCalendar}
-          />
-        }
-      />}
-      <div className="workspace" ref={workspaceRef}>
-        <TabBar
-          agentStatus={<AgentStatus />}
-          ws={ws}
-          onActivate={onTabActivate}
-          onClose={onTabClose}
-          onCloseOthers={onTabCloseOthers}
-          onPin={onTabPin}
-          onNewTab={newTab}
-          onBack={onTabBack}
-          onForward={onTabForward}
-          leftOpen={leftOpen}
-          onToggleLeft={toggleLeft}
-          rightOpen={right.open}
-          onToggleRight={toggleRight}
-        />
-        <TimerBreakToast
-          alert={breakAlert}
-          enabled={plugins.timer}
-          vault={vault}
-          focusToday={focusToday}
-          onDismiss={dismissBreakAlert}
-        />
-        <AutosaveRecovery value={onAutosaveRecover}>
-        <main className={view.kind === 'graph' ? 'main is-graph' : view.kind === 'settings' ? 'main is-preferences' : view.kind === 'calendar' ? 'main is-calendar' : 'main'} ref={main} onScroll={onMainScroll} inert={fileBusy}>
-          {/* Only the tab in front is drawn, afresh for each tab: an editor leaving saves as it goes. */}
+  const workspaceMainContent = (
           <Fragment key={tab.id}>
             {plugins.quests && ['home', 'quests', 'statistics', 'summaries', 'note'].includes(view.kind) && (rewardError || scoringIssue) && <p className="note-warning" role="status">{rewardError ? 'Custom XP settings are unavailable. Check Settings → Quests.' : `XP excluded for ${scoringIssue?.[0]} · ${scoringIssue?.[1].rewardProblem}`}</p>}
             {graphPrefs.error && !graphVisible && <p className="note-warning" role="alert">{graphPrefs.error} <button type="button" onClick={graphPrefs.retry}>Retry</button></p>}
@@ -2864,6 +2720,266 @@ export function App() {
             {view.kind === 'problem' && <Problem title={view.title} message={view.message} onBack={back} />}
             </PluginRoute></Suspense>
           </Fragment>
+  );
+  return (
+    <TimerProvider controller={timer}>
+    <TimerTraySync
+      enabled={!!vault && plugins.menubar}
+      vault={vault}
+      vaultName={vaultName}
+      setup={setup}
+      menubarDisplay={pluginDisplay.menubar}
+      timerEnabled={plugins.timer}
+      periodicEnabled={plugins.periodic}
+      calendarEnabled={plugins.calendar}
+      focusToday={focusToday}
+      calendarTimeZone={calendarTimeZone}
+      trayColors={trayColors}
+      taskColor={taskColor}
+      todayEntry={todayEntry}
+      todayText={todayEntry.path === undefined ? undefined : texts.get(todayEntry.path)}
+      startProblem={startProblem}
+      onStart={startFromTray}
+      onStale={staleFromTray}
+      onOpenDestination={openFromTray}
+      onMenuBarChange={handleMenuBarChange}
+    />
+    <ControlBridge host={{
+      root: status.root, get timer() { return timer.getApi(); }, enabled: plugins.timer,
+      allowComplete: settings.controlAllowComplete === true,
+      settings: () => openSettingsSection('timer'),
+      notes: plugins.periodic ? {
+        zone: calendarTimeZone, hidden: importRules.calendarOnlyCategories ?? [], editing: editingPath,
+        path: (period, date) => periodicNotes.get(periodKey(period, date)),
+        validate: (period, date, path, text) => assertPeriodicNote(path, text, period, date, periodic, recognition),
+        color: taskColor, open: openNote, known: texts, saved: noteSaved, refresh,
+      } : undefined,
+    }} />
+    <AgentAccessProvider key={status.root} host={{
+      context: agentContext, plugins, dayOf, links, library, habits: habitCatalog.habits, quests, categories,
+      metrics: features.checkIns.metrics, scales: dailyFacts.scales, exclusions: inheritedExclusions, get timer() { return timer.getApi().state; }, get clock() { return timer.getApi(); }, editing: editingPath, newDayText,
+      isPathDirty: (target: string) => {
+        if (target === editingPath || isNotePathBusy(target)) return true;
+        for (const t of ws.tabs) {
+          const v = currentView(t);
+          if (v.kind === 'unsaved' && v.path === target) return true;
+          if (v.kind === 'note' && v.path === target && v.editing === true) return true;
+          if (t.history.some((entry) => entry.kind === 'unsaved' && entry.path === target)) return true;
+        }
+        return false;
+      },
+      saved: indexSavedNote, upsertFile: upsertVaultFile, folders, refresh,
+      file: plan => runNoteAction(plan.action, plan.path, plan.name, plan.before),
+      open: result => {
+        if (result.openLanguage) openLanguage(result.openLanguage);
+        else if (result.openPath) {
+          if (result.openCbt) setAgentCbt({ path: result.openPath, token: Date.now(), start: result.startCbt });
+          openNote(result.openPath);
+        }
+      },
+      navigate: id => {
+        if (id === 'settings') { openSettingsSection('plugins'); return; }
+        const plugin = CORE_PLUGINS.find(p => p.id === id);
+        if (!plugin || !plugins[plugin.id]) throw new Error('Choose an enabled Core Plugin.');
+        if (['cbt', 'periodic', 'language'].includes(plugin.id)) throw new Error('Use start_cbt, open_period or open_language.');
+        const navigate = pluginCommands[plugin.id];
+        if (navigate) navigate();
+        else openSettingsSection(plugin.id);
+      },
+      openTarget: intent => {
+        if (intent.target === 'note' && intent.path) {
+          if (!texts.has(intent.path)) throw new Error('That note does not exist.');
+          openNote(intent.path);
+          return;
+        }
+        if (intent.target === 'base' && intent.path) {
+          if (!files.some((f) => f.path === intent.path && f.kind === 'base')) throw new Error('That Base does not exist.');
+          go({ kind: 'note', path: intent.path, ...(intent.view ? { baseView: intent.view } : {}) });
+          return;
+        }
+        if (intent.target === 'period' && intent.period && intent.dateIso) {
+          const targetDate = parseDate(intent.dateIso, 'YYYY-MM-DD') ?? now;
+          const existing = periodicNotes.get(periodKey(intent.period, targetDate));
+          if (!existing) throw new Error('That periodic note does not exist yet.');
+          openNote(existing);
+          return;
+        }
+        if (intent.target === 'library') { openLibrary(intent.tab ?? 'all'); return; }
+        if (intent.target === 'home') { go(HOME); return; }
+        if (intent.target === 'settings') { openSettingsSection('agents'); return; }
+        if (intent.target === 'calendar' || intent.target === 'quests' || intent.target === 'habits' || intent.target === 'statistics' || intent.target === 'graph') {
+          pluginCommands[intent.target]?.();
+        }
+      },
+      focusSearch: query => {
+        if (!plugins.search) throw new Error('Enable Search first.');
+        setLeftOpen(true);
+        setFinder({ mode: 'search', ...(query ? { initialQuery: query } : {}) });
+      },
+      showCapture: draft => {
+        if (captureOpen || captureBusy || captureDraft.text || captureDraft.url || captureDraft.urlTitle || captureDraft.files.length || captureDraft.mentions.length) {
+          throw new Error('Finish or discard the current Quick Entry draft first.');
+        }
+        setCaptureDraft({
+          ...createEmptyQuickEntryDraft(today()),
+          ...(draft.text ? { text: draft.text } : {}),
+          ...(draft.url ? { url: draft.url } : {}),
+          ...(draft.title ? { urlTitle: draft.title } : {}),
+        });
+        setCaptureError(undefined);
+        setCaptureOpen(true);
+      },
+    }}>
+    <PluginDisplayProvider value={pluginDisplay}><CategoryColors.Provider value={taskColor}>{mobileMode.isMobileShell ? (
+      <MobileShell
+        vaultName={status.name}
+        isNativeMobile={mobileMode.isNativeMobile}
+        files={files}
+        texts={texts}
+        habits={mobileHabits}
+        linkTargets={linkTargets}
+        resolvePeriodicPath={resolveMobilePeriodicPath}
+        onSavePeriodicNote={handleMobileSavePeriodic}
+        onSaveNote={handleMobileSaveNote}
+        onCreateNote={handleMobileCreateNote}
+        onOpenModuleView={handleMobileOpenModule}
+        onVaultChanged={(next) => {
+          setStatus(next);
+          void refresh();
+        }}
+        onSynced={() => void refresh()}
+        activeModuleTitle={view.kind === 'home' ? undefined : `${view.kind[0]?.toUpperCase() ?? ''}${view.kind.slice(1)}`}
+        featureContent={<AutosaveRecovery value={onAutosaveRecover}>{workspaceMainContent}</AutosaveRecovery>}
+      />
+    ) : (<div className={['app', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
+      onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
+      onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
+      {vaultPanel}
+      {wallpaper && <LiveWallpaper item={wallpaper} still={appearance.wallpaperStill} />}
+      {finder?.mode === 'recent' && <ErrorBoundary label="Recent files"><FileFinder mode="recent" root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} /></ErrorBoundary>}
+      {commandsOpen && <WorkspaceCommands commands={commands} onClose={() => setCommandsOpen(false)} />}
+      {captureOpen && (
+        <Suspense fallback={null}>
+          <QuickEntryDialog
+            draft={captureDraft}
+            onChange={setCaptureDraft}
+            onSubmit={submitQuickEntry}
+            onClose={() => setCaptureOpen(false)}
+            onPickFiles={() => void pickCaptureFiles()}
+            onDropFiles={(dropped) => void dropCaptureFiles(dropped)}
+            onClear={() => {
+              void captureDiscardBatch(captureDraft.batchId).catch(() => undefined);
+              setCaptureError(undefined);
+              setCaptureDraft(createEmptyQuickEntryDraft(now));
+            }}
+            vaultName={status.name}
+            files={files}
+            vaultTags={vaultTags}
+            isExcluded={isExcludedPath}
+            today={now}
+            busy={captureBusy}
+            error={captureError}
+          />
+        </Suspense>
+      )}
+      {activePendingClip && (
+        <ClipReviewDialog
+          key={activePendingClip.id}
+          clip={activePendingClip}
+          vaultName={vaultName}
+          defaultNoteFolder={defaultClipNoteFolder}
+          files={files}
+          busy={clipBusy}
+          error={clipError}
+          onReadClipboard={readClipClipboard}
+          onSave={savePendingClip}
+          onDiscard={discardPendingClip}
+        />
+      )}
+      {captureNotice && <CaptureToast notice={captureNotice} onDismiss={() => setCaptureNotice(undefined)} />}
+      {leftOpen && <Sidebar ref={sidebar} revealedFile={revealedFile}
+        searchPanel={finder?.mode === 'search' && plugins.search && <ErrorBoundary label="File search"><FileFinder key={status.root + ':' + (finder.folder ?? '') + ':' + (finder.initialQuery ?? '')} {...finder} focus={finder} history={ws.recentSearches}
+          onRemember={(query) => { if (query.length <= 2048) update((old) => ({ ...old, recentSearches: query ? [query, ...(old.recentSearches ?? []).filter((item) => item !== query)].slice(0, 10) : [] })); }}
+          exclusions={inheritedExclusions} root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)}
+          onOpen={(path, location) => {
+            if (location && /\.md$/i.test(path)) {
+              setSearchJump({ root: status.root, path, location });
+              go({ kind: 'note', path, editing: true });
+            } else {
+              setSearchJump(undefined);
+              openNote(path);
+            }
+          }} /></ErrorBoundary>}
+        currentView={view.kind}
+        onCommands={onSidebarCommands}
+        pluginDisplay={pluginDisplay}
+        plugins={plugins}
+        vaultName={status.name}
+        tree={tree}
+        selected={view.kind === 'note' ? view.path : undefined}
+        isFolderOpen={explorer.isOpen}
+        onToggleFolder={explorer.toggle}
+        onCollapseFolders={explorer.collapseAll}
+        onSearchFiles={plugins.search ? onSidebarSearchFiles : undefined}
+        onOpenNote={openNote}
+        onHome={onSidebarHome}
+        onNewNote={onSidebarNewNote}
+        folderParent={creationFolder(preferences.fileDefaults, 'folder', currentNote)}
+        onCreateFolder={createExplorerFolder}
+        onRevealFolder={revealExplorerFolder}
+        onRevealInFinder={onSidebarRevealInFinder}
+        onMoveNote={moveFromExplorer}
+        onNewBase={plugins.bases ? onSidebarNewBase : undefined}
+        onOpenFolder={onSidebarOpenFolder}
+        onSettings={onSidebarSettings}
+        onGraph={onSidebarGraph}
+        onCalendar={onSidebarCalendar}
+        onLibrary={onSidebarLibrary}
+        onQuests={onSidebarQuests}
+        onHabits={onSidebarHabits}
+        onStatistics={onSidebarStatistics}
+        onTriage={onSidebarTriage}
+        triageCount={triageItems.length}
+        onNoteMenu={onSidebarNoteMenu}
+        timer={plugins.timer && <SidebarTimerPill onOpen={onOpenTimerScreen} />}
+        calendar={
+          plugins.periodic && <Calendar
+            calendarEnabled={plugins.calendar}
+            month={month}
+            onMonthChange={setMonth}
+            has={calendarHas}
+            selected={view.kind === 'note' ? catalog.byPath.get(view.path) : undefined}
+            onOpen={openPeriodicOrSay}
+            onOpenCalendar={onSidebarCalendar}
+          />
+        }
+      />}
+      <div className="workspace" ref={workspaceRef}>
+        <TabBar
+          agentStatus={<AgentStatus />}
+          ws={ws}
+          onActivate={onTabActivate}
+          onClose={onTabClose}
+          onCloseOthers={onTabCloseOthers}
+          onPin={onTabPin}
+          onNewTab={newTab}
+          onBack={onTabBack}
+          onForward={onTabForward}
+          leftOpen={leftOpen}
+          onToggleLeft={toggleLeft}
+          rightOpen={right.open}
+          onToggleRight={toggleRight}
+        />
+        <TimerBreakToast
+          alert={breakAlert}
+          enabled={plugins.timer}
+          vault={vault}
+          focusToday={focusToday}
+          onDismiss={dismissBreakAlert}
+        />
+        <AutosaveRecovery value={onAutosaveRecover}>
+        <main className={view.kind === 'graph' ? 'main is-graph' : view.kind === 'settings' ? 'main is-preferences' : view.kind === 'calendar' ? 'main is-calendar' : 'main'} ref={main} onScroll={onMainScroll} inert={fileBusy}>
+          {workspaceMainContent}
         </main>
         </AutosaveRecovery>
       </div>
@@ -2911,7 +3027,7 @@ export function App() {
           }
         />
       )}
-    </div></CategoryColors.Provider></PluginDisplayProvider>
+    </div>)}</CategoryColors.Provider></PluginDisplayProvider>
     </AgentAccessProvider>
     </TimerProvider>
   );
