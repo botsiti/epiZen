@@ -17,6 +17,13 @@
 .agent-access-review summary { cursor: pointer; font-size: 13px; margin-bottom: 8px; }
 .agent-access-review .primary-button { margin-left: 8px; color: var(--on-accent); background: var(--accent); }
 
+.agent-instructions-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 20px; flex-wrap: wrap; }
+.agent-instructions-card strong { color: var(--text); font-size: 13px; font-weight: 600; }
+.agent-instructions-status { margin: 4px 0 0; font-size: 12px; color: var(--text-muted); }
+.agent-instructions-confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted); }
+.agent-instructions-confirm .primary-button { color: var(--on-accent); background: var(--accent); }
+.agent-instructions-note { margin: 8px 0 0; font-size: 12px; color: var(--text-muted); }
+
 .agent-client-card { display: grid; gap: 12px; padding: 20px; }
 .agent-client-controls { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .agent-client-controls label { display: grid; gap: 4px; color: var(--text-muted); font-size: 12px; }

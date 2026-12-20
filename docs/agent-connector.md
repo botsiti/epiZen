@@ -116,7 +116,14 @@ in-flight inline saves are tracked per path so agent writes never silently overw
   arrays (`format: "compact"`), and revision/query-bound opaque `cursor`s.
 - **`daily_digest`**: Single-day projection reusing Daily Activity and `dayOf` (tasks, habits,
   timestamped captures, created notes and Library activity in one bounded payload respecting
-  exclusions and disabled plugins).
+  exclusions and disabled plugins). Includes a compact `instructionsHash` hint whenever a
+  vault-root `AGENTS.md` exists so agents detect instruction changes without re-fetching it every turn.
+- **Vault-root `AGENTS.md` & `instructions`**: Create or restore a managed vault-root `AGENTS.md`
+  from **Settings → Agent access** (epiZen detects `Present (managed)`, `Present (custom)`, or
+  `Not created yet` via a lightweight marker and never silently overwrites custom instructions).
+  When present and not excluded, `epizen_read` (`op: "help"` / `"context"`) and `epizen_context`
+  auto-load `agentInstructions: { path, hash, content, truncated, totalBytes }` capped strictly at
+  8 KiB UTF-8, and `epizen_read` (`op: "instructions"`, optional `if_hash`) fetches or checks it on demand.
 - **`capture_to_daily`**: Appends a timestamped portable Markdown bullet to Daily Captures, freezing
   timestamp and destination at proposal time. Accepts text and validated HTTP(S) URLs only.
 - **`patch` / `batch`**: Applies 1 to 8 non-overlapping same-note edits (`replace_text`, `edit_section`,

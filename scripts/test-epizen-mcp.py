@@ -124,8 +124,64 @@ def test_v1_backward_compat():
     assert [c["tool"] for c in seen] == ["epizen_context"]
 
 
+def test_compact_agent_instructions_passthrough():
+    def exchange_with_instructions(msg):
+        if msg["tool"] == "epizen_profile":
+            return {"scope": "scope-I", "result": {"ok": True, "profile": "compact", "version": 2}}
+        op = msg["arguments"].get("op")
+        if op == "help":
+            return {
+                "scope": "scope-I",
+                "result": {
+                    "vault": "demo",
+                    "read": ["instructions", "daily_digest"],
+                    "agentInstructions": {
+                        "path": "AGENTS.md",
+                        "hash": "abc1234567890def",
+                        "content": "<!-- epizen-managed-agents-v1 -->\n# Demo",
+                        "truncated": False,
+                        "totalBytes": 42,
+                    },
+                },
+            }
+        if op == "daily_digest":
+            return {
+                "scope": "scope-I",
+                "result": {"date": "2026-12-12", "instructionsHash": "abc1234567890def", "tasks": []},
+            }
+        if op == "instructions":
+            if msg["arguments"].get("args", {}).get("if_hash") == "abc1234567890def":
+                return {"scope": "scope-I", "result": {"path": "AGENTS.md", "hash": "abc1234567890def", "unchanged": True}}
+            return {
+                "scope": "scope-I",
+                "result": {"path": "AGENTS.md", "hash": "abc1234567890def", "content": "# Demo", "truncated": False, "totalBytes": 6},
+            }
+        raise AssertionError(f"Unexpected call: {msg}")
+
+    s = epizen.Session(profile="compact", exchange_fn=exchange_with_instructions)
+    help_res = s.rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "epizen_read", "arguments": {"op": "help", "args": {}}
+    }})
+    help_body = json.loads(help_res["result"]["content"][0]["text"])
+    assert help_body["agentInstructions"]["path"] == "AGENTS.md"
+    assert help_body["agentInstructions"]["hash"] == "abc1234567890def"
+
+    digest_res = s.rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+        "name": "epizen_read", "arguments": {"op": "daily_digest", "args": {}}
+    }})
+    digest_body = json.loads(digest_res["result"]["content"][0]["text"])
+    assert digest_body["instructionsHash"] == "abc1234567890def"
+
+    unchanged_res = s.rpc({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
+        "name": "epizen_read", "arguments": {"op": "instructions", "args": {"if_hash": "abc1234567890def"}}
+    }})
+    unchanged_body = json.loads(unchanged_res["result"]["content"][0]["text"])
+    assert unchanged_body == {"path": "AGENTS.md", "hash": "abc1234567890def", "unchanged": True}
+
+
 if __name__ == "__main__":
     v1_len, c_len, pct = test_stdio_discovery_and_budgets()
     test_compact_positive_handshake_and_scope()
     test_v1_backward_compat()
+    test_compact_agent_instructions_passthrough()
     print(f"PASS epizen.py unit & stdio tests: v1={v1_len} chars, compact={c_len} chars (-{pct:.1%})")
