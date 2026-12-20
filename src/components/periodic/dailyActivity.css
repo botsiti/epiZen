@@ -13,82 +13,588 @@
   position: relative;
 }
 
-.activity-filter-wrap {
-  position: relative;
+/* The day in one quiet serif sentence, right under the header (a Day Mosaic touch). */
+.activity-summary {
+  margin: calc(var(--space-1) * -1) 0 var(--space-3);
+  max-width: 60ch;
+  color: var(--text-muted);
+  font-family: var(--font-display), 'Newsreader', Georgia, serif;
+  font-size: 17px;
+  font-style: italic;
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.activity-summary b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* Inline filter pills: only the kinds the day has. */
+.activity-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 var(--space-3);
+}
+
+.nav-chip.activity-pill {
   display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 11px;
+  font-size: 12.5px;
 }
 
-.activity-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 30;
-  min-width: 196px;
-  padding: var(--space-2);
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-md);
-  background: var(--surface-floating);
-  box-shadow: var(--shadow-floating);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.nav-chip.activity-pill[aria-pressed='true'] {
+  border-color: rgb(var(--accent-rgb) / 35%);
+  background: rgb(var(--accent-rgb) / 9%);
+  color: var(--accent);
 }
 
-.activity-popover-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.activity-popover-divider {
-  height: 1px;
-  margin: var(--space-1) 0;
-  background: var(--hairline-subtle);
-}
-
-.activity-popover-label {
-  padding: 4px 8px 2px;
+.activity-pill-count {
   color: var(--text-faint);
+  font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 600;
-  letter-spacing: var(--track-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-pill[aria-pressed='true'] .activity-pill-count {
+  color: rgb(var(--accent-rgb) / 75%);
+}
+
+.nav-chip.activity-pill:focus-visible,
+.activity-shelf-scroll:focus-visible,
+.activity-toast button:focus-visible,
+.activity-lightbox button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/*
+ * The visual shelf: cards at their true ratios standing on one hairline baseline. It scrolls
+ * sideways only; the page keeps its single vertical scroller. No backdrop blur on any card.
+ */
+.activity-shelf {
+  position: relative;
+  margin: 0 0 var(--space-3);
+}
+
+.activity-shelf::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 156px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--hairline-strong) 8%, var(--hairline-strong) 92%, transparent);
+  pointer-events: none;
+}
+
+.activity-shelf::after {
+  content: '';
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  top: 157px;
+  height: 12px;
+  background: linear-gradient(180deg, rgb(var(--scheme-shade, 0 0 0) / 22%), transparent);
+  pointer-events: none;
+}
+
+.activity-shelf-track {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  padding: 6px var(--space-2) 4px;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: var(--space-2);
+  scrollbar-width: none;
+}
+
+.activity-shelf-track::-webkit-scrollbar {
+  display: none;
+}
+
+.activity-shelf-track[data-fade-start] {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px, #000);
+  mask-image: linear-gradient(90deg, transparent, #000 28px, #000);
+}
+
+.activity-shelf-track[data-fade-end] {
+  -webkit-mask-image: linear-gradient(90deg, #000, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(90deg, #000, #000 calc(100% - 40px), transparent);
+}
+
+.activity-shelf-track[data-fade-start][data-fade-end] {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 40px), transparent);
+}
+
+.activity-shelf-card {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  scroll-snap-align: start;
+}
+
+.activity-shelf-stage {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  height: 150px;
+}
+
+.activity-shelf-media {
+  position: relative;
+  display: block;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--surface-recessed);
+  box-shadow: 0 14px 24px -14px rgb(var(--scheme-shade, 0 0 0) / 70%), inset 0 0 0 0.5px rgb(255 255 255 / 10%);
+  cursor: zoom-in;
+  transition: transform var(--dur-state) var(--ease-settle);
+}
+
+.activity-shelf-media.is-cover {
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.activity-shelf-media.is-photo {
+  min-width: 84px;
+  max-width: 300px;
+}
+
+@media (hover: hover) {
+  .activity-shelf-media:hover {
+    transform: translateY(-3px);
+  }
+}
+
+.activity-shelf-media:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.activity-shelf-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.activity-shelf-media.is-photo .activity-shelf-img {
+  width: auto;
+  max-width: 300px;
+}
+
+.activity-shelf-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 50%;
+  background: rgb(16 18 20 / 62%);
+  color: #f1efe9;
+  transition: transform var(--dur-state) var(--ease-settle);
+}
+
+.activity-shelf-play svg {
+  margin-left: 2px;
+}
+
+.activity-shelf-media:hover .activity-shelf-play {
+  transform: scale(1.06);
+}
+
+.activity-shelf-badge {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 62%);
+  color: #f1efe9;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+/* A video with no cached thumbnail: a calm card, never a network image. */
+.activity-video-card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 14%, var(--surface-recessed)), var(--surface-recessed));
+  text-align: left;
+}
+
+.activity-video-site {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
-.activity-popover-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press);
-}
-
-.activity-popover-item:hover,
-.activity-popover-item:focus-visible {
-  background: var(--surface-interactive-hover);
+.activity-video-title {
+  display: -webkit-box;
+  overflow: hidden;
+  padding-right: 8px;
   color: var(--text);
-  outline: none;
+  font-size: 13px;
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
-.activity-popover-item.is-selected {
-  color: var(--accent);
-  background: var(--surface-interactive);
+.activity-shelf-tools {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--hairline-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-floating);
+  box-shadow: var(--rim-specular-soft, none);
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.98);
+  transition: opacity var(--dur-fast) var(--ease-press), transform var(--dur-fast) var(--ease-press);
 }
 
-.activity-popover-count {
+.activity-shelf-card:hover .activity-shelf-tools,
+.activity-shelf-card:focus-within .activity-shelf-tools {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+@media (hover: none) {
+  .activity-shelf-tools {
+    opacity: 0.9;
+    pointer-events: auto;
+  }
+}
+
+.activity-shelf-card figcaption {
+  display: grid;
+  gap: 1px;
+  width: 0;
+  min-width: 100%;
+  padding-top: 10px;
+}
+
+.activity-shelf-title {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-shelf-meta {
+  overflow: hidden;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.activity-shelf-scroll {
+  position: absolute;
+  top: 67px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--hairline-subtle);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--palette-surface, #171a1d) 92%, var(--text) 8%);
+  box-shadow: var(--shadow-card);
+  color: var(--text-muted);
+  transition: color var(--dur-fast) var(--ease-press), border-color var(--dur-fast) var(--ease-press);
+}
+
+.activity-shelf-scroll:hover {
+  border-color: var(--hairline-strong);
+  color: var(--text);
+}
+
+.activity-shelf-scroll.is-start {
+  left: 2px;
+}
+
+.activity-shelf-scroll.is-end {
+  right: 2px;
+}
+
+.activity-shelf-editor .activity-editor {
+  margin: var(--space-2) 0 0;
+}
+
+/* The lightbox: one picture over a dark scrim, with its caption and actions in a bar below. */
+.activity-lightbox-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  background: rgb(6 7 8 / 86%);
+  animation: activity-fade-in var(--dur-state) var(--ease-press) both;
+}
+
+.activity-lightbox {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(880px, 100%);
+}
+
+.activity-lightbox-stage {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+.activity-lightbox-media {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--surface-recessed);
+  box-shadow: var(--shadow-dialog), inset 0 0 0 0.5px rgb(255 255 255 / 10%);
+}
+
+.activity-lightbox-media.is-video {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+}
+
+.activity-lightbox-img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 240px);
+  object-fit: contain;
+}
+
+.activity-lightbox-media.is-video .activity-lightbox-img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
+}
+
+.activity-lightbox-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin: -32px 0 0 -32px;
+  border: 1px solid rgb(255 255 255 / 24%);
+  border-radius: 50%;
+  background: rgb(16 18 20 / 66%);
+  color: #f1efe9;
+}
+
+.activity-lightbox-play svg {
+  margin-left: 3px;
+}
+
+.activity-lightbox-nav {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  margin-top: -19px;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 50%;
+  background: rgb(16 18 20 / 70%);
+  color: #f1efe9;
+}
+
+.activity-lightbox-nav.is-prev {
+  left: 8px;
+}
+
+.activity-lightbox-nav.is-next {
+  right: 8px;
+}
+
+.activity-lightbox-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--palette-surface, #171a1d) 94%, var(--text) 6%);
+  box-shadow: var(--shadow-dialog);
+}
+
+.activity-lightbox-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 200px;
+}
+
+.activity-lightbox-text p {
+  margin: 0;
+}
+
+.activity-lightbox-title {
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 19px;
+  line-height: 1.25;
+}
+
+.activity-lightbox-meta {
   color: var(--text-faint);
   font-family: var(--font-mono);
   font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
+}
+
+.activity-lightbox-caption {
+  color: var(--text-muted);
+  font-size: 13.5px;
+  white-space: pre-wrap;
+}
+
+.activity-lightbox-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The Undo toast: a solid pill at the bottom of the window with a 6-second bar. */
+.activity-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 7px 7px 7px 16px;
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--palette-surface, #171a1d) 94%, var(--text) 6%);
+  box-shadow: var(--shadow-dialog);
+  color: var(--text);
+  font-size: 13px;
+  transform: translateX(-50%);
+  animation: activity-toast-in 240ms var(--ease-popover) both;
+}
+
+.activity-toast-message {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-toast-note {
+  margin-left: 8px;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.activity-toast-undo {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: rgb(var(--accent-rgb) / 10%);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.activity-toast-undo:hover {
+  background: rgb(var(--accent-rgb) / 18%);
+}
+
+.activity-toast-close {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.activity-toast-close:hover {
+  color: var(--text);
+}
+
+.activity-toast-bar {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 2px;
+  height: 1.5px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0.45;
+  transform-origin: left;
+  animation: activity-toast-shrink var(--activity-toast-ms, 6s) linear forwards;
+}
+
+@keyframes activity-fade-in {
+  from { opacity: 0; }
+}
+
+@keyframes activity-toast-in {
+  from { opacity: 0; transform: translate(-50%, 6px) scale(0.98); }
+  to { opacity: 1; transform: translateX(-50%); }
+}
+
+@keyframes activity-toast-shrink {
+  to { transform: scaleX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-lightbox-layer,
+  .activity-toast { animation: none; }
+  .activity-shelf-media,
+  .activity-shelf-play { transition: none; }
 }
 
 .activity-list {
@@ -192,9 +698,8 @@
   outline-offset: 1px;
 }
 
-/* The inline capture editor and the delete question, set in place under their row. */
-.activity-editor,
-.activity-confirm {
+/* The inline capture editor, set in place under its row (or under the shelf). */
+.activity-editor {
   margin: 0 0 var(--space-2) 38px;
   padding: var(--space-3);
   border: 1px solid var(--hairline-subtle);
@@ -276,29 +781,13 @@
   font-size: 11.5px;
 }
 
-.activity-confirm p {
-  margin: 0;
-  color: var(--text);
-  font-size: 13px;
-}
-
-.activity-confirm-note {
-  color: var(--text-muted);
-}
-
-/* A muted clay red: a deliberate act, not an alarm. */
-.activity-confirm .primary-button.is-danger {
-  background: linear-gradient(180deg, #e8a49b, #d27d71);
-}
-
 @keyframes activity-editor-in {
   from { opacity: 0; transform: translateY(-2px); }
   to { opacity: 1; transform: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .activity-editor,
-  .activity-confirm { animation: none; }
+  .activity-editor { animation: none; }
 }
 
 .activity-mark {

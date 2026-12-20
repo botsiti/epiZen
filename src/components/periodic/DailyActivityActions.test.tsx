@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useMemo, useState } from 'react';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { VaultFile } from '../../lib/api';
-import { deleteCaptureFromNote, editCaptureInNote, type CaptureEdit, type CaptureRef } from '../../lib/captureEdits';
+import { editCaptureInNote, removeCaptureFromNote, restoreCaptureInNote, type CaptureEdit, type CaptureRef, type RemovedCapture } from '../../lib/captureEdits';
 import { projectDailyActivity } from '../../lib/dailyActivity';
 import { day } from '../../lib/dates';
 import { DailyActivitySection } from './DailyActivity';
@@ -57,13 +57,22 @@ function Harness({ initial = DAY, onText, fail, onNoteAction }: {
       vaultRoot="/vault"
       onOpenNote={vi.fn()}
       onEditCapture={(ref: CaptureRef, edit: CaptureEdit) => write((current) => editCaptureInNote(current, ref, edit))}
-      onDeleteCapture={(ref: CaptureRef) => write((current) => deleteCaptureFromNote(current, ref))}
+      onDeleteCapture={(ref: CaptureRef, onRemoved?: (removed: RemovedCapture) => void) => write((current) => {
+        const { text: next, removed } = removeCaptureFromNote(current, ref);
+        onRemoved?.(removed);
+        return next;
+      })}
+      onRestoreCapture={(removed: RemovedCapture) => write((current) => restoreCaptureInNote(current, removed))}
       onNoteAction={onNoteAction}
     />
   );
 }
 
 const rowOf = (title: string) => screen.getByRole('button', { name: title }).closest('li')!;
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('Activity row actions', () => {
   it('replaces the web view menu with epiZen’s own on a right-click', async () => {
@@ -73,7 +82,7 @@ describe('Activity row actions', () => {
     const shown = fireEvent.contextMenu(within(row).getByRole('button', { name: 'Release notes' }), { clientX: 120, clientY: 80 });
     expect(shown).toBe(false);
     const menu = screen.getByTestId('activity-menu');
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Edit…', 'Open link', 'Copy URL', 'Delete…']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Edit…', 'Open link', 'Copy URL', 'Delete']);
     expect(menu).toHaveAttribute('aria-label', 'Actions for Release notes');
     await user.keyboard('{Escape}');
     expect(screen.queryByTestId('activity-menu')).toBeNull();
@@ -158,22 +167,55 @@ describe('Activity row actions', () => {
     expect(onText).not.toHaveBeenCalled();
   });
 
-  it('deletes a capture after asking, leaving its neighbours and the note around it intact', async () => {
+  it('deletes a capture at once, leaving its neighbours intact, and Undo puts its exact lines back', async () => {
     const user = userEvent.setup();
     const texts: string[] = [];
     render(<Harness onText={(text) => texts.push(text)} />);
     await user.click(within(rowOf('Release notes')).getByRole('button', { name: 'Delete Release notes' }));
-    const confirm = screen.getByTestId('activity-delete-confirm');
-    expect(within(confirm).getByRole('button', { name: 'Cancel' })).toHaveFocus();
-    await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
-    expect(texts).toEqual([]);
-
-    fireEvent.contextMenu(rowOf('Release notes'), { clientX: 10, clientY: 10 });
-    await user.click(screen.getByRole('menuitem', { name: 'Delete…' }));
-    await user.click(screen.getByTestId('activity-delete-confirm-button'));
     expect(texts).toEqual([DAY.replace(`${LINK}\n  worth a second read\n`, '')]);
     expect(screen.queryByRole('button', { name: 'Release notes' })).toBeNull();
     expect(rowOf('test')).toBeInTheDocument();
+    expect(screen.getByTestId('activity-toast')).toHaveTextContent('Deleted Release notes');
+    expect(screen.getByTestId('activity-live-region')).toHaveTextContent('Deleted Release notes from the daily note.');
+
+    await user.click(screen.getByTestId('activity-undo'));
+    expect(texts[1]).toBe(DAY);
+    expect(rowOf('Release notes')).toBeInTheDocument();
+    expect(screen.queryByTestId('activity-toast')).toBeNull();
+    expect(screen.getByTestId('activity-live-region')).toHaveTextContent('Restored Release notes.');
+
+    // The menu deletes the same way.
+    fireEvent.contextMenu(rowOf('Release notes'), { clientX: 10, clientY: 10 });
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    expect(texts[2]).toBe(DAY.replace(`${LINK}\n  worth a second read\n`, ''));
+  });
+
+  it('notes a capture’s files stay in the vault, and a refused delete keeps the row and says why', async () => {
+    const user = userEvent.setup();
+    const photo = '- 08:12 ![[_attachments/harbour.jpg]] [captured:: 2026-12-19T08:12:00+00:00] ^cap-cccccccccccc';
+    const withPhoto = DAY.replace(WORDS, `${WORDS}\n${photo}`);
+    const { unmount } = render(<Harness initial={withPhoto} />);
+    await user.click(screen.getByRole('button', { name: 'Delete harbour.jpg' }));
+    expect(screen.getByTestId('activity-toast')).toHaveTextContent('Its files stay in your vault');
+    unmount();
+
+    render(<Harness fail="The note changed on disk." />);
+    await user.click(within(rowOf('test')).getByRole('button', { name: 'Delete test' }));
+    expect(rowOf('test')).toBeInTheDocument();
+    expect(screen.getByTestId('activity-toast')).toHaveTextContent('The note changed on disk.');
+    expect(screen.queryByTestId('activity-undo')).toBeNull();
+  });
+
+  it('offers Undo for six seconds only', async () => {
+    vi.useFakeTimers();
+    render(<Harness />);
+    fireEvent.click(within(rowOf('test')).getByRole('button', { name: 'Delete test' }));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByTestId('activity-undo')).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(5900); });
+    expect(screen.getByTestId('activity-undo')).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(screen.queryByTestId('activity-toast')).toBeNull();
   });
 
   it('offers a created note honest note actions, through the app’s confirming dialogs', async () => {

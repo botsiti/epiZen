@@ -38,7 +38,7 @@ const spec = (text: string): PeriodicSpec => ({
   activity: projectDailyActivity({ date: DATE, dayPath: PATH, dayText: text, files: [{ path: PATH, kind: 'note' }], texts: new Map(), libraryEnabled: false, timeZone: 'UTC' }),
 });
 
-it('edits and deletes Daily Note captures through the note’s checked write path', async () => {
+it('edits, deletes and restores Daily Note captures through the note’s checked write path', async () => {
   disk.notes.set(PATH, TEXT);
   const user = userEvent.setup();
   const onSaved = vi.fn();
@@ -61,7 +61,11 @@ it('edits and deletes Daily Note captures through the note’s checked write pat
   rerender(view(edited));
 
   await user.click(within(screen.getByTestId('daily-activity')).getByRole('button', { name: 'Delete Release notes' }));
-  await user.click(screen.getByTestId('activity-delete-confirm-button'));
   await waitFor(() => expect(disk.notes.get(PATH)).toBe(edited.replace(`${LINK}\n`, '')));
   expect(onSaved).toHaveBeenLastCalledWith(PATH, edited.replace(`${LINK}\n`, ''));
+
+  // Undo writes the exact capture back through the same checked path.
+  await user.click(screen.getByTestId('activity-undo'));
+  await waitFor(() => expect(disk.notes.get(PATH)).toBe(edited));
+  expect(onSaved).toHaveBeenLastCalledWith(PATH, edited);
 });

@@ -284,11 +284,72 @@ export function editCaptureInNote(text: string, ref: CaptureRef, edit: CaptureEd
  * neighbours and the rest of the note as they were. Linked attachment files stay in the vault.
  */
 export function deleteCaptureFromNote(text: string, ref: CaptureRef): string {
+  return removeCaptureFromNote(text, ref).text;
+}
+
+/** What Undo needs to put a deleted capture back exactly: its lines as written and where they were. */
+export interface RemovedCapture {
+  blockId?: string;
+  /** The line its bullet was on. */
+  line: number;
+  /** Its bullet and indented lines, without line endings. */
+  lines: string[];
+  /** A blank line went with it, where two blank lines met. */
+  joinedBlank: boolean;
+}
+
+/** {@link deleteCaptureFromNote}, also returning what {@link restoreCaptureInNote} needs to undo it. */
+export function removeCaptureFromNote(text: string, ref: CaptureRef): { text: string; removed: RemovedCapture } {
   const { lines, join } = noteLinesOf(text);
   const { line, count } = locate(lines, ref);
+  const removedLines = lines.slice(line, line + count);
   const next = [...lines];
   next.splice(line, count);
   // Two blank lines meeting where the capture was become one (the note's final newline is not a line).
-  if (line > 0 && line < next.length - 1 && !next[line - 1]!.trim() && !next[line]!.trim()) next.splice(line, 1);
+  let joinedBlank = false;
+  if (line > 0 && line < next.length - 1 && !next[line - 1]!.trim() && !next[line]!.trim()) {
+    next.splice(line, 1);
+    joinedBlank = true;
+  }
+  const blockId = splitBullet(removedLines[0]!).blockId;
+  return { text: join(next), removed: { ...(blockId ? { blockId } : {}), line, lines: removedLines, joinedBlank } };
+}
+
+/**
+ * Puts a deleted capture back under `### Captures`, byte for byte. Where the note is as the delete
+ * left it, the capture returns to its own line (with the blank line it took); if the note changed
+ * since, it returns to that line while it is still between captures, else after the last capture.
+ * A capture that is already back is left alone. Everything else in the note stays as it was.
+ */
+export function restoreCaptureInNote(text: string, removed: RemovedCapture): string {
+  const { lines, join } = noteLinesOf(text);
+  const sections = dailySections(lines);
+  if (sections.frontmatter || sections.unfinished) {
+    throw new Error('This note has an unfinished frontmatter block, code fence or comment. Fix it in source view first.');
+  }
+  if (!sections.captures.length || !removed.lines.length) {
+    throw new Error('This note no longer has a Captures heading, so the capture can’t go back.');
+  }
+  const raw = removed.lines.join('\n');
+  for (const span of sections.captures) {
+    for (let i = span.start; i < span.end; i++) {
+      if (!/^-[ \t]+/.test(lines[i] ?? '')) continue;
+      const same = removed.blockId
+        ? splitBullet(lines[i]!).blockId === removed.blockId
+        : lines.slice(i, i + removed.lines.length).join('\n') === raw;
+      if (same) return text;
+    }
+  }
+  const home = sections.captures.find((span) => removed.line >= span.start && removed.line <= span.end);
+  const next = [...lines];
+  if (home && !CONTINUATION.test(lines[removed.line] ?? '')) {
+    const blankBack = removed.joinedBlank && !lines[removed.line - 1]?.trim() && Boolean(lines[removed.line]?.trim());
+    next.splice(removed.line, 0, ...removed.lines, ...(blankBack ? [''] : []));
+    return join(next);
+  }
+  const span = sections.captures[0]!;
+  let at = span.start;
+  for (let i = span.start; i < span.end; i++) if (lines[i]?.trim()) at = i + 1;
+  next.splice(at, 0, ...removed.lines);
   return join(next);
 }

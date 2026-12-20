@@ -1,11 +1,14 @@
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { openExternalUrl, revealFile } from '../../lib/api';
-import type { CaptureEdit, CaptureRef } from '../../lib/captureEdits';
+import type { CaptureEdit, CaptureRef, RemovedCapture } from '../../lib/captureEdits';
 import {
-  filterDailyActivity,
+  activityFilterOptions,
+  activityKindCounts,
+  daySummary,
+  filterActivityByKind,
   hiddenActivitySummary,
-  type ActivityFilter,
   type ActivityItem,
+  type ActivityKindFilter,
   type DailyActivityProjection,
 } from '../../lib/dailyActivity';
 import type { MediaKind } from '../../lib/library';
@@ -13,12 +16,26 @@ import { ErrorBoundary } from '../ErrorBoundary';
 import { KindMark } from '../library/marks';
 import { VaultImage } from '../VaultImage';
 import { FileMenu, type FileMenuAction } from '../workspace/FileMenu';
-import { CaptureDeleteConfirm, CaptureEditor } from './ActivityEditor';
+import { CaptureEditor } from './ActivityEditor';
+import { ActivityLightbox, ActivityShelf, ActivityToast, type ActivityToastState } from './ActivityShelf';
+import { lightboxEntries, onShelf, type LightboxEntry } from './shelfModel';
 import { Section } from './parts';
 import './dailyActivity.css';
 
 const INITIAL_LIMIT = 6;
+
+let toastIds = 0;
+const nextToastId = () => (toastIds += 1);
 const BATCH_SIZE = 12;
+
+const PILL_LABEL: Record<ActivityKindFilter, string> = {
+  all: 'All',
+  photo: 'Photos',
+  video: 'Videos',
+  clip: 'Clips',
+  library: 'Library',
+  note: 'Notes',
+};
 
 interface Props {
   projection?: DailyActivityProjection;
@@ -29,7 +46,8 @@ interface Props {
   sectionId?: string;
   compactHeader?: boolean;
   onEditCapture?: (capture: CaptureRef, edit: CaptureEdit) => Promise<string | undefined>;
-  onDeleteCapture?: (capture: CaptureRef) => Promise<string | undefined>;
+  onDeleteCapture?: (capture: CaptureRef, onRemoved?: (removed: RemovedCapture) => void) => Promise<string | undefined>;
+  onRestoreCapture?: (removed: RemovedCapture) => Promise<string | undefined>;
   onNoteAction?: (path: string, action: 'rename' | 'delete' | 'reveal') => void;
 }
 
@@ -156,64 +174,47 @@ function LeadingMark({ item }: { item: ActivityItem }) {
   );
 }
 
-function filterLabel(filter: ActivityFilter): string | undefined {
-  if (filter.category === 'all') return undefined;
-  if (filter.category === 'shared') return 'Shared';
-  if (filter.category === 'note') return 'Notes';
-  if (filter.libraryAction === 'logged') return 'Library · Logged';
-  if (filter.libraryAction === 'added') return 'Library · Added';
-  return 'Library';
+function OpenIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5" />
+    </svg>
+  );
 }
 
-function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, focusToken, sectionId, onEditCapture, onDeleteCapture, onNoteAction }: Props) {
-  const [filter, setFilter] = useState<ActivityFilter>({ category: 'all' });
-  const [filterOpen, setFilterOpen] = useState(false);
+function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, focusToken, sectionId, onEditCapture, onDeleteCapture, onRestoreCapture, onNoteAction }: Props) {
+  const [kind, setKind] = useState<ActivityKindFilter>('all');
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_LIMIT);
   const [expandedId, setExpandedId] = useState<string>();
   const [statusMessage, setStatusMessage] = useState('');
-  // One row at a time is edited, asked about, or has its menu open.
+  // One row at a time is edited or has its menu open.
   const [editingId, setEditingId] = useState<string>();
-  const [deletingId, setDeletingId] = useState<string>();
   const [menu, setMenu] = useState<{ id: string; x: number; y: number; returnFocus?: HTMLElement }>();
-  const filterButtonRef = useRef<HTMLButtonElement>(null);
-  const filterWrapRef = useRef<HTMLDivElement>(null);
+  const [lightbox, setLightbox] = useState<{ index: number; returnFocus?: HTMLElement }>();
+  const [toast, setToast] = useState<ActivityToastState>();
   const sectionRef = useRef<HTMLDivElement>(null);
   const inspectRefs = useRef(new Map<string, HTMLButtonElement | null>());
-  const popoverId = useId();
 
   useEffect(() => {
     if (!focusToken) return;
     sectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   }, [focusToken]);
 
-  useEffect(() => {
-    if (!filterOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (!filterWrapRef.current?.contains(event.target as Node)) setFilterOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setFilterOpen(false);
-        filterButtonRef.current?.focus();
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [filterOpen]);
-
   const items = useMemo(() => projection?.items ?? [], [projection]);
-  const filtered = useMemo(() => filterDailyActivity(items, filter), [items, filter]);
-  const visible = useMemo(() => filtered.slice(0, visibleLimit), [filtered, visibleLimit]);
-  const activeFilterName = filterLabel(filter);
-  const moreLabel = hiddenActivitySummary(filtered, visible.length);
+  const counts = useMemo(() => activityKindCounts(items), [items]);
+  const options = useMemo(() => activityFilterOptions(counts), [counts]);
+  // A filter whose rows have all gone falls back to the whole day.
+  const activeKind: ActivityKindFilter = options.includes(kind) ? kind : 'all';
+  const summary = useMemo(() => daySummary(items), [items]);
+  const filtered = useMemo(() => filterActivityByKind(items, activeKind), [items, activeKind]);
+  const shelfItems = useMemo(() => filtered.filter(onShelf), [filtered]);
+  const ledgerItems = useMemo(() => filtered.filter((item) => !onShelf(item)), [filtered]);
+  const entries = useMemo(() => lightboxEntries(shelfItems), [shelfItems]);
+  const visible = useMemo(() => ledgerItems.slice(0, visibleLimit), [ledgerItems, visibleLimit]);
+  const moreLabel = hiddenActivitySummary(ledgerItems, visible.length);
 
-  const counts = projection?.counts ?? { all: 0, shared: 0, note: 0, library: 0 };
-  const noteCount = activeFilterName
-    ? `${filtered.length} of ${counts.all} · ${activeFilterName}`
+  const noteCount = activeKind !== 'all'
+    ? `${filtered.length} of ${counts.all}`
     : counts.all > 0
       ? String(counts.all)
       : undefined;
@@ -257,19 +258,63 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
   const deletable = (item: ActivityItem) => Boolean(item.capture && onDeleteCapture);
 
   const startEdit = (item: ActivityItem) => {
-    setDeletingId(undefined);
     setExpandedId(undefined);
+    setLightbox(undefined);
     setEditingId(item.id);
-  };
-
-  const askDelete = (item: ActivityItem) => {
-    setEditingId(undefined);
-    setExpandedId(undefined);
-    setDeletingId(item.id);
   };
 
   const backToRow = (item: ActivityItem) => {
     queueMicrotask(() => inspectRefs.current.get(item.id)?.focus({ preventScroll: true }));
+  };
+
+  const dismissToast = useCallback(() => setToast(undefined), []);
+
+  /**
+   * Takes a capture out of the daily note at once, and offers Undo for a few seconds: Undo puts its
+   * exact lines back where they were. Linked files are never touched, so they stay in the vault.
+   */
+  const deleteNow = async (item: ActivityItem) => {
+    if (!item.capture || !onDeleteCapture) return;
+    setEditingId(undefined);
+    setExpandedId(undefined);
+    setLightbox(undefined);
+    let removed: RemovedCapture | undefined;
+    let problem: string | undefined;
+    try {
+      problem = await onDeleteCapture(item.capture.ref, (taken) => { removed = taken; });
+    } catch (err) {
+      problem = err instanceof Error ? err.message : String(err);
+    }
+        if (problem) {
+      setStatusMessage(problem);
+      setToast({ id: nextToastId(), message: `${item.title} wasn’t deleted. ${problem}` });
+      return;
+    }
+    setStatusMessage(`Deleted ${item.title} from the daily note.`);
+    const taken = removed;
+    setToast({
+      id: nextToastId(),
+      message: `Deleted ${item.title}`,
+      ...(item.attachments?.length ? { note: 'Its files stay in your vault' } : {}),
+      ...(taken && onRestoreCapture
+        ? {
+            onUndo: () => {
+              setToast(undefined);
+              void onRestoreCapture(taken).then(
+                (failed) => {
+                  if (!failed) {
+                    setStatusMessage(`Restored ${item.title}.`);
+                    return;
+                  }
+                                    setStatusMessage(failed);
+                  setToast({ id: nextToastId(), message: `${item.title} couldn’t be restored. ${failed}` });
+                },
+                () => undefined,
+              );
+            },
+          }
+        : {}),
+    });
   };
 
   /**
@@ -285,7 +330,7 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
     const copy: FileMenuAction[] = [{ label: item.url ? 'Copy URL' : 'Copy link', run: () => void copyReference(item) }];
     if (item.path && vaultRoot) copy.push({ label: 'Reveal in Finder', run: () => void revealInFinder(item.path!) });
     const change: FileMenuAction[] = [];
-    if (deletable(item)) change.push({ label: 'Delete…', run: () => askDelete(item) });
+    if (deletable(item)) change.push({ label: 'Delete', run: () => void deleteNow(item) });
     else if (item.category === 'note' && item.verb === 'Created' && item.path && onNoteAction) {
       change.push({ label: 'Rename note…', run: () => onNoteAction(item.path!, 'rename') });
       change.push({ label: 'Delete note…', run: () => onNoteAction(item.path!, 'delete') });
@@ -298,7 +343,7 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
       // Text fields keep the system's own copy and paste menu.
       if ((event.target as HTMLElement).closest('input, textarea')) return;
       event.preventDefault();
-      setMenu({ id: item.id, x: event.clientX, y: event.clientY, returnFocus: inspectRefs.current.get(item.id) ?? undefined });
+      setMenu({ id: item.id, x: event.clientX, y: event.clientY, returnFocus: inspectRefs.current.get(item.id) ?? (event.target as HTMLElement) });
       return;
     }
     const rect = event.currentTarget.getBoundingClientRect();
@@ -307,96 +352,44 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
 
   const menuItem = menu ? items.find((item) => item.id === menu.id) : undefined;
 
-  const selectFilter = (next: ActivityFilter) => {
-    setFilter(next);
+  const selectKind = (next: ActivityKindFilter) => {
+    setKind(next);
     setVisibleLimit(INITIAL_LIMIT);
     setExpandedId(undefined);
-    if (next.category !== 'library') {
-      setFilterOpen(false);
-      filterButtonRef.current?.focus();
-    }
   };
 
-  const headerActions = (
+  const openEntry = (entry: LightboxEntry) => {
+    if (entry.item.shareKind === 'video' || !entry.image) void openPrimary({ ...entry.item, path: undefined });
+    else onOpenNote(entry.image);
+  };
+
+  const closeLightbox = useCallback(() => setLightbox(undefined), []);
+  const stepLightbox = useCallback((index: number) => setLightbox((current) => (current ? { ...current, index } : current)), []);
+
+  const shelfEditing = editingId ? shelfItems.find((item) => item.id === editingId) : undefined;
+
+  const editorFor = (item: ActivityItem) => item.capture && onEditCapture && (
+    <CaptureEditor
+      key={item.capture.ref.raw}
+      fields={item.capture.fields}
+      onCancel={() => { setEditingId(undefined); backToRow(item); }}
+      onSave={async (edit) => {
+        const problem = await onEditCapture(item.capture!.ref, edit);
+        if (!problem) {
+          setEditingId(undefined);
+          setStatusMessage(`Saved ${item.title}.`);
+          backToRow(item);
+        }
+        return problem;
+      }}
+    />
+  );
+
+  const headerActions = onAddCapture && (
     <div className="activity-actions">
-      {counts.all > 0 && (
-        <div className="activity-filter-wrap" ref={filterWrapRef}>
-          <button
-            ref={filterButtonRef}
-            type="button"
-            className={activeFilterName ? 'nav-chip is-action' : 'nav-chip'}
-            aria-haspopup="menu"
-            aria-expanded={filterOpen}
-            aria-controls={filterOpen ? popoverId : undefined}
-            data-testid="activity-filter-button"
-            onClick={() => setFilterOpen((open) => !open)}
-          >
-            {activeFilterName ? `Filter: ${activeFilterName}` : 'Filter'}
-          </button>
-          {filterOpen && (
-            <div id={popoverId} className="activity-popover" role="menu" aria-label="Filter activity" data-testid="activity-filter-menu">
-              <div className="activity-popover-group">
-                {(
-                  [
-                    ['all', 'All', counts.all],
-                    ['shared', 'Shared', counts.shared],
-                    ['note', 'Notes', counts.note],
-                    ['library', 'Library', counts.library],
-                  ] as const
-                ).map(([key, label, count]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={filter.category === key}
-                    className={filter.category === key ? 'activity-popover-item is-selected' : 'activity-popover-item'}
-                    onClick={() => selectFilter(key === 'library' ? { category: 'library', libraryAction: 'all' } : { category: key })}
-                  >
-                    <span>{label}</span>
-                    <span className="activity-popover-count">{count}</span>
-                  </button>
-                ))}
-              </div>
-              {filter.category === 'library' && (
-                <>
-                  <div className="activity-popover-divider" />
-                  <span className="activity-popover-label">Library kind</span>
-                  <div className="activity-popover-group">
-                    {(
-                      [
-                        ['all', 'All Library'],
-                        ['logged', 'Logged'],
-                        ['added', 'Added'],
-                      ] as const
-                    ).map(([mode, label]) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={(filter.libraryAction ?? 'all') === mode}
-                        className={(filter.libraryAction ?? 'all') === mode ? 'activity-popover-item is-selected' : 'activity-popover-item'}
-                        onClick={() => {
-                          setFilter({ category: 'library', libraryAction: mode });
-                          setVisibleLimit(INITIAL_LIMIT);
-                          setFilterOpen(false);
-                          filterButtonRef.current?.focus();
-                        }}
-                      >
-                        <span>{label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-      {onAddCapture && (
-        <button type="button" className="nav-chip is-action" data-testid="activity-add-button" onClick={onAddCapture}>
-          + Add
-        </button>
-      )}
+      <button type="button" className="nav-chip is-action" data-testid="activity-add-button" onClick={onAddCapture}>
+        + Add
+      </button>
     </div>
   );
 
@@ -406,18 +399,64 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
         <div className="sr-only" aria-live="polite" data-testid="activity-live-region">
           {statusMessage}
         </div>
+        {summary && (
+          <p className="activity-summary" data-testid="activity-summary">
+            {summary.lead}{' '}
+            {summary.parts.map((part, index) => (
+              <span key={part}>
+                {index > 0 && (index === summary.parts.length - 1 ? ' and ' : ', ')}
+                <b>{part}</b>
+              </span>
+            ))}
+            .
+          </p>
+        )}
+        {options.length > 0 && (
+          <div className="activity-pills" role="group" aria-label="Filter activity" data-testid="activity-filter-pills">
+            {options.map((option) => (
+              <button
+                key={option}
+                type="button"
+                className="nav-chip activity-pill"
+                aria-pressed={activeKind === option}
+                data-kind={option}
+                onClick={() => selectKind(option)}
+              >
+                {PILL_LABEL[option]}
+                <span className="activity-pill-count">{counts[option]}</span>
+              </button>
+            ))}
+          </div>
+        )}
         {projection?.ambiguousCaptureHeadings && (
           <p className="activity-empty" role="status">
             This note has more than one Captures heading. Review it in source view before automatic capture writes.
           </p>
         )}
-        {filtered.length === 0 ? (
-          activeFilterName ? (
-            <p className="activity-empty" data-testid="activity-empty-filtered">
-              No {activeFilterName.toLowerCase()} activity on this day.
-            </p>
-          ) : null
-        ) : (
+        {shelfItems.length > 0 && (
+          <ActivityShelf
+            items={shelfItems}
+            icons={{ edit: <PencilIcon />, remove: <TrashIcon />, open: <OpenIcon /> }}
+            actions={{
+              view: (item, opener) => {
+                const index = entries.findIndex((entry) => entry.item.id === item.id);
+                if (index >= 0) setLightbox({ index, returnFocus: opener });
+              },
+              open: (item) => void openPrimary(item.category === 'shared' && item.shareKind === 'video' ? { ...item, path: undefined } : item),
+              ...(onEditCapture ? { edit: startEdit } : {}),
+              ...(onDeleteCapture ? { remove: (item: ActivityItem) => void deleteNow(item) } : {}),
+              menu: (item, event) => openMenu(item, event),
+            }}
+          >
+            {shelfEditing && <div className="activity-shelf-editor">{editorFor(shelfEditing)}</div>}
+          </ActivityShelf>
+        )}
+        {filtered.length === 0 && activeKind !== 'all' && (
+          <p className="activity-empty" data-testid="activity-empty-filtered">
+            No {PILL_LABEL[activeKind].toLowerCase()} on this day.
+          </p>
+        )}
+        {ledgerItems.length > 0 && (
           <>
             <ul className="activity-list" data-testid="activity-list">
               {visible.map((item) => {
@@ -428,7 +467,7 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
                   <li key={item.id} className="activity-entry" data-testid="activity-row" data-category={item.category}
                     onContextMenu={(event) => openMenu(item, event)}>
                     <div
-                      className={['activity-row', isExpanded && 'is-expanded', (editingId === item.id || deletingId === item.id) && 'is-active'].filter(Boolean).join(' ')}
+                      className={['activity-row', isExpanded && 'is-expanded', editingId === item.id && 'is-active'].filter(Boolean).join(' ')}
                       onKeyDown={(event) => {
                         if (event.key === ' ' && event.target === event.currentTarget) {
                           event.preventDefault();
@@ -474,7 +513,7 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
                         )}
                         {deletable(item) && (
                           <button type="button" className="activity-row-action is-danger" aria-label={`Delete ${item.title}`} title="Delete"
-                            onClick={() => askDelete(item)} data-testid="activity-delete-button">
+                            onClick={() => void deleteNow(item)} data-testid="activity-delete-button">
                             <TrashIcon />
                           </button>
                         )}
@@ -527,6 +566,7 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
                       >
                         <p className="activity-detail-title">{item.title}</p>
                         {item.caption && <p className="activity-detail-caption">{item.caption}</p>}
+                        {item.excerpt && <p className="activity-detail-caption" data-testid="activity-excerpt">{item.excerpt}</p>}
                         {item.fileKind === 'image' && item.path && (
                           <VaultImage path={item.path} alt={item.title} className="activity-detail-preview" />
                         )}
@@ -585,44 +625,14 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
                             </button>
                           )}
                           {deletable(item) && (
-                            <button type="button" className="activity-detail-action is-danger" onClick={() => askDelete(item)}>
+                            <button type="button" className="activity-detail-action is-danger" onClick={() => void deleteNow(item)}>
                               Delete
                             </button>
                           )}
                         </div>
                       </div>
                     )}
-                    {editingId === item.id && item.capture && onEditCapture && (
-                      <CaptureEditor
-                        key={item.capture.ref.raw}
-                        fields={item.capture.fields}
-                        onCancel={() => { setEditingId(undefined); backToRow(item); }}
-                        onSave={async (edit) => {
-                          const problem = await onEditCapture(item.capture!.ref, edit);
-                          if (!problem) {
-                            setEditingId(undefined);
-                            setStatusMessage(`Saved ${item.title}.`);
-                            backToRow(item);
-                          }
-                          return problem;
-                        }}
-                      />
-                    )}
-                    {deletingId === item.id && item.capture && onDeleteCapture && (
-                      <CaptureDeleteConfirm
-                        title={item.title}
-                        files={Boolean(item.attachments?.length)}
-                        onCancel={() => { setDeletingId(undefined); backToRow(item); }}
-                        onConfirm={async () => {
-                          const problem = await onDeleteCapture(item.capture!.ref);
-                          if (!problem) {
-                            setDeletingId(undefined);
-                            setStatusMessage(`Deleted ${item.title} from the daily note.`);
-                          }
-                          return problem;
-                        }}
-                      />
-                    )}
+                    {editingId === item.id && editorFor(item)}
                   </li>
                 );
               })}
@@ -664,6 +674,19 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
           onClose={() => setMenu(undefined)}
         />
       )}
+      {lightbox && entries.length > 0 && (
+        <ActivityLightbox
+          entries={entries}
+          index={Math.min(lightbox.index, entries.length - 1)}
+          onIndex={stepLightbox}
+          onClose={closeLightbox}
+          onOpen={openEntry}
+          returnFocus={lightbox.returnFocus}
+          {...(onEditCapture ? { onEdit: (item: ActivityItem) => { if (editable(item)) startEdit(item); } } : {})}
+          {...(onDeleteCapture ? { onDelete: (item: ActivityItem) => void deleteNow(item) } : {})}
+        />
+      )}
+      {toast && <ActivityToast key={toast.id} toast={toast} onDismiss={dismissToast} />}
     </div>
   );
 }

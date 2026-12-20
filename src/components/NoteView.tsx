@@ -38,7 +38,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { LessonNotePage } from './language/LessonNotePage';
 import { StudyNotePage } from './language/StudyNotePage';
 import { isLanguageLessonNote, isLanguageStudyNote, upsertDailyNoteLanguageLink } from '../lib/language/markdown';
-import { deleteCaptureFromNote, editCaptureInNote } from '../lib/captureEdits';
+import { editCaptureInNote, removeCaptureFromNote, restoreCaptureInNote } from '../lib/captureEdits';
 import type { LanguageAiConfig } from '../lib/language/ai';
 import type { LanguageSettings } from '../lib/language/types';
 
@@ -334,7 +334,12 @@ export function NoteView(props: ViewProps) {
       onOpenSettings,
       onAddCapture,
       onEditCapture: (capture, edit) => new Promise((settle) => change((text) => editCaptureInNote(text, capture, edit), undefined, undefined, settle)),
-      onDeleteCapture: (capture) => new Promise((settle) => change((text) => deleteCaptureFromNote(text, capture), undefined, undefined, settle)),
+      onDeleteCapture: (capture, onRemoved) => new Promise((settle) => change((text) => {
+        const { text: next, removed } = removeCaptureFromNote(text, capture);
+        onRemoved?.(removed);
+        return next;
+      }, undefined, undefined, settle)),
+      onRestoreCapture: (removed) => new Promise((settle) => change((text) => restoreCaptureInNote(text, removed), undefined, undefined, settle)),
       onNoteAction,
     }),
     [change, onEditingChange, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onSaved, onRefreshVault, onOpenSettings, onAddCapture, focusControls, onNoteAction],
@@ -512,6 +517,7 @@ export function NoteView(props: ViewProps) {
                 onAddCapture={onAddCapture ? () => onAddCapture(periodic.date) : undefined}
                 onEditCapture={actions.onEditCapture}
                 onDeleteCapture={actions.onDeleteCapture}
+                onRestoreCapture={actions.onRestoreCapture}
                 onNoteAction={onNoteAction}
               />
             </div>
