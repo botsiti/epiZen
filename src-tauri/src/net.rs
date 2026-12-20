@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use reqwest::{Client, Url, redirect};
+use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use crate::vault::{Vault, VaultError};
@@ -45,6 +46,27 @@ pub const HOSTS: &[&str] = &[
 /// (`ia800…`, `dn…ca.archive.org`), iTunes artwork lives on `is1-ssl.mzstatic.com` and its kin,
 /// and Wikipedia's posters and covers on `upload.wikimedia.org` and `thumb.wikimedia.org`.
 pub const HOST_SUFFIXES: &[&str] = &[".archive.org", ".mzstatic.com", ".wikimedia.org"];
+
+/// Strict allowlist for user-triggered YouTube capture enrichment (kept separate from `HOSTS`).
+pub const YOUTUBE_HOSTS: &[&str] = &["www.youtube.com", "i.ytimg.com"];
+/// Hard size cap for cached YouTube thumbnails: 512 KiB.
+pub const YOUTUBE_THUMB_MAX_BYTES: usize = 512 * 1024;
+/// Hard size cap for YouTube oEmbed JSON payloads: 64 KiB.
+pub const YOUTUBE_OEMBED_MAX_BYTES: usize = 64 * 1024;
+const YOUTUBE_TIMEOUT: Duration = Duration::from_secs(4);
+const YOUTUBE_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const YOUTUBE_MAX_REDIRECTS: usize = 2;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct YoutubeEnrichment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumb_path: Option<String>,
+}
 
 #[derive(Debug)]
 pub enum NetError {
@@ -212,10 +234,200 @@ pub fn store_image(vault: &Vault, path: &str, bytes: &[u8]) -> Result<String, Ne
     Ok(path)
 }
 
+/// Validates a canonical 11-character YouTube video ID (`[A-Za-z0-9_-]{11}`).
+pub fn is_valid_youtube_id(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Extracts and validates an 11-character YouTube video ID from either a bare ID or a strict
+/// YouTube URL (`youtube.com/watch?v=`, `youtu.be/`, `youtube.com/shorts/`, `/embed/`, `/live/`).
+pub fn parse_youtube_video_id(input: &str) -> Result<String, NetError> {
+    let trimmed = input.trim();
+    if is_valid_youtube_id(trimmed) {
+        return Ok(trimmed.to_owned());
+    }
+    let refuse = || NetError::NotAllowed(trimmed.to_owned());
+    let parsed = Url::parse(trimmed).map_err(|_| refuse())?;
+    if !matches!(parsed.scheme(), "https" | "http")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err(refuse());
+    }
+    let Some(raw_host) = parsed.domain() else {
+        return Err(refuse());
+    };
+    let host = raw_host.strip_prefix("www.").unwrap_or(raw_host);
+    let segments: Vec<&str> = parsed.path().split('/').filter(|s| !s.is_empty()).collect();
+    let candidate = if host == "youtu.be" {
+        segments.first().map(|s| (*s).to_owned())
+    } else if matches!(
+        host,
+        "youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtube-nocookie.com"
+    ) {
+        if segments.len() == 1 && segments[0] == "watch" {
+            parsed
+                .query_pairs()
+                .find(|(k, _)| k == "v")
+                .map(|(_, v)| v.into_owned())
+        } else if matches!(
+            segments.first().copied(),
+            Some("shorts" | "embed" | "live" | "v")
+        ) {
+            segments.get(1).map(|s| (*s).to_owned())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    match candidate {
+        Some(id) if is_valid_youtube_id(&id) => Ok(id),
+        _ => Err(refuse()),
+    }
+}
+
+/// Strict SSRF guard for YouTube capture enrichment: `https` on default port, no userinfo,
+/// host strictly in [`YOUTUBE_HOSTS`] (`www.youtube.com` or `i.ytimg.com`).
+pub fn check_youtube_url(url: &Url) -> Result<(), NetError> {
+    let refuse = || NetError::NotAllowed(url.as_str().to_owned());
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return Err(refuse());
+    }
+    let Some(host) = url.domain() else {
+        return Err(refuse());
+    };
+    if YOUTUBE_HOSTS.contains(&host) {
+        Ok(())
+    } else {
+        Err(refuse())
+    }
+}
+
+/// Builds the sole permitted oEmbed endpoint URL for a strictly validated YouTube video ID.
+pub fn youtube_oembed_url(video_id: &str) -> Result<Url, NetError> {
+    if !is_valid_youtube_id(video_id) {
+        return Err(NetError::NotAllowed(video_id.to_owned()));
+    }
+    let raw = format!(
+        "https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D{video_id}&format=json"
+    );
+    let url = Url::parse(&raw).map_err(|_| NetError::NotAllowed(raw))?;
+    check_youtube_url(&url)?;
+    Ok(url)
+}
+
+/// Builds the sole permitted thumbnail URL for a strictly validated YouTube video ID.
+pub fn youtube_thumbnail_url(video_id: &str) -> Result<Url, NetError> {
+    if !is_valid_youtube_id(video_id) {
+        return Err(NetError::NotAllowed(video_id.to_owned()));
+    }
+    let raw = format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg");
+    let url = Url::parse(&raw).map_err(|_| NetError::NotAllowed(raw))?;
+    check_youtube_url(&url)?;
+    Ok(url)
+}
+
+fn sanitize_oembed_field(raw: Option<&str>, max_chars: usize) -> Option<String> {
+    let cleaned = raw?
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    Some(collapsed.chars().take(max_chars).collect())
+}
+
+/// Parses YouTube oEmbed JSON, keeping only sanitized `title` and `author_name`.
+/// Ignores `thumbnail_url`, `html`, and all other untrusted fields.
+pub fn parse_youtube_oembed(bytes: &[u8]) -> Result<(Option<String>, Option<String>), NetError> {
+    if bytes.len() > YOUTUBE_OEMBED_MAX_BYTES {
+        return Err(NetError::TooLarge);
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|err| NetError::NotJson(err.to_string()))?;
+    let Some(obj) = value.as_object() else {
+        return Err(NetError::NotJson("expected JSON object".to_owned()));
+    };
+    let title = sanitize_oembed_field(obj.get("title").and_then(serde_json::Value::as_str), 240);
+    let author = sanitize_oembed_field(
+        obj.get("author_name").and_then(serde_json::Value::as_str),
+        120,
+    );
+    Ok((title, author))
+}
+
+/// Enforces the 512 KiB size cap and strict JPEG/PNG magic-byte verification for thumbnails.
+pub fn validate_youtube_thumbnail(bytes: &[u8]) -> Result<ImageFormat, NetError> {
+    if bytes.len() > YOUTUBE_THUMB_MAX_BYTES {
+        return Err(NetError::TooLarge);
+    }
+    match ImageFormat::sniff(bytes) {
+        Some(ImageFormat::Jpeg) => Ok(ImageFormat::Jpeg),
+        Some(ImageFormat::Png) => Ok(ImageFormat::Png),
+        _ => Err(NetError::NotAnImage),
+    }
+}
+
+/// Vault-relative cache path for a YouTube thumbnail (`_attachments/thumbs/yt-<id>.jpg` or `.png`).
+pub fn youtube_thumb_rel_path(video_id: &str, format: ImageFormat) -> Result<String, NetError> {
+    if !is_valid_youtube_id(video_id) {
+        return Err(NetError::NotAllowed(video_id.to_owned()));
+    }
+    match format {
+        ImageFormat::Jpeg => Ok(format!("_attachments/thumbs/yt-{video_id}.jpg")),
+        ImageFormat::Png => Ok(format!("_attachments/thumbs/yt-{video_id}.png")),
+        _ => Err(NetError::NotAnImage),
+    }
+}
+
+/// Returns the cached vault-relative path if this video's thumbnail already exists inside the vault.
+pub fn find_cached_youtube_thumbnail(
+    vault: &Vault,
+    video_id: &str,
+) -> Result<Option<String>, NetError> {
+    if !is_valid_youtube_id(video_id) {
+        return Err(NetError::NotAllowed(video_id.to_owned()));
+    }
+    for format in [ImageFormat::Jpeg, ImageFormat::Png] {
+        let candidate = youtube_thumb_rel_path(video_id, format)?;
+        if vault.has_confined_image(&candidate)? {
+            return Ok(Some(candidate));
+        }
+    }
+    Ok(None)
+}
+
+/// Validates and atomically caches a YouTube thumbnail under `_attachments/thumbs/yt-<id>.jpg`
+/// (or `.png` if PNG magic bytes are received), without overwriting an existing file.
+pub fn store_youtube_thumbnail(
+    vault: &Vault,
+    video_id: &str,
+    bytes: &[u8],
+) -> Result<String, NetError> {
+    if !is_valid_youtube_id(video_id) {
+        return Err(NetError::NotAllowed(video_id.to_owned()));
+    }
+    let format = validate_youtube_thumbnail(bytes)?;
+    let path = youtube_thumb_rel_path(video_id, format)?;
+    vault.create_image_if_absent_atomic(&path, bytes)?;
+    Ok(path)
+}
+
 /// The HTTP client and MusicBrainz's clock, shared by every lookup.
 pub struct Net {
     client: OnceLock<Client>,
     assistant_client: OnceLock<Client>,
+    youtube_client: OnceLock<Client>,
     assistant_requests: Mutex<()>,
     /// When the last request to MusicBrainz went out.
     musicbrainz: Mutex<Option<Instant>>,
@@ -231,6 +443,7 @@ impl Net {
         Ok(Self {
             client: OnceLock::new(),
             assistant_client: OnceLock::new(),
+            youtube_client: OnceLock::new(),
             assistant_requests: Mutex::new(()),
             musicbrainz: Mutex::new(None),
             #[cfg(feature = "e2e")]
@@ -274,6 +487,73 @@ impl Net {
             .build()?;
         let _ = self.assistant_client.set(built);
         Ok(self.assistant_client.get().expect("assistant client initialized"))
+    }
+
+    fn youtube_client(&self) -> Result<&Client, NetError> {
+        if let Some(client) = self.youtube_client.get() {
+            return Ok(client);
+        }
+        let built = Client::builder()
+            .user_agent(USER_AGENT)
+            .https_only(true)
+            .timeout(YOUTUBE_TIMEOUT)
+            .connect_timeout(YOUTUBE_CONNECT_TIMEOUT)
+            .redirect(redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= YOUTUBE_MAX_REDIRECTS {
+                    return attempt.error("too many redirects");
+                }
+                match check_youtube_url(attempt.url()) {
+                    Ok(()) => attempt.follow(),
+                    Err(err) => attempt.error(err),
+                }
+            }))
+            .build()?;
+        let _ = self.youtube_client.set(built);
+        Ok(self.youtube_client.get().expect("youtube client initialized"))
+    }
+
+    async fn download_youtube(&self, url: Url, max_bytes: usize) -> Result<Vec<u8>, NetError> {
+        check_youtube_url(&url)?;
+        #[cfg(feature = "e2e")]
+        if self.recorded {
+            return e2e::youtube_answer(&url);
+        }
+        let mut response = self.youtube_client()?.get(url).send().await?;
+        if !response.status().is_success() {
+            return Err(NetError::Status(response.status().as_u16()));
+        }
+        if response
+            .content_length()
+            .is_some_and(|length| length > max_bytes as u64)
+        {
+            return Err(NetError::TooLarge);
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            if body.len() + chunk.len() > max_bytes {
+                return Err(NetError::TooLarge);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(body)
+    }
+
+    /// Fetches YouTube oEmbed metadata (sanitized title and channel) for a validated video ID.
+    pub async fn fetch_youtube_oembed(
+        &self,
+        video_id: &str,
+    ) -> Result<(Option<String>, Option<String>), NetError> {
+        let url = youtube_oembed_url(video_id)?;
+        let bytes = self.download_youtube(url, YOUTUBE_OEMBED_MAX_BYTES).await?;
+        parse_youtube_oembed(&bytes)
+    }
+
+    /// Fetches and validates a YouTube thumbnail (`<= 512 KiB`, JPEG/PNG magic bytes) for a validated video ID.
+    pub async fn fetch_youtube_thumbnail(&self, video_id: &str) -> Result<Vec<u8>, NetError> {
+        let url = youtube_thumbnail_url(video_id)?;
+        let bytes = self.download_youtube(url, YOUTUBE_THUMB_MAX_BYTES).await?;
+        validate_youtube_thumbnail(&bytes)?;
+        Ok(bytes)
     }
 
     /// A JSON answer, such as a page of search results.
@@ -472,6 +752,16 @@ mod e2e {
         };
         Ok(json.to_vec())
     }
+
+    pub fn youtube_answer(url: &Url) -> Result<Vec<u8>, NetError> {
+        match url.host_str().unwrap_or_default() {
+            "www.youtube.com" => Ok(
+                br#"{"title":"Sample YouTube Video","author_name":"Sample Channel"}"#.to_vec(),
+            ),
+            "i.ytimg.com" => Ok(COVERS[0].to_vec()),
+            _ => Err(NetError::NotAllowed(url.as_str().to_owned())),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -640,5 +930,190 @@ mod tests {
         let net = Net::new().unwrap();
         assert!(net.client.get().is_none());
         assert!(net.assistant_client.get().is_none());
+        assert!(net.youtube_client.get().is_none());
+    }
+
+    #[test]
+    fn youtube_video_id_parsing_accepts_strict_ids_and_urls_and_refuses_everything_else() {
+        for valid in [
+            "dQw4w9WgXcQ",
+            "abc_DEF-123",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://youtube.com/watch?v=dQw4w9WgXcQ&t=42s",
+            "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://youtu.be/dQw4w9WgXcQ?si=test",
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+            "https://www.youtube.com/embed/dQw4w9WgXcQ",
+            "https://www.youtube.com/live/dQw4w9WgXcQ",
+            "http://youtu.be/dQw4w9WgXcQ",
+        ] {
+            let expected = if valid == "abc_DEF-123" { "abc_DEF-123" } else { "dQw4w9WgXcQ" };
+            assert_eq!(parse_youtube_video_id(valid).unwrap(), expected, "failed for {valid}");
+        }
+
+        for invalid in [
+            "",
+            "short",
+            "toolong12345",
+            "../etc/pass",
+            "dQw4w9WgXc/",
+            "dQw4w9WgXc?",
+            "https://youtube.com.evil.com/watch?v=dQw4w9WgXcQ",
+            "https://evilyoutu.be/dQw4w9WgXcQ",
+            "https://vimeo.com/123456789",
+            "https://user:pass@www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "https://www.youtube.com/watch?v=invalid",
+            "https://www.youtube.com/channel/UC123456789",
+            "https://www.youtube.com/watch/extra?v=dQw4w9WgXcQ",
+        ] {
+            assert!(
+                matches!(parse_youtube_video_id(invalid), Err(NetError::NotAllowed(_))),
+                "{invalid:?} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn youtube_host_allowlist_and_url_builders_prevent_ssrf() {
+        let oembed = youtube_oembed_url("dQw4w9WgXcQ").unwrap();
+        assert_eq!(
+            oembed.as_str(),
+            "https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DdQw4w9WgXcQ&format=json"
+        );
+        let thumb = youtube_thumbnail_url("dQw4w9WgXcQ").unwrap();
+        assert_eq!(thumb.as_str(), "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
+
+        assert!(youtube_oembed_url("../bad").is_err());
+        assert!(youtube_thumbnail_url("dQw4w9WgXcQ&x=1").is_err());
+
+        for blocked in [
+            "http://www.youtube.com/oembed?format=json",
+            "http://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            "https://youtube.com/oembed?format=json",
+            "https://evil.youtube.com/oembed",
+            "https://www.youtube.com.evil.com/oembed",
+            "https://i.ytimg.com.evil.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            "https://www.youtube.com:8443/oembed",
+            "https://user:pass@www.youtube.com/oembed",
+            "https://127.0.0.1/oembed",
+            "https://[::1]/oembed",
+            "https://localhost/oembed",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://example.com/hqdefault.jpg",
+        ] {
+            let parsed = Url::parse(blocked).unwrap();
+            assert!(
+                matches!(check_youtube_url(&parsed), Err(NetError::NotAllowed(_))),
+                "{blocked} must be blocked by YouTube SSRF guard"
+            );
+        }
+        // General lookup allowlist must NOT include YouTube hosts.
+        assert!(matches!(allowed(oembed.as_str()), Err(NetError::NotAllowed(_))));
+        assert!(matches!(allowed(thumb.as_str()), Err(NetError::NotAllowed(_))));
+    }
+
+    #[test]
+    fn youtube_oembed_parser_sanitizes_fields_and_ignores_untrusted_urls() {
+        let json = br#"{
+            "title": "  Designing\tcalm\nsoftware  ",
+            "author_name": "Studio\u0007 Talks",
+            "thumbnail_url": "https://evil.example/ssrf.jpg",
+            "html": "<script>alert(1)</script>"
+        }"#;
+        let (title, author) = parse_youtube_oembed(json).unwrap();
+        assert_eq!(title.as_deref(), Some("Designing calm software"));
+        assert_eq!(author.as_deref(), Some("Studio Talks"));
+
+        assert!(matches!(parse_youtube_oembed(b"not json"), Err(NetError::NotJson(_))));
+        assert!(matches!(parse_youtube_oembed(b"[]"), Err(NetError::NotJson(_))));
+        let oversized = vec![b' '; YOUTUBE_OEMBED_MAX_BYTES + 1];
+        assert!(matches!(parse_youtube_oembed(&oversized), Err(NetError::TooLarge)));
+    }
+
+    #[test]
+    fn youtube_thumbnail_validates_jpeg_png_magic_bytes_and_size_cap() {
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0];
+        jpeg.resize(YOUTUBE_THUMB_MAX_BYTES, 0x00);
+        assert_eq!(validate_youtube_thumbnail(&jpeg).unwrap(), ImageFormat::Jpeg);
+
+        let png = b"\x89PNG\r\n\x1a\nrest";
+        assert_eq!(validate_youtube_thumbnail(png).unwrap(), ImageFormat::Png);
+
+        // One byte over the 512 KiB limit must be rejected.
+        jpeg.push(0x00);
+        assert!(matches!(validate_youtube_thumbnail(&jpeg), Err(NetError::TooLarge)));
+
+        // Non-JPEG/PNG formats (GIF, WebP, SVG, HTML, empty) must be rejected.
+        for bad in [
+            &b""[..],
+            &b"GIF89a123456"[..],
+            &b"RIFF\x00\x00\x00\x00WEBP"[..],
+            &b"<svg onload='alert(1)'/>"[..],
+            &b"<html>not an image</html>"[..],
+        ] {
+            assert!(
+                matches!(validate_youtube_thumbnail(bad), Err(NetError::NotAnImage)),
+                "payload should fail JPEG/PNG magic-byte check"
+            );
+        }
+    }
+
+    #[test]
+    fn youtube_thumbnail_stores_atomically_hits_cache_and_confines_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let jpeg_one = b"\xff\xd8\xff\xe0first-thumb";
+        let jpeg_two = b"\xff\xd8\xff\xe0second-thumb";
+
+        assert_eq!(find_cached_youtube_thumbnail(&vault, "dQw4w9WgXcQ").unwrap(), None);
+
+        let saved = store_youtube_thumbnail(&vault, "dQw4w9WgXcQ", jpeg_one).unwrap();
+        assert_eq!(saved, "_attachments/thumbs/yt-dQw4w9WgXcQ.jpg");
+        assert_eq!(fs::read(dir.path().join(&saved)).unwrap(), jpeg_one);
+
+        // Cache hit finds existing thumbnail without downloading again.
+        assert_eq!(
+            find_cached_youtube_thumbnail(&vault, "dQw4w9WgXcQ").unwrap().as_deref(),
+            Some("_attachments/thumbs/yt-dQw4w9WgXcQ.jpg")
+        );
+
+        // Storing again for the same ID never clobbers the existing cached file.
+        let again = store_youtube_thumbnail(&vault, "dQw4w9WgXcQ", jpeg_two).unwrap();
+        assert_eq!(again, saved);
+        assert_eq!(fs::read(dir.path().join(&saved)).unwrap(), jpeg_one);
+
+        // No temporary hidden files remain in `_attachments/thumbs`.
+        let entries: Vec<_> = fs::read_dir(dir.path().join("_attachments/thumbs"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["yt-dQw4w9WgXcQ.jpg"]);
+
+        // Symlink confinement: a symlinked thumb or symlinked thumbs folder must be refused.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let outside = tempfile::tempdir().unwrap();
+            let outside_img = outside.path().join("secret.jpg");
+            fs::write(&outside_img, jpeg_one).unwrap();
+
+            symlink(
+                &outside_img,
+                dir.path().join("_attachments/thumbs/yt-abc_DEF-123.jpg"),
+            )
+            .unwrap();
+            assert!(find_cached_youtube_thumbnail(&vault, "abc_DEF-123").is_err());
+            assert!(store_youtube_thumbnail(&vault, "abc_DEF-123", jpeg_two).is_err());
+
+            // Symlinked `_attachments` directory escaping the vault must also be refused.
+            let dir2 = tempfile::tempdir().unwrap();
+            let vault2 = Vault::open(dir2.path()).unwrap();
+            symlink(outside.path(), dir2.path().join("_attachments")).unwrap();
+            assert!(find_cached_youtube_thumbnail(&vault2, "dQw4w9WgXcQ").is_err());
+            assert!(store_youtube_thumbnail(&vault2, "dQw4w9WgXcQ", jpeg_one).is_err());
+        }
     }
 }

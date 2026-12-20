@@ -18,7 +18,7 @@ export const SECTIONS: { id: Section; title: string; group: string; words: strin
   { id: 'appearance', title: 'Appearance', group: 'Application', words: 'glass transparent opacity animation background theme' },
   { id: 'editor', title: 'Editor', group: 'Application', words: 'notes reading editing source mode live preview default view' },
   { id: 'hotkeys', title: 'Hotkeys', group: 'Application', words: 'keyboard shortcuts commands' },
-  { id: 'files', title: 'Files & links', group: 'Application', words: 'new note create folder location attachments wikilinks markdown move rename' },
+  { id: 'files', title: 'Files & links', group: 'Application', words: 'new note create folder location attachments wikilinks markdown move rename captures youtube titles thumbnails quick entry' },
   { id: 'agents', title: 'Agent access', group: 'Application', words: 'connect local vault MCP ChatGPT external agent Codex permissions' },
   { id: 'plugins', title: 'Core Plugins', group: 'Core Plugins', words: 'manage built-in enable disable sidebar shortcuts location placement left right hidden' },
   ...CORE_PLUGINS.map(({ id, name, description }) => ({

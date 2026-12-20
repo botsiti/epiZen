@@ -119,3 +119,35 @@ describe('Language plugin settings', () => {
     expect(onSave.mock.lastCall?.[0]?.language?.folders.english).toBe('Languages/English');
   });
 });
+
+describe('Capture YouTube metadata setting', () => {
+  it('defaults to enabled, is searchable by youtube, and persists toggling off', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn<(draft: SettingsDraft) => Promise<void>>().mockResolvedValue(undefined);
+    render(
+      <SettingsScreen
+        plugins={ALL_PLUGINS}
+        periodic={DEFAULT_PERIODIC}
+        features={DEFAULT_PERIODIC_FEATURES}
+        birthDate=""
+        podcasts={{ artwork: 'show' }}
+        folders={[]}
+        onSave={onSave}
+      />,
+    );
+
+    await user.type(screen.getByLabelText('Search settings'), 'youtube{Enter}');
+    const toggle = screen.getByRole('switch', { name: 'Fetch YouTube titles and thumbnails for captures' });
+    expect(toggle).toBeChecked();
+
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+
+    await act(async () => {
+      await flushAll();
+    });
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.lastCall?.[0]?.capture).toEqual({ fetchYoutubeMetadata: false });
+  });
+});

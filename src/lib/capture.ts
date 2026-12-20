@@ -1,6 +1,6 @@
 import type { VaultFile } from './api';
 import { calendarMoment, systemCalendarZone } from './calendarZone';
-import { validateExternalUrl } from './dailyActivity';
+import { validateExternalUrl, vaultImagePath } from './dailyActivity';
 import { dailySections } from './dailySections';
 import type { FilePreferences } from './filePreferences';
 import { encodeLinkPath, noteFolder, noteTitle, relativeLinkPath } from './links';
@@ -25,6 +25,10 @@ export interface CaptureDraft {
   text?: string;
   url?: string;
   urlTitle?: string;
+  /** Vault-relative cached thumbnail path, e.g. `_attachments/thumbs/yt-dQw4w9WgXcQ.jpg`. */
+  thumb?: string;
+  /** Video channel / author name, e.g. `Studio Talks`. */
+  channel?: string;
   tags?: readonly string[];
   mentions?: readonly CaptureMention[];
   attachments?: readonly CaptureAttachmentInput[];
@@ -115,7 +119,9 @@ function sanitizeProseLine(raw: string, isContinuation: boolean): string {
     .replace(/~~~/g, '\\~\\~\\~')
     .replace(/\[captured::/gi, '\\[captured::')
     .replace(/\[minutes::/gi, '\\[minutes::')
-    .replace(/\[at::/gi, '\\[at::');
+    .replace(/\[at::/gi, '\\[at::')
+    .replace(/\[thumb::/gi, '\\[thumb::')
+    .replace(/\[channel::/gi, '\\[channel::');
   // Prevent unrequested wikilinks, embeds, or markdown links in free prose
   line = line
     .replace(/!\[\[/g, '\\!\\[\\[')
@@ -263,6 +269,15 @@ export function formatCaptureEntry(
 
   parts.push(`[captured:: ${iso}]`);
   parts.push(`^${blockId}`);
+
+  const safeChannel = sanitizeInlineLabel(draft.channel ?? '').slice(0, 120);
+  const safeThumb = draft.thumb ? vaultImagePath(draft.thumb) : undefined;
+  const metaFields: string[] = [];
+  if (safeChannel) metaFields.push(`[channel:: ${safeChannel}]`);
+  if (safeThumb) metaFields.push(`[thumb:: ${safeThumb}]`);
+  if (metaFields.length) {
+    continuationLines.push(metaFields.join(' '));
+  }
 
   const bullet = `- ${parts.join(' ')}`;
   const entry = continuationLines.length

@@ -759,6 +759,96 @@ async fn fetch_image_into_vault(
     .await
 }
 
+/// Fetches YouTube oEmbed metadata and caches the thumbnail into `_attachments/thumbs/yt-<id>.jpg`
+/// on explicit user-triggered capture save. Degrades gracefully on any network/parse/size failure
+/// so saving a capture is never blocked.
+#[tauri::command]
+async fn capture_enrich_youtube(
+    net: State<'_, Net>,
+    state: Shared<'_>,
+    settings: SharedSettings<'_>,
+    input: String,
+    root: Option<String>,
+) -> Result<net::YoutubeEnrichment, String> {
+    let settings_ref = Arc::clone(&*settings);
+    let enabled = run_blocking(move || settings_ref.capture_settings().fetch_youtube_metadata)
+        .await
+        .unwrap_or(true);
+    if !enabled {
+        return Ok(net::YoutubeEnrichment::default());
+    }
+    let Ok(video_id) = net::parse_youtube_video_id(&input) else {
+        return Ok(net::YoutubeEnrichment::default());
+    };
+
+    enum CacheProbe {
+        Hit(String),
+        Miss,
+        Unavailable,
+    }
+    let state_probe = Arc::clone(&*state);
+    let root_probe = root.clone();
+    let id_probe = video_id.clone();
+    let probe = run_blocking(move || {
+        let guard = state_probe
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Ok(vault) = guard.vault_for_note(root_probe.as_deref()) else {
+            return CacheProbe::Unavailable;
+        };
+        match net::find_cached_youtube_thumbnail(vault, &id_probe) {
+            Ok(Some(path)) => CacheProbe::Hit(path),
+            Ok(None) => CacheProbe::Miss,
+            Err(_) => CacheProbe::Unavailable,
+        }
+    })
+    .await
+    .unwrap_or(CacheProbe::Unavailable);
+
+    let (oembed_res, thumb_bytes_opt) = match &probe {
+        CacheProbe::Miss => {
+            let (oembed, thumb) = tokio::join!(
+                net.fetch_youtube_oembed(&video_id),
+                net.fetch_youtube_thumbnail(&video_id)
+            );
+            (oembed, thumb.ok())
+        }
+        CacheProbe::Hit(_) | CacheProbe::Unavailable => {
+            (net.fetch_youtube_oembed(&video_id).await, None)
+        }
+    };
+
+    let (title, author_name) = oembed_res.unwrap_or((None, None));
+    let thumb_path = match probe {
+        CacheProbe::Hit(existing) => Some(existing),
+        CacheProbe::Miss => {
+            if let Some(bytes) = thumb_bytes_opt {
+                let state_write = Arc::clone(&*state);
+                let id_write = video_id.clone();
+                run_blocking(move || {
+                    let guard = state_write
+                        .read()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let vault = guard.vault_for_note(root.as_deref()).ok()?;
+                    net::store_youtube_thumbnail(vault, &id_write, &bytes).ok()
+                })
+                .await
+                .ok()
+                .flatten()
+            } else {
+                None
+            }
+        }
+        CacheProbe::Unavailable => None,
+    };
+
+    Ok(net::YoutubeEnrichment {
+        title,
+        author_name,
+        thumb_path,
+    })
+}
+
 #[tauri::command]
 async fn get_settings(settings: SharedSettings<'_>) -> Result<Map<String, Value>, String> {
     let settings = Arc::clone(&*settings);
@@ -1063,6 +1153,7 @@ pub fn run() {
             capture_commit_attachments,
             capture_mark_committed,
             capture_mark_failed,
+            capture_enrich_youtube,
             save_expense_photo,
             save_media_cover,
             create_note,
