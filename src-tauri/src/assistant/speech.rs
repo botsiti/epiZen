@@ -1,5 +1,7 @@
 //! Local speech for subscription connections. Recorded audio never leaves this module.
-use std::{path::Path, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::Duration};
+#[cfg(target_os = "macos")]
+use std::time::Duration;
+use std::{path::Path, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 use tokio::sync::Notify;
 
 struct StopOnDrop(Arc<AtomicBool>);
@@ -128,6 +130,7 @@ fn recognize(path: &Path, stopped: &AtomicBool) -> Result<String, String> {
 #[cfg(not(target_os = "macos"))]
 fn recognize(_: &Path, _: &AtomicBool) -> Result<String, String> { Err("Local speech requires macOS.".to_owned()) }
 
+#[cfg(any(test, target_os = "macos"))]
 fn recognition_failure(domain: &str, code: isize, detail: &str) -> String {
     if (domain == "kLSRErrorDomain" && code == 201) || (domain == "kAFAssistantErrorDomain" && code == 1101) {
         return "Enable Dictation in System Settings → Keyboard and select your language, then retry this recording.".into();

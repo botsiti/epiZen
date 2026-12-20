@@ -1,17 +1,24 @@
 //! Only media explicitly picked for Appearance enters this app-owned library.
 use serde::Serialize;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use sha2::{Digest, Sha256};
-use std::{fs::{self, File}, io::{Read, Write}, path::{Path, PathBuf}, sync::{Mutex, RwLock}};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::{fs::File, io::{Read, Write}};
+use std::{fs, path::{Path, PathBuf}, sync::{Mutex, RwLock}};
 use tauri::{AppHandle, Manager, WebviewWindow};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_dialog::DialogExt;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tempfile::NamedTempFile;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 static IMPORT: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize)]
 pub struct Wallpaper { id: String, name: String, kind: &'static str, path: PathBuf }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn format(header: &[u8]) -> Option<(&'static str, &'static str)> {
     if header.starts_with(b"GIF87a") || header.starts_with(b"GIF89a") { Some(("gif", "gif")) }
     else if header.starts_with(b"\x89PNG\r\n\x1a\n") { Some(("png", "image")) }
@@ -61,6 +68,7 @@ fn library(dir: &Path) -> Result<Vec<Wallpaper>, String> {
     Ok(items)
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn import(dir: &Path, source: &Path) -> Result<Wallpaper, String> {
     let _guard = IMPORT.lock().unwrap_or_else(|e| e.into_inner());
     let items = library(dir)?;
@@ -119,26 +127,34 @@ pub async fn list_wallpapers(app: AppHandle, window: WebviewWindow, settings: cr
 #[tauri::command]
 pub async fn choose_wallpaper(app: AppHandle, window: WebviewWindow, settings: crate::SharedSettings<'_>, vault: crate::Shared<'_>) -> Result<Option<Wallpaper>, String> {
     if window.label() != "main" { return Err("Wallpaper controls belong to the workspace.".into()); }
-    let s1 = std::sync::Arc::clone(&*settings);
-    let v1 = std::sync::Arc::clone(&*vault);
-    crate::run_blocking_result(move || directory_for_main(&s1, &v1).map(|_| ())).await?;
-    let app_for_dialog = app.clone();
-    let selected = crate::run_blocking(move || {
-        let dialog = app_for_dialog.dialog().file().set_title("Add wallpaper").add_filter("Wallpaper", &["gif", "jpg", "jpeg", "png", "webp", "mp4", "mov", "m4v"]);
-        dialog.blocking_pick_file()
-    })
-    .await?;
-    let Some(selected) = selected else { return Ok(None) };
-    let path = selected.into_path().map_err(|e| e.to_string())?;
-    let s2 = std::sync::Arc::clone(&*settings);
-    let v2 = std::sync::Arc::clone(&*vault);
-    let item = crate::run_blocking_result(move || {
-        let dir = directory_for_main(&s2, &v2)?;
-        import(&dir, &path)
-    })
-    .await?;
-    app.asset_protocol_scope().allow_file(&item.path).map_err(|e| e.to_string())?;
-    Ok(Some(item))
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (&app, &settings, &vault);
+        Ok(None)
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let s1 = std::sync::Arc::clone(&*settings);
+        let v1 = std::sync::Arc::clone(&*vault);
+        crate::run_blocking_result(move || directory_for_main(&s1, &v1).map(|_| ())).await?;
+        let app_for_dialog = app.clone();
+        let selected = crate::run_blocking(move || {
+            let dialog = app_for_dialog.dialog().file().set_title("Add wallpaper").add_filter("Wallpaper", &["gif", "jpg", "jpeg", "png", "webp", "mp4", "mov", "m4v"]);
+            dialog.blocking_pick_file()
+        })
+        .await?;
+        let Some(selected) = selected else { return Ok(None) };
+        let path = selected.into_path().map_err(|e| e.to_string())?;
+        let s2 = std::sync::Arc::clone(&*settings);
+        let v2 = std::sync::Arc::clone(&*vault);
+        let item = crate::run_blocking_result(move || {
+            let dir = directory_for_main(&s2, &v2)?;
+            import(&dir, &path)
+        })
+        .await?;
+        app.asset_protocol_scope().allow_file(&item.path).map_err(|e| e.to_string())?;
+        Ok(Some(item))
+    }
 }
 
 #[tauri::command]
