@@ -9,6 +9,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -52,6 +53,28 @@ pub struct Settings {
 }
 
 const LAST_VAULT: &str = "lastVault";
+const CAPTURE_SETTINGS: &str = "capture";
+
+fn default_true() -> bool {
+    true
+}
+
+/// Capture preferences stored under `"capture"` in `settings.json`.
+/// Missing keys default to `true` for backward compatibility with older settings files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureSettings {
+    #[serde(default = "default_true")]
+    pub fetch_youtube_metadata: bool,
+}
+
+impl Default for CaptureSettings {
+    fn default() -> Self {
+        Self {
+            fetch_youtube_metadata: true,
+        }
+    }
+}
 
 impl Settings {
     pub fn forget_wallpaper(&self, id: &str) -> io::Result<()> {
@@ -172,6 +195,14 @@ impl Settings {
 
     pub fn last_vault(&self) -> Option<PathBuf> {
         self.load().get(LAST_VAULT)?.as_str().map(PathBuf::from)
+    }
+
+    pub fn capture_settings(&self) -> CaptureSettings {
+        self.load()
+            .get(CAPTURE_SETTINGS)
+            .cloned()
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_default()
     }
 
     pub fn set_last_vault(&self, path: &Path) -> io::Result<()> {
@@ -516,5 +547,37 @@ mod tests {
         fs::rename(&other, &path).unwrap();
         assert_eq!(settings.load().get("theme"), Some(&json!("light")));
         assert_eq!(settings.load().get("extra"), Some(&json!(123)));
+    }
+
+    #[test]
+    fn capture_settings_default_to_true_and_persist_toggle_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings::new(dir.path());
+        // Absent settings.json defaults to enabled.
+        assert_eq!(settings.capture_settings(), CaptureSettings { fetch_youtube_metadata: true });
+
+        // Older settings.json without a "capture" object still defaults to enabled.
+        settings.update(object(json!({ "theme": "dark" }))).unwrap();
+        assert!(settings.capture_settings().fetch_youtube_metadata);
+
+        // Empty "capture" object defaults missing boolean field to true.
+        settings.update(object(json!({ "capture": {} }))).unwrap();
+        assert!(settings.capture_settings().fetch_youtube_metadata);
+
+        // Explicit false persists and reads back as false.
+        settings
+            .update(object(json!({ "capture": { "fetchYoutubeMetadata": false } })))
+            .unwrap();
+        assert!(!settings.capture_settings().fetch_youtube_metadata);
+
+        // Explicit true re-enables.
+        settings
+            .update(object(json!({ "capture": { "fetchYoutubeMetadata": true } })))
+            .unwrap();
+        assert!(settings.capture_settings().fetch_youtube_metadata);
+
+        // Malformed "capture" value falls back safely to default true.
+        settings.update(object(json!({ "capture": "invalid" }))).unwrap();
+        assert!(settings.capture_settings().fetch_youtube_metadata);
     }
 }

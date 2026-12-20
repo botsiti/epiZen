@@ -813,6 +813,104 @@ impl Vault {
         self.create(path, FileKind::Image, bytes)
     }
 
+    /// Checks whether a regular, non-symlink image exists at `path` strictly inside the vault.
+    /// Refuses traversal, hidden segments, non-image extensions, and any symlink along the path.
+    pub fn has_confined_image(&self, path: &str) -> Result<bool, VaultError> {
+        let relative = plain_path(path, FileKind::Image)?;
+        let mut cursor = self.root.clone();
+        for component in relative.components() {
+            cursor.push(component);
+            match fs::symlink_metadata(&cursor) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        return Err(VaultError::InvalidPath(path.to_owned()));
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+                Err(err) => return Err(err.into()),
+            }
+        }
+        let real = self.resolve(path, FileKind::Image)?;
+        if fs::symlink_metadata(&real)?.file_type().is_symlink() {
+            return Err(VaultError::InvalidPath(path.to_owned()));
+        }
+        Ok(true)
+    }
+
+    /// Atomically writes a new image into the vault (temp file + fsync + non-clobbering link)
+    /// without ever overwriting an existing file or traversing any symlink along the path.
+    /// Returns `Ok(true)` when newly created, or `Ok(false)` when a valid confined image already exists.
+    pub fn create_image_if_absent_atomic(&self, path: &str, bytes: &[u8]) -> Result<bool, VaultError> {
+        let relative = plain_path(path, FileKind::Image)?;
+        // Refuse symlinks on every existing path component (parent folders and leaf).
+        let mut cursor = self.root.clone();
+        for component in relative.components() {
+            cursor.push(component);
+            match fs::symlink_metadata(&cursor) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        return Err(VaultError::InvalidPath(path.to_owned()));
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+                Err(err) => return Err(err.into()),
+            }
+        }
+        if self.has_confined_image(path)? {
+            return Ok(false);
+        }
+        let target = self.new_path(path, FileKind::Image)?;
+        match fs::symlink_metadata(&target) {
+            Ok(meta) if meta.file_type().is_file() && !meta.file_type().is_symlink() => {
+                if self.has_confined_image(path)? {
+                    return Ok(false);
+                }
+            }
+            Ok(_) => return Err(VaultError::InvalidPath(path.to_owned())),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+        let (temp, mut file) = create_temp(&target)?;
+        let write_res = file.write_all(bytes).and_then(|()| barrier_sync(&file));
+        drop(file);
+        if let Err(err) = write_res {
+            let _ = fs::remove_file(&temp);
+            return Err(err.into());
+        }
+        match fs::hard_link(&temp, &target) {
+            Ok(()) => {
+                let _ = fs::remove_file(&temp);
+                Ok(true)
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                let _ = fs::remove_file(&temp);
+                if self.has_confined_image(path)? {
+                    Ok(false)
+                } else {
+                    Err(VaultError::InvalidPath(path.to_owned()))
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::Unsupported => {
+                let _ = fs::remove_file(&temp);
+                match self.create(path, FileKind::Image, bytes) {
+                    Ok(()) => Ok(true),
+                    Err(VaultError::Exists(_)) => {
+                        if self.has_confined_image(path)? {
+                            Ok(false)
+                        } else {
+                            Err(VaultError::InvalidPath(path.to_owned()))
+                        }
+                    }
+                    Err(other) => Err(other),
+                }
+            }
+            Err(err) => {
+                let _ = fs::remove_file(&temp);
+                Err(err.into())
+            }
+        }
+    }
+
     /// Streams a general attachment or image into the vault without ever replacing an existing file.
     /// Refuses `.md` and `.base` paths so shared files cannot create rogue indexed notes or bases.
     /// Removes partial output immediately on I/O or size-limit errors.

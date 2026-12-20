@@ -86,6 +86,16 @@ export const captureMarkCommitted = (
 export const captureMarkFailed = (requestId: string, error: string) =>
   invoke<CopiedAttachment[]>('capture_mark_failed', { requestId, error });
 
+export interface YoutubeEnrichment {
+  title?: string;
+  authorName?: string;
+  thumbPath?: string;
+}
+
+/** Fetches YouTube oEmbed metadata and caches the thumbnail into `_attachments/thumbs/yt-<id>.jpg` on explicit capture save. */
+export const captureEnrichYoutube = (input: string, root?: string) =>
+  invoke<YoutubeEnrichment>('capture_enrich_youtube', { input, root });
+
 export interface PendingInboxBatch {
   version: number;
   id: string;

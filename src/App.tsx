@@ -1,5 +1,7 @@
 import { projectDailyActivity } from './lib/dailyActivity';
 import { appendCaptureToNote, collectVaultTags, formatOffsetIso } from './lib/capture';
+import { capturePreferences } from './lib/capturePreferences';
+import { enrichCaptureWithYoutube } from './lib/captureYoutube';
 import { createEmptyQuickEntryDraft, type QuickEntryDraftState } from './components/capture/quickEntryDraft';
 import { CaptureToast, QuickEntryDialog, type CaptureNotice } from './components/capture/QuickEntryDialog';
 import { ClipReviewDialog, type ClipSaveInput } from './components/capture/ClipReviewDialog';
@@ -437,6 +439,7 @@ export function App() {
   const catalog = useMemo(() => readPeriodicCatalog(files, periodic, texts, recognition, plugins.periodic), [readPeriodicCatalog, files, periodic, texts, recognition, plugins.periodic]);
   const periodicNotes = catalog.index;
   // Opens a screen in the tab in front, or in a new tab (⌘-click, or when the tab in front is pinned).
+  const capturePrefs = useMemo(() => capturePreferences(settings.capture), [settings.capture]);
   const editorPrefs = useMemo(() => editorPreferences(settings.editor), [settings.editor]);
   const go = useCallback((next: View, newTab?: boolean) => {
     setRequestedSettingsSection(undefined);
@@ -973,7 +976,7 @@ export function App() {
         : next.language
           ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, configuredPlugins, homeSections, undefined, undefined, undefined, next.language)
           : {};
-      setSettings(await updateSettings({ ...patch, ...pluginPatch, ...(next.editor ? { editor: next.editor } : {}), ...(next.calendarTimeZone !== undefined ? { calendarTimeZone: next.calendarTimeZone } : {}), ...(!preferences.complete && settings.libraryFilters === undefined ? { libraryFilters: DEFAULT_FILTERS } : {}), librarySources: next.sources, lifetimeYears: next.lifetimeYears, birthDate: next.birthDate.trim() || null, podcasts: next.podcasts, periodicFeatures: next.features }));
+      setSettings(await updateSettings({ ...patch, ...pluginPatch, ...(next.capture ? { capture: next.capture } : {}), ...(next.editor ? { editor: next.editor } : {}), ...(next.calendarTimeZone !== undefined ? { calendarTimeZone: next.calendarTimeZone } : {}), ...(!preferences.complete && settings.libraryFilters === undefined ? { libraryFilters: DEFAULT_FILTERS } : {}), librarySources: next.sources, lifetimeYears: next.lifetimeYears, birthDate: next.birthDate.trim() || null, podcasts: next.podcasts, periodicFeatures: next.features }));
     },
     [settings, status, periodic, recognition, homeSections, languageSettings, configuredPlugins, plugins.timer, preferences.complete, saveRewards],
   );
@@ -1450,16 +1453,30 @@ export function App() {
         return folder ? `${folder}/_attachments` : '_attachments';
       };
 
-      const buildDraftInput = (attachments: { vaultPath: string; label: string }[]) => ({
-        text: payload.text,
-        url: payload.url || undefined,
-        urlTitle: payload.urlTitle || undefined,
+      const buildDraftInput = (
+        attachments: { vaultPath: string; label: string }[],
+        enriched?: { url?: string; urlTitle?: string; text?: string; thumb?: string; channel?: string },
+      ) => ({
+        text: enriched ? enriched.text : payload.text,
+        url: (enriched ? enriched.url : payload.url) || undefined,
+        urlTitle: (enriched ? enriched.urlTitle : payload.urlTitle) || undefined,
+        thumb: enriched?.thumb,
+        channel: enriched?.channel,
         mentions: payload.mentions,
         attachments,
         capturedAt,
         timeZone: zone,
         blockId: payload.requestId,
       });
+
+      const enrichYoutube = async () => {
+        const result = await enrichCaptureWithYoutube(
+          { url: payload.url, urlTitle: payload.urlTitle, text: payload.text },
+          { enabled: capturePrefs.fetchYoutubeMetadata, root: vault },
+        );
+        if (result.thumb) upsertVaultFile({ path: result.thumb, kind: 'image' });
+        return result;
+      };
 
       const stageIntoVault = async (notePath: string) => {
         if (!payload.stagedTokens.length) return [] as { vaultPath: string; label: string }[];
@@ -1488,8 +1505,8 @@ export function App() {
           fromPath: expectedPath,
           fileDefaults: preferences.fileDefaults,
         });
-        const attachments = await stageIntoVault(expectedPath);
-        const draftInput = buildDraftInput(attachments);
+        const [attachments, enriched] = await Promise.all([stageIntoVault(expectedPath), enrichYoutube()]);
+        const draftInput = buildDraftInput(attachments, enriched);
         let clock = '';
         const { path: savedPath, text: savedText } = await changeDay(targetDate, (current) => {
           const result = appendCaptureToNote(current, draftInput, { fromPath: expectedPath, fileDefaults: preferences.fileDefaults });
@@ -1515,8 +1532,8 @@ export function App() {
         if (unsaved.includes(targetPath)) {
           throw new Error('Save or finish editing that note before capturing to it. Your draft is preserved.');
         }
-        const attachments = await stageIntoVault(targetPath);
-        const draftInput = buildDraftInput(attachments);
+        const [attachments, enriched] = await Promise.all([stageIntoVault(targetPath), enrichYoutube()]);
+        const draftInput = buildDraftInput(attachments, enriched);
         let clock = '';
         const savedText = await changeNote(targetPath, (current) => {
           const result = appendCaptureToNote(current, draftInput, { fromPath: targetPath, fileDefaults: preferences.fileDefaults });
@@ -1541,7 +1558,7 @@ export function App() {
       }
       throw new Error(msg, { cause: err });
     }
-  }, [vault, periodicNotes, periodic, preferences.fileDefaults, changeDay, now, openNote, files, changeNote, upsertVaultFile]);
+  }, [vault, periodicNotes, periodic, preferences.fileDefaults, capturePrefs.fetchYoutubeMetadata, changeDay, now, openNote, files, changeNote, upsertVaultFile]);
 
   const submitQuickEntry = useCallback(async () => {
     if (!vault || captureBusy) return;
@@ -2281,7 +2298,7 @@ export function App() {
                   onOpenStatistics={plugins.statistics ? () => go({ kind: 'statistics' }) : undefined}
                 />
               )}
-              wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} />} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} sources={sources} fileDefaults={preferences.fileDefaults} periodic={periodic} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
+              capture={capturePrefs} wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} />} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} sources={sources} fileDefaults={preferences.fileDefaults} periodic={periodic} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
             {view.kind === 'problem' && <Problem title={view.title} message={view.message} onBack={back} />}
             </PluginRoute></Suspense>
           </Fragment>

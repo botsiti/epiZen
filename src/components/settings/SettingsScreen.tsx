@@ -1,4 +1,5 @@
 import { AgentAccess } from '../connector/AgentAccess';
+import { capturePreferences, type CapturePreferences } from '../../lib/capturePreferences';
 import { editorPreferences, type EditorPreferences } from '../../lib/editorPreferences';
 import { useAutosave } from '../useAutosave';
 import { ErrorBoundary } from '../ErrorBoundary';
@@ -41,6 +42,7 @@ import './settings.css';
 import './questRules.css';
 
 export interface SettingsDraft {
+  capture?: CapturePreferences;
   editor?: EditorPreferences;
   calendarImport?: DailyCalendarImport;
   calendarTimeZone?: string | null;
@@ -59,6 +61,7 @@ export interface SettingsDraft {
   fileDefaults: FilePreferences;
 }
 interface Props {
+  capture?: CapturePreferences;
   editor?: EditorPreferences;
   fileKeys?: FileKeys;
   onSaveFileKeys?: (keys: FileKeys) => Promise<void>;
@@ -95,7 +98,7 @@ interface Props {
   onSave: (settings: SettingsDraft) => Promise<void>;
 }
 
-export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, sources = DEFAULT_SOURCES, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
+export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, sources = DEFAULT_SOURCES, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
   const id = useId();
   const heading = useRef<HTMLElement>(null);
   const [section, setSection] = useState<Section>(initialSection ?? (plugins ? 'plugins' : 'periodic'));
@@ -106,6 +109,8 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
   const [query, setQuery] = useState('');
   const [draft, setDraft] = useState(periodic);
   const [recognitionDraft, setRecognitionDraft] = useState(recognition ?? DEFAULT_RECOGNITION);
+  const [captureDraft, setCaptureDraft] = useState<CapturePreferences>();
+  const captureValue = captureDraft ?? capture ?? capturePreferences();
   const [editorDraft, setEditorDraft] = useState<EditorPreferences>();
   const editorValue = editorDraft ?? editor ?? editorPreferences();
   const [importsDraft, setImportsDraft] = useState<DailyCalendarImport>();
@@ -163,17 +168,17 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
     try {
       const nextFeatures = plugins ? { ...featureDraft, habits: pluginDraft.enabled.habits, thoughtRecords: pluginDraft.enabled.cbt, checkIns: { ...pluginDraft.checks, enabled: pluginDraft.enabled.checkins } } : featureDraft;
       const nextLanguage = normalizeLanguageSettings(pluginDraft.language);
-      await onSave({ ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage } : language ? { language: nextLanguage } : {}), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
+      await onSave({ ...(captureDraft ? { capture: captureDraft } : {}), ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage } : language ? { language: nextLanguage } : {}), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
       if (rewards) deferredRewardsRef.current = false;
       if (revisionRef.current === startedRevision) {
         if (!keepBlankCategory) setRulesDraft(undefined);
-        setEditorDraft(undefined); setZoneDraft(undefined); setImportsDraft(undefined); setState({ saved: true });
+        setCaptureDraft(undefined); setEditorDraft(undefined); setZoneDraft(undefined); setImportsDraft(undefined); setState({ saved: true });
       }
     } catch (error) { setState({ error: String(error) }); return 'Settings'; }
     finally { setSaving(false); }
     return undefined;
   };
-  const describe = () => JSON.stringify({ periodic: draft, birth, years, plugins: pluginDraft, recognition: recognitionDraft, sources: sourceDraft, podcasts: podcastDraft, files: fileDraft, rewards: rulesDraft, features: featureDraft, zone: zoneDraft, calendarImport: importsDraft, editor: editorDraft }, null, 2);
+  const describe = () => JSON.stringify({ periodic: draft, birth, years, plugins: pluginDraft, recognition: recognitionDraft, sources: sourceDraft, podcasts: podcastDraft, files: fileDraft, rewards: rulesDraft, features: featureDraft, zone: zoneDraft, calendarImport: importsDraft, capture: captureDraft, editor: editorDraft }, null, 2);
   const recoveryText = useRef(describe);
   const saveLatest = useRef(save);
   useLayoutEffect(() => { saveLatest.current = save; recoveryText.current = describe; });
@@ -286,7 +291,31 @@ export function SettingsScreen({ editor, fileKeys, onSaveFileKeys, menuBarNotice
           {section === 'quests' && (rules ? <QuestRuleFields draft={rules} onManageCategories={manageCategories} onChange={changeRules} /> : rulesStatus)}
           {section === 'library' && <LibraryPreferences sources={sourceDraft} podcasts={podcastDraft}
             onSources={(next) => { setSourceDraft(next); changed(); }} onPodcasts={(next) => { setPodcastDraft(next); changed(); }} />}
-          {section === 'files' && <FileLocationPreferences value={fileDraft} folders={folders} onChange={(next) => { setFileDraft(next); changed(); }} />}
+          {section === 'files' && <>
+            <FileLocationPreferences value={fileDraft} folders={folders} onChange={(next) => { setFileDraft(next); changed(); }} />
+            <section className="pref-group" data-testid="settings-captures">
+              <div className="pref-group-caption"><h3>Captures</h3><p>Link metadata fetched only when you save a capture.</p></div>
+              <div>
+                <SettingRow
+                  title="Fetch YouTube titles and thumbnails for captures"
+                  description="Looks up the video title and channel on save and caches the thumbnail locally in _attachments/thumbs."
+                >
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="preference-switch"
+                    aria-label="Fetch YouTube titles and thumbnails for captures"
+                    data-testid="settings-capture-youtube"
+                    checked={captureValue.fetchYoutubeMetadata}
+                    onChange={(event) => {
+                      setCaptureDraft({ ...captureValue, fetchYoutubeMetadata: event.target.checked });
+                      changed();
+                    }}
+                  />
+                </SettingRow>
+              </div>
+            </section>
+          </>}
         </fieldset>
       </form>}
       </ErrorBoundary>
