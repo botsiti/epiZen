@@ -27,7 +27,9 @@
     "version:check": "node scripts/version.mjs --check",
     "version:bump": "node scripts/version.mjs",
     "release:package": "node scripts/package-release.mjs",
-    "release:build": "tauri build --target universal-apple-darwin --bundles app --config src-tauri/tauri.universal.conf.json"
+    "release:build": "tauri build --target universal-apple-darwin --bundles app --config src-tauri/tauri.universal.conf.json",
+    "mobile:ios:sim": "node scripts/mobile-ios-sim.mjs",
+    "mobile:android:apk": "node scripts/mobile-android-apk.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.4",

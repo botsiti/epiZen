@@ -136,9 +136,7 @@ pub fn seed_starter_vault(dir: &Path) -> Result<(), String> {
     let today = today_iso_date();
     let year = &today[0..4];
     let month = &today[0..7];
-    let daily_dir = dir.join("Periodic").join("Daily");
     let habits_dir = dir.join("Habits");
-    fs::create_dir_all(&daily_dir).map_err(|err| err.to_string())?;
     fs::create_dir_all(&habits_dir).map_err(|err| err.to_string())?;
 
     let welcome = format!(
@@ -147,9 +145,9 @@ pub fn seed_starter_vault(dir: &Path) -> Result<(), String> {
     fs::write(dir.join("Welcome.md"), welcome).map_err(|err| err.to_string())?;
 
     let daily = format!(
-        "---\ndate: {today}\nperiod: {month}\nyear: {year}\n---\n\n# {today}\n\n## Focus\n\n- [ ] Review priorities for today\n- [ ] Capture one quick note\n- [x] Set up Epizen Mobile\n\n## Notes\n\nReady for calm daily planning and writing.\n"
+        "---\ndate: {today}\nperiod: {month}\nyear: {year}\nsummary: Calm planning on mobile\n---\n\n# {today}\n\n## Focus\n\n- [ ] Review priorities for today\n- [ ] Capture one quick note\n- [x] Set up Epizen Mobile\n\n## Notes\n\nReady for calm daily planning and writing.\n"
     );
-    fs::write(daily_dir.join(format!("{today}.md")), daily).map_err(|err| err.to_string())?;
+    fs::write(dir.join(format!("{today}.md")), daily).map_err(|err| err.to_string())?;
 
     let habit = "---\ntype: habit\nfrequency: daily\n---\n\n# Daily Reading\n\nRead 20 pages each day.\n";
     fs::write(habits_dir.join("Daily Reading.md"), habit).map_err(|err| err.to_string())?;
