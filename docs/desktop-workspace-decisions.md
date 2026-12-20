@@ -387,3 +387,53 @@ zero-silent-write security posture:
 Browser clippers can deliver 1-step full Note and Library clips of arbitrary article length without
 truncating URLs, without a Native Messaging daemon, and without allowing untrusted webpages to
 write silently into the vault.
+
+
+## ADR-0011 · Heading wikilinks, dynamic frontmatter relationships and Neighborhood Mode
+
+Recorded 2026-12-20. In effect.
+
+### Context
+
+Notes in a plain-Markdown vault often link to specific sections of long reference notes
+(`[[Note#Heading]]`, `[[#Heading]]`) and express typed connections in YAML frontmatter
+(`belongs_to`, `related_to`, `influenced_by`, or arbitrary custom properties). Resolving
+those links safely requires protecting note titles that legitimately contain `#` (such as
+`C# Notes.md`), avoiding mid-typing cross-note rewrites, and keeping every vault projection
+incrementally updated per edited file without reintroducing O(N) full-vault rescans.
+
+### Decision
+
+1. **Canonical heading wikilinks (`src/lib/headingLinks.ts`):**
+   - **Title-wins `#` rule:** When resolving `[[Target]]`, try resolving the entire destination
+     as a file first; only split right-to-left on `#` if the left side resolves to a file (or
+     when the link begins with `#` for a same-note heading).
+   - **Loose heading keys:** `headingLinkKey` normalizes Unicode and ignores case, punctuation,
+     emoji, and extra whitespace so `[[Meditations#on anger]]` matches `## 🏛 On Anger!`.
+   - **Incremental heading cache:** `createHeadingIndex` caches headings per note path inside
+     `VaultIndex` and preserves reference identity when an edit does not change headings.
+   - **Settled heading-rename rewrites:** The editor snapshots initial headings on open and never
+     rewrites other notes during typing or autosave. Only after leaving/closing the editor once
+     saves settle, if exactly one heading changed key in place (same heading count, old key gone,
+     new key present), incoming backlinking notes are updated through Epizen's conditional write
+     path (`readNote` + `writeNoteScoped` via `serializeByPath`).
+2. **Zero-config dynamic frontmatter relationships (`src/lib/relationships.ts`):**
+   - Any non-internal YAML frontmatter property (excluding `_`-prefixed keys) whose string or
+     string-array value contains `[[wikilinks]]` becomes a typed outgoing relationship edge.
+   - Canonical inverse pairs (`belongs_to` ↔ `has`, `parent` ↔ `children`, `related_to` ↔
+     `related_to`, `influenced_by` ↔ `influences`) and readable custom-field inverses
+     (`Referenced by · <Field>`) are computed incrementally in O(1) per edited note.
+   - Relationship edits from the UI update only the target YAML property atomically while
+     preserving all other properties, comments, and body Markdown.
+3. **Neighborhood Mode (`src/components/neighborhood/NeighborhoodPanel.tsx`):**
+   - Accessible from the command palette, `⇧⌘N`, and the right sidebar header.
+   - Pins a center note with a back-navigable pivot trail (`⌥←`), groups outgoing relationships,
+     automatic inverses, body backlinks, and body outgoing links while preserving multi-group
+     membership, and separates plain-click / `Enter` preview (center stays fixed) from
+     `⌘+Click` / `⌘+Enter` pivoting.
+
+### Consequences
+
+Heading links, typed frontmatter graphs, and local neighborhood browsing all remain ordinary
+Obsidian-compatible Markdown with zero sidecar databases, zero full-vault keystroke rescans,
+and conflict-checked writes.

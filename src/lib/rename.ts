@@ -1,5 +1,6 @@
 import { escaped, linkSpans, type Span } from './linkSpans';
 import type { NoteEdit, NoteText, VaultFile } from './api';
+import { resolveHeadingWikilink } from './headingLinks';
 import { encodeLinkPath, findWikilinks, noteTitle, relativeLinkPath, linkResolver } from './links';
 
 interface Replacement extends Span { text: string }
@@ -26,24 +27,41 @@ function rewriteLinks(text: string, from: string, oldPath: string, newPath: stri
   const replacements: Replacement[] = [];
   for (const link of findWikilinks(text)) {
     const bracket = link.index + (link.embed ? 1 : 0);
-    if (!link.target || escaped(text, bracket) || covered(link.index, blocked) || covered(link.index, wikiBlocked)) continue;
-    const found = resolveTarget(link.target, from, before, false);
-    if (!found) continue;
+    if (escaped(text, bracket) || covered(link.index, blocked) || covered(link.index, wikiBlocked)) continue;
+    const rawDest = link.rawDestination ?? (link.heading ? `${link.target}#${link.heading}` : link.target);
+    const resolved = resolveHeadingWikilink(rawDest, before, from);
+    if (!resolved.target || !resolved.file) continue;
+    const found = resolved.file;
+    const linkTarget = resolved.target;
     const renamed = samePath(found.path, oldPath);
     const wanted = renamed ? newPath : found.path;
-    if (!renamed && samePath(resolveTarget(link.target, nextFrom, after, false)?.path, wanted)) continue;
-    const extension = /\.md$/i.exec(link.target)?.[0] ?? '';
-    let target = renamed ? link.target.replace(/[^/]+$/, `${noteTitle(newPath)}${extension}`) : link.target;
+    if (!renamed && samePath(resolveTarget(linkTarget, nextFrom, after, false)?.path, wanted)) continue;
+    const extension = /\.md$/i.exec(linkTarget)?.[0] ?? '';
+    let target = renamed ? linkTarget.replace(/[^/]+$/, `${noteTitle(newPath)}${extension}`) : linkTarget;
     if (!samePath(resolveTarget(target, nextFrom, after, false)?.path, wanted)) {
       const full = wanted.replace(/\.md$/i, extension);
-      if (/^\.{1,2}\//.test(link.target)) {
+      if (/^\.{1,2}\//.test(linkTarget)) {
         const relative = relativeLinkPath(nextFrom, full);
         target = relative.startsWith('../') ? relative : `./${relative}`;
-      } else target = link.target.startsWith('/') || !full.includes('/') ? `/${full}` : full;
+      } else target = linkTarget.startsWith('/') || !full.includes('/') ? `/${full}` : full;
     }
-    // Preserve whitespace within the brackets and every byte of the alias/fragment.
+    // Preserve whitespace within the brackets and every byte of the alias/fragment,
+    // including `#` characters inside note titles (e.g. `[[C# Notes#Section|Alias]]`).
     const start = bracket + 2;
-    const raw = /^[^#|\]]*/.exec(text.slice(start))?.[0] ?? '';
+    const inner = text.slice(start, link.index + link.length - 2);
+    const pipe = inner.indexOf('|');
+    const destSlice = pipe < 0 ? inner : inner.slice(0, pipe);
+    let raw = destSlice;
+    if (resolved.heading !== undefined) {
+      let hash = destSlice.lastIndexOf('#');
+      while (hash > 0) {
+        if (destSlice.slice(0, hash).trim() === linkTarget) {
+          raw = destSlice.slice(0, hash);
+          break;
+        }
+        hash = destSlice.lastIndexOf('#', hash - 1);
+      }
+    }
     const leading = raw.length - raw.trimStart().length;
     if (target === raw.trim()) continue;
     replacements.push({ from: start + leading, to: start + raw.trimEnd().length, text: target });

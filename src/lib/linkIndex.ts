@@ -1,4 +1,5 @@
 import type { NoteText, VaultFile } from './api';
+import { resolveHeadingWikilink } from './headingLinks';
 import { findWikilinks, linkResolver, markdownLinkTarget, vaultLinkPath } from './links';
 import { escaped, linkSpans, type Span } from './linkSpans';
 
@@ -133,11 +134,17 @@ function extractNoteLinks(
     let lineEnd = (lines[0] ?? '').length;
     for (const link of links) {
       for (const key of pathTargetKeys(link.target)) targetKeySet.add(key);
+      if (link.rawDestination !== undefined) {
+        for (const key of pathTargetKeys(link.rawDestination)) targetKeySet.add(key);
+      }
       while (link.index > lineEnd && line < lines.length - 1) {
         line += 1;
         lineEnd += 1 + (lines[line] ?? '').length;
       }
-      const file = resolve(link.target, path);
+      const resolved = link.rawDestination !== undefined
+        ? resolveHeadingWikilink(link.rawDestination, resolve, path)
+        : { file: resolve(link.target, path), target: link.target };
+      const file = resolved.file;
       if (file?.kind !== 'note') {
         if (!includeGraph) continue;
         const destination = file?.path ?? missingPath(link.target, path);

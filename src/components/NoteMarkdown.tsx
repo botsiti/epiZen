@@ -1,9 +1,16 @@
 import { SearchVaultContext } from './workspace/searchContext';
 import { EmbeddedSearch } from './workspace/EmbeddedSearch';
-import { createContext, lazy, memo, Suspense, useContext, useMemo, type ReactNode } from 'react';
+import { createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { VaultFile } from '../lib/api';
+import {
+  findHeadingMatch,
+  formatHeadingWikilinkLabel,
+  headingLinkKey,
+  resolveHeadingWikilink,
+  type HeadingIndex,
+} from '../lib/headingLinks';
 import { markdownLinkTarget, linkResolver } from '../lib/links';
 import { highlightInk, remarkHighlights } from '../lib/highlights';
 import { parseVaultUrl, remarkCallouts, remarkWikilinks, urlTransform } from '../lib/markdown';
@@ -19,18 +26,29 @@ import { baseBlockOccurrence } from '../lib/bases/document';
 // All note fragments in a render share the same immutable vault listing. Only link-bearing
 // notes need the index, and switching vaults or refreshing the listing releases it.
 const resolvers = new WeakMap<VaultFile[], ReturnType<typeof linkResolver>>();
-function resolveLink(target: string, files: VaultFile[], from: string) {
+function getResolver(files: VaultFile[]) {
   let resolve = resolvers.get(files);
   if (!resolve) {
     resolve = linkResolver(files);
     resolvers.set(files, resolve);
   }
-  return resolve(target, from);
+  return resolve;
+}
+function resolveLink(target: string, files: VaultFile[], from: string) {
+  return getResolver(files)(target, from);
 }
 
 const remarkPlugins = [remarkGfm, remarkCallouts, remarkHighlights, remarkWikilinks];
+
+export interface HeadingJump {
+  heading: string;
+  token: number;
+}
+
 interface Props {
   path: string; body: string; files: VaultFile[];
+  headings?: HeadingIndex;
+  scrollToHeading?: HeadingJump;
   onOpenLink: (target: string, fromPath: string, newTab?: boolean) => void;
   onChangeBase?: (before: string, after: string, occurrence: number) => Promise<void>;
   onRecoverBase?: (path: string, draft: string, problem: string) => void;
@@ -69,15 +87,42 @@ const components: Components = {
   },
   mark({ node, children }) { const color = node?.properties?.dataHighlightColor; const hex = typeof color === 'string' ? color : undefined; return <mark className="note-highlight" style={hex ? { backgroundColor: hex, color: highlightInk(hex) } : undefined}>{children}</mark>; },
   span({ node, children, className }) { const color = node?.properties?.dataHighlightColor; return <span className={typeof color === 'string' ? 'note-colored-text' : className} style={typeof color === 'string' ? { color } : undefined}>{children}</span>; },
-  a: function MarkdownLink({ href, children }) {
-    const { path, files, onOpenLink } = useNote(); const link = parseVaultUrl(href);
+  a: function MarkdownLink({ href, children, node }) {
+    const { path, files, headings, onOpenLink } = useNote();
+    const link = parseVaultUrl(href);
     const markdown = markdownLinkTarget(href, path);
     const local = markdown ? resolveLink(markdown, files, path) : undefined;
     if (link?.kind === 'link' || local || /\.(md|base)$/i.test(markdown ?? '')) {
       const target = link?.target ?? markdown!;
-      const found = link ? resolveLink(target.split('#')[0]!, files, path) : local;
-      if (found?.kind === 'image') return <span className="wikilink-file">{children}</span>;
-      return <a href="#" className={found ? 'wikilink' : 'wikilink is-missing'} data-wikilink={target} {...openClicks((newTab) => onOpenLink(target, path, newTab))}>{children}</a>;
+      if (link?.kind === 'link') {
+        const resolved = resolveHeadingWikilink(target, getResolver(files), path);
+        const found = resolved.file;
+        if (found?.kind === 'image') return <span className="wikilink-file">{children}</span>;
+        const missingHeading = Boolean(
+          found &&
+          found.kind === 'note' &&
+          resolved.heading &&
+          headings &&
+          !findHeadingMatch(headings.get(found.path), resolved.heading),
+        );
+        const hasAlias = node?.properties?.dataWikilinkAlias === '1';
+        const label = hasAlias ? children : formatHeadingWikilinkLabel(resolved);
+        const className = !found ? 'wikilink is-missing' : missingHeading ? 'wikilink is-missing-heading' : 'wikilink';
+        return (
+          <a
+            href="#"
+            className={className}
+            data-wikilink={target}
+            data-missing-heading={missingHeading ? 'true' : undefined}
+            title={missingHeading ? 'Heading not found yet — opens note' : undefined}
+            {...openClicks((newTab) => onOpenLink(target, path, newTab))}
+          >
+            {label}
+          </a>
+        );
+      }
+      if (local?.kind === 'image') return <span className="wikilink-file">{children}</span>;
+      return <a href="#" className={local ? 'wikilink' : 'wikilink is-missing'} data-wikilink={target} {...openClicks((newTab) => onOpenLink(target, path, newTab))}>{children}</a>;
     }
     return <a href={href} className="external" title={href} onClick={(event) => event.preventDefault()}>{children}</a>;
   },
@@ -96,16 +141,34 @@ const components: Components = {
     return <EmbedLink target={embed.target} found={Boolean(file)} onOpen={(newTab) => onOpenLink(embed.target, path, newTab)} />;
   },
 };
-export const NoteMarkdown = memo(function NoteMarkdown({ path, body, files, onOpenLink, onChangeBase, onRecoverBase }: Props) {
+export const NoteMarkdown = memo(function NoteMarkdown({ path, body, files, headings, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase }: Props) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const ctx = useMemo(
-    (): Props => ({ path, body, files, onOpenLink, onChangeBase, onRecoverBase }),
-    [path, body, files, onOpenLink, onChangeBase, onRecoverBase],
+    (): Props => ({ path, body, files, headings, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase }),
+    [path, body, files, headings, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase],
   );
   const rendered = useMemo(
     () => <Markdown remarkPlugins={remarkPlugins} urlTransform={urlTransform} components={components}>{body}</Markdown>,
     [body],
   );
-  return <Context.Provider value={ctx}><div className="note-body">{rendered}</div></Context.Provider>;
+  useEffect(() => {
+    if (!scrollToHeading || !containerRef.current) return;
+    const wantedText = scrollToHeading.heading.trim().toLowerCase();
+    const wantedKey = headingLinkKey(scrollToHeading.heading);
+    const elements = [...containerRef.current.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')];
+    const target =
+      elements.find((el) => (el.textContent ?? '').trim().toLowerCase() === wantedText)
+      ?? (wantedKey ? elements.find((el) => headingLinkKey(el.textContent ?? '') === wantedKey) : undefined);
+    if (!target) return;
+    target.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    target.classList.add('is-heading-target');
+    const timer = setTimeout(() => target.classList.remove('is-heading-target'), 1600);
+    return () => {
+      clearTimeout(timer);
+      target.classList.remove('is-heading-target');
+    };
+  }, [scrollToHeading, body]);
+  return <Context.Provider value={ctx}><div ref={containerRef} className="note-body">{rendered}</div></Context.Provider>;
 });
 function EmbedLink({ target, found, onOpen }: { target: string; found: boolean; onOpen: (newTab: boolean) => void }): ReactNode {
   return <a href="#" className={found ? 'wikilink' : 'wikilink is-missing'} data-wikilink={target} {...openClicks(onOpen)}>{target}</a>;

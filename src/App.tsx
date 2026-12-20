@@ -162,6 +162,13 @@ import { dayKey, type PendingBlock } from './lib/timer';
 import type { GraphNode } from './lib/graph';
 import { buildVaultGraph } from './lib/graphData';
 import { DEFAULT_LIFETIME_YEARS, parseBirthDate, validLifetimeYears } from './lib/home';
+import {
+  createHeadingIndex,
+  detectSingleHeadingRename,
+  resolveHeadingWikilink,
+  rewriteHeadingLinksInText,
+  type NoteHeading,
+} from './lib/headingLinks';
 import { createLinkIndex, type Backlink } from './lib/linkIndex';
 import { renameLinkEdits } from './lib/rename';
 import { DEFAULT_FILTERS, genreCounts, hiddenColumns, isLibraryLayout, kindOfPath, type LibraryLayout, type LibraryTab, type ListColumn } from './lib/library';
@@ -169,7 +176,7 @@ import type { LibraryFilters } from './lib/library';
 import { applyFileMeta, createHabitCatalogIndex, createLanguageTextsCache, createLibraryIndex, createMediaIndex, createPeriodicCatalog, createQuestIndex, type FileMeta } from './lib/vaultIndex';
 import { removeFileList, removeMetaMap, removeTextMap, renameCandidateNeedles, upsertFileList, upsertFolderList, upsertTextMap, type VaultDelta } from './lib/vaultDelta';
 import { podcastSettings } from './lib/podcasts';
-import { linkResolver, noteFolder, noteTitle, resolveLink, vaultLinkPath } from './lib/links';
+import { linkResolver, noteFolder, noteTitle, vaultLinkPath } from './lib/links';
 import {
   assertPeriodicNote,
   periodicCatalog,
@@ -253,6 +260,8 @@ export function App() {
   const [clipError, setClipError] = useState<string>();
   const [activityFocus, setActivityFocus] = useState<{ path: string; token: number }>();
   const [searchJump, setSearchJump] = useState<{ root: string; path: string; location: SearchLocation }>();
+  const [headingJump, setHeadingJump] = useState<{ root: string; path: string; heading: string; token: number }>();
+  const headingJumpToken = useRef(0);
   const [finder, setFinder] = useState<{ mode: 'recent' | 'search'; initialQuery?: string; folder?: string }>();
   const [revealedPath, setRevealedPath] = useState<string>();
   const [leftOpen, setLeftOpen] = useState(true);
@@ -484,6 +493,8 @@ export function App() {
   const graphVisible = showGraph || showLocal;
   const readLinks = useMemo(() => createLinkIndex(), []);
   const links = useMemo(() => readLinks(texts, files, graphVisible, resolveVaultLink), [readLinks, texts, files, graphVisible, resolveVaultLink]);
+  const readHeadings = useMemo(() => createHeadingIndex(), []);
+  const headings = useMemo(() => readHeadings(texts), [readHeadings, texts]);
   const graph = useMemo(() => graphVisible ? buildVaultGraph(files, texts, links) : undefined, [files, texts, links, graphVisible]);
   const graphPrefs = useGraphPreferences(vault, settings);
   const center = view.kind === 'graph' ? view.center : undefined;
@@ -970,16 +981,44 @@ export function App() {
   // missing note is only explained, never created.
   const openLink = useCallback(
     (target: string, fromPath: string, newTab?: boolean) => {
-      const [destination, baseView] = target.split('#');
-      const file = resolveLink(target, files, fromPath) ?? (baseView ? resolveLink(destination ?? target, files, fromPath) : undefined);
-      const explicit = /^(?:\.{1,2}\/|\/)/.test(target) ? vaultLinkPath(target, fromPath) : undefined;
-      const candidate = file || !plugins.periodic ? undefined : periodOfName(explicit ? noteTitle(explicit) : target, periodic);
+      const resolved = resolveHeadingWikilink(target, resolveVaultLink, fromPath);
+      const file = resolved.file;
+      const heading = resolved.heading;
+      const explicit = /^(?:\.{1,2}\/|\/)/.test(resolved.target) ? vaultLinkPath(resolved.target, fromPath) : undefined;
+      const candidate = file || !plugins.periodic ? undefined : periodOfName(explicit ? noteTitle(explicit) : resolved.target, periodic);
       const named = candidate && (!explicit || periodicPath(candidate.period, candidate.date, periodic).replace(/\.md$/i, '') === explicit.replace(/\.md$/i, '')) ? candidate : undefined;
       if (named) openPeriodicOrSay(named.period, named.date, newTab);
       else if (!file) go({ kind: 'missing', target }, newTab);
-      else go({ kind: 'note', path: file.path, ...(file.kind === 'base' && baseView ? { baseView } : {}) }, newTab);
+      else {
+        if (file.kind === 'note' && heading && vault) {
+          headingJumpToken.current += 1;
+          setHeadingJump({ root: vault, path: file.path, heading, token: headingJumpToken.current });
+        }
+        if (resolved.isSameNote && !newTab && file.path === fromPath) return;
+        go({ kind: 'note', path: file.path, ...(file.kind === 'base' && heading ? { baseView: heading } : {}) }, newTab);
+      }
     },
-    [files, go, periodic, openPeriodicOrSay, plugins.periodic],
+    [resolveVaultLink, go, periodic, openPeriodicOrSay, plugins.periodic, vault],
+  );
+  const handleHeadingSettled = useCallback(
+    (targetPath: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => {
+      if (!vault || !preferences.fileDefaults.updateLinks) return;
+      const renamed = detectSingleHeadingRename(before, after);
+      if (!renamed) return;
+      const incoming = links.backlinks.get(targetPath) ?? [];
+      const candidatePaths = [...new Set(incoming.map((item) => item.from))];
+      if (!candidatePaths.length) return;
+      void Promise.all(
+        candidatePaths.map((sourcePath) =>
+          editNote(
+            sourcePath,
+            (current) => rewriteHeadingLinksInText(current, sourcePath, targetPath, renamed.oldHeading, renamed.newHeading, resolveVaultLink),
+            'Couldn’t update heading link',
+          ),
+        ),
+      );
+    },
+    [vault, preferences.fileDefaults.updateLinks, links.backlinks, editNote, resolveVaultLink],
   );
   // An empty birth date removes the setting rather than keeping an empty one.
   const saveSettings = useCallback(
@@ -2225,12 +2264,15 @@ export function App() {
                 basesEnabled={plugins.bases}
                 onImageAdded={(path) => upsertVaultFile({ path, kind: 'image' })}
                 files={files}
+                headings={headings}
                 onOpenLink={openLink}
                 editing={editingNote}
                 searchLocation={searchJump?.root === status.root && searchJump.path === view.path ? searchJump.location : undefined}
+                scrollToHeading={headingJump?.root === status.root && headingJump.path === view.path ? { heading: headingJump.heading, token: headingJump.token } : undefined}
                 onEditingChange={(editing) => setEditing(tab.id, editing)}
                 onRename={() => chooseNoteAction(view.path, 'rename')}
                 onSaved={noteSaved}
+                onHeadingSettled={handleHeadingSettled}
                 onLanguageSaved={indexSavedNote}
                 languageNote={languageNoteContext}
                 onRefreshVault={refresh}
