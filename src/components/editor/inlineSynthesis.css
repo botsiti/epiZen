@@ -1,0 +1,273 @@
+/* Floating Liquid Glass Inline Synthesis Bar (css-guards compliant: zero backdrop-filter). */
+
+.inline-synthesis-host {
+  position: sticky;
+  top: var(--space-3);
+  z-index: 35;
+  width: min(680px, calc(100% - var(--space-5)));
+  margin: var(--space-3) auto 0;
+}
+
+.inline-synthesis-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--hairline-strong);
+  background: var(--glass-sheen), var(--surface-floating);
+  box-shadow: var(--rim-specular), var(--shadow-float);
+  color: var(--text);
+}
+
+.inline-synthesis-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.inline-synthesis-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.inline-synthesis-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: var(--track-ui);
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.inline-synthesis-note-name {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inline-synthesis-kbd {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--hairline);
+  background: var(--surface-recessed);
+  color: var(--text-faint);
+  font-size: 11px;
+  font-family: var(--font-ui);
+}
+
+.inline-synthesis-close {
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 15px;
+  line-height: 1;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+}
+
+.inline-synthesis-close:hover {
+  background: var(--surface-interactive-hover);
+  color: var(--text);
+}
+
+.inline-synthesis-context-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.inline-synthesis-badge {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline-subtle);
+  background: var(--surface-recessed);
+  color: var(--text-muted);
+}
+
+.inline-synthesis-badge.is-warn {
+  border-color: color-mix(in srgb, var(--metric-yellow) 45%, var(--hairline));
+  color: var(--metric-yellow);
+}
+
+.inline-synthesis-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.inline-synthesis-preset {
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline-subtle);
+  background: var(--surface-interactive);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press), border-color var(--dur-fast) var(--ease-press);
+}
+
+.inline-synthesis-preset.is-active {
+  background: var(--accent-soft);
+  border-color: var(--hairline-accent);
+  color: var(--text);
+}
+
+@media (hover: hover) {
+  .inline-synthesis-preset:hover:not(:disabled) {
+    background: var(--surface-interactive-hover);
+    color: var(--text);
+    border-color: var(--hairline);
+  }
+}
+
+.inline-synthesis-prompt-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.inline-synthesis-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--surface-recessed);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.inline-synthesis-input:focus {
+  outline: none;
+  border-color: var(--hairline-accent);
+  box-shadow: var(--focus-field);
+}
+
+.inline-synthesis-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline-subtle);
+  background: var(--surface-interactive);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press), border-color var(--dur-fast) var(--ease-press);
+}
+
+.inline-synthesis-btn.is-primary {
+  background: var(--accent-soft);
+  border-color: var(--hairline-accent);
+  color: var(--text);
+}
+
+.inline-synthesis-btn.is-quiet {
+  border-color: transparent;
+  background: transparent;
+}
+
+.inline-synthesis-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .inline-synthesis-btn:hover:not(:disabled) {
+    background: var(--surface-interactive-hover);
+    color: var(--text);
+    border-color: var(--hairline);
+  }
+  .inline-synthesis-btn.is-primary:hover:not(:disabled) {
+    background: var(--accent-soft-strong);
+  }
+}
+
+.inline-synthesis-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--surface-recessed);
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.inline-synthesis-error {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--metric-red) 40%, var(--hairline));
+  background: color-mix(in srgb, var(--metric-red) 12%, var(--surface-card));
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.inline-synthesis-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--surface-recessed);
+}
+
+.inline-synthesis-preview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.inline-synthesis-preview-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.inline-synthesis-preview-summary {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.inline-synthesis-preview-body {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline-subtle);
+  background: var(--surface-card);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.inline-synthesis-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}

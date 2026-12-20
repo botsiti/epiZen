@@ -208,7 +208,7 @@ fn default_effort() -> String { "default".into() }
 impl AgentRequest {
     fn body(&self) -> Result<Vec<u8>, String> {
         if self.tools.len() != 1 || self.tools[0]["type"] != "function" ||
-            !matches!(self.tools[0]["name"].as_str(), Some("report_language_evaluation" | "propose_language_curriculum" | "propose_study_note_card")) {
+            !matches!(self.tools[0]["name"].as_str(), Some("report_language_evaluation" | "propose_language_curriculum" | "propose_study_note_card" | "propose_note_synthesis")) {
             return Err("Only structured Language requests are supported.".into());
         }
         if !matches!(self.effort.as_str(), "default" | "low" | "medium" | "high" | "xhigh") { return Err("Choose a supported reasoning effort.".into()); }
@@ -572,6 +572,16 @@ mod fixtures {
             return Ok(call("propose_language_curriculum", curriculum_arguments(user)));
         }
         if has_tool("propose_study_note_card") { return Ok(call("propose_study_note_card", study_note_arguments())); }
+        if has_tool("propose_note_synthesis") {
+            let payload: Value = serde_json::from_str(user).unwrap_or(Value::Null);
+            let active_title = payload["activeNote"]["title"].as_str().unwrap_or("Active Note");
+            let neighbor_count = payload["linkedNeighborhood"].as_array().map_or(0, Vec::len);
+            return Ok(call("propose_note_synthesis", json!({
+                "title": format!("Synthesis: {active_title}"),
+                "summary": format!("Synthesized {active_title} across {neighbor_count} linked notes."),
+                "markdown": format!("- Core thread from [[{active_title}]] connected with {neighbor_count} linked note(s).")
+            })));
+        }
         Err("Unsupported Language request.".into())
     }
 }
@@ -671,5 +681,25 @@ mod tests {
         assert_eq!(curr_out["output"][0]["name"], "propose_language_curriculum");
         let curr_args: Value = serde_json::from_str(curr_out["output"][0]["arguments"].as_str().unwrap()).unwrap();
         assert_eq!(curr_args["exercise"]["topic"], "the future of AI");
+    }
+    #[test]
+    fn note_synthesis_request_is_validated_and_fixture_supported() {
+        let payload = json!({
+            "activeNote": { "title": "Systems Thinking", "path": "Notes/Systems Thinking.md", "body": "Feedback loops drive behavior." },
+            "linkedNeighborhood": [{ "title": "Compounding", "path": "Notes/Compounding.md", "relation": "Related to (outgoing)", "excerpt": "Small gains add up." }]
+        });
+        let req = AgentRequest {
+            effort: "default".into(),
+            provider: Provider::Codex,
+            model: "gpt-6.1-sol".into(),
+            instructions: "Synthesize".into(),
+            input: vec![json!({ "role": "user", "content": payload.to_string() })],
+            tools: vec![json!({ "type": "function", "name": "propose_note_synthesis" })],
+        };
+        assert!(req.body().is_ok());
+        let out = fixtures::respond(&req).unwrap();
+        assert_eq!(out["output"][0]["name"], "propose_note_synthesis");
+        let args: Value = serde_json::from_str(out["output"][0]["arguments"].as_str().unwrap()).unwrap();
+        assert_eq!(args["title"], "Synthesis: Systems Thinking");
     }
 }

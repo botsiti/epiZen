@@ -437,3 +437,9 @@ incrementally updated per edited file without reintroducing O(N) full-vault resc
 Heading links, typed frontmatter graphs, and local neighborhood browsing all remain ordinary
 Obsidian-compatible Markdown with zero sidecar databases, zero full-vault keystroke rescans,
 and conflict-checked writes.
+
+## Knowledge Triage Inbox (`⌘E`) & Inline Synthesis (`⇧⌘K`)
+
+- **Triage Inbox shortcut reuse without conflict:** On note views, `⌘E` continues to toggle reading/editing mode. While the Knowledge Triage Inbox view is active, `useShortcuts` defers `⌘E` to `TriageInbox`, where `⌘E` marks the selected capture (`[triaged:: true]`) or note (`_organized: true`) organized and immediately auto-advances selection with a 6-second Undo toast.
+- **Inline Synthesis shortcut choice (`⇧⌘K`):** `⌘K` is already owned by CodeMirror's Markdown link insertion command (`MARKDOWN_KEYS` in `src/components/workspace/markdownKeys.ts`). Inline Synthesis therefore binds `⇧⌘K` (`Shift+Cmd+K`), alongside Command Palette (`⇧⌘P` → `Inline Synthesis`) and a quiet `Synthesize` trigger button in note headers, keeping Markdown link insertion intact.
+- **Preview-first & read-only AI transport:** Inline Synthesis calls Epizen's structured read-only `propose_note_synthesis` tool through `assistant_respond` (supporting both Codex CLI and OpenAI Keychain credentials), returns a calm setup hint when unconfigured, and never overwrites note prose until the user explicitly chooses Insert at cursor, Append section, Create Evergreen note (auto-linked back via `related_to`), Copy, or Discard.

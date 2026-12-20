@@ -91,6 +91,13 @@ import { NoteActionDialog, NoteMenu, type NoteAction } from './components/worksp
 import { useTrayTaskColors } from './components/tray/useTrayTaskColors';
 const NeighborhoodPanel = lazy(() => import('./components/neighborhood/NeighborhoodPanel').then((m) => ({ default: m.NeighborhoodPanel })));
 import { TriageInbox } from './components/triage/TriageInbox';
+import { InlineSynthesisBar } from './components/editor/InlineSynthesisBar';
+import type { EditorHandle } from './components/Editor';
+import {
+  appendSynthesisSection,
+  buildEvergreenFromSynthesis,
+  insertSynthesisAtCursor,
+} from './lib/assistant/synthesis';
 import {
   attachLinkToCapture,
   buildEvergreenNoteFromCapture,
@@ -272,6 +279,8 @@ export function App() {
   const languageFocusTokenRef = useRef(0);
   const [requestedSettingsSection, setRequestedSettingsSection] = useState<Section>();
   const sidebar = useRef<SidebarCommands>(null);
+  const noteEditorRef = useRef<EditorHandle>(null);
+  const [synthesisTarget, setSynthesisTarget] = useState<{ path: string; selection?: string; from: number; to: number }>();
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captureDraft, setCaptureDraft] = useState<QuickEntryDraftState>(() => createEmptyQuickEntryDraft(today()));
@@ -978,6 +987,21 @@ export function App() {
       else { changeRight({ open: true, closed: right.closed.filter((panel) => panel !== 'graph') }); }
     },
     editNote: view.kind === 'triage' ? undefined : () => { if (view.kind === 'note' && /\.md$/i.test(view.path)) setEditing(tab.id, !editingNote); },
+    inlineSynthesis: () => {
+      if (view.kind !== 'note' || !/\.md$/i.test(view.path)) return;
+      if (synthesisTarget?.path === view.path) {
+        setSynthesisTarget(undefined);
+        return;
+      }
+      const liveSel = editingNote ? noteEditorRef.current?.getSelection() : undefined;
+      const domSel = !editingNote ? window.getSelection()?.toString().trim() : undefined;
+      setSynthesisTarget({
+        path: view.path,
+        selection: liveSel?.text.trim() || domSel || undefined,
+        from: liveSel?.from ?? 0,
+        to: liveSel?.to ?? 0,
+      });
+    },
     toggleLeftSidebar: toggleLeft,
     toggleRightSidebar: toggleRight,
     newFolder: () => showFiles('folder'),
@@ -2161,6 +2185,69 @@ export function App() {
     },
     [editNote, resolveVaultLink],
   );
+  const openInlineSynthesis = useCallback(() => {
+    if (!frontNote || !/\.md$/i.test(frontNote)) return;
+    const liveSel = editingNote ? noteEditorRef.current?.getSelection() : undefined;
+    const domSel = !editingNote ? window.getSelection()?.toString().trim() : undefined;
+    setSynthesisTarget({
+      path: frontNote,
+      selection: liveSel?.text.trim() || domSel || undefined,
+      from: liveSel?.from ?? 0,
+      to: liveSel?.to ?? 0,
+    });
+  }, [frontNote, editingNote]);
+  const handleSynthesisInsertAtCursor = useCallback(
+    async (markdown: string) => {
+      if (!frontNote) return;
+      if (editingNote && noteEditorRef.current) {
+        noteEditorRef.current.insertAtCursor(markdown);
+        return;
+      }
+      const range = synthesisTarget?.path === frontNote ? { from: synthesisTarget.from, to: synthesisTarget.to } : { from: 0, to: 0 };
+      const problem = await editNote(
+        frontNote,
+        (current) => insertSynthesisAtCursor(current, range, markdown),
+        'Couldn’t insert synthesis',
+      );
+      if (problem) throw new Error(problem);
+    },
+    [frontNote, editingNote, synthesisTarget, editNote],
+  );
+  const handleSynthesisAppendSection = useCallback(
+    async (title: string, markdown: string) => {
+      if (!frontNote) return;
+      if (editingNote && noteEditorRef.current) {
+        noteEditorRef.current.appendSection(title, markdown);
+        return;
+      }
+      const problem = await editNote(
+        frontNote,
+        (current) => appendSynthesisSection(current, title, markdown),
+        'Couldn’t append synthesis section',
+      );
+      if (problem) throw new Error(problem);
+    },
+    [frontNote, editingNote, editNote],
+  );
+  const handleSynthesisCreateEvergreen = useCallback(
+    async (title: string, markdown: string) => {
+      if (!vault || !frontNote) throw new Error('Open a note first.');
+      const existingPaths = new Set(files.map((file) => file.path));
+      const folder = creationFolder(preferences.fileDefaults, 'note', currentNote);
+      const built = buildEvergreenFromSynthesis(
+        { title, markdown, sourcePath: frontNote, folder, maturity: 'seedling' },
+        existingPaths,
+        resolveVaultLink,
+      );
+      await createNote(built.path, built.text, vault);
+      upsertVaultFile(
+        { path: built.path, kind: 'note', modified: Date.now(), size: new TextEncoder().encode(built.text).length },
+        built.text,
+      );
+      openNote(built.path);
+    },
+    [vault, frontNote, files, preferences.fileDefaults, currentNote, resolveVaultLink, upsertVaultFile, openNote],
+  );
   const handleRemoveRelationship = useCallback(
     async (field: string, rawTarget: string) => {
       if (!frontNote) return;
@@ -2223,6 +2310,7 @@ export function App() {
   const commands = [
     { name: 'Quick Entry', run: () => openQuickEntry() },
     { name: 'Open Knowledge Triage Inbox', run: () => go({ kind: 'triage' }) },
+    ...(frontNote && /\.md$/i.test(frontNote) ? [{ name: 'Inline Synthesis', run: () => openInlineSynthesis() }] : []),
     ...(frontNote || neighborhood ? [{ name: 'Open Neighborhood', run: () => openNeighborhoodMode() }] : []),
     { name: 'Settings', run: () => go({ kind: 'settings' }) },
     { name: 'Agent access', run: () => go({ kind: 'settings', section: 'agents' }) },
@@ -2550,6 +2638,29 @@ export function App() {
                 {editError}
               </p>
             )}
+            {view.kind === 'note' && synthesisTarget?.path === view.path && /\.md$/i.test(view.path) && (
+              <InlineSynthesisBar
+                contextInput={{
+                  notePath: view.path,
+                  noteText: texts.get(view.path) ?? '',
+                  selection: synthesisTarget.selection,
+                  files,
+                  texts,
+                  links,
+                  relationships,
+                  periodicNotes,
+                  activePeriod: activePeriodic ? { period: activePeriodic.period, date: activePeriodic.date } : undefined,
+                  todayIso,
+                  zone: calendarTimeZone,
+                }}
+                settings={reviewSettings}
+                onInsertAtCursor={handleSynthesisInsertAtCursor}
+                onAppendSection={handleSynthesisAppendSection}
+                onCreateEvergreen={handleSynthesisCreateEvergreen}
+                onOpenSettings={() => go({ kind: 'settings', section: 'language' })}
+                onClose={() => setSynthesisTarget(undefined)}
+              />
+            )}
             {view.kind === 'note' && (
               <SearchVaultContext value={searchVault}><BasesProvider key={status.root} onOpenSettings={() => go({ kind: 'settings', section: 'plugins' })} enabled={plugins.bases} root={status.root} files={filesWithMeta} texts={texts} onRefresh={refresh} onNoteSaved={noteSaved} onNewNote={(folder) => go({ kind: 'new', folder })} onRecover={(path, draft, problem) => showUnsaved(tab.id, path, draft, problem)}>
               {files.some((file) => file.path === view.path && (file.kind === 'image' || file.kind === 'attachment')) ? <AttachmentView file={files.find((file) => file.path === view.path)!} root={status.root} /> : /\.base$/i.test(view.path) ? <BaseDocument path={view.path} defaultView={view.baseView} onOpenLink={openLink} /> : <NoteView
@@ -2563,6 +2674,8 @@ export function App() {
                 files={files}
                 headings={headings}
                 onOpenLink={openLink}
+                onOpenSynthesis={openInlineSynthesis}
+                editorRef={noteEditorRef}
                 editing={editingNote}
                 searchLocation={searchJump?.root === status.root && searchJump.path === view.path ? searchJump.location : undefined}
                 scrollToHeading={headingJump?.root === status.root && headingJump.path === view.path ? { heading: headingJump.heading, token: headingJump.token } : undefined}
