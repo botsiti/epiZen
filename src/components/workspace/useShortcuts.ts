@@ -3,9 +3,10 @@ import { onMenu, type MenuItemId } from '../../lib/api';
 import { DEFAULT_FILE_KEYS, FILE_COMMANDS, fileChord, keyOf, type FileKeys, type FileCommand } from './fileShortcuts';
 import { SHORTCUTS, type ShortcutAction } from './shortcuts';
 
-export interface ShortcutActions extends Record<Exclude<ShortcutAction, 'commands' | 'neighborhood'> | FileCommand, () => void> {
+export interface ShortcutActions extends Record<Exclude<ShortcutAction, 'commands' | 'neighborhood' | 'editNote'> | FileCommand, () => void> {
   commands?: () => void;
   neighborhood?: () => void;
+  editNote?: () => void;
   graph?: () => void;
   localGraph?: () => void;
   back: () => void;

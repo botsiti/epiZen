@@ -53,6 +53,8 @@ interface Props {
   onQuests: Open;
   onStatistics: Open;
   onHabits?: Open;
+  onTriage?: Open;
+  triageCount?: number;
   onNoteMenu: (path: string, x: number, y: number) => void;
   /** The focus timer while it runs, at the top. */
   timer?: ReactNode;
@@ -287,6 +289,20 @@ export const Sidebar = memo(function Sidebar(props: Props) {
           {props.onCommands && <button type="button" className="icon-button" title="Commands (⇧⌘P)" aria-label="Commands" onClick={props.onCommands}>⌘</button>}
         </div>
         <PluginShortcuts destinations={visibleDestinations} current={props.currentView} />
+        {props.onTriage && (
+          <button
+            type="button"
+            className="sidebar-triage-entry"
+            aria-current={props.currentView === 'triage' ? 'page' : undefined}
+            {...openClicks(props.onTriage)}
+            data-testid="open-triage-inbox"
+          >
+            <span className="sidebar-triage-label">Triage Inbox</span>
+            {(props.triageCount ?? 0) > 0 && (
+              <span className="sidebar-triage-badge" data-testid="sidebar-triage-count">{props.triageCount}</span>
+            )}
+          </button>
+        )}
         {props.searchPanel || <>
         {timer}
         {calendar}

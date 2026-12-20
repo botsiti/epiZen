@@ -518,3 +518,4 @@ export {
   type RelationshipGroup,
   type RelationshipIndex,
 } from './relationships';
+export { createTriageInboxIndex, type TriageItem } from './triageInbox';

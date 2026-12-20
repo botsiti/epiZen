@@ -16,6 +16,7 @@ export type View =
   | { kind: 'statistics' }
   | { kind: 'habits' }
   | { kind: 'summaries' }
+  | { kind: 'triage' }
   | { kind: 'library'; tab: LibraryTab }
   | { kind: 'problem'; title: string; message: string };
 
@@ -83,6 +84,7 @@ export function sameView(a: View, b: View): boolean {
     case 'habits':
     case 'statistics':
     case 'summaries':
+    case 'triage':
       return a.kind === b.kind;
     default:
       return false;
@@ -235,6 +237,8 @@ export function tabTitle(view: View): string {
       return 'Statistics';
     case 'summaries':
       return 'Summaries';
+    case 'triage':
+      return 'Triage Inbox';
     case 'problem':
       return view.title;
   }
@@ -279,6 +283,7 @@ function storable(view: View): View | undefined {
     case 'habits':
     case 'statistics':
     case 'summaries':
+    case 'triage':
       return { kind: view.kind };
     default:
       return undefined;
@@ -309,6 +314,7 @@ export function parseView(value: unknown, notes: ReadonlySet<string>): View | un
     case 'habits':
     case 'statistics':
     case 'summaries':
+    case 'triage':
       return { kind: value.kind };
     case 'note':
       return typeof value.path === 'string' && notes.has(value.path) ? { kind: 'note', path: value.path, ...(typeof value.baseView === 'string' ? { baseView: value.baseView } : {}) } : undefined;
