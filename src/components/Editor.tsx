@@ -51,6 +51,8 @@ interface Props {
   extensions?: Extension[];
   /** What an empty editor shows. */
   placeholder?: string;
+  /** Exposes the mounted CodeMirror view for external toolbars (such as mobile formatting). */
+  onViewReady?: (view: EditorView | null) => void;
 }
 
 // The source looks like the note it makes: headings sized, emphasis set, Markdown's own marks faint.
@@ -96,7 +98,7 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ editorRef, searchLocation, scrollToHeading, formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, resolvePreviewLink, extensions, placeholder: empty = 'Start writing…' }: Props) {
+export function Editor({ editorRef, searchLocation, scrollToHeading, formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, resolvePreviewLink, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
@@ -112,6 +114,8 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
   const headingsLookup = useRef(headingsFor);
   const previewLinkResolver = useRef(resolvePreviewLink);
   const livePlugin = useRef<ReturnType<typeof createLivePreview> | null>(null);
+  const readyRef = useRef(onViewReady);
+  useEffect(() => { readyRef.current = onViewReady; }, [onViewReady]);
   useEffect(() => {
     report.current = onChange;
     reportDirty.current = onDirty;
@@ -166,9 +170,10 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
     // Focus without scrolling the pane past the note's title.
     view.contentDOM.focus({ preventScroll: true });
     editor.current = view;
+    readyRef.current?.(view);
     setWorkspace(view.dom.closest('.workspace'));
     menu.current = selectionMenu();
-    return () => { menu.current?.close(); menu.current = undefined; editor.current = null; view.destroy(); };
+    return () => { readyRef.current?.(null); menu.current?.close(); menu.current = undefined; editor.current = null; view.destroy(); };
   }, []);
 
   useEffect(() => { editor.current?.dispatch({ effects: mode.current.reconfigure(live && livePlugin.current ? livePlugin.current : []) }); }, [live]);
