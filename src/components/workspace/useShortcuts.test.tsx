@@ -17,7 +17,7 @@ function actions(): ShortcutActions {
   return {
     newFolder: vi.fn(), revealCurrent: vi.fn(), showExplorer: vi.fn(), recentFiles: vi.fn(), searchFiles: vi.fn(),
     newTab: vi.fn(), closeTab: vi.fn(), closeOthers: vi.fn(), editNote: vi.fn(), toggleLeftSidebar: vi.fn(), toggleRightSidebar: vi.fn(), collapseFolders: vi.fn(),
-    newNote: vi.fn(), settings: vi.fn(), home: vi.fn(), library: vi.fn(), today: vi.fn(), back: vi.fn(), forward: vi.fn(), cycle: vi.fn(), showTab: vi.fn(),
+    newNote: vi.fn(), neighborhood: vi.fn(), settings: vi.fn(), home: vi.fn(), library: vi.fn(), today: vi.fn(), back: vi.fn(), forward: vi.fn(), cycle: vi.fn(), showTab: vi.fn(),
   };
 }
 const command = (key: string, options: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key, metaKey: true, ...options });
@@ -71,6 +71,7 @@ describe('workspace shortcuts', () => {
     for (const name of ['newNote', 'settings', 'home', 'library', 'today'] as const) expect(act[name]).toHaveBeenCalledOnce();
     command('n', { shiftKey: true }); command('7', { ctrlKey: true }); command('3', { metaKey: false, ctrlKey: true, shiftKey: true });
     expect(act.newNote).toHaveBeenCalledOnce();
+    expect(act.neighborhood).toHaveBeenCalledOnce();
     expect(act.toggleLeftSidebar).not.toHaveBeenCalled();
     expect(act.collapseFolders).not.toHaveBeenCalled();
   });

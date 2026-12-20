@@ -89,6 +89,7 @@ const SettingsScreen = lazy(() => import('./components/SettingsScreen').then((m)
 import { Sidebar } from './components/Sidebar';
 import { NoteActionDialog, NoteMenu, type NoteAction } from './components/workspace/NoteActions';
 import { useTrayTaskColors } from './components/tray/useTrayTaskColors';
+import { NeighborhoodPanel } from './components/neighborhood/NeighborhoodPanel';
 import { RightSidebar } from './components/workspace/RightSidebar';
 import { LanguageReviewSettings } from './components/language/LanguageReviewSettings';
 import { vaultReviewSettings, reviewPreferencesPatch } from './lib/assistant/types';
@@ -250,6 +251,7 @@ export function App() {
   // The open tabs, each with its own history (src/lib/tabs.ts); the main pane shows the one in front.
   const { ws, update, restore, reset } = useWorkspace();
   const [right, setRight] = useState<RightSidebarState>({ open: false, closed: [] });
+  const [neighborhood, setNeighborhood] = useState<{ center: string; trail: string[] }>();
   const [agentCbt, setAgentCbt] = useState<{ path: string; token: number; start?: boolean }>();
   const [agentLanguage, setAgentLanguage] = useState<{ dateIso: string; focus: LanguageTabFocus }>();
   const languageFocusTokenRef = useRef(0);
@@ -354,6 +356,7 @@ export function App() {
       // The tabs and the right sidebar as they were left in this vault, never a note that is gone.
       if (next.state === 'open') restore((stored.workspaceByVault as Record<string, unknown> | undefined)?.[next.root] ?? stored.workspace, { vault: next.root, notes: new Set(found.map((file) => file.path)) });
       setRight(parseRightSidebar(stored.rightSidebar));
+      setNeighborhood(undefined);
       setLeftOpen(stored.leftSidebarOpen !== false);
       setSetup((previous) => previous === 'create' ? 'create' : undefined);
       setStatus(next);
@@ -966,6 +969,15 @@ export function App() {
     revealCurrent: () => showFiles('reveal'),
     showExplorer: () => showFiles('show'),
     commands: () => setCommandsOpen(true),
+    neighborhood: () => {
+      if (!frontNote && !neighborhood) return;
+      if (right.open && neighborhood && (!frontNote || neighborhood.center === frontNote)) {
+        setNeighborhood(undefined);
+        return;
+      }
+      if (!right.open) changeRight({ ...right, open: true });
+      if (frontNote) setNeighborhood({ center: frontNote, trail: [] });
+    },
     recentFiles: () => setFinder({ mode: 'recent' }),
     searchFiles: () => { if (!plugins.search) return;
       setLeftOpen(true);
@@ -1293,6 +1305,10 @@ export function App() {
         }
       }
       update((previous) => renameNoteViews(previous, path, destination));
+      setNeighborhood((prev) => prev ? {
+        center: prev.center === path ? destination : prev.center,
+        trail: prev.trail.map((item) => (item === path ? destination : item)),
+      } : undefined);
       setFiles((previous) => previous.map((file) => file.path === path ? { ...file, path: destination } : file));
       setTexts((previous) => {
         const next = new Map(previous);
@@ -1910,6 +1926,57 @@ export function App() {
     () => (frontNote ? getNoteNeighborhood(relationships, links, frontNote) : undefined),
     [relationships, links, frontNote],
   );
+  const pinnedNeighborhood = useMemo(
+    () => (neighborhood ? getNoteNeighborhood(relationships, links, neighborhood.center) : undefined),
+    [neighborhood, relationships, links],
+  );
+  const pinnedCenterType = useMemo(() => {
+    if (!neighborhood) return undefined;
+    const raw = texts.get(neighborhood.center);
+    if (!raw || (!raw.startsWith('---\n') && !raw.startsWith('---\r\n'))) return undefined;
+    const parsed = parseNote(raw);
+    const val = parsed.properties.type;
+    return typeof val === 'string' && val.trim() ? val.trim() : undefined;
+  }, [neighborhood, texts]);
+  const openNeighborhoodMode = useCallback(() => {
+    const target = frontNote ?? neighborhood?.center;
+    if (!target) return;
+    if (!right.open) changeRight({ ...right, open: true });
+    setNeighborhood({ center: target, trail: [] });
+  }, [frontNote, neighborhood?.center, right, changeRight]);
+  const toggleNeighborhoodMode = useCallback(() => {
+    if (neighborhood) {
+      setNeighborhood(undefined);
+      return;
+    }
+    if (!frontNote) return;
+    if (!right.open) changeRight({ ...right, open: true });
+    setNeighborhood({ center: frontNote, trail: [] });
+  }, [neighborhood, frontNote, right, changeRight]);
+  const pivotNeighborhood = useCallback(
+    (targetPath: string) => {
+      setNeighborhood((prev) => {
+        if (!prev) return { center: targetPath, trail: [] };
+        if (prev.center === targetPath) return prev;
+        return { center: targetPath, trail: [...prev.trail, prev.center] };
+      });
+      openNote(targetPath, false);
+    },
+    [openNote],
+  );
+  const stepBackNeighborhood = useCallback(
+    (trailIndex?: number) => {
+      setNeighborhood((prev) => {
+        if (!prev || !prev.trail.length) return prev;
+        const idx = trailIndex !== undefined ? Math.max(0, Math.min(trailIndex, prev.trail.length - 1)) : prev.trail.length - 1;
+        const nextCenter = prev.trail[idx];
+        if (!nextCenter) return prev;
+        openNote(nextCenter, false);
+        return { center: nextCenter, trail: prev.trail.slice(0, idx) };
+      });
+    },
+    [openNote],
+  );
   const handleAddRelationship = useCallback(
     async (field: string, targetLink: string) => {
       if (!frontNote) return;
@@ -1980,6 +2047,7 @@ export function App() {
   };
   const commands = [
     { name: 'Quick Entry', run: () => openQuickEntry() },
+    ...(frontNote || neighborhood ? [{ name: 'Open Neighborhood', run: () => openNeighborhoodMode() }] : []),
     { name: 'Settings', run: () => go({ kind: 'settings' }) },
     { name: 'Agent access', run: () => go({ kind: 'settings', section: 'agents' }) },
     { name: 'Manage Core Plugins', run: () => go({ kind: 'settings', section: 'plugins' }) },
@@ -2444,6 +2512,22 @@ export function App() {
           onOpenLink={openLink}
           onAddRelationship={handleAddRelationship}
           onRemoveRelationship={handleRemoveRelationship}
+          neighborhoodOpen={Boolean(pinnedNeighborhood)}
+          onToggleNeighborhood={toggleNeighborhoodMode}
+          neighborhoodPanel={
+            pinnedNeighborhood && neighborhood ? (
+              <NeighborhoodPanel
+                neighborhood={pinnedNeighborhood}
+                centerType={pinnedCenterType}
+                previewedPath={frontNote}
+                trail={neighborhood.trail}
+                onPreview={(item) => openLink(item.rawTarget, neighborhood.center, false)}
+                onPivot={pivotNeighborhood}
+                onStepBack={stepBackNeighborhood}
+                onClose={() => setNeighborhood(undefined)}
+              />
+            ) : undefined
+          }
         />
       )}
     </div></CategoryColors.Provider></PluginDisplayProvider>
