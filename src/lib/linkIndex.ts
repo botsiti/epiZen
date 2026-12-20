@@ -23,6 +23,10 @@ export interface LinkIndex {
   outgoing: Map<string, string[]>;
   /** For each note, the notes that link to it, with the line they do it on. */
   backlinks: Map<string, Backlink[]>;
+  /** Each note's body-only links (excluding YAML frontmatter), each once. */
+  bodyOutgoing?: Map<string, string[]>;
+  /** For each note, the notes that link to it from Markdown body text (excluding YAML frontmatter). */
+  bodyBacklinks?: Map<string, Backlink[]>;
 }
 
 const blank = (segment: string) => segment.replace(/[^\n]/g, ' ');
@@ -89,6 +93,8 @@ interface NoteLinkRecord {
   text: string;
   outgoing: string[];
   backlinks: { to: string; context: string }[];
+  bodyOutgoing: string[];
+  bodyBacklinks: { to: string; context: string }[];
   targetKeys: string[];
   graphRef?: GraphReferences;
 }
@@ -112,9 +118,15 @@ function extractNoteLinks(
   const structural = hasComplex ? linkSpans(text) : { blocked: [], wikiBlocked: [], urls: [] };
   const source = (structural.blocked.length ? masked(text, structural.blocked) : text).replace(/%%[\s\S]*?(?:%%|$)/g, blank);
   const additional = new Map<string, { path: string; missing: boolean }>();
+  const front = source.startsWith('---') || source.startsWith('\uFEFF---')
+    ? /^(?:\uFEFF)?---\r?\n[\s\S]*?^---[ \t]*\r?(?:\n|$)/m.exec(source)
+    : null;
+  const bodyStart = front?.index === 0 ? front[0].length : 0;
   const targets = new Set<string>();
   const targetKeySet = new Set<string>();
   const noteBacklinks: { to: string; context: string }[] = [];
+  const bodyTargets = new Set<string>();
+  const noteBodyBacklinks: { to: string; context: string }[] = [];
   const wikiText = structural.wikiBlocked.length ? masked(source, structural.wikiBlocked) : source;
   const links = wikiText.includes('[[') ? findWikilinks(wikiText).filter((link) => !escaped(text, link.index)) : [];
   if (hasMdLink) {
@@ -151,28 +163,51 @@ function extractNoteLinks(
         if (destination) additional.set(destination, { path: destination, missing: !file });
         continue;
       }
-      if (file.path === path || targets.has(file.path)) continue;
-      targets.add(file.path);
-      const context = plainLine(originalLines[line] ?? '').slice(0, 160);
-      noteBacklinks.push({ to: file.path, context });
+      if (file.path === path) continue;
+      const isBody = link.index >= bodyStart;
+      if (!targets.has(file.path)) {
+        targets.add(file.path);
+        const context = plainLine(originalLines[line] ?? '').slice(0, 160);
+        noteBacklinks.push({ to: file.path, context });
+      }
+      if (isBody && !bodyTargets.has(file.path)) {
+        bodyTargets.add(file.path);
+        const context = plainLine(originalLines[line] ?? '').slice(0, 160);
+        noteBodyBacklinks.push({ to: file.path, context });
+      }
     }
   }
   let graphRef: GraphReferences | undefined;
   if (includeGraph) {
-    const front = /^---\r?\n[\s\S]*?^---[ \t]*\r?(?:\n|$)/m.exec(source);
-    const bodyStart = front?.index === 0 ? front[0].length : 0;
     const tagText = masked(source, links.map(({ index, length }) => ({ from: index, to: index + length })).concat(structural.urls)).slice(bodyStart);
     const tags = [...new Set(Array.from(tagText.matchAll(inlineTag), (match) => match[1]!).filter(validTag))];
     graphRef = { additional: [...additional.values()], tags, markdown: source.slice(bodyStart) };
   }
-  return { text, outgoing: [...targets], backlinks: noteBacklinks, targetKeys: [...targetKeySet], graphRef };
+  return {
+    text,
+    outgoing: [...targets],
+    backlinks: noteBacklinks,
+    bodyOutgoing: [...bodyTargets],
+    bodyBacklinks: noteBodyBacklinks,
+    targetKeys: [...targetKeySet],
+    graphRef,
+  };
 }
 
 function sameRecord(a: NoteLinkRecord, b: NoteLinkRecord): boolean {
-  if (a.outgoing.length !== b.outgoing.length || a.backlinks.length !== b.backlinks.length) return false;
+  if (
+    a.outgoing.length !== b.outgoing.length ||
+    a.backlinks.length !== b.backlinks.length ||
+    a.bodyOutgoing.length !== b.bodyOutgoing.length ||
+    a.bodyBacklinks.length !== b.bodyBacklinks.length
+  ) return false;
   for (let i = 0; i < a.outgoing.length; i += 1) if (a.outgoing[i] !== b.outgoing[i]) return false;
   for (let i = 0; i < a.backlinks.length; i += 1) {
     if (a.backlinks[i]!.to !== b.backlinks[i]!.to || a.backlinks[i]!.context !== b.backlinks[i]!.context) return false;
+  }
+  for (let i = 0; i < a.bodyOutgoing.length; i += 1) if (a.bodyOutgoing[i] !== b.bodyOutgoing[i]) return false;
+  for (let i = 0; i < a.bodyBacklinks.length; i += 1) {
+    if (a.bodyBacklinks[i]!.to !== b.bodyBacklinks[i]!.to || a.bodyBacklinks[i]!.context !== b.bodyBacklinks[i]!.context) return false;
   }
   if (!a.graphRef && !b.graphRef) return true;
   if (!a.graphRef || !b.graphRef) return false;
@@ -188,17 +223,25 @@ function sameRecord(a: NoteLinkRecord, b: NoteLinkRecord): boolean {
 function assembleIndex(records: ReadonlyMap<string, NoteLinkRecord>, includeGraph: boolean): LinkIndex {
   const outgoing = new Map<string, string[]>();
   const backlinks = new Map<string, Backlink[]>();
+  const bodyOutgoing = new Map<string, string[]>();
+  const bodyBacklinks = new Map<string, Backlink[]>();
   const graphReferences = new Map<string, GraphReferences>();
   for (const [path, record] of records) {
     outgoing.set(path, record.outgoing);
+    bodyOutgoing.set(path, record.bodyOutgoing);
     for (const item of record.backlinks) {
       let list = backlinks.get(item.to);
       if (!list) { list = []; backlinks.set(item.to, list); }
       list.push({ from: path, context: item.context });
     }
+    for (const item of record.bodyBacklinks) {
+      let list = bodyBacklinks.get(item.to);
+      if (!list) { list = []; bodyBacklinks.set(item.to, list); }
+      list.push({ from: path, context: item.context });
+    }
     if (includeGraph && record.graphRef) graphReferences.set(path, record.graphRef);
   }
-  return { outgoing, backlinks, graphReferences };
+  return { outgoing, backlinks, bodyOutgoing, bodyBacklinks, graphReferences };
 }
 
 /** Wikilinks and Markdown links between notes. Links to images and missing files are left out. */
@@ -225,7 +268,7 @@ export function createLinkIndex() {
   const prevFileKinds = new Map<string, VaultFile['kind']>();
   const records = new Map<string, NoteLinkRecord>();
   const byTargetKey = new Map<string, Set<string>>();
-  let current: LinkIndex = { outgoing: new Map(), backlinks: new Map(), graphReferences: new Map() };
+  let current: LinkIndex = { outgoing: new Map(), backlinks: new Map(), bodyOutgoing: new Map(), bodyBacklinks: new Map(), graphReferences: new Map() };
 
   const addKeys = (path: string, keys: readonly string[]) => {
     for (const key of keys) {
@@ -318,6 +361,8 @@ export function createLinkIndex() {
       } else {
         const outgoing = new Map(current.outgoing);
         const backlinks = new Map(current.backlinks);
+        const bodyOutgoing = new Map(current.bodyOutgoing);
+        const bodyBacklinks = new Map(current.bodyBacklinks);
         const graphReferences = includeGraph ? new Map(current.graphReferences) : current.graphReferences;
 
         const stripFromBacklinks = (fromPath: string, oldRecord: NoteLinkRecord) => {
@@ -328,26 +373,39 @@ export function createLinkIndex() {
             if (filtered.length) backlinks.set(item.to, filtered);
             else backlinks.delete(item.to);
           }
+          for (const item of oldRecord.bodyBacklinks) {
+            const list = bodyBacklinks.get(item.to);
+            if (!list) continue;
+            const filtered = list.filter((entry) => entry.from !== fromPath);
+            if (filtered.length) bodyBacklinks.set(item.to, filtered);
+            else bodyBacklinks.delete(item.to);
+          }
         };
 
         for (const { path, prev } of removedEntries) {
           outgoing.delete(path);
+          bodyOutgoing.delete(path);
           stripFromBacklinks(path, prev);
           if (includeGraph) graphReferences.delete(path);
         }
         for (const { path, prev, next } of changedEntries) {
           outgoing.set(path, next.outgoing);
+          bodyOutgoing.set(path, next.bodyOutgoing);
           if (prev) stripFromBacklinks(path, prev);
           for (const item of next.backlinks) {
             const existing = backlinks.get(item.to);
             backlinks.set(item.to, existing ? [...existing, { from: path, context: item.context }] : [{ from: path, context: item.context }]);
+          }
+          for (const item of next.bodyBacklinks) {
+            const existing = bodyBacklinks.get(item.to);
+            bodyBacklinks.set(item.to, existing ? [...existing, { from: path, context: item.context }] : [{ from: path, context: item.context }]);
           }
           if (includeGraph) {
             if (next.graphRef) graphReferences.set(path, next.graphRef);
             else graphReferences.delete(path);
           }
         }
-        current = { outgoing, backlinks, graphReferences };
+        current = { outgoing, backlinks, bodyOutgoing, bodyBacklinks, graphReferences };
       }
     }
     return current;

@@ -1,13 +1,18 @@
 import { lazy, memo, Suspense, type ReactNode } from 'react';
+import type { VaultFile } from '../../lib/api';
 import type { Graph } from '../../lib/graph';
 import type { Backlink } from '../../lib/linkIndex';
 import { noteTitle } from '../../lib/links';
+import type { RelationshipGroup } from '../../lib/relationships';
 import type { PanelId } from '../../lib/tabs';
 import { Backlinks } from '../Backlinks';
 import type { GraphActions, GraphSettingsProps } from '../GraphView';
+import { RelationshipsSection } from '../RelationshipsSection';
 import './workspace.css';
 
 const GraphView = lazy(() => import('../GraphView').then((m) => ({ default: m.GraphView })));
+const EMPTY_GROUPS: readonly RelationshipGroup[] = [];
+const EMPTY_FILES: readonly VaultFile[] = [];
 
 interface Props {
   shortcuts?: ReactNode;
@@ -16,17 +21,45 @@ interface Props {
   /** The note the tab in front shows, if it shows one. */
   note?: string;
   backlinks: Backlink[];
+  outgoingRelationships?: readonly RelationshipGroup[];
+  inverseRelationships?: readonly RelationshipGroup[];
+  availableNotes?: readonly VaultFile[];
   /** The note and its neighbours. */
   graph?: Graph;
   closed: readonly PanelId[];
   onTogglePanel: (panel: PanelId) => void;
   /** `newTab` for a ⌘-click or a middle click. */
   onOpen: (path: string, newTab: boolean) => void;
+  /** Opens a wikilink target (including `#Heading` links) from a source note. */
+  onOpenLink?: (target: string, fromPath: string, newTab: boolean) => void;
+  onAddRelationship?: (field: string, targetLink: string) => Promise<void> | void;
+  onRemoveRelationship?: (field: string, rawTarget: string) => Promise<void> | void;
 }
 
-/** Beside the main pane, for the note in front: what links to it, and its local graph. */
-export const RightSidebar = memo(function RightSidebar({ note, backlinks, graph, graphControls, graphEnabled = true, closed, onTogglePanel, onOpen, shortcuts }: Props) {
+/** Beside the main pane, for the note in front: relationships, what links to it, and its local graph. */
+export const RightSidebar = memo(function RightSidebar({
+  note,
+  backlinks,
+  outgoingRelationships = EMPTY_GROUPS,
+  inverseRelationships = EMPTY_GROUPS,
+  availableNotes = EMPTY_FILES,
+  graph,
+  graphControls,
+  graphEnabled = true,
+  closed,
+  onTogglePanel,
+  onOpen,
+  onOpenLink,
+  onAddRelationship,
+  onRemoveRelationship,
+  shortcuts,
+}: Props) {
   const neighbours = graph ? Math.max(0, graph.nodes.length - 1) : 0;
+  const relationshipCount =
+    outgoingRelationships.reduce((sum, group) => sum + group.items.length, 0) +
+    inverseRelationships.reduce((sum, group) => sum + group.items.length, 0);
+  const openTarget = onOpenLink ?? ((target: string, _from: string, newTab: boolean) => onOpen(target, newTab));
+
   return (
     <aside className="right-sidebar" aria-label="About the note in front" data-testid="right-sidebar" data-note={note ?? ''}>
       <div className="right-sidebar-head">
@@ -35,6 +68,27 @@ export const RightSidebar = memo(function RightSidebar({ note, backlinks, graph,
         </p>
       </div>
       {shortcuts}
+      <Panel
+        id="relationships"
+        title="Relationships"
+        count={note ? relationshipCount : undefined}
+        open={!closed.includes('relationships')}
+        onToggle={onTogglePanel}
+      >
+        {note ? (
+          <RelationshipsSection
+            notePath={note}
+            outgoingGroups={outgoingRelationships}
+            inverseGroups={inverseRelationships}
+            availableNotes={availableNotes}
+            onOpen={openTarget}
+            onAddRelationship={onAddRelationship}
+            onRemoveRelationship={onRemoveRelationship}
+          />
+        ) : (
+          <p className="panel-quiet">Open a note to see its relationships.</p>
+        )}
+      </Panel>
       <Panel id="backlinks" title="Backlinks" count={note ? backlinks.length : undefined} open={!closed.includes('backlinks')} onToggle={onTogglePanel}>
         {note ? <Backlinks links={backlinks} onOpen={onOpen} /> : <p className="panel-quiet">Open a note to see what links to it.</p>}
       </Panel>

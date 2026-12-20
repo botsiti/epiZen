@@ -9,7 +9,7 @@ import { buildLinkIndex, createLinkIndex } from './linkIndex';
 import { linkResolver } from './links';
 import { collectMedia } from './media';
 import { DEFAULT_PERIODIC, periodicCatalog } from './periodic';
-import { createHabitCatalogIndex, createLanguageTextsCache, createLibraryIndex, createMediaIndex, createPeriodicCatalog, createQuestIndex } from './vaultIndex';
+import { createHabitCatalogIndex, createLanguageTextsCache, createLibraryIndex, createMediaIndex, createHeadingIndex, createPeriodicCatalog, createRelationshipIndex, createQuestIndex } from './vaultIndex';
 
 function makeSyntheticVault(noteCount: number) {
   const files: VaultFile[] = [];
@@ -101,6 +101,8 @@ describe('incremental VaultIndex and prose-vs-scoring partitioning', () => {
     const readHabits = createHabitCatalogIndex();
     const readQuests = createQuestIndex();
     const readLang = createLanguageTextsCache();
+    const readHeadings = createHeadingIndex();
+    const readRelationships = createRelationshipIndex();
     const readDaily = createDailyNoteReader();
 
     // Prime all caches once.
@@ -111,6 +113,8 @@ describe('incremental VaultIndex and prose-vs-scoring partitioning', () => {
     const h1 = readHabits(texts, true);
     const q1 = readQuests(c1.index, texts, files, true);
     const lang1 = readLang('English', files, texts, true);
+    readHeadings(texts);
+    const rel1 = readRelationships(texts, files, resolve);
     const d1 = readDaily('/vault', c1, texts);
 
     // Edit ONLY a Daily Note summary (including adding a newline!).
@@ -125,6 +129,8 @@ describe('incremental VaultIndex and prose-vs-scoring partitioning', () => {
     const h2 = readHabits(nextTexts, true);
     const q2 = readQuests(c2.index, nextTexts, files, true);
     const lang2 = readLang('English', files, nextTexts, true);
+    readHeadings(nextTexts);
+    const rel2 = readRelationships(nextTexts, files, resolve);
     const d2 = readDaily('/vault', c2, nextTexts);
     const elapsed = performance.now() - start;
 
@@ -136,6 +142,7 @@ describe('incremental VaultIndex and prose-vs-scoring partitioning', () => {
     expect(h2).toBe(h1);
     expect(q2).toBe(q1);
     expect(lang2).toBe(lang1);
+    expect(rel2).toBe(rel1);
     expect(d2.recordedDays).toBe(d1.recordedDays);
     expect(d2.scales).toBe(d1.scales);
     expect(d2.categories).toBe(d1.categories);

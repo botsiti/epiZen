@@ -509,3 +509,12 @@ export function createLanguageTextsCache() {
 }
 
 export { createHeadingIndex, type HeadingIndex, type NoteHeading } from './headingLinks';
+export {
+  createRelationshipIndex,
+  getNoteNeighborhood,
+  type NeighborhoodItem,
+  type NoteNeighborhood,
+  type RelationshipEdge,
+  type RelationshipGroup,
+  type RelationshipIndex,
+} from './relationships';

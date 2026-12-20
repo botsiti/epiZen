@@ -170,6 +170,12 @@ import {
   type NoteHeading,
 } from './lib/headingLinks';
 import { createLinkIndex, type Backlink } from './lib/linkIndex';
+import {
+  addRelationshipToFrontmatter,
+  createRelationshipIndex,
+  getNoteNeighborhood,
+  removeRelationshipFromFrontmatter,
+} from './lib/relationships';
 import { renameLinkEdits } from './lib/rename';
 import { DEFAULT_FILTERS, genreCounts, hiddenColumns, isLibraryLayout, kindOfPath, type LibraryLayout, type LibraryTab, type ListColumn } from './lib/library';
 import type { LibraryFilters } from './lib/library';
@@ -495,6 +501,8 @@ export function App() {
   const links = useMemo(() => readLinks(texts, files, graphVisible, resolveVaultLink), [readLinks, texts, files, graphVisible, resolveVaultLink]);
   const readHeadings = useMemo(() => createHeadingIndex(), []);
   const headings = useMemo(() => readHeadings(texts), [readHeadings, texts]);
+  const readRelationships = useMemo(() => createRelationshipIndex(), []);
+  const relationships = useMemo(() => readRelationships(texts, files, resolveVaultLink), [readRelationships, texts, files, resolveVaultLink]);
   const graph = useMemo(() => graphVisible ? buildVaultGraph(files, texts, links) : undefined, [files, texts, links, graphVisible]);
   const graphPrefs = useGraphPreferences(vault, settings);
   const center = view.kind === 'graph' ? view.center : undefined;
@@ -1006,7 +1014,8 @@ export function App() {
       const renamed = detectSingleHeadingRename(before, after);
       if (!renamed) return;
       const incoming = links.backlinks.get(targetPath) ?? [];
-      const candidatePaths = [...new Set(incoming.map((item) => item.from))];
+      const incomingRel = relationships.incoming.get(targetPath) ?? [];
+      const candidatePaths = [...new Set([...incoming.map((item) => item.from), ...incomingRel.map((item) => item.sourcePath)])];
       if (!candidatePaths.length) return;
       void Promise.all(
         candidatePaths.map((sourcePath) =>
@@ -1018,7 +1027,7 @@ export function App() {
         ),
       );
     },
-    [vault, preferences.fileDefaults.updateLinks, links.backlinks, editNote, resolveVaultLink],
+    [vault, preferences.fileDefaults.updateLinks, links.backlinks, relationships.incoming, editNote, resolveVaultLink],
   );
   // An empty birth date removes the setting rather than keeping an empty one.
   const saveSettings = useCallback(
@@ -1896,7 +1905,35 @@ export function App() {
       focusLanguage: periodicPage.period === 'day' && agentLanguage?.dateIso === formatDate(periodicPage.date, 'YYYY-MM-DD') ? agentLanguage.focus : undefined,
     };
   }, [periodicPage, view, focusToday, focusSession, agentCbt, agentLanguage, activityFocus]);
-  const activeBacklinks = frontNote === undefined ? EMPTY_BACKLINKS : (links.backlinks.get(frontNote) ?? EMPTY_BACKLINKS);
+  const activeBacklinks = frontNote === undefined ? EMPTY_BACKLINKS : ((links.bodyBacklinks ?? links.backlinks).get(frontNote) ?? EMPTY_BACKLINKS);
+  const activeNeighborhood = useMemo(
+    () => (frontNote ? getNoteNeighborhood(relationships, links, frontNote) : undefined),
+    [relationships, links, frontNote],
+  );
+  const handleAddRelationship = useCallback(
+    async (field: string, targetLink: string) => {
+      if (!frontNote) return;
+      const problem = await editNote(
+        frontNote,
+        (current) => addRelationshipToFrontmatter(current, field, targetLink, { fromPath: frontNote, resolve: resolveVaultLink }),
+        'Couldn’t add relationship',
+      );
+      if (problem) throw new Error(problem);
+    },
+    [frontNote, editNote, resolveVaultLink],
+  );
+  const handleRemoveRelationship = useCallback(
+    async (field: string, rawTarget: string) => {
+      if (!frontNote) return;
+      const problem = await editNote(
+        frontNote,
+        (current) => removeRelationshipFromFrontmatter(current, field, rawTarget, { fromPath: frontNote, resolve: resolveVaultLink }),
+        'Couldn’t remove relationship',
+      );
+      if (problem) throw new Error(problem);
+    },
+    [frontNote, editNote, resolveVaultLink],
+  );
   if (!status) return null;
   const vaultPanel = vaultManager && <VaultManager current={vault} startCreating={vaultManager.create} requestedRoot={vaultManager.recent}
     onRun={switchVault} onClose={() => showVaultManager(undefined)} />;
@@ -2396,11 +2433,17 @@ export function App() {
           graphEnabled={plugins.graph}
           note={frontNote}
           backlinks={activeBacklinks}
+          outgoingRelationships={activeNeighborhood?.outgoingGroups}
+          inverseRelationships={activeNeighborhood?.inverseGroups}
+          availableNotes={files}
           graph={local}
           graphControls={localGraphControls}
           closed={right.closed}
           onTogglePanel={togglePanel}
           onOpen={openNote}
+          onOpenLink={openLink}
+          onAddRelationship={handleAddRelationship}
+          onRemoveRelationship={handleRemoveRelationship}
         />
       )}
     </div></CategoryColors.Provider></PluginDisplayProvider>

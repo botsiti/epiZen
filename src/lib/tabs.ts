@@ -347,8 +347,8 @@ export function fromStored(value: unknown, context: { vault: string; notes: Read
 
 // The right sidebar: open or not, and which of its panels are folded. Kept in the settings too.
 
-export type PanelId = 'backlinks' | 'graph';
-const PANELS: readonly PanelId[] = ['backlinks', 'graph'];
+export type PanelId = 'relationships' | 'backlinks' | 'graph';
+const PANELS: readonly PanelId[] = ['relationships', 'backlinks', 'graph'];
 
 export interface RightSidebar {
   open: boolean;
