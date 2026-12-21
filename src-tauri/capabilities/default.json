@@ -2,7 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "What the main window may do",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "allow-assistant-connection",
@@ -111,6 +113,16 @@
     "allow-clip-list-pending",
     "allow-clip-ack-pending",
     "allow-clip-read-clipboard",
-    "allow-clip-commit-note"
+    "allow-clip-commit-note",
+    "allow-platform-info",
+    "allow-mobile-vault-locations",
+    "allow-open-mobile-vault",
+    "allow-ensure-mobile-default-vault",
+    "allow-git-sync-status",
+    "allow-git-sync-connect",
+    "allow-git-sync-disconnect",
+    "allow-git-sync-pull",
+    "allow-git-sync-push",
+    "allow-git-sync-now"
   ]
 }
