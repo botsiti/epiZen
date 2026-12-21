@@ -34,9 +34,12 @@ const reserved = new Set([
   ...SHORTCUT_REFERENCE.flatMap(({ keys }) => keys.split(' / ')),
   '⌘A', '⌘C', '⌘F', '⌘H', '⌘M', '⌘Q', '⌘V', '⌘X', '⇧⌘W', '⌥⌘H', '⌃⌘F',
 ]);
+// Newly introduced workspace shortcuts that must not silently wipe existing users' saved file bindings.
+const GRANDFATHERED_RESERVED = new Set(['⇧⌘P', '⇧⌘N', '⇧⌘K']);
+
 export function fileKeyProblem(chord: string, keys: FileKeys): string | undefined {
-  // Existing file bindings take priority over the new command picker shortcut.
-  if (reserved.has(chord) && chord !== '⇧⌘P') return 'That shortcut is already used by the editor or workspace.';
+  // Existing file bindings take priority over newly introduced workspace shortcuts.
+  if (reserved.has(chord) && !GRANDFATHERED_RESERVED.has(chord)) return 'That shortcut is already used by the editor or workspace.';
   const owner = FILE_COMMANDS.find(({ id }) => keys[id].includes(chord));
   if (owner) return `That shortcut is assigned to ${owner.label}.`;
 }

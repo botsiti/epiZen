@@ -1,3 +1,4 @@
+import { parseNote } from './frontmatter';
 import { describe, expect, it } from 'vitest';
 import type { VaultFile } from './api';
 import {
@@ -214,5 +215,139 @@ describe('settled heading-rename rewrites', () => {
         text: 'See [[C# Notes#Type Parameters|Gen]] and [[C# Notes]].',
       },
     ]);
+  });
+});
+
+describe('headingLinks hardening (BOM, CommonMark fences, comments, YAML quoting, proximity)', () => {
+  const files = [
+    note('Philosophy/Meditations.md'),
+    note('Journal/Reflection.md'),
+  ];
+  const resolve = linkResolver(files);
+
+  it('skips UTF-8 BOM frontmatter, inline triple-backtick lines, and multiline HTML comments', () => {
+    const doc = [
+      '\uFEFF---',
+      '# YAML comment should not be a heading',
+      'title: Meditations',
+      '---',
+      '```inline``` on its own line',
+      '<!--',
+      '## Hidden In Comment',
+      '-->',
+      '## Real Heading',
+      '```ts',
+      '## Inside Fence',
+      '```',
+      '### After Fence',
+    ].join('\n');
+
+    expect(extractHeadings(doc).map((h) => `${h.level}:${h.text}`)).toEqual([
+      '2:Real Heading',
+      '3:After Fence',
+    ]);
+  });
+
+  it('does not rewrite links inside YAML # comments or Obsidian %% comments', () => {
+    const before = extractHeadings('## Draft');
+    const after = extractHeadings('## Final');
+    const detected = detectSingleHeadingRename(before, after)!;
+
+    const text = [
+      '---',
+      '# former link: [[Meditations#Draft]]',
+      'related_to:',
+      '  - "[[Meditations#Draft]]"',
+      '---',
+      '%% hidden [[Meditations#Draft]] %%',
+      'Visible [[Meditations#Draft]].',
+    ].join('\n');
+
+    const rewritten = rewriteHeadingLinksInText(
+      text,
+      'Journal/Reflection.md',
+      'Philosophy/Meditations.md',
+      detected.oldHeading,
+      detected.newHeading,
+      resolve,
+    );
+
+    expect(rewritten).toContain('# former link: [[Meditations#Draft]]');
+    expect(rewritten).toContain('  - "[[Meditations#Final]]"');
+    expect(rewritten).toContain('%% hidden [[Meditations#Draft]] %%');
+    expect(rewritten).toContain('Visible [[Meditations#Final]].');
+  });
+
+  it('escapes YAML quotes/backslashes inside quoted frontmatter scalars and refuses | [ ] headings', () => {
+    const before = extractHeadings('## Draft');
+    const afterQuotes = extractHeadings('## The "Final" Plan');
+    const detectedQuotes = detectSingleHeadingRename(before, afterQuotes)!;
+
+    const yamlDoc = [
+      '---',
+      'related_to:',
+      '  - "[[Meditations#Draft]]"',
+      '---',
+      'Body [[Meditations#Draft|Alias]]',
+    ].join('\n');
+
+    const rewritten = rewriteHeadingLinksInText(
+      yamlDoc,
+      'Journal/Reflection.md',
+      'Philosophy/Meditations.md',
+      detectedQuotes.oldHeading,
+      detectedQuotes.newHeading,
+      resolve,
+    );
+    expect(rewritten).toContain('  - "[[Meditations#The \\"Final\\" Plan]]"');
+    expect(rewritten).toContain('Body [[Meditations#The "Final" Plan|Alias]]');
+    const parsed = parseNote(rewritten);
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.properties.related_to).toEqual(['[[Meditations#The "Final" Plan]]']);
+
+    // Unsafe wikilink syntax chars (`|`, `[`, `]`) must refuse auto-rewrite cleanly.
+    const afterPipe = extractHeadings('## A | B');
+    const detectedPipe = detectSingleHeadingRename(before, afterPipe)!;
+    expect(
+      rewriteHeadingLinksInText(yamlDoc, 'Journal/Reflection.md', 'Philosophy/Meditations.md', detectedPipe.oldHeading, detectedPipe.newHeading, resolve),
+    ).toBe(yamlDoc);
+
+    const afterBracket = extractHeadings('## Step [1]');
+    const detectedBracket = detectSingleHeadingRename(before, afterBracket)!;
+    expect(
+      rewriteHeadingLinksInText(yamlDoc, 'Journal/Reflection.md', 'Philosophy/Meditations.md', detectedBracket.oldHeading, detectedBracket.newHeading, resolve),
+    ).toBe(yamlDoc);
+  });
+
+  it('rewrites same-note [[#Old]] links and rejects delete+distant-add false renames', () => {
+    const before = extractHeadings('# Guide\n## Setup');
+    const after = extractHeadings('# Guide\n## Installation');
+    const detected = detectSingleHeadingRename(before, after)!;
+
+    const selfDoc = '# Guide\nSee [[#Setup]] and [[Meditations#Setup]].\n## Installation\n';
+    const rewrittenSelf = rewriteHeadingLinksInText(
+      selfDoc,
+      'Philosophy/Meditations.md',
+      'Philosophy/Meditations.md',
+      detected.oldHeading,
+      detected.newHeading,
+      resolve,
+    );
+    expect(rewrittenSelf).toBe('# Guide\nSee [[#Installation]] and [[Meditations#Installation]].\n## Installation\n');
+
+    // Deleting a heading at line 5 and adding a new heading at line 100 must NOT trigger rename.
+    const beforeDistant = extractHeadings('# Title\n\n\n\n## Appendix');
+    const afterDistant = extractHeadings('# Title\n' + '\n'.repeat(98) + '## Credits');
+    expect(detectSingleHeadingRename(beforeDistant, afterDistant)).toBeUndefined();
+
+    // Changing heading level (## Old -> ### New) is not treated as an unambiguous in-place rename.
+    const afterLevelChange = extractHeadings('# Guide\n### Installation');
+    expect(detectSingleHeadingRename(before, afterLevelChange)).toBeUndefined();
+
+    // Two sequential renames in one session both detect cleanly when `before` advances to `after`.
+    const step2 = extractHeadings('# Guide\n## Quick Start');
+    const detected2 = detectSingleHeadingRename(after, step2);
+    expect(detected2?.oldHeading.text).toBe('Installation');
+    expect(detected2?.newHeading.text).toBe('Quick Start');
   });
 });

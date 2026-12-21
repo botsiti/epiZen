@@ -58,11 +58,38 @@ export function headingLinkKey(raw: string): string {
 }
 
 const ATX_HEADING = /^[ \t]{0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/;
-const FENCE_OPEN = /^[ \t]{0,3}(`{3,}|~{3,})/;
+const FENCE_OPEN = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/;
+const FRONTMATTER_BLOCK = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+
+/** Strips HTML comments on a single line while tracking multiline `<!-- ... -->` state. */
+function stripHtmlCommentsOnLine(line: string, inComment: boolean): { text: string; inComment: boolean } {
+  let active = inComment;
+  let cursor = 0;
+  let out = '';
+  while (cursor < line.length) {
+    if (active) {
+      const closeIdx = line.indexOf('-->', cursor);
+      if (closeIdx < 0) return { text: out, inComment: true };
+      cursor = closeIdx + 3;
+      active = false;
+    } else {
+      const openIdx = line.indexOf('<!--', cursor);
+      if (openIdx < 0) {
+        out += line.slice(cursor);
+        return { text: out, inComment: false };
+      }
+      out += line.slice(cursor, openIdx);
+      cursor = openIdx + 4;
+      active = true;
+    }
+  }
+  return { text: out, inComment: active };
+}
 
 /**
- * Extracts ATX headings (`#`–`######`) from a Markdown note, skipping YAML
- * frontmatter and fenced code blocks while preserving 1-based line numbers.
+ * Extracts ATX headings (`#`–`######`) from a Markdown note, skipping optional
+ * UTF-8 BOM, YAML frontmatter, CommonMark fenced code blocks, and multiline
+ * HTML comments while preserving 1-based line numbers.
  */
 export function extractHeadings(text: string): NoteHeading[] {
   if (!text.includes('#')) return [];
@@ -70,8 +97,9 @@ export function extractHeadings(text: string): NoteHeading[] {
   const headings: NoteHeading[] = [];
   let i = 0;
 
-  // Skip YAML frontmatter if properly closed at the top of the file.
-  if (/^---[ \t]*$/.test(lines[0] ?? '')) {
+  // Skip YAML frontmatter (allowing an optional leading UTF-8 BOM).
+  const firstLine = (lines[0] ?? '').replace(/^\uFEFF/, '');
+  if (/^---[ \t]*$/.test(firstLine)) {
     for (let j = 1; j < lines.length; j += 1) {
       if (/^(?:---|\.\.\.)[ \t]*$/.test(lines[j] ?? '')) {
         i = j + 1;
@@ -82,22 +110,33 @@ export function extractHeadings(text: string): NoteHeading[] {
 
   let fenceChar: string | undefined;
   let fenceLen = 0;
+  let inHtmlComment = false;
 
   for (; i < lines.length; i += 1) {
-    const line = lines[i] ?? '';
+    const rawLine = i === 0 ? firstLine : (lines[i] ?? '');
     if (fenceChar) {
       const close = new RegExp(`^[ \\t]{0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
-      if (close.test(line)) {
+      if (close.test(rawLine)) {
         fenceChar = undefined;
         fenceLen = 0;
       }
       continue;
     }
+    const stripped = stripHtmlCommentsOnLine(rawLine, inHtmlComment);
+    inHtmlComment = stripped.inComment;
+    const line = stripped.text;
+    if (!line.trim()) continue;
+
     const open = FENCE_OPEN.exec(line);
     if (open) {
-      fenceChar = open[1]![0]!;
-      fenceLen = open[1]!.length;
-      continue;
+      const marker = open[1]!;
+      const info = open[2] ?? '';
+      // CommonMark: a backtick fence info string cannot contain backtick characters.
+      if (!(marker[0] === '`' && info.includes('`'))) {
+        fenceChar = marker[0]!;
+        fenceLen = marker.length;
+        continue;
+      }
     }
     const match = ATX_HEADING.exec(line);
     if (!match) continue;
@@ -253,9 +292,13 @@ export function formatHeadingWikilinkLabel(resolved: ResolvedHeadingLink, alias?
   return resolved.rawDestination || resolved.target;
 }
 
+const MAX_RENAME_LINE_DRIFT = 15;
+const UNSAFE_WIKILINK_HEADING_CHARS = /[|[\]]/;
+
 /**
  * Detects an unambiguous settled single-heading rename:
- * same heading count, exactly one heading changed loose key in place,
+ * same heading count, exactly one heading changed loose key in place at the
+ * same heading level and within bounded line proximity relative to neighbors,
  * old key no longer present, and new key did not already exist.
  */
 export function detectSingleHeadingRename(
@@ -274,15 +317,127 @@ export function detectSingleHeadingRename(
   const oldHeading = before[changedIndex]!;
   const newHeading = after[changedIndex]!;
   if (!oldHeading.key || !newHeading.key) return undefined;
+  if (oldHeading.level !== newHeading.level) return undefined;
   if (after.some((item) => item.key === oldHeading.key)) return undefined;
   if (before.some((item) => item.key === newHeading.key)) return undefined;
+
+  // Guard against deleting a heading in one part of the note and adding an unrelated heading far away.
+  const delta = newHeading.line - oldHeading.line;
+  const hasPrev = changedIndex > 0;
+  const hasNext = changedIndex + 1 < before.length;
+  if (!hasPrev && !hasNext) {
+    if (Math.abs(delta) > MAX_RENAME_LINE_DRIFT) return undefined;
+  } else {
+    const prevShift = hasPrev ? after[changedIndex - 1]!.line - before[changedIndex - 1]!.line : undefined;
+    const nextShift = hasNext ? after[changedIndex + 1]!.line - before[changedIndex + 1]!.line : undefined;
+    const nearPrev = prevShift !== undefined && Math.abs(delta - prevShift) <= MAX_RENAME_LINE_DRIFT;
+    const nearNext = nextShift !== undefined && Math.abs(delta - nextShift) <= MAX_RENAME_LINE_DRIFT;
+    if (!nearPrev && !nearNext) return undefined;
+  }
+
   return { oldHeading, newHeading };
 }
 
 /**
+ * Scans YAML frontmatter lines to identify:
+ * - `# ...` YAML comment spans (must never be rewritten)
+ * - double-quoted and single-quoted scalar spans (for safe YAML escaping)
+ */
+function scanFrontmatterYaml(text: string): {
+  bodyStart: number;
+  comments: Span[];
+  doubleQuoted: Span[];
+  singleQuoted: Span[];
+} {
+  const match = FRONTMATTER_BLOCK.exec(text);
+  if (!match) return { bodyStart: 0, comments: [], doubleQuoted: [], singleQuoted: [] };
+
+  const bodyStart = match[0].length;
+  const openEnd = text.indexOf('\n') + 1;
+  const content = match[1] ?? '';
+  const comments: Span[] = [];
+  const doubleQuoted: Span[] = [];
+  const singleQuoted: Span[] = [];
+
+  let i = 0;
+  while (i < content.length) {
+    let lineEnd = content.indexOf('\n', i);
+    if (lineEnd < 0) lineEnd = content.length;
+    let quote: '"' | "'" | undefined;
+    let quoteStart = -1;
+
+    for (let j = i; j < lineEnd; j += 1) {
+      const ch = content[j]!;
+      if (quote === '"') {
+        if (ch === '\\' && j + 1 < lineEnd) {
+          j += 1;
+          continue;
+        }
+        if (ch === '"') {
+          doubleQuoted.push({ from: openEnd + quoteStart, to: openEnd + j + 1 });
+          quote = undefined;
+          quoteStart = -1;
+        }
+        continue;
+      }
+      if (quote === "'") {
+        if (ch === "'" && content[j + 1] === "'") {
+          j += 1;
+          continue;
+        }
+        if (ch === "'") {
+          singleQuoted.push({ from: openEnd + quoteStart, to: openEnd + j + 1 });
+          quote = undefined;
+          quoteStart = -1;
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        quoteStart = j;
+        continue;
+      }
+      if (ch === '#' && (j === i || content[j - 1] === ' ' || content[j - 1] === '\t')) {
+        comments.push({ from: openEnd + j, to: openEnd + lineEnd });
+        break;
+      }
+    }
+    i = lineEnd + 1;
+  }
+
+  return { bodyStart, comments, doubleQuoted, singleQuoted };
+}
+
+/** Finds Obsidian `%% ... %%` comment spans in the note body outside code blocks. */
+function findObsidianCommentSpans(text: string, bodyStart: number, blocked: readonly Span[]): Span[] {
+  const spans: Span[] = [];
+  let i = bodyStart;
+  while (i < text.length) {
+    const open = text.indexOf('%%', i);
+    if (open < 0) break;
+    if (covered(open, blocked) || escaped(text, open)) {
+      i = open + 2;
+      continue;
+    }
+    let close = text.indexOf('%%', open + 2);
+    while (close >= 0 && (covered(close, blocked) || escaped(text, close))) {
+      close = text.indexOf('%%', close + 2);
+    }
+    if (close < 0) {
+      spans.push({ from: open, to: text.length });
+      break;
+    }
+    spans.push({ from: open, to: close + 2 });
+    i = close + 2;
+  }
+  return spans;
+}
+
+/**
  * Rewrites incoming `[[Note#Old]]` (and same-note `[[#Old]]` when `fromPath === targetNotePath`)
- * wikilinks to `[[Note#New]]`, preserving code blocks, comments, escapes, `#`-in-title notes,
- * path prefixes, whitespace, and `|Label` aliases.
+ * wikilinks to `[[Note#New]]`, preserving code blocks, YAML/Obsidian comments, escapes,
+ * YAML scalar quoting, `#`-in-title notes, path prefixes, whitespace, and `|Label` aliases.
+ * Refuses automatic rewrites when `newHeading.text` contains wikilink-breaking `|`, `[`, or `]`.
  */
 export function rewriteHeadingLinksInText(
   text: string,
@@ -293,12 +448,24 @@ export function rewriteHeadingLinksInText(
   resolve: (target: string, fromPath: string) => VaultFile | undefined,
 ): string {
   if (!text.includes('[[') || !text.includes('#')) return text;
-  const { blocked, wikiBlocked } = linkSpans(text);
+  if (UNSAFE_WIKILINK_HEADING_CHARS.test(newHeading.text)) return text;
+
+  const bomOffset = text.startsWith('\uFEFF') ? 1 : 0;
+  const rawSpans = linkSpans(bomOffset ? text.slice(1) : text);
+  const shift = (spans: readonly Span[]): Span[] =>
+    bomOffset ? spans.map(({ from, to }) => ({ from: from + bomOffset, to: to + bomOffset })) : [...spans];
+  const blocked = shift(rawSpans.blocked);
+  const wikiBlocked = shift(rawSpans.wikiBlocked);
+
+  const yamlInfo = scanFrontmatterYaml(text);
+  const obsidianComments = findObsidianCommentSpans(text, yamlInfo.bodyStart, blocked);
+  const allBlocked = blocked.concat(yamlInfo.comments, obsidianComments);
+
   const replacements: { from: number; to: number; text: string }[] = [];
 
   for (const link of findWikilinks(text)) {
     const bracket = link.index + (link.embed ? 1 : 0);
-    if (escaped(text, bracket) || covered(link.index, blocked) || covered(link.index, wikiBlocked)) continue;
+    if (escaped(text, bracket) || covered(link.index, allBlocked) || covered(link.index, wikiBlocked)) continue;
     const rawDest = link.rawDestination ?? (link.heading ? `${link.target}#${link.heading}` : link.target);
     const resolved = resolveHeadingWikilink(rawDest, resolve, fromPath);
     if (!resolved.file || !samePath(resolved.file.path, targetNotePath)) continue;
@@ -330,8 +497,16 @@ export function rewriteHeadingLinksInText(
     const trailing = rawHeading.length - rawHeading.trimEnd().length;
     const from = innerStart + hash + 1 + leading;
     const to = innerStart + destSlice.length - trailing;
-    if (text.slice(from, to) === newHeading.text) continue;
-    replacements.push({ from, to, text: newHeading.text });
+
+    let replacement = newHeading.text;
+    if (covered(from, yamlInfo.doubleQuoted)) {
+      replacement = replacement.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    } else if (covered(from, yamlInfo.singleQuoted)) {
+      replacement = replacement.replace(/'/g, "''");
+    }
+
+    if (text.slice(from, to) === replacement) continue;
+    replacements.push({ from, to, text: replacement });
   }
 
   if (!replacements.length) return text;

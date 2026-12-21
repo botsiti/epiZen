@@ -258,3 +258,58 @@ describe('frontmatter relationship add/remove round-trip preservation', () => {
     expect(() => addRelationshipToFrontmatter('Body', '_secret', 'Stoicism')).toThrow();
   });
 });
+
+describe('relationships hardening (BOM, inline comments, empty frontmatter, O(Δ) index)', () => {
+  const files = [
+    note('Philosophy/Stoicism.md'),
+    note('Philosophy/Seneca.md'),
+    note('Philosophy/Epictetus.md'),
+    note('Notes/Test.md'),
+  ];
+  const resolve = linkResolver(files);
+
+  it('preserves UTF-8 BOM without duplicating frontmatter on add/remove', () => {
+    const bomNote = '\uFEFF---\nrating: 90\n---\n\nBody text.';
+    const added = addRelationshipToFrontmatter(bomNote, 'related_to', 'Stoicism', { resolve });
+    expect(added.startsWith('\uFEFF---\n')).toBe(true);
+    expect(added.match(/^\uFEFF?---$/gm)?.length).toBe(2);
+    expect(extractNoteRelationships('Notes/Test.md', added, resolve).map((e) => e.rawTarget)).toEqual(['Stoicism']);
+
+    const removed = removeRelationshipFromFrontmatter(added, 'related_to', 'Stoicism', { resolve });
+    expect(removed.startsWith('\uFEFF---\n')).toBe(true);
+    expect(removed).toContain('rating: 90');
+    expect(removed).not.toContain('related_to:');
+  });
+
+  it('preserves inline # comments when upgrading scalar to block list and collapses empty frontmatter', () => {
+    const withComment = '---\nrelated_to: "[[Stoicism]]" # core philosophy\n---\nBody';
+    const upgraded = addRelationshipToFrontmatter(withComment, 'related_to', 'Seneca', { resolve });
+    expect(upgraded).toContain('related_to: # core philosophy\n  - "[[Stoicism]]"\n  - "[[Seneca]]"');
+    expect(extractNoteRelationships('Notes/Test.md', upgraded, resolve).map((e) => e.rawTarget)).toEqual([
+      'Stoicism',
+      'Seneca',
+    ]);
+
+    const soleProp = '---\nrelated_to:\n  - "[[Stoicism]]"\n---\nBody';
+    const cleared = removeRelationshipFromFrontmatter(soleProp, 'related_to', 'Stoicism', { resolve });
+    expect(cleared).toBe('---\n---\nBody');
+  });
+
+  it('preserves cached entries on O(Δ) files change when an unrelated note is added', () => {
+    const index = createRelationshipIndex();
+    const texts = new Map<string, string>([
+      ['Notes/Test.md', '---\nrelated_to:\n  - "[[Stoicism]]"\n---\nBody'],
+      ['Philosophy/Stoicism.md', '# Stoicism'],
+    ]);
+    const first = index(texts, files);
+    const firstEdgesRef = first.outgoing.get('Notes/Test.md');
+    expect(firstEdgesRef?.length).toBe(1);
+
+    // Add a brand-new unrelated file; unchanged note's edge array reference stays intact.
+    const nextFiles = [...files, note('Notes/BrandNew.md')];
+    const nextTexts = new Map(texts);
+    nextTexts.set('Notes/BrandNew.md', '# Brand New');
+    const second = index(nextTexts, nextFiles);
+    expect(second.outgoing.get('Notes/Test.md')).toBe(firstEdgesRef);
+  });
+});

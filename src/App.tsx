@@ -89,7 +89,7 @@ const SettingsScreen = lazy(() => import('./components/SettingsScreen').then((m)
 import { Sidebar } from './components/Sidebar';
 import { NoteActionDialog, NoteMenu, type NoteAction } from './components/workspace/NoteActions';
 import { useTrayTaskColors } from './components/tray/useTrayTaskColors';
-import { NeighborhoodPanel } from './components/neighborhood/NeighborhoodPanel';
+const NeighborhoodPanel = lazy(() => import('./components/neighborhood/NeighborhoodPanel').then((m) => ({ default: m.NeighborhoodPanel })));
 import { RightSidebar } from './components/workspace/RightSidebar';
 import { LanguageReviewSettings } from './components/language/LanguageReviewSettings';
 import { vaultReviewSettings, reviewPreferencesPatch } from './lib/assistant/types';
@@ -176,6 +176,7 @@ import {
   createRelationshipIndex,
   getNoteNeighborhood,
   removeRelationshipFromFrontmatter,
+  type NeighborhoodItem,
 } from './lib/relationships';
 import { renameLinkEdits } from './lib/rename';
 import { DEFAULT_FILTERS, genreCounts, hiddenColumns, isLibraryLayout, kindOfPath, type LibraryLayout, type LibraryTab, type ListColumn } from './lib/library';
@@ -1021,23 +1022,64 @@ export function App() {
     [resolveVaultLink, go, periodic, openPeriodicOrSay, plugins.periodic, vault],
   );
   const handleHeadingSettled = useCallback(
-    (targetPath: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => {
-      if (!vault || !preferences.fileDefaults.updateLinks) return;
+    (targetPath: string, before: readonly NoteHeading[], after: readonly NoteHeading[]): Promise<void> => {
+      if (!vault || !preferences.fileDefaults.updateLinks) return Promise.resolve();
       const renamed = detectSingleHeadingRename(before, after);
-      if (!renamed) return;
+      if (!renamed) return Promise.resolve();
       const incoming = links.backlinks.get(targetPath) ?? [];
       const incomingRel = relationships.incoming.get(targetPath) ?? [];
-      const candidatePaths = [...new Set([...incoming.map((item) => item.from), ...incomingRel.map((item) => item.sourcePath)])];
-      if (!candidatePaths.length) return;
-      void Promise.all(
-        candidatePaths.map((sourcePath) =>
-          editNote(
+      // Include targetPath itself so same-note `[[#Old]]` / `[[Note#Old]]` links update too.
+      const candidatePaths = [
+        ...new Set([
+          targetPath,
+          ...incoming.map((item) => item.from),
+          ...incomingRel.map((item) => item.sourcePath),
+        ]),
+      ].filter((sourcePath) => sourcePath === targetPath || !isNotePathBusy(sourcePath));
+      if (!candidatePaths.length) return Promise.resolve();
+
+      const job = (async () => {
+        const applied: { path: string; before: string; after: string }[] = [];
+        for (const sourcePath of candidatePaths) {
+          let snapshotBefore: string | undefined;
+          let snapshotAfter: string | undefined;
+          const problem = await editNote(
             sourcePath,
-            (current) => rewriteHeadingLinksInText(current, sourcePath, targetPath, renamed.oldHeading, renamed.newHeading, resolveVaultLink),
+            (current) => {
+              const next = rewriteHeadingLinksInText(
+                current,
+                sourcePath,
+                targetPath,
+                renamed.oldHeading,
+                renamed.newHeading,
+                resolveVaultLink,
+              );
+              if (next !== current) {
+                snapshotBefore = current;
+                snapshotAfter = next;
+              }
+              return next;
+            },
             'Couldn’t update heading link',
-          ),
-        ),
-      );
+          );
+          if (problem) {
+            // Best-effort rollback of already-written notes if a multi-file rename fails partway.
+            for (const item of [...applied].reverse()) {
+              await editNote(
+                item.path,
+                (current) => (current === item.after ? item.before : current),
+                'Couldn’t roll back heading link',
+              );
+            }
+            return;
+          }
+          if (snapshotBefore !== undefined && snapshotAfter !== undefined) {
+            applied.push({ path: sourcePath, before: snapshotBefore, after: snapshotAfter });
+          }
+        }
+      })();
+      void trackSave(job.then(() => undefined), 'note');
+      return job;
     },
     [vault, preferences.fileDefaults.updateLinks, links.backlinks, relationships.incoming, editNote, resolveVaultLink],
   );
@@ -1933,11 +1975,21 @@ export function App() {
   const pinnedCenterType = useMemo(() => {
     if (!neighborhood) return undefined;
     const raw = texts.get(neighborhood.center);
-    if (!raw || (!raw.startsWith('---\n') && !raw.startsWith('---\r\n'))) return undefined;
-    const parsed = parseNote(raw);
+    if (!raw) return undefined;
+    const content = raw.startsWith('\uFEFF') ? raw.slice(1) : raw;
+    if (!content.startsWith('---\n') && !content.startsWith('---\r\n')) return undefined;
+    const parsed = parseNote(content);
     const val = parsed.properties.type;
     return typeof val === 'string' && val.trim() ? val.trim() : undefined;
   }, [neighborhood, texts]);
+  const previewNeighborhoodItem = useCallback(
+    (item: NeighborhoodItem) => {
+      if (!neighborhood) return;
+      openLink(item.rawTarget, neighborhood.center, false);
+    },
+    [neighborhood, openLink],
+  );
+  const closeNeighborhood = useCallback(() => setNeighborhood(undefined), []);
   const openNeighborhoodMode = useCallback(() => {
     const target = frontNote ?? neighborhood?.center;
     if (!target) return;
@@ -1980,6 +2032,9 @@ export function App() {
   const handleAddRelationship = useCallback(
     async (field: string, targetLink: string) => {
       if (!frontNote) return;
+      if (isNotePathBusy(frontNote)) {
+        throw new Error('Finish editing this note before changing relationships.');
+      }
       const problem = await editNote(
         frontNote,
         (current) => addRelationshipToFrontmatter(current, field, targetLink, { fromPath: frontNote, resolve: resolveVaultLink }),
@@ -1992,6 +2047,9 @@ export function App() {
   const handleRemoveRelationship = useCallback(
     async (field: string, rawTarget: string) => {
       if (!frontNote) return;
+      if (isNotePathBusy(frontNote)) {
+        throw new Error('Finish editing this note before changing relationships.');
+      }
       const problem = await editNote(
         frontNote,
         (current) => removeRelationshipFromFrontmatter(current, field, rawTarget, { fromPath: frontNote, resolve: resolveVaultLink }),
@@ -2516,16 +2574,20 @@ export function App() {
           onToggleNeighborhood={toggleNeighborhoodMode}
           neighborhoodPanel={
             pinnedNeighborhood && neighborhood ? (
-              <NeighborhoodPanel
-                neighborhood={pinnedNeighborhood}
-                centerType={pinnedCenterType}
-                previewedPath={frontNote}
-                trail={neighborhood.trail}
-                onPreview={(item) => openLink(item.rawTarget, neighborhood.center, false)}
-                onPivot={pivotNeighborhood}
-                onStepBack={stepBackNeighborhood}
-                onClose={() => setNeighborhood(undefined)}
-              />
+              <ErrorBoundary label="Neighborhood" key={neighborhood.center}>
+                <Suspense fallback={null}>
+                  <NeighborhoodPanel
+                    neighborhood={pinnedNeighborhood}
+                    centerType={pinnedCenterType}
+                    previewedPath={frontNote}
+                    trail={neighborhood.trail}
+                    onPreview={previewNeighborhoodItem}
+                    onPivot={pivotNeighborhood}
+                    onStepBack={stepBackNeighborhood}
+                    onClose={closeNeighborhood}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             ) : undefined
           }
         />
