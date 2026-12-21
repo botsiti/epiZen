@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-// Initializes Tauri 2 Android scaffolding if needed, applies Epizen Android manifest deep-link
-// intent filter (epizen://), edge-to-edge dark theme (#121416), and launcher icons (without
-// touching desktop src-tauri/icons), then builds the verified Android debug APK.
+// Initializes Tauri 2 Android scaffolding if needed, applies hardened AndroidManifest.xml
+// (`allowBackup="false"`, `dataExtractionRules`, `usesCleartextTraffic="false"`, host-restricted
+// `epizen://capture` and `epizen://clip` intent filter), edge-to-edge dark theme (#121416), and
+// launcher icons (without touching desktop src-tauri/icons), then builds the Android debug APK.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hardenAndroidManifest } from './mobile-android-manifest.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const tauriDir = resolve(root, 'src-tauri');
@@ -13,6 +15,7 @@ const androidDir = resolve(tauriDir, 'gen/android');
 const manifestPath = resolve(androidDir, 'app/src/main/AndroidManifest.xml');
 const resDir = resolve(androidDir, 'app/src/main/res');
 const valuesDir = resolve(resDir, 'values');
+const xmlDir = resolve(resDir, 'xml');
 
 function run(cmd, args, opts = {}) {
   const res = spawnSync(cmd, args, { cwd: root, stdio: 'inherit', ...opts });
@@ -35,19 +38,23 @@ if (existsSync(androidIconsSrc)) {
   cpSync(androidIconsSrc, resDir, { recursive: true, force: true });
 }
 
-// Apply edge-to-edge dark theme & colors
+// Apply edge-to-edge dark theme, colors, and data extraction rules excluding git-sync/
 mkdirSync(valuesDir, { recursive: true });
+mkdirSync(xmlDir, { recursive: true });
 copyFileSync(resolve(tauriDir, 'mobile/android/colors.xml'), resolve(valuesDir, 'colors.xml'));
 copyFileSync(resolve(tauriDir, 'mobile/android/themes.xml'), resolve(valuesDir, 'themes.xml'));
+copyFileSync(
+  resolve(tauriDir, 'mobile/android/data_extraction_rules.xml'),
+  resolve(xmlDir, 'data_extraction_rules.xml'),
+);
 
-// Inject epizen:// deep-link intent filter into MainActivity if not present
+// Harden AndroidManifest.xml (allowBackup=false, dataExtractionRules, usesCleartextTraffic=false,
+// and host-restricted epizen://capture + epizen://clip deep-link intent filter)
 if (existsSync(manifestPath)) {
   const manifest = readFileSync(manifestPath, 'utf8');
-  if (!manifest.includes('android:scheme="epizen"')) {
-    const intentSnippet = readFileSync(resolve(tauriDir, 'mobile/android/deep-link-intent.xml'), 'utf8');
-    const updated = manifest.replace('</activity>', `${intentSnippet}        </activity>`);
-    writeFileSync(manifestPath, updated);
-  }
+  const intentSnippet = readFileSync(resolve(tauriDir, 'mobile/android/deep-link-intent.xml'), 'utf8');
+  const updated = hardenAndroidManifest(manifest, intentSnippet, { allowCleartext: false });
+  writeFileSync(manifestPath, updated);
 }
 
 // Build frontend & Android debug APK

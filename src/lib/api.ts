@@ -528,6 +528,8 @@ export interface GitSyncResult {
   conflicts: string[];
   commitSha?: string | null;
   syncedAt: string;
+  skipped?: string[];
+  warnings?: string[];
 }
 
 export const platformInfo = () => invoke<PlatformInfo>('platform_info');

@@ -269,10 +269,14 @@ pub fn bootstrap_mobile_vault(app: &AppHandle, settings: &Settings) -> VaultStat
 
 #[tauri::command]
 pub async fn mobile_vault_locations(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: Shared<'_>,
     settings: SharedSettings<'_>,
 ) -> Result<Vec<MobileVaultLocation>, String> {
+    if window.label() != "main" {
+        return Err("Vault locations are only accessible from the main workspace.".into());
+    }
     let state = Arc::clone(&*state);
     let settings = Arc::clone(&*settings);
     run_blocking_result(move || {
@@ -285,11 +289,15 @@ pub async fn mobile_vault_locations(
 
 #[tauri::command]
 pub async fn open_mobile_vault(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: Shared<'_>,
     settings: SharedSettings<'_>,
     path: String,
 ) -> Result<VaultStatus, String> {
+    if window.label() != "main" {
+        return Err("Switch vaults from the main workspace.".into());
+    }
     let state = Arc::clone(&*state);
     let settings = Arc::clone(&*settings);
     run_blocking_result(move || {
@@ -315,10 +323,14 @@ pub async fn open_mobile_vault(
 
 #[tauri::command]
 pub async fn ensure_mobile_default_vault(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: Shared<'_>,
     settings: SharedSettings<'_>,
 ) -> Result<VaultStatus, String> {
+    if window.label() != "main" {
+        return Err("Open the default vault from the main workspace.".into());
+    }
     let state = Arc::clone(&*state);
     let settings = Arc::clone(&*settings);
     run_blocking_result(move || {

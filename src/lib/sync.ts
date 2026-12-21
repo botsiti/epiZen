@@ -101,6 +101,12 @@ export function summarizeSyncResult(result: GitSyncResult): string {
       `${result.conflicts.length} conflict ${result.conflicts.length === 1 ? 'copy' : 'copies'} saved`,
     );
   }
+  if (result.skipped && result.skipped.length > 0) {
+    parts.push(`Skipped ${result.skipped.length} ${result.skipped.length === 1 ? 'file' : 'files'}`);
+  }
+  if (result.warnings && result.warnings.length > 0) {
+    parts.push(result.warnings[0]!);
+  }
   return parts.length > 0 ? parts.join(' · ') : 'Vault is already up to date';
 }
 
