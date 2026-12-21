@@ -1,17 +1,21 @@
 import type { EditorView } from '@codemirror/view';
-import { useMemo, useRef, useState } from 'react';
-import { addDays, formatDate } from '../../lib/dates';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LinkTarget } from '../../lib/completion';
+import { parseTasks, toggleTask } from '../../lib/dashboard';
+import { addDays, formatDate, today } from '../../lib/dates';
+import { flushBeforeClose } from '../../lib/saving';
 import { Editor } from '../Editor';
 import { MobileEditorToolbar } from './MobileEditorToolbar';
+import {
+  extractPeriodicSummary,
+  updatePeriodicSummary,
+  type MobileHabitItem,
+} from './mobileHabits';
 
 export type MobilePeriod = 'day' | 'week' | 'month';
+export type { MobileHabitItem };
 
-export interface MobileHabitItem {
-  id: string;
-  name: string;
-  done: boolean;
-}
+const SAVE_DEBOUNCE_MS = 600;
 
 export interface MobilePeriodicViewProps {
   period: MobilePeriod;
@@ -27,55 +31,6 @@ export interface MobilePeriodicViewProps {
   onSaveText: (path: string, nextText: string, expected: string, exists: boolean) => Promise<void> | void;
   onToggleHabit?: (habitId: string) => void;
   onOpenWikiLink?: (target: string) => void;
-}
-
-interface ParsedTask {
-  lineIndex: number;
-  done: boolean;
-  label: string;
-}
-
-function parseChecklistTasks(markdown: string): ParsedTask[] {
-  const lines = markdown.split(/\r?\n/);
-  const tasks: ParsedTask[] = [];
-  lines.forEach((line, index) => {
-    const match = /^\s*[-*]\s+\[([ xX])\]\s+(.*)$/.exec(line);
-    if (match) {
-      tasks.push({
-        lineIndex: index,
-        done: (match[1] ?? '').toLowerCase() === 'x',
-        label: (match[2] ?? '').trim(),
-      });
-    }
-  });
-  return tasks;
-}
-
-function toggleTaskLine(markdown: string, lineIndex: number): string {
-  const sep = markdown.includes('\r\n') ? '\r\n' : '\n';
-  const lines = markdown.split(/\r?\n/);
-  const current = lines[lineIndex];
-  if (current === undefined) return markdown;
-  lines[lineIndex] = current.replace(/^(\s*[-*]\s+\[)([ xX])(\]\s+)/, (_, pre: string, mark: string, post: string) =>
-    `${pre}${mark.toLowerCase() === 'x' ? ' ' : 'x'}${post}`,
-  );
-  return lines.join(sep);
-}
-
-function extractSummary(markdown: string): string {
-  const match = /^summary:\s*(.*)$/m.exec(markdown);
-  return match ? (match[1] ?? '').trim().replace(/^["']|["']$/g, '') : '';
-}
-
-function updateSummary(markdown: string, summary: string): string {
-  const clean = summary.replace(/[\r\n]+/g, ' ').trim();
-  if (/^---\r?\n/.test(markdown)) {
-    if (/^summary:\s*.*$/m.test(markdown)) {
-      return markdown.replace(/^summary:\s*.*$/m, `summary: ${clean}`);
-    }
-    return markdown.replace(/^---\r?\n/, `---\nsummary: ${clean}\n`);
-  }
-  return `---\nsummary: ${clean}\n---\n\n${markdown}`;
 }
 
 function stepDate(date: Date, period: MobilePeriod, delta: number): Date {
@@ -104,6 +59,25 @@ function formatPeriodHeading(date: Date, period: MobilePeriod): { title: string;
   };
 }
 
+function isInsideHorizontalScrollable(target: EventTarget | null): boolean {
+  let node = target instanceof HTMLElement ? target : null;
+  while (node) {
+    if (
+      node.matches('pre, code, table, input, textarea, .mobile-habit-strip, .mobile-folder-pills, .cm-scroller')
+    ) {
+      return true;
+    }
+    if (node.scrollWidth > node.clientWidth + 2) {
+      const style = typeof window !== 'undefined' ? window.getComputedStyle(node) : null;
+      if (style && (style.overflowX === 'auto' || style.overflowX === 'scroll')) {
+        return true;
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
 export function MobilePeriodicView({
   period,
   date,
@@ -123,13 +97,118 @@ export function MobilePeriodicView({
   const [editorView, setEditorView] = useState<EditorView | null>(null);
   const [draftText, setDraftText] = useState<string | null>(null);
   const [summaryDraft, setSummaryDraft] = useState<string | null>(null);
-  const touchStartX = useRef<number | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  // Monotonic draft & save tracking refs keyed per path so navigation/unmount never drops edits
+  const notePathRef = useRef(notePath);
+  const savedByPathRef = useRef<Map<string, { text: string; exists: boolean }>>(
+    new Map([[notePath, { text: noteText, exists: noteExists }]]),
+  );
+  const draftTextRef = useRef<string | null>(null);
+  const summaryDraftRef = useRef<string | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const onSaveTextRef = useRef(onSaveText);
+  useEffect(() => {
+    onSaveTextRef.current = onSaveText;
+  }, [onSaveText]);
+
+  const enqueueSave = useCallback(
+    (path: string, nextText: string): Promise<string | undefined> => {
+      let failedPath: string | undefined;
+      const run = saveChainRef.current.then(async () => {
+        const entry = savedByPathRef.current.get(path) ?? { text: '', exists: false };
+        if (nextText === entry.text && entry.exists) return;
+        try {
+          await onSaveTextRef.current(path, nextText, entry.text, entry.exists);
+          savedByPathRef.current.set(path, { text: nextText, exists: true });
+          setSaveError(null);
+        } catch (error) {
+          failedPath = path;
+          setSaveError(error instanceof Error ? error.message : String(error));
+        }
+      });
+      saveChainRef.current = run.catch(() => undefined);
+      return run.then(() => failedPath);
+    },
+    [],
+  );
+
+  const flushPendingDrafts = useCallback(async (): Promise<string | undefined> => {
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const path = notePathRef.current;
+    const saved = savedByPathRef.current.get(path)?.text ?? '';
+    let next = draftTextRef.current ?? saved;
+    let dirty = draftTextRef.current !== null && draftTextRef.current !== saved;
+
+    if (summaryDraftRef.current !== null) {
+      try {
+        const withSummary = updatePeriodicSummary(next, summaryDraftRef.current);
+        summaryDraftRef.current = null;
+        if (withSummary !== next) {
+          next = withSummary;
+          dirty = true;
+        }
+      } catch (error) {
+        setSaveError(error instanceof Error ? error.message : String(error));
+        return path;
+      }
+    }
+
+    if (!dirty) {
+      draftTextRef.current = null;
+      return undefined;
+    }
+
+    draftTextRef.current = null;
+    return enqueueSave(path, next);
+  }, [enqueueSave]);
+
+  // Flush and reset local state whenever notePath switches
+  useEffect(() => {
+    if (notePathRef.current !== notePath) {
+      void flushPendingDrafts();
+      notePathRef.current = notePath;
+      savedByPathRef.current.set(notePath, { text: noteText, exists: noteExists });
+      draftTextRef.current = null;
+      summaryDraftRef.current = null;
+      setDraftText(null);
+      setSummaryDraft(null);
+      setSaveError(null);
+    } else if (draftTextRef.current === null && saveTimerRef.current === null) {
+      savedByPathRef.current.set(notePath, { text: noteText, exists: noteExists });
+    }
+  }, [notePath, noteText, noteExists, flushPendingDrafts]);
+
+  // Flush on global flushBeforeClose, visibilitychange (iOS/Android app backgrounding), and unmount
+  useEffect(() => {
+    const unregister = flushBeforeClose(() => flushPendingDrafts(), 'note');
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushPendingDrafts();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      unregister();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      void flushPendingDrafts();
+    };
+  }, [flushPendingDrafts]);
 
   const effectiveText = draftText ?? noteText;
-  const tasks = useMemo(() => parseChecklistTasks(effectiveText), [effectiveText]);
+  const tasks = useMemo(
+    () => parseTasks(effectiveText).filter((t) => !t.habit),
+    [effectiveText],
+  );
   const completedTasks = tasks.filter((t) => t.done).length;
   const completedHabits = habits.filter((h) => h.done).length;
-  const summaryValue = summaryDraft ?? extractSummary(effectiveText);
+  const summaryValue = summaryDraft ?? extractPeriodicSummary(effectiveText);
   const heading = formatPeriodHeading(date, period);
   const wordCount = useMemo(
     () => effectiveText.trim().split(/\s+/).filter(Boolean).length,
@@ -137,50 +216,92 @@ export function MobilePeriodicView({
   );
 
   const handleTouchStart = (event: React.TouchEvent) => {
-    touchStartX.current = event.touches[0]?.clientX ?? null;
+    if (editing) return;
+    if (isInsideHorizontalScrollable(event.target)) {
+      touchStartRef.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    if (!touch) return;
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY ?? 0 };
   };
 
   const handleTouchEnd = (event: React.TouchEvent) => {
-    if (touchStartX.current === null || editing) return;
-    const endX = event.changedTouches[0]?.clientX;
-    if (endX === undefined) return;
-    const dx = endX - touchStartX.current;
-    touchStartX.current = null;
-    if (Math.abs(dx) >= 56) {
+    if (!touchStartRef.current || editing) return;
+    const endTouch = event.changedTouches[0];
+    if (!endTouch) return;
+    const dx = endTouch.clientX - touchStartRef.current.x;
+    const dy = (endTouch.clientY ?? 0) - touchStartRef.current.y;
+    touchStartRef.current = null;
+
+    // Ignore if user has active text selection or vertical scroll dominates
+    if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) {
+      return;
+    }
+    if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      void flushPendingDrafts();
       setDraftText(null);
       setSummaryDraft(null);
       onChangeDate(stepDate(date, period, dx < 0 ? 1 : -1));
     }
   };
 
-  const handleToggleTask = (lineIndex: number) => {
-    const next = toggleTaskLine(effectiveText, lineIndex);
-    setDraftText(next);
-    void onSaveText(notePath, next, noteText, noteExists);
+  const handleToggleTask = (taskOffset: number, taskDone: boolean) => {
+    try {
+      const base = draftTextRef.current ?? effectiveText;
+      const next = toggleTask(base, { offset: taskOffset, done: taskDone });
+      draftTextRef.current = next;
+      setDraftText(next);
+      void flushPendingDrafts();
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error));
+    }
   };
 
   const handleCommitSummary = () => {
-    if (summaryDraft === null) return;
-    const next = updateSummary(effectiveText, summaryDraft);
-    setDraftText(next);
-    setSummaryDraft(null);
-    void onSaveText(notePath, next, noteText, noteExists);
+    if (summaryDraftRef.current === null) return;
+    try {
+      const base = draftTextRef.current ?? effectiveText;
+      const next = updatePeriodicSummary(base, summaryDraftRef.current);
+      summaryDraftRef.current = null;
+      setSummaryDraft(null);
+      draftTextRef.current = next;
+      setDraftText(next);
+      void flushPendingDrafts();
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error));
+    }
   };
 
+  const handleBodyChange = useCallback(
+    (next: string) => {
+      draftTextRef.current = next;
+      setDraftText(next);
+      if (saveTimerRef.current !== null) {
+        clearTimeout(saveTimerRef.current);
+      }
+      saveTimerRef.current = setTimeout(() => {
+        saveTimerRef.current = null;
+        void flushPendingDrafts();
+      }, SAVE_DEBOUNCE_MS);
+    },
+    [flushPendingDrafts],
+  );
+
   const handleSaveDraft = () => {
-    if (draftText !== null && draftText !== noteText) {
-      void onSaveText(notePath, draftText, noteText, noteExists);
-    }
+    void flushPendingDrafts();
     setEditing(false);
   };
 
   const stepPrev = () => {
+    void flushPendingDrafts();
     setDraftText(null);
     setSummaryDraft(null);
     onChangeDate(stepDate(date, period, -1));
   };
 
   const stepNext = () => {
+    void flushPendingDrafts();
     setDraftText(null);
     setSummaryDraft(null);
     onChangeDate(stepDate(date, period, 1));
@@ -203,6 +324,7 @@ export function MobilePeriodicView({
               aria-selected={period === item}
               className={`mobile-segmented-btn ${period === item ? 'is-active' : ''}`}
               onClick={() => {
+                void flushPendingDrafts();
                 setDraftText(null);
                 setSummaryDraft(null);
                 setEditing(false);
@@ -231,6 +353,12 @@ export function MobilePeriodicView({
         </button>
       </div>
 
+      {saveError && (
+        <div className="vault-sync-notice is-error" role="alert" data-testid="mobile-periodic-save-error">
+          <span>{saveError}</span>
+        </div>
+      )}
+
       {/* Activity Shelf */}
       <div className="mobile-card" data-testid="mobile-activity-shelf">
         <div className="mobile-card-head">
@@ -239,9 +367,10 @@ export function MobilePeriodicView({
             type="button"
             className="mobile-icon-btn"
             onClick={() => {
+              void flushPendingDrafts();
               setDraftText(null);
               setSummaryDraft(null);
-              onChangeDate(new Date());
+              onChangeDate(today());
             }}
           >
             Today
@@ -276,8 +405,12 @@ export function MobilePeriodicView({
           type="text"
           className="mobile-summary-input"
           placeholder="One-line highlight for this period…"
+          aria-label="Period summary"
           value={summaryValue}
-          onChange={(e) => setSummaryDraft(e.target.value)}
+          onChange={(e) => {
+            summaryDraftRef.current = e.target.value;
+            setSummaryDraft(e.target.value);
+          }}
           onBlur={handleCommitSummary}
           onKeyDown={(e) => {
             if (e.key === 'Enter') handleCommitSummary();
@@ -294,18 +427,18 @@ export function MobilePeriodicView({
         {tasks.length > 0 ? (
           <ul className="mobile-task-list" data-testid="mobile-task-list">
             {tasks.map((task) => (
-              <li className="mobile-task-row" key={`${task.lineIndex}-${task.label}`}>
+              <li className="mobile-task-row" key={`${task.line}-${task.offset}`}>
                 <button
                   type="button"
                   className={`mobile-task-check ${task.done ? 'is-done' : ''}`}
-                  aria-label={task.done ? `Mark ${task.label} incomplete` : `Complete ${task.label}`}
+                  aria-label={task.done ? `Mark ${task.text} incomplete` : `Complete ${task.text}`}
                   aria-pressed={task.done}
-                  onClick={() => handleToggleTask(task.lineIndex)}
-                  data-testid={`mobile-task-toggle-${task.lineIndex}`}
+                  onClick={() => handleToggleTask(task.offset, task.done)}
+                  data-testid={`mobile-task-toggle-${task.line}`}
                 >
                   {task.done ? '✓' : ''}
                 </button>
-                <span className={`mobile-task-text ${task.done ? 'is-done' : ''}`}>{task.label}</span>
+                <span className={`mobile-task-text ${task.done ? 'is-done' : ''}`}>{task.text}</span>
               </li>
             ))}
           </ul>
@@ -329,7 +462,7 @@ export function MobilePeriodicView({
                 aria-pressed={habit.done}
                 onClick={() => onToggleHabit?.(habit.id)}
               >
-                <span>{habit.done ? '✓' : '○'}</span>
+                <span aria-hidden="true">{habit.done ? '✓' : '○'}</span>
                 <span>{habit.name}</span>
               </button>
             ))}
@@ -351,19 +484,26 @@ export function MobilePeriodicView({
           </button>
         </div>
 
-        <div className="mobile-editor-wrap" onClick={() => !editing && setEditing(true)}>
+        <div
+          className="mobile-editor-wrap"
+          onClick={(event) => {
+            if (editing) return;
+            const target = event.target as HTMLElement | null;
+            if (target?.closest('a, button, .cm-link, .cm-wikilink, .cm-note-link, [data-wikilink]')) {
+              return;
+            }
+            setEditing(true);
+          }}
+        >
           <Editor
-            key={`${notePath}:${editing ? 'edit' : 'view'}`}
+            key={notePath}
             initial={effectiveText}
             lineSeparator={effectiveText.includes('\r\n') ? '\r\n' : '\n'}
             live={!editing}
             linkTargets={linkTargets}
             onOpenWikiLink={onOpenWikiLink}
             onViewReady={setEditorView}
-            onChange={(next) => {
-              setDraftText(next);
-              void onSaveText(notePath, next, noteText, noteExists);
-            }}
+            onChange={handleBodyChange}
             placeholder={`Write your ${period} note…`}
           />
         </div>

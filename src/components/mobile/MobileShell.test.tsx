@@ -2,13 +2,62 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VaultFile } from '../../lib/api';
 import { formatDate, today } from '../../lib/dates';
+import { parseNote } from '../../lib/frontmatter';
+import type { Habit } from '../../lib/habits';
 import { MobileEditorToolbar } from './MobileEditorToolbar';
 import { MobileShell } from './MobileShell';
 import type { MobilePeriod } from './MobilePeriodicView';
+import {
+  computeMobileHabits,
+  extractPeriodicSummary,
+  updatePeriodicSummary,
+  validateMobileNoteTitle,
+} from './mobileHabits';
 
 const syncMocks = vi.hoisted(() => ({
   gitSyncStatus: vi.fn(),
   mobileVaultLocations: vi.fn(),
+}));
+
+const editorCallbacks = vi.hoisted(() => ({
+  latestOnChange: null as ((next: string) => void) | null,
+  latestOnOpenWikiLink: null as ((target: string) => void) | null,
+}));
+
+vi.mock('../Editor', () => ({
+  Editor: ({
+    initial,
+    onChange,
+    onOpenWikiLink,
+  }: {
+    initial: string;
+    onChange?: (next: string) => void;
+    onOpenWikiLink?: (target: string) => void;
+  }) => {
+    editorCallbacks.latestOnChange = onChange ?? null;
+    editorCallbacks.latestOnOpenWikiLink = onOpenWikiLink ?? null;
+    return (
+      <div data-testid="mock-codemirror-editor">
+        <textarea
+          aria-label="Mock editor"
+          data-testid="mock-editor-input"
+          defaultValue={initial}
+          onChange={(e) => onChange?.(e.target.value)}
+        />
+        <a
+          href="#wikilink"
+          className="cm-wikilink"
+          data-testid="mock-heading-wikilink"
+          onClick={(e) => {
+            e.preventDefault();
+            onOpenWikiLink?.('Guide#Section|Read Section');
+          }}
+        >
+          Guide#Section
+        </a>
+      </div>
+    );
+  },
 }));
 
 vi.mock('../../lib/api', async (importOriginal) => {
@@ -22,6 +71,8 @@ vi.mock('../../lib/api', async (importOriginal) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  editorCallbacks.latestOnChange = null;
+  editorCallbacks.latestOnOpenWikiLink = null;
   syncMocks.gitSyncStatus.mockResolvedValue({
     connected: false,
     hasToken: false,
@@ -41,6 +92,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
 });
 
@@ -52,6 +104,7 @@ function buildFixture() {
     { path: todayPath, kind: 'note' },
     { path: 'Welcome.md', kind: 'note' },
     { path: 'Ideas/Roadmap.md', kind: 'note' },
+    { path: 'Docs/Guide.md', kind: 'note' },
   ];
   const texts = new Map<string, string>([
     [
@@ -60,6 +113,7 @@ function buildFixture() {
     ],
     ['Welcome.md', '# Welcome\n\nPlain Markdown notes.'],
     ['Ideas/Roadmap.md', '# Roadmap\n\nMobile v1 launch.'],
+    ['Docs/Guide.md', '# Guide\n\n## Section\n\nDetailed steps.'],
   ]);
   const resolvePeriodicPath = (period: MobilePeriod, date: Date) => {
     const key = formatDate(date, 'YYYY-MM-DD');
@@ -71,9 +125,9 @@ function buildFixture() {
 }
 
 describe('MobileShell', () => {
-  it('renders 5-tab bottom bar, Today tasks, habits, and saves one-tap task toggles', () => {
+  it('renders 5-tab bottom bar, Today tasks, habits, and saves one-tap task toggles', async () => {
     const { todayPath, files, texts, resolvePeriodicPath } = buildFixture();
-    const onSavePeriodicNote = vi.fn();
+    const onSavePeriodicNote = vi.fn().mockResolvedValue(undefined);
     const onToggleHabit = vi.fn();
 
     render(
@@ -100,7 +154,7 @@ describe('MobileShell', () => {
     // Tap first unchecked task
     const toggleButtons = screen.getAllByTestId(/^mobile-task-toggle-/);
     fireEvent.click(toggleButtons[0]!);
-    expect(onSavePeriodicNote).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onSavePeriodicNote).toHaveBeenCalledTimes(1));
     const savedArgs = onSavePeriodicNote.mock.calls[0]!;
     expect(savedArgs[0]).toBe(todayPath);
     expect(savedArgs[1]).toContain('- [x] Draft release notes');
@@ -110,7 +164,7 @@ describe('MobileShell', () => {
     expect(onToggleHabit).toHaveBeenCalledWith('read');
   });
 
-  it('switches Periodic between Daily, Weekly, Monthly and supports horizontal swipe navigation', () => {
+  it('switches Periodic between Daily, Weekly, Monthly and guards horizontal swipe navigation', () => {
     const { files, texts, resolvePeriodicPath } = buildFixture();
     render(
       <MobileShell
@@ -133,8 +187,15 @@ describe('MobileShell', () => {
 
     const initialHeading = screen.getByTestId('mobile-period-heading').textContent;
     const periodicView = screen.getByTestId('mobile-periodic-view');
-    fireEvent.touchStart(periodicView, { touches: [{ clientX: 240 }] });
-    fireEvent.touchEnd(periodicView, { changedTouches: [{ clientX: 120 }] });
+
+    // Vertical/diagonal scroll must NOT flip dates
+    fireEvent.touchStart(periodicView, { touches: [{ clientX: 240, clientY: 100 }] });
+    fireEvent.touchEnd(periodicView, { changedTouches: [{ clientX: 160, clientY: 220 }] });
+    expect(screen.getByTestId('mobile-period-heading').textContent).toBe(initialHeading);
+
+    // Clear horizontal swipe flips date
+    fireEvent.touchStart(periodicView, { touches: [{ clientX: 240, clientY: 100 }] });
+    fireEvent.touchEnd(periodicView, { changedTouches: [{ clientX: 120, clientY: 105 }] });
     expect(screen.getByTestId('mobile-period-heading').textContent).not.toBe(initialHeading);
 
     fireEvent.click(screen.getByTestId('mobile-period-week'));
@@ -144,9 +205,9 @@ describe('MobileShell', () => {
     expect(screen.getByText('Monthly Review')).toBeInTheDocument();
   });
 
-  it('opens Quick Capture sheet, Notes browser search, More drawer, and Vault Sync sheet', async () => {
+  it('opens Quick Capture sheet, Notes browser search, More drawer, Vault Sync sheet, and dismisses modals with Escape', async () => {
     const { files, texts, resolvePeriodicPath } = buildFixture();
-    const onSavePeriodicNote = vi.fn();
+    const onSavePeriodicNote = vi.fn().mockResolvedValue(undefined);
     const onOpenModuleView = vi.fn();
 
     render(
@@ -165,12 +226,20 @@ describe('MobileShell', () => {
       />,
     );
 
-    // Quick Capture (+)
+    // Quick Capture (+) — Escape dismisses
+    fireEvent.click(screen.getByTestId('mobile-tab-capture'));
+    expect(screen.getByTestId('mobile-quick-capture')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('mobile-quick-capture')).not.toBeInTheDocument();
+
+    // Quick Capture (+) — routes into ### Captures
     fireEvent.click(screen.getByTestId('mobile-tab-capture'));
     fireEvent.change(screen.getByTestId('mobile-capture-input'), { target: { value: 'Ship Android APK' } });
     fireEvent.click(screen.getByTestId('mobile-capture-submit'));
     await waitFor(() => expect(onSavePeriodicNote).toHaveBeenCalled());
-    expect(onSavePeriodicNote.mock.calls[0]?.[1]).toContain('- [ ] Ship Android APK');
+    const capturedBody = onSavePeriodicNote.mock.calls[0]?.[1] as string;
+    expect(capturedBody).toContain('### Captures');
+    expect(capturedBody).toContain('- [ ] Ship Android APK');
 
     // Notes browser + search + open detail
     fireEvent.click(screen.getByTestId('mobile-tab-notes'));
@@ -180,19 +249,118 @@ describe('MobileShell', () => {
     fireEvent.click(screen.getByTestId('mobile-note-item-Roadmap'));
     expect(screen.getByTestId('mobile-note-detail')).toBeInTheDocument();
 
-    // More drawer -> Vault Sync sheet & module navigation
+    // More drawer -> Escape dismisses
     fireEvent.click(screen.getByTestId('mobile-tab-more'));
     expect(screen.getByTestId('mobile-more-drawer')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('mobile-more-drawer')).not.toBeInTheDocument();
+
+    // More drawer -> Vault Sync sheet -> Escape dismisses
+    fireEvent.click(screen.getByTestId('mobile-tab-more'));
     fireEvent.click(screen.getByTestId('mobile-more-sync'));
     await waitFor(() => expect(screen.getByTestId('vault-sync-sheet')).toBeInTheDocument());
-    fireEvent.click(screen.getByLabelText('Close Vault Sync'));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('vault-sync-sheet')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('mobile-tab-more'));
     fireEvent.click(screen.getByTestId('mobile-more-habits'));
     expect(onOpenModuleView).toHaveBeenCalledWith('habits');
   });
 
-  it('tracks visualViewport keyboard height in MobileEditorToolbar and dispatches formatting', () => {
+  it('debounces rapid typing with monotonic expected tokens and navigates [[Guide#Section]] without hijacking taps', async () => {
+    const { files, texts, resolvePeriodicPath } = buildFixture();
+    const onSaveNote = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <MobileShell
+        vaultName="Epizen Vault"
+        isNativeMobile
+        files={files}
+        texts={texts}
+        habits={[]}
+        linkTargets={[]}
+        resolvePeriodicPath={resolvePeriodicPath}
+        onSavePeriodicNote={vi.fn()}
+        onSaveNote={onSaveNote}
+        onCreateNote={vi.fn()}
+        onOpenModuleView={vi.fn()}
+      />,
+    );
+
+    // Open Welcome.md
+    fireEvent.click(screen.getByTestId('mobile-tab-notes'));
+    fireEvent.click(screen.getByTestId('mobile-note-item-Welcome'));
+    expect(screen.getByTestId('mobile-note-detail')).toBeInTheDocument();
+
+    // Tapping a [[Guide#Section|Read Section]] wikilink navigates directly to Docs/Guide.md!
+    fireEvent.click(screen.getByTestId('mock-heading-wikilink'));
+    expect(screen.getByText('Docs/Guide.md')).toBeInTheDocument();
+
+    // Enter Edit mode and type rapidly twice before debounce fires
+    fireEvent.click(screen.getByTestId('mobile-note-edit-btn'));
+    const input = screen.getByTestId('mock-editor-input');
+    fireEvent.change(input, { target: { value: '# Guide\n\nEdit 1' } });
+    fireEvent.change(input, { target: { value: '# Guide\n\nEdit 1 and 2' } });
+    // Debounced: not written synchronously on every keystroke
+    expect(onSaveNote).not.toHaveBeenCalled();
+
+    // Clicking Done flushes once with latest draft & initial expected token
+    fireEvent.click(screen.getByTestId('mobile-note-edit-btn'));
+    await waitFor(() => expect(onSaveNote).toHaveBeenCalledTimes(1));
+    expect(onSaveNote).toHaveBeenCalledWith(
+      'Docs/Guide.md',
+      '# Guide\n\nEdit 1 and 2',
+      '# Guide\n\n## Section\n\nDetailed steps.',
+    );
+
+    // Second edit after first save completes uses updated monotonic expected token
+    fireEvent.click(screen.getByTestId('mobile-note-edit-btn'));
+    fireEvent.change(screen.getByTestId('mock-editor-input'), {
+      target: { value: '# Guide\n\nEdit 3' },
+    });
+    fireEvent.click(screen.getByTestId('mobile-note-back'));
+    await waitFor(() => expect(onSaveNote).toHaveBeenCalledTimes(2));
+    expect(onSaveNote).toHaveBeenNthCalledWith(
+      2,
+      'Docs/Guide.md',
+      '# Guide\n\nEdit 3',
+      '# Guide\n\nEdit 1 and 2',
+    );
+  });
+
+  it('flushes unsaved periodic summary draft when switching tabs', async () => {
+    const { todayPath, files, texts, resolvePeriodicPath } = buildFixture();
+    const onSavePeriodicNote = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <MobileShell
+        vaultName="Epizen Vault"
+        isNativeMobile
+        files={files}
+        texts={texts}
+        habits={[]}
+        linkTargets={[]}
+        resolvePeriodicPath={resolvePeriodicPath}
+        onSavePeriodicNote={onSavePeriodicNote}
+        onSaveNote={vi.fn()}
+        onCreateNote={vi.fn()}
+        onOpenModuleView={vi.fn()}
+      />,
+    );
+
+    // Edit summary without blurring or tapping Done, then immediately switch bottom tab to Notes
+    fireEvent.change(screen.getByTestId('mobile-summary-input'), {
+      target: { value: 'Review: PR #92 [urgent]' },
+    });
+    fireEvent.click(screen.getByTestId('mobile-tab-notes'));
+
+    await waitFor(() => expect(onSavePeriodicNote).toHaveBeenCalledTimes(1));
+    const [savedPath, savedText] = onSavePeriodicNote.mock.calls[0] as [string, string];
+    expect(savedPath).toBe(todayPath);
+    expect(parseNote(savedText).properties.summary).toBe('Review: PR #92 [urgent]');
+  });
+
+  it('tracks visualViewport keyboard height with GPU translate3d in MobileEditorToolbar and dispatches formatting', () => {
     const dispatch = vi.fn();
     const focus = vi.fn();
     const blur = vi.fn();
@@ -225,7 +393,10 @@ describe('MobileShell', () => {
       const onDone = vi.fn();
       render(<MobileEditorToolbar view={fakeView} visible onDone={onDone} />);
       const bar = screen.getByTestId('mobile-editor-toolbar');
-      expect(bar).toHaveStyle({ bottom: '300px' });
+      expect(bar.style.transform).toBe('translate3d(0, -300px, 0)');
+      expect(screen.getByLabelText('Bold')).toBeInTheDocument();
+      expect(screen.getByLabelText('Checklist')).toBeInTheDocument();
+      expect(screen.getByLabelText('Wikilink')).toBeInTheDocument();
 
       fireEvent.click(screen.getByTestId('mobile-fmt-h1'));
       expect(dispatch).toHaveBeenCalled();
@@ -237,5 +408,66 @@ describe('MobileShell', () => {
     } finally {
       Object.defineProperty(window, 'visualViewport', { configurable: true, value: originalVV });
     }
+  });
+});
+
+describe('mobileHabits and periodic YAML helpers', () => {
+  it('updates YAML-special summary on CRLF note without corrupting fenced code blocks or line endings', () => {
+    const crlfNote =
+      '---\r\ndate: 2026-12-21\r\nsummary: Initial\r\n---\r\n\r\n```yaml\r\nsummary: inside fence\r\n- [ ] fake task\r\n```\r\n\r\n- [ ] Real task\r\n';
+    const updated = updatePeriodicSummary(crlfNote, 'Review: PR #92 [urgent]');
+
+    // Must preserve CRLF exclusively (no bare \n)
+    expect(updated.replace(/\r\n/g, '')).not.toContain('\n');
+    expect(parseNote(updated).properties.summary).toBe('Review: PR #92 [urgent]');
+    expect(extractPeriodicSummary(updated)).toBe('Review: PR #92 [urgent]');
+    // Code fence must remain untouched
+    expect(updated).toContain('```yaml\r\nsummary: inside fence\r\n- [ ] fake task\r\n```');
+  });
+
+  it('matches Unicode, Cyrillic, CJK, and Emoji habits without digit-1 false positives', () => {
+    const dayDate = today();
+    const habits: Habit[] = [
+      { id: 'h-cyr', name: 'Чтение', aliases: [], periods: [{ from: '2026-01-01' }] },
+      { id: 'h-cjk', name: '読書', aliases: [], periods: [{ from: '2026-01-01' }] },
+      { id: 'h-emoji', name: '🏃 Run', aliases: [], periods: [{ from: '2026-01-01' }] },
+      { id: 'h-read', name: 'Read', aliases: [], periods: [{ from: '2026-01-01' }] },
+    ];
+    const todayText = [
+      '---',
+      'date: 2026-12-21',
+      '読書: true',
+      '---',
+      '',
+      '> [!habits]',
+      '> - [x] Чтение [habit::h-cyr]',
+      '> - [x] 🏃 Run [habit::h-emoji]',
+      '',
+      'Read 10 pages today.',
+    ].join('\n');
+
+    const resolved = computeMobileHabits(habits, todayText, dayDate);
+    expect(resolved.find((h) => h.id === 'h-cyr')?.done).toBe(true);
+    expect(resolved.find((h) => h.id === 'h-cjk')?.done).toBe(true);
+    expect(resolved.find((h) => h.id === 'h-emoji')?.done).toBe(true);
+    // "Read 10 pages" must NOT false-positive on the digit '1'!
+    expect(resolved.find((h) => h.id === 'h-read')?.done).toBe(false);
+  });
+
+  it('sanitizes and rejects unsafe or duplicate mobile note titles', () => {
+    const existing: VaultFile[] = [{ path: 'Welcome.md', kind: 'note' }];
+    expect(validateMobileNoteTitle('.hidden', existing).ok).toBe(false);
+    expect(validateMobileNoteTitle('a..b', existing).ok).toBe(false);
+    expect(validateMobileNoteTitle('C# Notes', existing).ok).toBe(false);
+    expect(validateMobileNoteTitle('100% Focus', existing).ok).toBe(false);
+    expect(validateMobileNoteTitle('Why?', existing).ok).toBe(false);
+    expect(validateMobileNoteTitle('A & B', existing).ok).toBe(false);
+    expect(validateMobileNoteTitle('x'.repeat(201), existing).ok).toBe(false);
+    expect(validateMobileNoteTitle('welcome', existing).ok).toBe(false);
+    expect(validateMobileNoteTitle('Sprint Plan', existing)).toEqual({
+      ok: true,
+      title: 'Sprint Plan',
+      path: 'Sprint Plan.md',
+    });
   });
 });

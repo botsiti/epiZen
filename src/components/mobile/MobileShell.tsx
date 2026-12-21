@@ -1,7 +1,10 @@
 import { type ReactNode, useMemo, useState } from 'react';
 import type { VaultFile, VaultStatus } from '../../lib/api';
+import { appendCaptureToNote } from '../../lib/capture';
 import type { LinkTarget } from '../../lib/completion';
 import { formatDate, today } from '../../lib/dates';
+import { resolveLink } from '../../lib/links';
+import { ErrorBoundary } from '../ErrorBoundary';
 import { VaultSyncSheet } from '../sync/VaultSyncSheet';
 import { MobileMoreDrawer, type MobileModuleId } from './MobileMoreDrawer';
 import { MobileNotesBrowser } from './MobileNotesBrowser';
@@ -27,6 +30,19 @@ export interface MobileShellProps {
   onSynced?: () => void;
   activeModuleTitle?: string;
   featureContent?: ReactNode;
+}
+
+function formatMobileQuickCapture(todayText: string, kind: QuickCaptureKind, text: string): string {
+  const capturedAt = Date.now();
+  if (kind === 'link') {
+    return appendCaptureToNote(todayText, { capturedAt, url: text }).text;
+  }
+  if (kind === 'note') {
+    return appendCaptureToNote(todayText, { capturedAt, text }).text;
+  }
+  const appended = appendCaptureToNote(todayText, { capturedAt, text });
+  const singleLine = text.replace(/[\r\n]+/g, ' ').trim();
+  return appended.text.replace(appended.entry, `- [ ] ${singleLine} ^${appended.blockId}`);
 }
 
 export function MobileShell({
@@ -56,22 +72,18 @@ export function MobileShell({
   const [syncOpen, setSyncOpen] = useState(false);
   const [showingFeature, setShowingFeature] = useState(false);
 
+  const filePathSet = useMemo(() => new Set(files.map((f) => f.path)), [files]);
   const effectivePeriod: MobilePeriod = tab === 'today' ? 'day' : period;
   const effectiveDate = tab === 'today' ? today() : selectedDate;
-  const periodicNotePath = useMemo(
-    () => resolvePeriodicPath(effectivePeriod, effectiveDate),
-    [effectiveDate, effectivePeriod, resolvePeriodicPath],
-  );
-  const periodicExists = useMemo(
-    () => files.some((f) => f.path === periodicNotePath),
-    [files, periodicNotePath],
-  );
+  const periodicNotePath = resolvePeriodicPath(effectivePeriod, effectiveDate);
+  const periodicExists = filePathSet.has(periodicNotePath);
   const periodicText = texts.get(periodicNotePath) ?? `# ${formatDate(effectiveDate, 'YYYY-MM-DD')}\n\n## Focus\n\n`;
 
   const todayDate = today();
   const todayPath = resolvePeriodicPath('day', todayDate);
-  const todayExists = files.some((f) => f.path === todayPath);
+  const todayExists = filePathSet.has(todayPath);
   const todayText = texts.get(todayPath) ?? `# ${formatDate(todayDate, 'YYYY-MM-DD')}\n\n## Focus\n\n`;
+  const noteCount = useMemo(() => files.filter((f) => f.kind === 'note').length, [files]);
 
   const handleSelectTab = (next: MobileTabId) => {
     if (next === 'more') {
@@ -97,22 +109,28 @@ export function MobileShell({
   };
 
   const handleQuickCapture = async ({ kind, text }: { kind: QuickCaptureKind; text: string }) => {
-    const line = kind === 'task' ? `- [ ] ${text}` : kind === 'link' ? `- [Link](${text})` : `- ${text}`;
-    const trimmed = todayText.endsWith('\n') ? todayText : `${todayText}\n`;
-    const next = `${trimmed}${line}\n`;
+    const next = formatMobileQuickCapture(todayText, kind, text);
     await onSavePeriodicNote(todayPath, next, todayText, todayExists);
   };
 
   const handleOpenWikiLink = (target: string) => {
-    const clean = target.trim().toLowerCase();
-    const match = files.find((file) => {
-      const base = file.path.split('/').pop()?.replace(/\.md$/i, '').toLowerCase();
-      return file.path.toLowerCase() === clean || base === clean;
-    });
-    if (match) {
+    // Strip optional `|Alias` and `#Heading` (supporting PR #90 heading links) and normalize NFC.
+    const withoutAlias = (target.split('|')[0] ?? target).trim();
+    const withoutHeading = (withoutAlias.split('#')[0] ?? withoutAlias).trim();
+    if (!withoutHeading) return;
+    const normalized = withoutHeading.normalize('NFC');
+    const resolved =
+      resolveLink(normalized, files, activeNotePath) ??
+      files.find((file) => {
+        const cleanFile = file.path.normalize('NFC');
+        const base = cleanFile.split('/').pop()?.replace(/\.md$/i, '').toLowerCase();
+        const needle = normalized.replace(/\.md$/i, '').toLowerCase();
+        return cleanFile.toLowerCase() === normalized.toLowerCase() || base === needle;
+      });
+    if (resolved) {
       setShowingFeature(false);
       setTab('notes');
-      setActiveNotePath(match.path);
+      setActiveNotePath(resolved.path);
     }
   };
 
@@ -124,6 +142,7 @@ export function MobileShell({
             <button
               type="button"
               className="mobile-icon-btn"
+              aria-label="Back to Today"
               onClick={() => {
                 setShowingFeature(false);
                 setTab('today');
@@ -141,7 +160,7 @@ export function MobileShell({
                 : tab === 'periodic'
                   ? `${effectivePeriod[0]?.toUpperCase()}${effectivePeriod.slice(1)} Periodic`
                   : tab === 'notes'
-                    ? `${files.filter((f) => f.kind === 'note').length} Notes`
+                    ? `${noteCount} Notes`
                     : activeModuleTitle ?? 'Workspace'}
             </p>
           </div>
@@ -206,19 +225,21 @@ export function MobileShell({
 
       <MobileMoreDrawer open={moreOpen} onClose={() => setMoreOpen(false)} onSelect={handleSelectModule} />
 
-      <VaultSyncSheet
-        open={syncOpen}
-        vaultName={vaultName}
-        isMobile={isNativeMobile}
-        onClose={() => setSyncOpen(false)}
-        onVaultChanged={onVaultChanged}
-        onSynced={onSynced}
-        onOpenNote={(path) => {
-          setShowingFeature(false);
-          setTab('notes');
-          setActiveNotePath(path);
-        }}
-      />
+      <ErrorBoundary label="Vault Sync">
+        <VaultSyncSheet
+          open={syncOpen}
+          vaultName={vaultName}
+          isMobile={isNativeMobile}
+          onClose={() => setSyncOpen(false)}
+          onVaultChanged={onVaultChanged}
+          onSynced={onSynced}
+          onOpenNote={(path) => {
+            setShowingFeature(false);
+            setTab('notes');
+            setActiveNotePath(path);
+          }}
+        />
+      </ErrorBoundary>
     </div>
   );
 }

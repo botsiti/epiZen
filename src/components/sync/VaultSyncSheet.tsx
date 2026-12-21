@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushAll } from '../../lib/saving';
 import {
   formatSyncTimestamp,
   gitSyncConnect,
@@ -46,6 +47,23 @@ export function VaultSyncSheet({
   const [tokenInput, setTokenInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      previousFocusRef.current?.focus();
+    };
+  }, [open, onClose]);
 
   const refresh = useCallback(async () => {
     try {
@@ -139,6 +157,14 @@ export function VaultSyncSheet({
     setBusy(true);
     setFeedback(null);
     try {
+      const failedFlushes = await flushAll('note');
+      if (failedFlushes.length > 0) {
+        setFeedback({
+          tone: 'error',
+          text: `Save pending edits before syncing (${failedFlushes.join(', ')}).`,
+        });
+        return;
+      }
       const result =
         kind === 'pull'
           ? await gitSyncPull()

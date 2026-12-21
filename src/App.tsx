@@ -78,8 +78,10 @@ import { useLibraryFilters } from './components/library/useLibraryFilters';
 import type { PeriodicSpec } from './components/periodic/types';
 import { MissingNote, NoVault, Problem, Unsaved } from './components/Screens';
 const MobileShell = lazy(() => import('./components/mobile/MobileShell').then((m) => ({ default: m.MobileShell })));
+const VaultSyncSheet = lazy(() => import('./components/sync/VaultSyncSheet').then((m) => ({ default: m.VaultSyncSheet })));
 import type { MobileModuleId } from './components/mobile/MobileMoreDrawer';
 import type { MobilePeriod } from './components/mobile/MobilePeriodicView';
+import { computeMobileHabits, validateMobileNoteTitle } from './components/mobile/mobileHabits';
 import { useMobileMode } from './components/mobile/useMobileMode';
 import { VaultSetup } from './components/workspace/VaultSetup';
 import { VaultManager, type VaultOperation } from './components/workspace/VaultManager';
@@ -289,6 +291,7 @@ export function App() {
   const [synthesisTarget, setSynthesisTarget] = useState<{ path: string; selection?: string; from: number; to: number; editing: boolean; anchorText: string }>();
   const promotedCapturePathsRef = useRef<Map<string, string>>(new Map());
   const [commandsOpen, setCommandsOpen] = useState(false);
+  const [vaultSyncOpen, setVaultSyncOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captureDraft, setCaptureDraft] = useState<QuickEntryDraftState>(() => createEmptyQuickEntryDraft(today()));
   const [captureBusy, setCaptureBusy] = useState(false);
@@ -2352,13 +2355,15 @@ export function App() {
   const handleMobileSavePeriodic = useCallback(
     async (path: string, nextText: string, expected: string, existsOnDisk: boolean) => {
       if (!vault) return;
-      if (existsOnDisk) {
-        await writeNoteScoped(vault, path, nextText, expected);
-      } else {
-        await createNote(path, nextText, vault);
-        upsertVaultFile({ path, kind: 'note' });
-      }
-      noteSaved(path, nextText);
+      await serializeByPath(vault, path, async () => {
+        if (existsOnDisk) {
+          await writeNoteScoped(vault, path, nextText, expected);
+        } else {
+          await createNote(path, nextText, vault);
+          upsertVaultFile({ path, kind: 'note' });
+        }
+        noteSaved(path, nextText);
+      });
     },
     [vault, upsertVaultFile, noteSaved],
   );
@@ -2366,8 +2371,10 @@ export function App() {
   const handleMobileSaveNote = useCallback(
     async (path: string, nextText: string, expected: string) => {
       if (!vault) return;
-      await writeNoteScoped(vault, path, nextText, expected);
-      noteSaved(path, nextText);
+      await serializeByPath(vault, path, async () => {
+        await writeNoteScoped(vault, path, nextText, expected);
+        noteSaved(path, nextText);
+      });
     },
     [vault, noteSaved],
   );
@@ -2375,26 +2382,33 @@ export function App() {
   const handleMobileCreateNote = useCallback(
     async (title: string): Promise<string | undefined> => {
       if (!vault) return undefined;
-      const safe = title.replace(/[\\/:*?"<>|]/g, '-').trim();
-      if (!safe) return undefined;
-      const path = `${safe}.md`;
-      const initial = `# ${safe}\n\n`;
-      await createNote(path, initial, vault);
-      upsertVaultFile({ path, kind: 'note' });
-      noteSaved(path, initial);
-      return path;
+      const validation = validateMobileNoteTitle(title, files);
+      if (!validation.ok) {
+        throw new Error(validation.error);
+      }
+      const initial = `# ${validation.title}\n\n`;
+      await createNote(validation.path, initial, vault);
+      upsertVaultFile({ path: validation.path, kind: 'note' });
+      noteSaved(validation.path, initial);
+      return validation.path;
     },
-    [vault, upsertVaultFile, noteSaved],
+    [vault, files, upsertVaultFile, noteSaved],
   );
 
   const mobileHabits = useMemo(() => {
     const todayText = todayNote.path ? (texts.get(todayNote.path) ?? '') : '';
-    return habitCatalog.habits.slice(0, 8).map((habit) => ({
-      id: habit.id,
-      name: habit.name,
-      done: new RegExp(`\\b${habit.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b.*?(true|✓|done|1)`, 'i').test(todayText),
-    }));
-  }, [habitCatalog.habits, texts, todayNote.path]);
+    return computeMobileHabits(habitCatalog.habits, todayText, todayNote.date);
+  }, [habitCatalog.habits, texts, todayNote.path, todayNote.date]);
+
+  const handleMobileToggleHabit = useCallback(
+    (habitId: string) => {
+      const habit = habitCatalog.habits.find((h) => h.id === habitId);
+      if (!habit) return;
+      const current = mobileHabits.find((h) => h.id === habitId)?.done ?? false;
+      void habitActions.onComplete(todayNote.date, habit, current, !current, todayNote.path);
+    },
+    [habitCatalog.habits, mobileHabits, habitActions, todayNote.date, todayNote.path],
+  );
 
   const handleMobileOpenModule = useCallback(
     (module: Exclude<MobileModuleId, 'sync'>) => {
@@ -2480,6 +2494,7 @@ export function App() {
     { name: 'Open Knowledge Triage Inbox', run: () => go({ kind: 'triage' }) },
     ...(frontNote && /\.md$/i.test(frontNote) ? [{ name: 'Inline Synthesis', run: () => openInlineSynthesis() }] : []),
     ...(frontNote || neighborhood ? [{ name: 'Open Neighborhood', run: () => openNeighborhoodMode() }] : []),
+    { name: 'Vault Sync & Storage', run: () => setVaultSyncOpen(true) },
     { name: 'Settings', run: () => go({ kind: 'settings' }) },
     { name: 'Agent access', run: () => go({ kind: 'settings', section: 'agents' }) },
     { name: 'Manage Core Plugins', run: () => go({ kind: 'settings', section: 'plugins' }) },
@@ -2831,28 +2846,31 @@ export function App() {
       },
     }}>
     <PluginDisplayProvider value={pluginDisplay}><CategoryColors.Provider value={taskColor}>{mobileMode.isMobileShell ? (
-      <Suspense fallback={null}>
-        <MobileShell
-          vaultName={status.name}
-          isNativeMobile={mobileMode.isNativeMobile}
-          files={files}
-          texts={texts}
-          habits={mobileHabits}
-          linkTargets={linkTargets}
-          resolvePeriodicPath={resolveMobilePeriodicPath}
-          onSavePeriodicNote={handleMobileSavePeriodic}
-          onSaveNote={handleMobileSaveNote}
-          onCreateNote={handleMobileCreateNote}
-          onOpenModuleView={handleMobileOpenModule}
-          onVaultChanged={(next) => {
-            setStatus(next);
-            void refresh();
-          }}
-          onSynced={() => void refresh()}
-          activeModuleTitle={view.kind === 'home' ? undefined : `${view.kind[0]?.toUpperCase() ?? ''}${view.kind.slice(1)}`}
-          featureContent={<AutosaveRecovery value={onAutosaveRecover}>{workspaceMainContent}</AutosaveRecovery>}
-        />
-      </Suspense>
+      <ErrorBoundary label="Mobile workspace">
+        <Suspense fallback={null}>
+          <MobileShell
+            vaultName={status.name}
+            isNativeMobile={mobileMode.isNativeMobile}
+            files={files}
+            texts={texts}
+            habits={mobileHabits}
+            linkTargets={linkTargets}
+            resolvePeriodicPath={resolveMobilePeriodicPath}
+            onSavePeriodicNote={handleMobileSavePeriodic}
+            onSaveNote={handleMobileSaveNote}
+            onCreateNote={handleMobileCreateNote}
+            onToggleHabit={handleMobileToggleHabit}
+            onOpenModuleView={handleMobileOpenModule}
+            onVaultChanged={(next) => {
+              setStatus(next);
+              void refresh();
+            }}
+            onSynced={() => void refresh()}
+            activeModuleTitle={view.kind === 'home' ? undefined : `${view.kind[0]?.toUpperCase() ?? ''}${view.kind.slice(1)}`}
+            featureContent={<AutosaveRecovery value={onAutosaveRecover}>{workspaceMainContent}</AutosaveRecovery>}
+          />
+        </Suspense>
+      </ErrorBoundary>
     ) : (<div className={['app', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
       onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
@@ -2860,6 +2878,24 @@ export function App() {
       {wallpaper && <LiveWallpaper item={wallpaper} still={appearance.wallpaperStill} />}
       {finder?.mode === 'recent' && <ErrorBoundary label="Recent files"><FileFinder mode="recent" root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} /></ErrorBoundary>}
       {commandsOpen && <WorkspaceCommands commands={commands} onClose={() => setCommandsOpen(false)} />}
+      {vaultSyncOpen && (
+        <ErrorBoundary label="Vault Sync">
+          <Suspense fallback={null}>
+            <VaultSyncSheet
+              open={vaultSyncOpen}
+              vaultName={status.name}
+              isMobile={false}
+              onClose={() => setVaultSyncOpen(false)}
+              onVaultChanged={(next) => {
+                setStatus(next);
+                void refresh();
+              }}
+              onSynced={() => void refresh()}
+              onOpenNote={(path) => openNote(path)}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
       {captureOpen && (
         <Suspense fallback={null}>
           <QuickEntryDialog

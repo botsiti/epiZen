@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react';
+
 export type MobileModuleId =
   | 'sync'
   | 'calendar'
@@ -30,6 +32,24 @@ const MODULES: { id: MobileModuleId; label: string; icon: string; featured?: boo
 ];
 
 export function MobileMoreDrawer({ open, onClose, onSelect }: MobileMoreDrawerProps) {
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      previousFocusRef.current?.focus();
+    };
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
