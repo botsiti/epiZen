@@ -18,6 +18,8 @@ export interface InlineSynthesisBarProps {
   settings: Pick<AssistantSettings, 'enabled' | 'provider' | 'model' | 'effort'>;
   /** Optional custom port for deterministic testing. */
   port?: SynthesisPort;
+  /** True only in active edit mode; in Reading mode "Insert at cursor" is hidden to protect frontmatter. */
+  canInsertAtCursor?: boolean;
   onInsertAtCursor: (markdown: string) => Promise<void> | void;
   onAppendSection: (title: string, markdown: string) => Promise<void> | void;
   onCreateEvergreen: (title: string, markdown: string) => Promise<void> | void;
@@ -34,6 +36,7 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
   contextInput,
   settings,
   port,
+  canInsertAtCursor = true,
   onInsertAtCursor,
   onAppendSection,
   onCreateEvergreen,
@@ -72,6 +75,9 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      // Do not dismiss InlineSynthesisBar when a modal dialog (e.g. Command Palette, Quick Entry) sits above it.
+      if (document.querySelector('[aria-modal="true"]') !== null) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         handleDiscard();
@@ -91,7 +97,7 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
       setSetupHint(undefined);
       setCopied(false);
 
-      const activeContext = buildSynthesisContext({ ...contextInput, preset });
+      const activeContext = preset === selectedPreset ? context : buildSynthesisContext({ ...contextInput, preset });
       try {
         const result = await runInlineSynthesis(
           {
@@ -120,7 +126,7 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
         }
       }
     },
-    [cancelInFlight, contextInput, port, settings],
+    [cancelInFlight, context, contextInput, port, selectedPreset, settings],
   );
 
   const handlePresetClick = (presetId: SynthesisPresetId) => {
@@ -158,7 +164,7 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
   };
 
   return (
-    <div className="inline-synthesis-host" data-testid="inline-synthesis-bar">
+    <div className="inline-synthesis-host" data-testid="inline-synthesis-bar" data-synthesis-bar="true">
       <section className="inline-synthesis-bar" role="region" aria-label="Inline Synthesis">
         <div className="inline-synthesis-head">
           <div className="inline-synthesis-title-group">
@@ -294,18 +300,20 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
               {preview.markdown}
             </div>
             <div className="inline-synthesis-actions">
+              {canInsertAtCursor && (
+                <button
+                  type="button"
+                  className="inline-synthesis-btn is-primary"
+                  disabled={applying}
+                  onClick={() => void runAction(() => onInsertAtCursor(preview.markdown))}
+                  data-testid="synthesis-action-insert"
+                >
+                  Insert at cursor
+                </button>
+              )}
               <button
                 type="button"
-                className="inline-synthesis-btn is-primary"
-                disabled={applying}
-                onClick={() => void runAction(() => onInsertAtCursor(preview.markdown))}
-                data-testid="synthesis-action-insert"
-              >
-                Insert at cursor
-              </button>
-              <button
-                type="button"
-                className="inline-synthesis-btn"
+                className={canInsertAtCursor ? 'inline-synthesis-btn' : 'inline-synthesis-btn is-primary'}
                 disabled={applying}
                 onClick={() => void runAction(() => onAppendSection(preview.title, preview.markdown))}
                 data-testid="synthesis-action-append"

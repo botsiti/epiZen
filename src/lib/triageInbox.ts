@@ -6,7 +6,7 @@ import { parseCapturesSection } from './dailyActivity';
 import { dailySections } from './dailySections';
 import { addDays, formatDate, parseDate } from './dates';
 import { parseNote, type Properties } from './frontmatter';
-import { noteFolder, noteTitle } from './links';
+import { findWikilinks, linkResolver, noteFolder, noteTitle } from './links';
 import {
   addRelationshipToFrontmatter,
   extractNoteRelationships,
@@ -103,6 +103,8 @@ export interface TriageProjectionInput {
   isExcluded?: (path: string) => boolean;
   /** Number of recent calendar days of daily captures to include (default 30). */
   windowDays?: number;
+  /** Optional shared vault link resolver to avoid rebuilding `linkResolver` on every daily note. */
+  resolve?: (target: string, fromPath: string) => VaultFile | undefined;
 }
 
 const TRIAGED_FIELD = /\[triaged::\s*true\]/i;
@@ -113,6 +115,43 @@ const TRAILING_BLOCK_ID = /([ \t]+\^[A-Za-z0-9-]+)[ \t]*$/;
 const CAPTURE_TAIL_ANCHOR = /((?:[ \t]+#[\p{L}_][\p{L}\p{N}_/-]*)*(?:[ \t]+\[(?:captured|triaged|dismissed)::\s*[^\]]*\])*(?:[ \t]+\^[A-Za-z0-9-]+)?)[ \t]*$/u;
 const CONTINUATION = /^(?:[ \t]{2,}|\t)/;
 const FRONTMATTER_BLOCK = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
+
+function splitBom(text: string): { bom: string; content: string } {
+  return text.startsWith('\uFEFF') ? { bom: '\uFEFF', content: text.slice(1) } : { bom: '', content: text };
+}
+
+function narrowCaptureFiles(
+  dayText: string,
+  dayPath: string,
+  resolve: (target: string, fromPath: string) => VaultFile | undefined,
+): VaultFile[] {
+  if (!dayText.includes('[[') && !dayText.includes('](')) return [];
+  const seen = new Set<string>();
+  const subset: VaultFile[] = [];
+  const add = (target: string) => {
+    const clean = target.trim();
+    if (!clean) return;
+    const found = resolve(clean, dayPath);
+    if (found && !seen.has(found.path)) {
+      seen.add(found.path);
+      subset.push(found);
+    }
+  };
+  for (const link of findWikilinks(dayText)) {
+    add(link.target);
+  }
+  const mdLinkRe = /!?\[[^\]]*\]\(([^)\n]+)\)/g;
+  for (const match of dayText.matchAll(mdLinkRe)) {
+    const raw = (match[1] ?? '').trim();
+    if (!raw || /^[a-z][a-z0-9+.-]*:/i.test(raw)) continue;
+    try {
+      add(decodeURIComponent(raw.split(/[?#]/, 1)[0] ?? raw));
+    } catch {
+      add(raw.split(/[?#]/, 1)[0] ?? raw);
+    }
+  }
+  return subset;
+}
 const EXTRA_INBOX_FOLDERS = ['Clips', 'Clippings'];
 const INBOX_TAGS = new Set(['inbox', 'clipped', 'clip', 'triage', 'to-process']);
 const INBOX_STATUSES = new Set(['inbox', 'unprocessed', 'triage', 'clipped']);
@@ -193,11 +232,12 @@ function inspectDailyCaptures(
   dayIso: string,
   dayPath: string,
   dayText: string,
-  files: readonly VaultFile[],
+  resolve: (target: string, fromPath: string) => VaultFile | undefined,
   zone: string,
   isExcluded?: (path: string) => boolean,
 ): TriageCaptureItem[] {
-  const { items } = parseCapturesSection(dayText, dayPath, files, zone, isExcluded);
+  const dayFiles = narrowCaptureFiles(dayText, dayPath, resolve);
+  const { items } = parseCapturesSection(dayText, dayPath, dayFiles, zone, isExcluded);
   const result: TriageCaptureItem[] = [];
   const baseDateMs = parseDailyIsoDate(dayIso);
 
@@ -241,12 +281,13 @@ function inspectNoteCandidate(
   inboxFolders: readonly string[],
 ): TriageNoteItem | undefined {
   const inInboxFolder = inboxFolders.some((folder) => pathInFolder(file.path, folder));
-  const hasFrontmatter = text.startsWith('---\n') || text.startsWith('---\r\n');
+  const { content } = splitBom(text);
+  const hasFrontmatter = content.startsWith('---\n') || content.startsWith('---\r\n');
 
   // O(1) fast path: notes outside inbox folders without YAML frontmatter cannot be clipped/inbox notes.
   if (!inInboxFolder && !hasFrontmatter) return undefined;
 
-  const parsed = hasFrontmatter ? parseNote(text) : { properties: {}, body: text };
+  const parsed = hasFrontmatter ? parseNote(content) : { properties: {}, body: content };
   if (parsed.error) return undefined;
   const props = parsed.properties;
 
@@ -366,7 +407,13 @@ export function createTriageInboxIndex() {
     const periodicPaths = new Set<string>(input.periodicNotes.values());
     const activeCapturePaths = new Set<string>();
     const activeNotePaths = new Set<string>();
-    const items: TriageItem[] = [];
+    let cachedResolver: ((target: string, fromPath: string) => VaultFile | undefined) | undefined = input.resolve;
+    const getResolver = () => {
+      if (!cachedResolver) cachedResolver = linkResolver([...input.files]);
+      return cachedResolver;
+    };
+
+    let anyChanged = prevFiles === undefined;
 
     for (const { dayIso, path } of recentDays) {
       if (input.isExcluded?.(path)) continue;
@@ -375,16 +422,18 @@ export function createTriageInboxIndex() {
       activeCapturePaths.add(path);
       const cached = captureCache.get(path);
       if (cached && cached.text === text && cached.dayIso === dayIso && cached.zone === zone) {
-        items.push(...cached.items);
-      } else {
-        const parsed = inspectDailyCaptures(dayIso, path, text, input.files, zone, input.isExcluded);
-        captureCache.set(path, { text, dayIso, zone, items: parsed });
-        items.push(...parsed);
+        continue;
       }
+      const parsed = inspectDailyCaptures(dayIso, path, text, getResolver(), zone, input.isExcluded);
+      captureCache.set(path, { text, dayIso, zone, items: parsed });
+      anyChanged = true;
     }
 
     for (const path of captureCache.keys()) {
-      if (!activeCapturePaths.has(path)) captureCache.delete(path);
+      if (!activeCapturePaths.has(path)) {
+        captureCache.delete(path);
+        anyChanged = true;
+      }
     }
 
     for (const file of input.files) {
@@ -396,19 +445,22 @@ export function createTriageInboxIndex() {
 
       const cached = noteCache.get(file.path);
       if (cached && cached.text === text && cached.inboxKey === inboxKey && cached.modified === file.modified) {
-        if (cached.item) items.push(cached.item);
-      } else {
-        const candidate = inspectNoteCandidate(file, text, inboxFolders);
-        noteCache.set(file.path, { text, inboxKey, modified: file.modified, item: candidate });
-        if (candidate) items.push(candidate);
+        continue;
+      }
+      const candidate = inspectNoteCandidate(file, text, inboxFolders);
+      noteCache.set(file.path, { text, inboxKey, modified: file.modified, item: candidate });
+      if (cached?.item !== candidate) {
+        anyChanged = true;
       }
     }
 
     for (const path of noteCache.keys()) {
-      if (!activeNotePaths.has(path)) noteCache.delete(path);
+      if (!activeNotePaths.has(path)) {
+        const removed = noteCache.get(path);
+        noteCache.delete(path);
+        if (removed?.item) anyChanged = true;
+      }
     }
-
-    items.sort((a, b) => b.sortKey - a.sortKey || a.id.localeCompare(b.id));
 
     prevFiles = input.files;
     prevTexts = input.texts;
@@ -417,6 +469,19 @@ export function createTriageInboxIndex() {
     prevInboxKey = inboxKey;
     prevZone = zone;
     prevWindowDays = windowDays;
+
+    if (!anyChanged) {
+      return prevResult;
+    }
+
+    const items: TriageItem[] = [];
+    for (const cached of captureCache.values()) {
+      items.push(...cached.items);
+    }
+    for (const cached of noteCache.values()) {
+      if (cached.item) items.push(cached.item);
+    }
+    items.sort((a, b) => b.sortKey - a.sortKey || a.id.localeCompare(b.id));
     prevResult = items;
     return prevResult;
   };
@@ -579,23 +644,24 @@ export function markNoteTriageField(
 ): { text: string; undo: NoteTriageUndo } {
   const eol = lineEnding(text);
   if (!eol) throw new Error('This note mixes line endings, so Epizen won’t edit its frontmatter.');
-  const match = FRONTMATTER_BLOCK.exec(text);
+  const { bom, content } = splitBom(text);
+  const match = FRONTMATTER_BLOCK.exec(content);
 
   if (!match) {
-    const bodyPrefix = text ? `${eol}` : '';
-    const nextText = `---${eol}${field}: true${eol}---${eol}${bodyPrefix}${text}`;
+    const bodyPrefix = content ? `${eol}` : '';
+    const nextText = `${bom}---${eol}${field}: true${eol}---${eol}${bodyPrefix}${content}`;
     return {
       text: nextText,
       undo: { kind: 'note', path, field, hadFrontmatter: false, addedFrontmatter: true },
     };
   }
 
-  const parsed = parseNote(text);
+  const parsed = parseNote(content);
   if (parsed.error) {
     throw new Error('This note’s frontmatter isn’t valid YAML, so Epizen leaves it to the editor.');
   }
 
-  const lines = text.split(eol);
+  const lines = content.split(eol);
   const close = lines.findIndex((line, i) => i > 0 && /^---[ \t]*$/.test(line));
   if (close < 0) throw new Error('This note’s frontmatter never closes.');
 
@@ -606,7 +672,7 @@ export function markNoteTriageField(
   if (at < 0) {
     lines.splice(close, 0, nextLine);
     return {
-      text: lines.join(eol),
+      text: `${bom}${lines.join(eol)}`,
       undo: { kind: 'note', path, field, hadFrontmatter: true, addedFrontmatter: false },
     };
   }
@@ -617,7 +683,7 @@ export function markNoteTriageField(
   }
   lines[at] = nextLine;
   return {
-    text: lines.join(eol),
+    text: `${bom}${lines.join(eol)}`,
     undo: { kind: 'note', path, field, hadFrontmatter: true, addedFrontmatter: false, previousLine },
   };
 }
@@ -626,10 +692,11 @@ export function markNoteTriageField(
 export function undoNoteTriageField(text: string, undo: NoteTriageUndo): string {
   const eol = lineEnding(text);
   if (!eol) throw new Error('This note mixes line endings, so Epizen won’t undo its frontmatter edit.');
-  const match = FRONTMATTER_BLOCK.exec(text);
+  const { bom, content } = splitBom(text);
+  const match = FRONTMATTER_BLOCK.exec(content);
   if (!match) return text;
 
-  const lines = text.split(eol);
+  const lines = content.split(eol);
   const close = lines.findIndex((line, i) => i > 0 && /^---[ \t]*$/.test(line));
   if (close < 0) return text;
 
@@ -637,20 +704,26 @@ export function undoNoteTriageField(text: string, undo: NoteTriageUndo): string 
   const at = lines.findIndex((line, i) => i > 0 && i < close && keyPattern.test(line));
   if (at < 0) return text;
 
+  // Verify the property wasn't modified externally since triage before reverting or removing it.
+  const currentWithoutComment = (lines[at] ?? '').replace(/[ \t]+#.*$/, '').trim();
+  if (currentWithoutComment !== `${undo.field}: true`) {
+    throw new Error(`“${undo.field}” changed on disk since it was triaged, so undo was skipped.`);
+  }
+
   if (undo.previousLine !== undefined) {
     lines[at] = undo.previousLine;
-    return lines.join(eol);
+    return `${bom}${lines.join(eol)}`;
   }
 
   const remainingProps = lines.slice(1, close).filter((_, idx) => idx + 1 !== at).filter((l) => l.trim().length > 0);
   if (undo.addedFrontmatter && remainingProps.length === 0) {
     let bodyStart = close + 1;
     if (lines[bodyStart] === '') bodyStart += 1;
-    return lines.slice(bodyStart).join(eol);
+    return `${bom}${lines.slice(bodyStart).join(eol)}`;
   }
 
   lines.splice(at, 1);
-  return lines.join(eol);
+  return `${bom}${lines.join(eol)}`;
 }
 
 /**

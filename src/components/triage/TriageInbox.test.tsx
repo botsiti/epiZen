@@ -276,3 +276,68 @@ describe('TriageInbox component', () => {
     expect(screen.getByTestId('triage-undo-toast')).toHaveTextContent('Dismissed “Clipped Essay”');
   });
 });
+
+describe('TriageInbox keyboard & concurrency hardening', () => {
+  it('ignores Cmd+E while typing inside the Promote drawer input', async () => {
+    const onMark = vi.fn(() => Promise.resolve(undefined));
+    render(
+      <TriageInbox
+        items={[captureItem, noteItem]}
+        availableNotes={availableNotes}
+        folders={['Notes']}
+        defaultPromoteFolder="Notes"
+        onMarkOrganized={onMark}
+        onDismiss={vi.fn(() => Promise.resolve(undefined))}
+        onUndo={vi.fn(() => Promise.resolve())}
+        onPromoteCapture={vi.fn(() => Promise.resolve('Notes/New.md'))}
+        onAttachRelationship={vi.fn(() => Promise.resolve())}
+        onOpenNote={vi.fn()}
+      />,
+    );
+
+    const firstCard = screen.getAllByTestId('triage-item')[0]!;
+    fireEvent.click(within(firstCard).getByTestId('triage-promote-toggle'));
+    const titleInput = within(screen.getByTestId('triage-promote-drawer')).getByTestId('promote-title-input');
+    titleInput.focus();
+
+    await act(async () => {
+      fireEvent.keyDown(titleInput, { key: 'e', metaKey: true });
+      await flush();
+    });
+    expect(onMark).not.toHaveBeenCalled();
+  });
+
+  it('ignores rapid synchronous double Cmd+E presses before React state commits', async () => {
+    let resolveMark: (() => void) | undefined;
+    const onMark = vi.fn(
+      () =>
+        new Promise<undefined>((resolve) => {
+          resolveMark = () => resolve(undefined);
+        }),
+    );
+    render(
+      <TriageInbox
+        items={[captureItem, noteItem]}
+        availableNotes={availableNotes}
+        folders={['Notes']}
+        defaultPromoteFolder="Notes"
+        onMarkOrganized={onMark}
+        onDismiss={vi.fn(() => Promise.resolve(undefined))}
+        onUndo={vi.fn(() => Promise.resolve())}
+        onPromoteCapture={vi.fn(() => Promise.resolve('Notes/New.md'))}
+        onAttachRelationship={vi.fn(() => Promise.resolve())}
+        onOpenNote={vi.fn()}
+      />,
+    );
+
+    // Dispatch two Cmd+E events synchronously back-to-back without awaiting render
+    fireEvent.keyDown(window, { key: 'e', metaKey: true });
+    fireEvent.keyDown(window, { key: 'e', metaKey: true });
+    expect(onMark).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveMark?.();
+      await flush();
+    });
+  });
+});

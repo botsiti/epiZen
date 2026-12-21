@@ -1,3 +1,4 @@
+import { useShortcuts } from '../workspace/useShortcuts';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { VaultFile } from '../../lib/api';
@@ -191,5 +192,110 @@ describe('InlineSynthesisBar component', () => {
     const closesBeforeEsc = onClose.mock.calls.length;
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose.mock.calls.length).toBe(closesBeforeEsc + 1);
+  });
+});
+
+describe('InlineSynthesisBar modal isolation, shortcut suppression & Reading mode', () => {
+  it('does not dismiss on Escape when a sibling [aria-modal="true"] dialog is open and suppresses workspace ⌘E', () => {
+    const onClose = vi.fn();
+    const onEditNote = vi.fn();
+    const noop = () => undefined;
+
+    function ShortcutHarness({ modalOpen }: { modalOpen: boolean }) {
+      useShortcuts({
+        newFolder: noop,
+        revealCurrent: noop,
+        showExplorer: noop,
+        recentFiles: noop,
+        searchFiles: noop,
+        newTab: noop,
+        closeTab: noop,
+        closeOthers: noop,
+        editNote: onEditNote,
+        inlineSynthesis: noop,
+        toggleLeftSidebar: noop,
+        toggleRightSidebar: noop,
+        collapseFolders: noop,
+        newNote: noop,
+        neighborhood: noop,
+        settings: noop,
+        home: noop,
+        library: noop,
+        today: noop,
+        back: noop,
+        forward: noop,
+        cycle: noop,
+        showTab: noop,
+      });
+      return (
+        <>
+          <InlineSynthesisBar
+            contextInput={baseContextInput}
+            settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }}
+            canInsertAtCursor={false}
+            onInsertAtCursor={vi.fn()}
+            onAppendSection={vi.fn()}
+            onCreateEvergreen={vi.fn()}
+            onClose={onClose}
+          />
+          {modalOpen && <div role="dialog" aria-modal="true">Top Modal</div>}
+        </>
+      );
+    }
+
+    const { rerender } = render(<ShortcutHarness modalOpen={true} />);
+    // Pressing Escape while a top modal is open must NOT close InlineSynthesisBar.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Closing the modal lets Escape dismiss InlineSynthesisBar; ⌘E stays suppressed while bar is open.
+    rerender(<ShortcutHarness modalOpen={false} />);
+    fireEvent.keyDown(window, { key: 'e', metaKey: true });
+    expect(onEditNote).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides Insert at cursor in Reading mode (canInsertAtCursor=false) while keeping Append and Create Evergreen', async () => {
+    const port: SynthesisPort = {
+      connection: vi.fn().mockResolvedValue({ configured: true }),
+      respond: vi.fn().mockResolvedValue({
+        output: [
+          {
+            type: 'function_call',
+            call_id: 'call_reading_1',
+            name: PROPOSE_NOTE_SYNTHESIS_TOOL,
+            arguments: JSON.stringify({
+              title: 'Reading Summary',
+              summary: 'Safe append only.',
+              markdown: '- Insight',
+            }),
+          },
+        ],
+      }),
+    };
+
+    render(
+      <InlineSynthesisBar
+        contextInput={baseContextInput}
+        settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }}
+        port={port}
+        canInsertAtCursor={false}
+        onInsertAtCursor={vi.fn()}
+        onAppendSection={vi.fn()}
+        onCreateEvergreen={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('synthesis-run-btn'));
+      await flush();
+    });
+
+    expect(screen.queryByTestId('synthesis-action-insert')).toBeNull();
+    expect(screen.getByTestId('synthesis-action-append')).toBeInTheDocument();
+    expect(screen.getByTestId('synthesis-action-create-evergreen')).toBeInTheDocument();
   });
 });

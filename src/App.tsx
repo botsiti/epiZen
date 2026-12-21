@@ -90,8 +90,8 @@ import { Sidebar } from './components/Sidebar';
 import { NoteActionDialog, NoteMenu, type NoteAction } from './components/workspace/NoteActions';
 import { useTrayTaskColors } from './components/tray/useTrayTaskColors';
 const NeighborhoodPanel = lazy(() => import('./components/neighborhood/NeighborhoodPanel').then((m) => ({ default: m.NeighborhoodPanel })));
-import { TriageInbox } from './components/triage/TriageInbox';
-import { InlineSynthesisBar } from './components/editor/InlineSynthesisBar';
+const TriageInbox = lazy(() => import('./components/triage/TriageInbox').then((m) => ({ default: m.TriageInbox })));
+const InlineSynthesisBar = lazy(() => import('./components/editor/InlineSynthesisBar').then((m) => ({ default: m.InlineSynthesisBar })));
 import type { EditorHandle } from './components/Editor';
 import {
   appendSynthesisSection,
@@ -249,6 +249,7 @@ import { useToday } from './lib/useToday';
 import type { TrayDestination } from './lib/tray';
 import { buildTree, countFolders } from './lib/tree';
 
+const EMPTY_TRIAGE_ITEMS: readonly TriageItem[] = [];
 const EMPTY_BACKLINKS: Backlink[] = [];
 const EMPTY_GENRES: string[] = [];
 const EMPTY_TAGS: string[] = [];
@@ -280,7 +281,8 @@ export function App() {
   const [requestedSettingsSection, setRequestedSettingsSection] = useState<Section>();
   const sidebar = useRef<SidebarCommands>(null);
   const noteEditorRef = useRef<EditorHandle>(null);
-  const [synthesisTarget, setSynthesisTarget] = useState<{ path: string; selection?: string; from: number; to: number }>();
+  const [synthesisTarget, setSynthesisTarget] = useState<{ path: string; selection?: string; from: number; to: number; editing: boolean; anchorText: string }>();
+  const promotedCapturePathsRef = useRef<Map<string, string>>(new Map());
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captureDraft, setCaptureDraft] = useState<QuickEntryDraftState>(() => createEmptyQuickEntryDraft(today()));
@@ -1000,6 +1002,8 @@ export function App() {
         selection: liveSel?.text.trim() || domSel || undefined,
         from: liveSel?.from ?? 0,
         to: liveSel?.to ?? 0,
+        editing: editingNote,
+        anchorText: texts.get(view.path) ?? '',
       });
     },
     toggleLeftSidebar: toggleLeft,
@@ -1549,18 +1553,35 @@ export function App() {
   const textOf = useCallback((path: string) => texts.get(path), [texts]);
   const todayIso = formatDate(now, 'YYYY-MM-DD');
   const readTriage = useMemo(() => createTriageInboxIndex(), []);
+  const [triageReady, setTriageReady] = useState(false);
+  useEffect(() => {
+    if (triageReady || view.kind === 'triage') return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(() => setTriageReady(true), { timeout: 1500 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = setTimeout(() => setTriageReady(true), 250);
+    return () => clearTimeout(timer);
+  }, [triageReady, view.kind]);
   const triageItems = useMemo(
     () =>
-      readTriage({
-        files: filesWithMeta,
-        texts,
-        periodicNotes,
-        todayIso,
-        inboxFolder: reviewSettings.inboxFolder,
-        zone: calendarTimeZone,
-        isExcluded: isExcludedPath,
-      }),
-    [readTriage, filesWithMeta, texts, periodicNotes, todayIso, reviewSettings.inboxFolder, calendarTimeZone, isExcludedPath],
+      triageReady || view.kind === 'triage'
+        ? readTriage({
+            files,
+            texts,
+            periodicNotes,
+            todayIso,
+            inboxFolder: reviewSettings.inboxFolder,
+            zone: calendarTimeZone,
+            isExcluded: isExcludedPath,
+            resolve: resolveVaultLink,
+          })
+        : EMPTY_TRIAGE_ITEMS,
+    [triageReady, view.kind, readTriage, files, texts, periodicNotes, todayIso, reviewSettings.inboxFolder, calendarTimeZone, isExcludedPath, resolveVaultLink],
   );
   const vaultTags = useMemo(() => (captureOpen ? collectVaultTags(texts, isExcludedPath) : EMPTY_TAGS), [captureOpen, texts, isExcludedPath]);
   const openQuickEntry = useCallback((date?: Date) => {
@@ -2157,17 +2178,27 @@ export function App() {
   const handleTriagePromoteCapture = useCallback(
     async (item: TriageCaptureItem, input: PromoteCaptureInput): Promise<string> => {
       if (!vault) throw new Error('No vault is open.');
-      const existingPaths = new Set(files.map((file) => file.path));
-      const built = buildEvergreenNoteFromCapture(item, input, existingPaths, resolveVaultLink);
-      await createNote(built.path, built.text, vault);
-      upsertVaultFile({ path: built.path, kind: 'note', modified: Date.now(), size: new TextEncoder().encode(built.text).length }, built.text);
+      // Preflight validate the daily capture before creating a new Evergreen note so conflicts don't orphan duplicates.
+      const freshDaily = await readNote(item.path, vault);
+      markCaptureTriageField(freshDaily, item.path, item.captureRef, 'triaged');
+
+      let createdPath = promotedCapturePathsRef.current.get(item.id);
+      if (!createdPath) {
+        const existingPaths = new Set(files.map((file) => file.path));
+        const built = buildEvergreenNoteFromCapture(item, input, existingPaths, resolveVaultLink);
+        await createNote(built.path, built.text, vault);
+        createdPath = built.path;
+        promotedCapturePathsRef.current.set(item.id, createdPath);
+        upsertVaultFile({ path: built.path, kind: 'note', modified: Date.now(), size: new TextEncoder().encode(built.text).length }, built.text);
+      }
       const problem = await editNote(
         item.path,
         (current) => markCaptureTriageField(current, item.path, item.captureRef, 'triaged').text,
         'Created the Evergreen note, but couldn’t mark the source capture triaged',
       );
       if (problem) throw new Error(problem);
-      return built.path;
+      promotedCapturePathsRef.current.delete(item.id);
+      return createdPath;
     },
     [vault, files, resolveVaultLink, upsertVaultFile, editNote],
   );
@@ -2194,48 +2225,65 @@ export function App() {
       selection: liveSel?.text.trim() || domSel || undefined,
       from: liveSel?.from ?? 0,
       to: liveSel?.to ?? 0,
+      editing: editingNote,
+      anchorText: texts.get(frontNote) ?? '',
     });
-  }, [frontNote, editingNote]);
+  }, [frontNote, editingNote, texts]);
+
+  // Derive active synthesis target so toggling edit mode or external disk changes immediately invalidate stale offsets.
+  const activeSynthesisTarget =
+    synthesisTarget &&
+    synthesisTarget.editing === editingNote &&
+    (texts.get(synthesisTarget.path) ?? '') === synthesisTarget.anchorText
+      ? synthesisTarget
+      : undefined;
+
   const handleSynthesisInsertAtCursor = useCallback(
     async (markdown: string) => {
-      if (!frontNote) return;
-      if (editingNote && noteEditorRef.current) {
+      const targetPath = activeSynthesisTarget?.path;
+      if (!targetPath) return;
+      if (editingNote && targetPath === frontNote && noteEditorRef.current) {
         noteEditorRef.current.insertAtCursor(markdown);
         return;
       }
-      const range = synthesisTarget?.path === frontNote ? { from: synthesisTarget.from, to: synthesisTarget.to } : { from: 0, to: 0 };
+      if (!editingNote) {
+        throw new Error('Switch to edit mode to insert at cursor, or use Append section.');
+      }
+      const range = { from: activeSynthesisTarget.from, to: activeSynthesisTarget.to };
       const problem = await editNote(
-        frontNote,
+        targetPath,
         (current) => insertSynthesisAtCursor(current, range, markdown),
         'Couldn’t insert synthesis',
       );
       if (problem) throw new Error(problem);
     },
-    [frontNote, editingNote, synthesisTarget, editNote],
+    [frontNote, editingNote, activeSynthesisTarget, editNote],
   );
   const handleSynthesisAppendSection = useCallback(
     async (title: string, markdown: string) => {
-      if (!frontNote) return;
-      if (editingNote && noteEditorRef.current) {
+      const targetPath = activeSynthesisTarget?.path;
+      if (!targetPath) return;
+      if (editingNote && targetPath === frontNote && noteEditorRef.current) {
         noteEditorRef.current.appendSection(title, markdown);
         return;
       }
       const problem = await editNote(
-        frontNote,
+        targetPath,
         (current) => appendSynthesisSection(current, title, markdown),
         'Couldn’t append synthesis section',
       );
       if (problem) throw new Error(problem);
     },
-    [frontNote, editingNote, editNote],
+    [frontNote, editingNote, activeSynthesisTarget, editNote],
   );
   const handleSynthesisCreateEvergreen = useCallback(
     async (title: string, markdown: string) => {
-      if (!vault || !frontNote) throw new Error('Open a note first.');
+      const targetPath = activeSynthesisTarget?.path;
+      if (!vault || !targetPath) throw new Error('Open a note first.');
       const existingPaths = new Set(files.map((file) => file.path));
-      const folder = creationFolder(preferences.fileDefaults, 'note', currentNote);
+      const folder = creationFolder(preferences.fileDefaults, 'note', targetPath);
       const built = buildEvergreenFromSynthesis(
-        { title, markdown, sourcePath: frontNote, folder, maturity: 'seedling' },
+        { title, markdown, sourcePath: targetPath, folder, maturity: 'seedling' },
         existingPaths,
         resolveVaultLink,
       );
@@ -2246,8 +2294,35 @@ export function App() {
       );
       openNote(built.path);
     },
-    [vault, frontNote, files, preferences.fileDefaults, currentNote, resolveVaultLink, upsertVaultFile, openNote],
+    [vault, activeSynthesisTarget, files, preferences.fileDefaults, resolveVaultLink, upsertVaultFile, openNote],
   );
+  const synthesisActivePeriod = useMemo(
+    () => (activePeriodic ? { period: activePeriodic.period, date: activePeriodic.date } : undefined),
+    [activePeriodic],
+  );
+  const synthesisContextInput = useMemo(
+    () =>
+      activeSynthesisTarget && /\.md$/i.test(activeSynthesisTarget.path)
+        ? {
+            notePath: activeSynthesisTarget.path,
+            noteText: texts.get(activeSynthesisTarget.path) ?? '',
+            selection: activeSynthesisTarget.selection,
+            files,
+            texts,
+            links,
+            relationships,
+            periodicNotes,
+            activePeriod: synthesisActivePeriod,
+            todayIso,
+            zone: calendarTimeZone,
+            exclusions: inheritedExclusions,
+            resolve: resolveVaultLink,
+          }
+        : undefined,
+    [activeSynthesisTarget, texts, files, links, relationships, periodicNotes, synthesisActivePeriod, todayIso, calendarTimeZone, inheritedExclusions, resolveVaultLink],
+  );
+  const openSynthesisSettings = useCallback(() => go({ kind: 'settings', section: 'language' }), [go]);
+  const closeInlineSynthesis = useCallback(() => setSynthesisTarget(undefined), []);
   const handleRemoveRelationship = useCallback(
     async (field: string, rawTarget: string) => {
       if (!frontNote) return;
@@ -2619,18 +2694,22 @@ export function App() {
             {view.kind === 'statistics' && <StatisticsPage showQuestXp={plugins.quests} rewards={rewards} days={dailyNotes} dayOf={dayOf} today={todayNote.date} showHabits={features.habits} />}
             {view.kind === 'summaries' && <Summaries scales={dailyFacts.scales} today={todayNote.date} days={dailyNotes} lifetimeYears={lifetimeYears} birthDate={birthDate} monthOf={monthOf} onOpenPeriod={openPeriodicOrSay} />}
             {view.kind === 'triage' && (
-              <TriageInbox
-                items={triageItems}
-                availableNotes={files}
-                folders={folders}
-                defaultPromoteFolder={creationFolder(preferences.fileDefaults, 'note', currentNote)}
-                onMarkOrganized={handleTriageMarkOrganized}
-                onDismiss={handleTriageDismiss}
-                onUndo={handleTriageUndo}
-                onPromoteCapture={handleTriagePromoteCapture}
-                onAttachRelationship={handleTriageAttachRelationship}
-                onOpenNote={openNote}
-              />
+              <ErrorBoundary label="Triage Inbox" key={status.root}>
+                <Suspense fallback={null}>
+                  <TriageInbox
+                    items={triageItems}
+                    availableNotes={files}
+                    folders={folders}
+                    defaultPromoteFolder={creationFolder(preferences.fileDefaults, 'note', currentNote)}
+                    onMarkOrganized={handleTriageMarkOrganized}
+                    onDismiss={handleTriageDismiss}
+                    onUndo={handleTriageUndo}
+                    onPromoteCapture={handleTriagePromoteCapture}
+                    onAttachRelationship={handleTriageAttachRelationship}
+                    onOpenNote={openNote}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             )}
             {fileActionError && <p className="note-warning" role="alert">{fileActionError}</p>}
             {editError && (
@@ -2638,28 +2717,21 @@ export function App() {
                 {editError}
               </p>
             )}
-            {view.kind === 'note' && synthesisTarget?.path === view.path && /\.md$/i.test(view.path) && (
-              <InlineSynthesisBar
-                contextInput={{
-                  notePath: view.path,
-                  noteText: texts.get(view.path) ?? '',
-                  selection: synthesisTarget.selection,
-                  files,
-                  texts,
-                  links,
-                  relationships,
-                  periodicNotes,
-                  activePeriod: activePeriodic ? { period: activePeriodic.period, date: activePeriodic.date } : undefined,
-                  todayIso,
-                  zone: calendarTimeZone,
-                }}
-                settings={reviewSettings}
-                onInsertAtCursor={handleSynthesisInsertAtCursor}
-                onAppendSection={handleSynthesisAppendSection}
-                onCreateEvergreen={handleSynthesisCreateEvergreen}
-                onOpenSettings={() => go({ kind: 'settings', section: 'language' })}
-                onClose={() => setSynthesisTarget(undefined)}
-              />
+            {view.kind === 'note' && activeSynthesisTarget?.path === view.path && synthesisContextInput && (
+              <ErrorBoundary label="Inline Synthesis" key={activeSynthesisTarget.path}>
+                <Suspense fallback={null}>
+                  <InlineSynthesisBar
+                    contextInput={synthesisContextInput}
+                    settings={reviewSettings}
+                    canInsertAtCursor={editingNote}
+                    onInsertAtCursor={handleSynthesisInsertAtCursor}
+                    onAppendSection={handleSynthesisAppendSection}
+                    onCreateEvergreen={handleSynthesisCreateEvergreen}
+                    onOpenSettings={openSynthesisSettings}
+                    onClose={closeInlineSynthesis}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             )}
             {view.kind === 'note' && (
               <SearchVaultContext value={searchVault}><BasesProvider key={status.root} onOpenSettings={() => go({ kind: 'settings', section: 'plugins' })} enabled={plugins.bases} root={status.root} files={filesWithMeta} texts={texts} onRefresh={refresh} onNoteSaved={noteSaved} onNewNote={(folder) => go({ kind: 'new', folder })} onRecover={(path, draft, problem) => showUnsaved(tab.id, path, draft, problem)}>
