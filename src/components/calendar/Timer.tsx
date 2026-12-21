@@ -2,8 +2,9 @@ import { CalendarGlyph } from './CalendarGlyph';
 import { usePluginDisplay } from '../workspace/PluginDisplay';
 import { useState, type CSSProperties } from 'react';
 import { useTaskColor } from '../CategoryColors';
+import { calendarMoment, systemCalendarZone } from '../../lib/calendarZone';
 import { clock, formatMinutes } from '../../lib/day';
-import { CUSTOM_MINUTES, elapsed, formatSeconds, POMODORO_PRESETS, restLeft, RUNAWAY_STOPWATCH_SECONDS, shownSeconds } from '../../lib/timer';
+import { CUSTOM_MINUTES, cycleCountForDay, elapsed, formatSeconds, POMODORO_PRESETS, restLeft, RUNAWAY_STOPWATCH_SECONDS, sessionAttributionDay, shownSeconds } from '../../lib/timer';
 import { primeChime } from './chime';
 import { TaskPicker } from './TaskPicker';
 import type { DayTaskRef, TaskChoice } from './types';
@@ -131,6 +132,10 @@ export function TimerCard({ timer, tasks, categories, onStart, timeZone }: CardP
   const since = session && formatStretchTime(session.stretchStartedAt, timeZone);
   const progress = duration ? Math.max(0, Math.min(100, (1 - seconds / duration) * 100)) : undefined;
   const showCycle = mode === 'pomodoro' || Boolean(rest) || Boolean(pendingBreak);
+  const displayDay = session
+    ? sessionAttributionDay(session)
+    : calendarMoment(now, timeZone ?? systemCalendarZone()).toPlainDate().toString();
+  const cycleCompleted = pendingBreak ? pendingBreak.cycleCompleted : cycleCountForDay(state, displayDay);
   const shortMin = Math.max(1, Math.round(prefs.rest / 60));
   const longMin = Math.max(1, Math.round(prefs.longBreak / 60));
 
@@ -159,7 +164,7 @@ export function TimerCard({ timer, tasks, categories, onStart, timeZone }: CardP
         <span className="timer-heading-end">
           {showCycle && (
             <CyclePips
-              completed={pendingBreak ? pendingBreak.cycleCompleted : state.cycleCount}
+              completed={cycleCompleted}
               target={prefs.longBreakInterval}
               running={Boolean(session && session.mode === 'pomodoro')}
               isLongBreak={restKind === 'long' && Boolean(rest || pendingBreak)}

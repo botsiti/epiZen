@@ -4,8 +4,11 @@ import type { DayEntry } from '../../lib/rollup';
 import {
   CHIME_MELODIES,
   CUSTOM_MINUTES,
+  cycleCountForDay,
+  dayKey,
   LONG_BREAK_INTERVAL_LIMITS,
   LONG_BREAK_LIMITS,
+  sessionAttributionDay,
   SHORT_BREAK_LIMITS,
   type ChimeMelody,
 } from '../../lib/timer';
@@ -152,7 +155,9 @@ export function FocusTimerSettings({
   onTestNotification,
   onOpenStatistics,
 }: Props) {
-  const { prefs, cycleCount, session, rest, pendingBreak } = timer.state;
+  const { prefs, session, rest, pendingBreak } = timer.state;
+  const displayDay = session ? sessionAttributionDay(session) : dayKey(today);
+  const cycleCount = cycleCountForDay(timer.state, displayDay);
   const shortMinutes = Math.max(1, Math.round(prefs.rest / 60));
   const longMinutes = Math.max(1, Math.round(prefs.longBreak / 60));
   const interval = prefs.longBreakInterval;

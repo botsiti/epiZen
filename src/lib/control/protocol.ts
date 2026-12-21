@@ -1,8 +1,13 @@
-import { restLeft, shownSeconds, type TimerState } from '../timer';
+import { calendarMoment, systemCalendarZone } from '../calendarZone';
+import { cycleCountForDay, restLeft, sessionAttributionDay, shownSeconds, type TimerState } from '../timer';
 
 export type Fields = Record<string, unknown>;
 export function clockView(state: TimerState, now: number) {
-  const { session, rest, pendingBreak, cycleCount, prefs } = state;
+  const { session, rest, pendingBreak, prefs } = state;
+  const displayDay = session
+    ? sessionAttributionDay(session)
+    : calendarMoment(now, systemCalendarZone()).toPlainDate().toString();
+  const cycleCount = cycleCountForDay(state, displayDay);
   const phase = session ? session.pausedAt !== undefined ? 'paused' : session.mode
     : rest ? 'rest' : pendingBreak ? 'ready' : 'idle';
   const seconds = session ? shownSeconds(session, now) : rest ? restLeft(rest, now) : pendingBreak?.seconds ?? prefs.minutes * 60;

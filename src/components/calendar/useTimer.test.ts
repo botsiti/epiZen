@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { blockBetween, type PendingBlock, type TimerState, type TimerTask } from '../../lib/timer';
-import { useTimer } from './useTimer';
+import { blockBetween, dayKey, type PendingBlock, type TimerState, type TimerTask } from '../../lib/timer';
+import { useTimer, useTimerController, useTimerStore } from './useTimer';
 
 const TASK: TimerTask = { path: 'days/27.10.2026.md', day: '2026-10-27', line: 7, label: 'planning', category: 'kaizen' };
 
@@ -106,4 +106,43 @@ it('keeps focus running through a move and writes an owed block at its new path'
   act(resume);
   await waitFor(() => expect(result.current.state.pending).toEqual([]));
   expect(deps.write.mock.lastCall?.[0].task.path).toBe('Archive/Week.md');
+});
+
+it('resets Pomodoro cycle count to 0/4 when midnight rolls over while mounted and reconciles deleted sessions', async () => {
+  const todayIso = dayKey(new Date());
+  const nextDate = new Date();
+  nextDate.setDate(nextDate.getDate() + 1);
+  const tomorrowIso = dayKey(nextDate);
+
+  const deps = {
+    save: vi.fn<(state: TimerState) => Promise<void>>().mockResolvedValue(undefined),
+    write: vi.fn().mockResolvedValue(undefined),
+    chime: vi.fn(),
+  };
+  const initialStored = {
+    cycleCount: 3,
+    cycleDay: todayIso,
+    pending: [],
+    prefs: { mode: 'pomodoro', minutes: 25, rest: 300, longBreak: 900, longBreakInterval: 4 },
+  };
+  const { result, rerender } = renderHook(
+    ({ iso }) => {
+      const controller = useTimerController(deps, initialStored, true, true, iso);
+      const api = useTimerStore(controller);
+      return { api, controller };
+    },
+    { initialProps: { iso: todayIso } },
+  );
+
+  await waitFor(() => expect(result.current.api.state.cycleCount).toBe(3));
+  expect(result.current.api.state.cycleDay).toBe(todayIso);
+
+  // Reconciling against fewer Markdown blocks caps today's cycle count cleanly.
+  act(() => result.current.controller.reconcileDay(todayIso, 2));
+  expect(result.current.api.state.cycleCount).toBe(2);
+
+  // Midnight rollover while app stays open resets cycleCount to 0/4.
+  rerender({ iso: tomorrowIso });
+  await waitFor(() => expect(result.current.api.state.cycleCount).toBe(0));
+  expect(result.current.api.state.cycleDay).toBeUndefined();
 });
