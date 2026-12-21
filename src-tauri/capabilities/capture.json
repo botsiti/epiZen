@@ -1,7 +1,19 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "capture",
-  "description": "The floating Quick Entry window (capture.html): listens to Quick Entry state and file-drop events without full vault permissions.",
+  "description": "The floating Quick Entry window (capture.html): restricted to Quick Entry state, capture staging, and appearance commands without vault permissions.",
   "windows": ["capture"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-appearance",
+    "allow-quick-entry-hide",
+    "allow-quick-entry-state",
+    "allow-quick-entry-submit",
+    "allow-capture-list-pending",
+    "allow-capture-ack-pending",
+    "allow-capture-pick-files",
+    "allow-capture-stage-file",
+    "allow-capture-discard-batch"
+  ]
 }

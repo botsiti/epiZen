@@ -173,6 +173,9 @@ describe('App epizen://clip integration', () => {
       } satisfies PendingClipRequest);
     });
 
+    await waitFor(() => expect(screen.getByTestId('clip-review-clipboard-prompt')).toBeInTheDocument());
+    expect(screen.getByTestId('clip-review-content')).toHaveValue('');
+    await user.click(screen.getByTestId('clip-review-reload-clipboard'));
     await waitFor(() => expect(screen.getByTestId('clip-review-content')).toHaveValue(bookMarkdown));
     expect(screen.getByTestId('clip-review-destination')).toHaveTextContent('Rating/books/Dune.md');
 

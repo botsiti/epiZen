@@ -8,7 +8,7 @@ use std::{
     os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{
-        Mutex, RwLock,
+        Arc, Mutex, RwLock,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -17,11 +17,12 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
-    sync::oneshot,
+    sync::{Mutex as AsyncMutex, Semaphore, oneshot},
     time::timeout,
 };
 
 const MAX_FRAME: u64 = 96 * 1024;
+const MAX_CONCURRENT_CLIENTS: usize = 16;
 static SERIAL: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -46,7 +47,13 @@ impl Drop for Endpoint {
     }
 }
 
+fn ensure_private_dir(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+}
+
 fn bind_std<const CONTROL: bool>(config: &Path) -> io::Result<(Endpoint, std::os::unix::net::UnixListener)> {
+    ensure_private_dir(config)?;
     let path = config.join(if CONTROL { "control.sock" } else { "agent.sock" });
     if let Ok(meta) = fs::symlink_metadata(&path) {
         // A former run may have exited without cleaning up. Never evict a live
@@ -145,7 +152,7 @@ pub async fn start<const CONTROL: bool>(
         let config = settings_arc
             .directory_outside_vault(&root_for_dir)
             .map_err(|e| e.to_string())?;
-        fs::create_dir_all(&config).map_err(|e| e.to_string())?;
+        ensure_private_dir(&config).map_err(|e| e.to_string())?;
         Ok(config)
     })
     .await?;
@@ -168,27 +175,47 @@ pub async fn start<const CONTROL: bool>(
     }
     let app = window.app_handle().clone();
     let session = scope.clone();
+    let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_CLIENTS));
+    let dispatch_gate = Arc::new(AsyncMutex::new(()));
     let worker = tauri::async_runtime::spawn(async move {
-        // Serialize work. One short-lived socket per call, with no background polling.
+        // Accept connections concurrently up to MAX_CONCURRENT_CLIENTS so a stalled client
+        // cannot head-of-line block reads/writes, while serializing workspace command dispatch.
         while let Ok((mut stream, _)) = listener.accept().await {
             if !same_user(&stream) {
                 continue;
             }
-            let reply = match timeout(Duration::from_secs(3), receive(&mut stream)).await {
-                Ok(Ok(request)) => dispatch::<CONTROL>(&app, &session, request).await,
-                _ => Err("Invalid or oversized local request."),
+            let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
+                let _ = timeout(
+                    Duration::from_secs(1),
+                    stream.write_all(br#"{"error":"Too many concurrent local requests."}"#),
+                )
+                .await;
+                continue;
             };
-            let value = match reply {
-                Ok(result) => json!({"scope":session,"result":result}),
-                Err(message) => json!({"error":message}),
-            };
-            let frame = value.to_string();
-            let payload = if CONTROL && frame.len() > MAX_FRAME as usize {
-                r#"{"error":"Local response too large."}"#
-            } else {
-                &frame
-            };
-            let _ = timeout(Duration::from_secs(5), stream.write_all(payload.as_bytes())).await;
+            let app = app.clone();
+            let session = session.clone();
+            let gate = Arc::clone(&dispatch_gate);
+            tauri::async_runtime::spawn(async move {
+                let _permit = permit;
+                let reply = match timeout(Duration::from_secs(3), receive(&mut stream)).await {
+                    Ok(Ok(request)) => {
+                        let _serial_guard = gate.lock().await;
+                        dispatch::<CONTROL>(&app, &session, request).await
+                    }
+                    _ => Err("Invalid or oversized local request."),
+                };
+                let value = match reply {
+                    Ok(result) => json!({"scope":session,"result":result}),
+                    Err(message) => json!({"error":message}),
+                };
+                let frame = value.to_string();
+                let payload = if CONTROL && frame.len() > MAX_FRAME as usize {
+                    r#"{"error":"Local response too large."}"#
+                } else {
+                    &frame
+                };
+                let _ = timeout(Duration::from_secs(5), stream.write_all(payload.as_bytes())).await;
+            });
         }
     });
     *slot = Some(Link {
@@ -313,6 +340,7 @@ mod tests {
             let _client = UnixStream::connect(&path).await.unwrap();
             let (peer, _) = listener.accept().await.unwrap();
             assert!(same_user(&peer));
+            assert_eq!(fs::metadata(temp.path()).unwrap().mode() & 0o777, 0o700);
             assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
             assert!(bind::<true>(temp.path()).is_err());
         });

@@ -13,6 +13,8 @@ export interface ControlHost {
   settings: () => void;
   timer: TimerApi;
   enabled: boolean;
+  /** Explicit user opt-in before local control may write task completion edits to daily notes. */
+  allowComplete?: boolean;
 }
 export interface Rights { control: boolean; complete?: boolean }
 
@@ -38,7 +40,9 @@ export function createControl(get: () => ControlHost, rights: Rights) {
     const clock = inspect(host);
     if (tool === 'snapshot') {
       const page = args.tasks === true ? await notes.page(args.page).catch(() => ({ rows: [], message: 'Refresh' })) : {};
-      return { version: 1, clock: inspect(get()), ...page, ...rights };
+      const live = get();
+      const effectiveComplete = rights.complete ?? Boolean(live.allowComplete);
+      return { version: 1, clock: inspect(live), ...page, control: rights.control, complete: effectiveComplete };
     }
     if (tool !== 'press' || !rights.control) return { error: 'Locked' };
     const now = Date.now();
@@ -65,7 +69,8 @@ export function createControl(get: () => ControlHost, rights: Rights) {
       const { task, active } = target;
       const ref = confirmedTaskLine(data.text, task);
       if (args.action === 'complete') {
-        if (!rights.complete || active || args.held < 2000) return { error: 'Locked' };
+        const effectiveComplete = rights.complete ?? Boolean(live.allowComplete);
+        if (!effectiveComplete || active || args.held < 2000) return { error: 'Locked' };
         await serializeByPath(live.root, data.path, async () => {
           const next = editTask(data.text, ref, undefined, true);
           await writeNoteScoped(live.root, data.path, next, data.text);

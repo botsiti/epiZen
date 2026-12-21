@@ -19,6 +19,7 @@ use crate::{FileKind, Vault, VaultError};
 pub const MAX_ITEMS_PER_BATCH: usize = 20;
 pub const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 pub const MAX_BATCH_BYTES: u64 = 100 * 1024 * 1024;
+pub const MAX_PENDING_INBOX: usize = 64;
 const MAX_COMPLETED_RECEIPTS: usize = 256;
 const MAX_COLLISION_ATTEMPTS: usize = 1000;
 
@@ -556,6 +557,9 @@ pub fn copy_staged_attachments_to_vault(
             match vault.create_attachment_from_reader(&candidate, &mut file, MAX_FILE_BYTES) {
                 Ok((kind, size, sha256)) => {
                     if sha256 != item.sha256 {
+                        if let Ok(written) = vault.file_path(&candidate) {
+                            let _ = fs::remove_file(written);
+                        }
                         return Err(format!(
                             "Integrity check failed while copying \"{}\".",
                             item.original_name
@@ -663,7 +667,18 @@ pub fn mark_capture_failed(
 pub fn enqueue_inbox_batch(config_dir: &Path, batch: &PendingInboxBatch) -> Result<(), String> {
     let _guard = CAPTURE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let id = valid_token_id(&batch.id)?;
-    let path = pending_dir(config_dir)?.join(format!("{id}.json"));
+    let dir = pending_dir(config_dir)?;
+    let mut existing = 0usize;
+    for entry in fs::read_dir(&dir).map_err(|err| err.to_string())? {
+        let entry = entry.map_err(|err| err.to_string())?;
+        if entry.path().extension().and_then(|e| e.to_str()) == Some("json") {
+            existing += 1;
+        }
+    }
+    if existing >= MAX_PENDING_INBOX {
+        return Err("Too many pending captures waiting for review. Review or discard existing items first.".to_owned());
+    }
+    let path = dir.join(format!("{id}.json"));
     atomic_write_json(&path, batch)
 }
 
@@ -811,5 +826,31 @@ mod tests {
         let remaining = list_pending_inbox(cfg.path()).unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, "svc-2");
+    }
+
+    #[test]
+    fn removes_unverified_file_on_sha256_mismatch() {
+        let cfg = tempfile::tempdir().unwrap();
+        let vault_dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(vault_dir.path()).unwrap();
+
+        let token = stage_file_bytes(cfg.path(), "batch-tamper", "Report.pdf", b"%PDF-1.7 original").unwrap();
+        let staged = cfg
+            .path()
+            .join("capture-inbox/staging/batch-tamper")
+            .join(format!("{}.bin", token.id));
+        fs::write(&staged, b"%PDF-1.7 tampered").unwrap();
+
+        let req = CommitAttachmentsRequest {
+            request_id: "req-tamper".to_owned(),
+            batch_id: "batch-tamper".to_owned(),
+            root: vault.root(),
+            attachment_folder: "_attachments".to_owned(),
+            timestamp_prefix: "2026-12-21-1000".to_owned(),
+            items: vec![token],
+        };
+
+        assert!(copy_staged_attachments_to_vault(cfg.path(), &vault, &req).is_err());
+        assert!(vault.list_files().unwrap().is_empty());
     }
 }

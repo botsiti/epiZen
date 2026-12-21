@@ -4,7 +4,9 @@
 //! through `capture::enqueue_inbox_batch` into Quick Entry for explicit review — never written
 //! blindly to a vault note.
 
+use std::collections::HashSet;
 use std::ffi::{CStr, c_char};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -179,7 +181,8 @@ fn mac_keycode(key: &str) -> Option<u32> {
 }
 
 /// Strictly validates an `epizen://capture` deep link.
-/// Rejects file paths, embedded credentials, unsupported schemes, and oversized payloads.
+/// Rejects file paths, embedded credentials, ports, paths, fragments, duplicate keys,
+/// control characters, unsupported schemes, and oversized payloads.
 pub fn parse_capture_deep_link(raw_url: &str) -> Result<ParsedDeepLink, String> {
     let trimmed = raw_url.trim();
     if trimmed.is_empty() || trimmed.len() > 24 * 1024 || trimmed.chars().any(|c| c.is_control()) {
@@ -192,13 +195,27 @@ pub fn parse_capture_deep_link(raw_url: &str) -> Result<ParsedDeepLink, String> 
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("Capture links may not carry credentials.".to_owned());
     }
+    if parsed.port().is_some() {
+        return Err("Capture links may not specify a port.".to_owned());
+    }
+    if !parsed.path().is_empty() && parsed.path() != "/" {
+        return Err("Capture links may not include a URL path.".to_owned());
+    }
+    if parsed.fragment().is_some() {
+        return Err("Capture links may not include a URL fragment.".to_owned());
+    }
 
+    let mut seen_keys: HashSet<String> = HashSet::new();
     let mut url: Option<String> = None;
     let mut title: Option<String> = None;
     let mut text: Option<String> = None;
 
     for (key, value) in parsed.query_pairs() {
-        match key.as_ref() {
+        let key_str = key.as_ref();
+        if !seen_keys.insert(key_str.to_owned()) {
+            return Err(format!("Duplicate capture parameter \"{key_str}\"."));
+        }
+        match key_str {
             "url" => {
                 let candidate = value.trim();
                 if !candidate.is_empty() {
@@ -206,6 +223,9 @@ pub fn parse_capture_deep_link(raw_url: &str) -> Result<ParsedDeepLink, String> 
                 }
             }
             "title" => {
+                if value.chars().any(|c| c == '\0' || c.is_control()) {
+                    return Err("Capture link title contains invalid control characters.".to_owned());
+                }
                 let clean = value.trim();
                 if clean.len() > MAX_DEEP_LINK_TITLE {
                     return Err("Capture link title is too long.".to_owned());
@@ -215,6 +235,9 @@ pub fn parse_capture_deep_link(raw_url: &str) -> Result<ParsedDeepLink, String> 
                 }
             }
             "text" => {
+                if value.chars().any(|c| c == '\0' || (c.is_control() && c != '\n' && c != '\r' && c != '\t')) {
+                    return Err("Capture link text contains invalid control characters.".to_owned());
+                }
                 let clean = value.trim();
                 if clean.len() > MAX_DEEP_LINK_TEXT {
                     return Err("Capture link text exceeds the 16 KB limit.".to_owned());
@@ -224,10 +247,10 @@ pub fn parse_capture_deep_link(raw_url: &str) -> Result<ParsedDeepLink, String> 
                 }
             }
             "file" | "files" | "path" | "attachment" | "command" | "vault" => {
-                return Err(format!("Capture links cannot pass local parameter \"{key}\"."));
+                return Err(format!("Capture links cannot pass local parameter \"{key_str}\"."));
             }
             _ => {
-                return Err(format!("Unsupported capture parameter \"{key}\"."));
+                return Err(format!("Unsupported capture parameter \"{key_str}\"."));
             }
         }
     }
@@ -400,63 +423,73 @@ pub fn handle_dropped_paths(app: &AppHandle, config_dir: &Path, batch_id: &str, 
 
 #[cfg(target_os = "macos")]
 extern "C" fn on_hotkey_pressed() {
-    if let Some(app) = APP_HANDLE.get() {
-        let _ = show_window(app);
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if let Some(app) = APP_HANDLE.get() {
+            let _ = show_window(app);
+        }
+    }));
 }
 
 #[cfg(target_os = "macos")]
 extern "C" fn on_service_invoked(json_ptr: *const c_char, err_buf: *mut c_char, err_cap: usize) -> i32 {
-    if json_ptr.is_null() {
-        return -1;
-    }
-    let raw = unsafe { CStr::from_ptr(json_ptr) }.to_string_lossy();
-    let Some(config_dir) = CONFIG_DIR.get() else {
-        write_c_error("Epizen is still starting up.", err_buf, err_cap);
-        return -1;
-    };
-    match normalize_service_payload(config_dir, &raw) {
-        Ok(batch) => {
-            if let Some(app) = APP_HANDLE.get() {
-                let _ = app.emit(PENDING_EVENT, &batch);
-                let _ = show_window(app);
+    catch_unwind(AssertUnwindSafe(|| {
+        if json_ptr.is_null() {
+            return -1;
+        }
+        let raw = unsafe { CStr::from_ptr(json_ptr) }.to_string_lossy();
+        let Some(config_dir) = CONFIG_DIR.get() else {
+            write_c_error("Epizen is still starting up.", err_buf, err_cap);
+            return -1;
+        };
+        match normalize_service_payload(config_dir, &raw) {
+            Ok(batch) => {
+                if let Some(app) = APP_HANDLE.get() {
+                    let _ = app.emit(PENDING_EVENT, &batch);
+                    let _ = show_window(app);
+                }
+                0
             }
-            0
+            Err(message) => {
+                write_c_error(&message, err_buf, err_cap);
+                -1
+            }
         }
-        Err(message) => {
-            write_c_error(&message, err_buf, err_cap);
-            -1
-        }
-    }
+    }))
+    .unwrap_or_else(|_| {
+        write_c_error("Unexpected error while handling shared items.", err_buf, err_cap);
+        -1
+    })
 }
 
 #[cfg(target_os = "macos")]
 extern "C" fn on_url_received(url_ptr: *const c_char) {
-    if url_ptr.is_null() {
-        return;
-    }
-    let raw = unsafe { CStr::from_ptr(url_ptr) }.to_string_lossy();
-    let Some(config_dir) = CONFIG_DIR.get() else {
-        return;
-    };
-    let Some(app) = APP_HANDLE.get() else {
-        return;
-    };
-    match route_deep_link(config_dir, &raw) {
-        Ok(DeepLinkRoute::Capture(batch)) => {
-            let _ = app.emit(PENDING_EVENT, &batch);
-            let _ = show_window(app);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if url_ptr.is_null() {
+            return;
         }
-        Ok(DeepLinkRoute::Clip(clip)) => {
-            let _ = app.emit_to(crate::tray::MAIN, crate::clip::PENDING_EVENT, &clip);
-            if let Some(main) = app.get_webview_window(crate::tray::MAIN) {
-                let _ = main.unminimize();
-                let _ = main.show();
-                let _ = main.set_focus();
+        let raw = unsafe { CStr::from_ptr(url_ptr) }.to_string_lossy();
+        let Some(config_dir) = CONFIG_DIR.get() else {
+            return;
+        };
+        let Some(app) = APP_HANDLE.get() else {
+            return;
+        };
+        match route_deep_link(config_dir, &raw) {
+            Ok(DeepLinkRoute::Capture(batch)) => {
+                let _ = app.emit(PENDING_EVENT, &batch);
+                let _ = show_window(app);
             }
+            Ok(DeepLinkRoute::Clip(clip)) => {
+                let _ = app.emit_to(crate::tray::MAIN, crate::clip::PENDING_EVENT, &clip);
+                if let Some(main) = app.get_webview_window(crate::tray::MAIN) {
+                    let _ = main.unminimize();
+                    let _ = main.show();
+                    let _ = main.set_focus();
+                }
+            }
+            Err(_) => {}
         }
-        Err(_) => {}
-    }
+    }));
 }
 
 #[cfg(target_os = "macos")]
@@ -681,5 +714,28 @@ mod tests {
 
         assert!(route_deep_link(cfg.path(), "epizen://unknown?text=hi").is_err());
         assert!(route_deep_link(cfg.path(), "epizen://clip?kind=note&folder=../bad&title=A&content=B").is_err());
+    }
+
+    #[test]
+    fn rejects_capture_deep_link_ports_paths_fragments_duplicates_and_controls_and_caps_queue() {
+        // Allows newline and tab in text, rejects NUL and other controls.
+        let multiline = parse_capture_deep_link("epizen://capture?text=Line%201%0ALine%202%09Indented").unwrap();
+        assert_eq!(multiline.text.as_deref(), Some("Line 1\nLine 2\tIndented"));
+
+        assert!(parse_capture_deep_link("epizen://capture:80?text=hi").is_err());
+        assert!(parse_capture_deep_link("epizen://capture/extra?text=hi").is_err());
+        assert!(parse_capture_deep_link("epizen://capture?text=hi#frag").is_err());
+        assert!(parse_capture_deep_link("epizen://capture?text=a&text=b").is_err());
+        assert!(parse_capture_deep_link("epizen://capture?title=a%00b&text=hi").is_err());
+        assert!(parse_capture_deep_link("epizen://capture?title=a%0Ab&text=hi").is_err());
+        assert!(parse_capture_deep_link("epizen://capture?text=hello%00world").is_err());
+        assert!(parse_capture_deep_link("epizen://capture?text=hello%1Bworld").is_err());
+
+        // Cap pending capture queue at 64 items.
+        let cfg = tempfile::tempdir().unwrap();
+        for i in 0..capture::MAX_PENDING_INBOX {
+            enqueue_deep_link(cfg.path(), &format!("epizen://capture?text=item%20{i}")).unwrap();
+        }
+        assert!(enqueue_deep_link(cfg.path(), "epizen://capture?text=overflow").is_err());
     }
 }

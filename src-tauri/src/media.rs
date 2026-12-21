@@ -6,18 +6,23 @@
 
 use crate::{SharedVault, Vault, VaultError};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
 const MIN_THUMB_PX: u32 = 16;
 const MAX_THUMB_PX: u32 = 2048;
+const MAX_MEDIA_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_CACHE_FILES: usize = 1500;
 const MAX_CACHE_BYTES: u64 = 128 * 1024 * 1024;
 const PRUNE_EVERY_WRITES: u64 = 32;
 const IMMUTABLE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
+const SVG_CSP: &str = "default-src 'none'; sandbox";
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
@@ -31,11 +36,93 @@ unsafe extern "C" {
     fn epizen_free_bytes(ptr: *mut u8);
 }
 
+type SingleflightResult = Option<(Vec<u8>, bool)>;
+type SingleflightSlot = Arc<(Mutex<Option<SingleflightResult>>, Condvar)>;
+
 pub struct MediaCache {
     dir: PathBuf,
     writes: AtomicU64,
+    pruning: Arc<AtomicBool>,
+    inflight: Mutex<HashMap<String, SingleflightSlot>>,
     max_files: usize,
     max_bytes: u64,
+}
+
+fn canonicalize_or_ancestor(path: &Path) -> Option<PathBuf> {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return Some(canon);
+    }
+    let mut missing = Vec::new();
+    let mut cursor = path;
+    loop {
+        let name = cursor.file_name()?.to_os_string();
+        missing.push(name);
+        cursor = cursor.parent()?;
+        if cursor.as_os_str().is_empty() {
+            return None;
+        }
+        if let Ok(mut canon) = fs::canonicalize(cursor) {
+            for part in missing.into_iter().rev() {
+                canon.push(part);
+            }
+            return Some(canon);
+        }
+    }
+}
+
+fn ensure_private_cache_dir(dir: &Path) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+fn touch_mtime(path: &Path) {
+    if let Ok(file) = fs::OpenOptions::new().write(true).open(path) {
+        let _ = file.set_modified(SystemTime::now());
+    }
+}
+
+fn prune_dir(dir: &Path, max_files: usize, max_bytes: u64) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let mut files: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.')) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() { continue; }
+        let size = meta.len();
+        let modified = meta.modified().unwrap_or(UNIX_EPOCH);
+        total_bytes = total_bytes.saturating_add(size);
+        files.push((path, size, modified));
+    }
+    if files.len() <= max_files && total_bytes <= max_bytes {
+        return;
+    }
+    // Evict least-recently-used (oldest modified/touched) files down to 80% of the cap.
+    files.sort_by_key(|(_, _, modified)| *modified);
+    let target_files = (max_files * 4) / 5;
+    let target_bytes = (max_bytes * 4) / 5;
+    let mut remaining_files = files.len();
+    for (path, size, _) in files {
+        if remaining_files <= target_files && total_bytes <= target_bytes {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            remaining_files = remaining_files.saturating_sub(1);
+            total_bytes = total_bytes.saturating_sub(size);
+        }
+    }
 }
 
 impl MediaCache {
@@ -43,6 +130,8 @@ impl MediaCache {
         Self {
             dir,
             writes: AtomicU64::new(0),
+            pruning: Arc::new(AtomicBool::new(false)),
+            inflight: Mutex::new(HashMap::new()),
             max_files: MAX_CACHE_FILES,
             max_bytes: MAX_CACHE_BYTES,
         }
@@ -53,38 +142,120 @@ impl MediaCache {
         Self {
             dir,
             writes: AtomicU64::new(0),
+            pruning: Arc::new(AtomicBool::new(false)),
+            inflight: Mutex::new(HashMap::new()),
             max_files,
             max_bytes,
         }
     }
 
-    /// True only when the cache directory is strictly outside the active vault root (ADR-0001).
+    /// True only when the canonicalized cache directory is strictly outside the active vault root (ADR-0001).
     fn outside_vault(&self, vault_root: &str) -> bool {
-        let root = Path::new(vault_root);
-        !self.dir.starts_with(root)
+        let Some(cache_canon) = canonicalize_or_ancestor(&self.dir) else {
+            return false;
+        };
+        let Some(vault_canon) = canonicalize_or_ancestor(Path::new(vault_root)) else {
+            return false;
+        };
+        !cache_canon.starts_with(&vault_canon)
     }
 
     fn read_cached(&self, key: &str) -> Option<(Vec<u8>, &'static str)> {
         let jpg = self.dir.join(format!("{key}.jpg"));
         if let Ok(bytes) = fs::read(&jpg) {
+            touch_mtime(&jpg);
             return Some((bytes, "image/jpeg"));
         }
         let png = self.dir.join(format!("{key}.png"));
         if let Ok(bytes) = fs::read(&png) {
+            touch_mtime(&png);
             return Some((bytes, "image/png"));
         }
         None
     }
 
+    /// Coalesces concurrent thumbnail renders for the same cache key so only one native decode runs.
+    fn render_singleflight(
+        &self,
+        key: &str,
+        render: impl FnOnce() -> SingleflightResult,
+    ) -> SingleflightResult {
+        let (slot, leader) = {
+            let mut map = self.inflight.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(existing) = map.get(key) {
+                (Arc::clone(existing), false)
+            } else {
+                let created: SingleflightSlot = Arc::new((Mutex::new(None), Condvar::new()));
+                map.insert(key.to_owned(), Arc::clone(&created));
+                (created, true)
+            }
+        };
+
+        if !leader {
+            let (lock, cvar) = &*slot;
+            let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+            while guard.is_none() {
+                guard = cvar.wait(guard).unwrap_or_else(|p| p.into_inner());
+            }
+            return guard.clone().flatten();
+        }
+
+        struct Cleanup<'a> {
+            cache: &'a MediaCache,
+            key: String,
+            slot: SingleflightSlot,
+            finished: bool,
+        }
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                if !self.finished {
+                    let (lock, cvar) = &*self.slot;
+                    *lock.lock().unwrap_or_else(|p| p.into_inner()) = Some(None);
+                    cvar.notify_all();
+                }
+                let mut map = self.cache.inflight.lock().unwrap_or_else(|p| p.into_inner());
+                map.remove(&self.key);
+            }
+        }
+
+        let mut guard = Cleanup {
+            cache: self,
+            key: key.to_owned(),
+            slot: Arc::clone(&slot),
+            finished: false,
+        };
+        let result = render();
+        {
+            let (lock, cvar) = &*slot;
+            *lock.lock().unwrap_or_else(|p| p.into_inner()) = Some(result.clone());
+            cvar.notify_all();
+        }
+        guard.finished = true;
+        result
+    }
+
     fn store_cached(&self, key: &str, bytes: &[u8], is_png: bool) {
-        if fs::create_dir_all(&self.dir).is_err() {
+        if !ensure_private_cache_dir(&self.dir) {
             return;
         }
         let ext = if is_png { "png" } else { "jpg" };
         let final_path = self.dir.join(format!("{key}.{ext}"));
         let seq = self.writes.fetch_add(1, Ordering::Relaxed);
         let tmp_path = self.dir.join(format!(".tmp-{}-{seq}.{ext}", std::process::id()));
-        if fs::write(&tmp_path, bytes).is_ok() {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let wrote = opts.open(&tmp_path).and_then(|mut file| file.write_all(bytes));
+        if wrote.is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+            }
             if fs::rename(&tmp_path, &final_path).is_err() {
                 let _ = fs::remove_file(&tmp_path);
             }
@@ -92,43 +263,33 @@ impl MediaCache {
             let _ = fs::remove_file(&tmp_path);
         }
         if seq.is_multiple_of(PRUNE_EVERY_WRITES) {
-            self.prune();
+            self.schedule_prune();
         }
     }
 
-    fn prune(&self) {
-        let Ok(entries) = fs::read_dir(&self.dir) else { return };
-        let mut files: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
-        let mut total_bytes: u64 = 0;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.')) {
-                continue;
-            }
-            let Ok(meta) = entry.metadata() else { continue };
-            if !meta.is_file() { continue; }
-            let size = meta.len();
-            let modified = meta.modified().unwrap_or(UNIX_EPOCH);
-            total_bytes = total_bytes.saturating_add(size);
-            files.push((path, size, modified));
-        }
-        if files.len() <= self.max_files && total_bytes <= self.max_bytes {
+    fn schedule_prune(&self) {
+        if self
+            .pruning
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
             return;
         }
-        // Evict oldest files first down to 80% of the cap.
-        files.sort_by_key(|(_, _, modified)| *modified);
-        let target_files = (self.max_files * 4) / 5;
-        let target_bytes = (self.max_bytes * 4) / 5;
-        let mut remaining_files = files.len();
-        for (path, size, _) in files {
-            if remaining_files <= target_files && total_bytes <= target_bytes {
-                break;
-            }
-            if fs::remove_file(&path).is_ok() {
-                remaining_files = remaining_files.saturating_sub(1);
-                total_bytes = total_bytes.saturating_sub(size);
-            }
-        }
+        let dir = self.dir.clone();
+        let max_files = self.max_files;
+        let max_bytes = self.max_bytes;
+        let flag = Arc::clone(&self.pruning);
+        let _ = std::thread::Builder::new()
+            .name("epizen-media-prune".to_owned())
+            .spawn(move || {
+                prune_dir(&dir, max_files, max_bytes);
+                flag.store(false, Ordering::Release);
+            });
+    }
+
+    #[cfg(test)]
+    fn prune(&self) {
+        prune_dir(&self.dir, self.max_files, self.max_bytes);
     }
 }
 
@@ -222,6 +383,27 @@ fn supports_thumbnail(path: &Path) -> bool {
     )
 }
 
+fn matches_raster_magic(mime: &str, header: &[u8]) -> bool {
+    match mime {
+        "image/png" => header.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "image/jpeg" => header.len() >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF,
+        "image/gif" => header.starts_with(b"GIF87a") || header.starts_with(b"GIF89a"),
+        "image/webp" => header.len() >= 12 && &header[0..4] == b"RIFF" && &header[8..12] == b"WEBP",
+        "image/svg+xml" => true,
+        _ => false,
+    }
+}
+
+fn verify_image_magic(path: &Path, mime: &str) -> Result<bool, std::io::Error> {
+    if mime == "image/svg+xml" {
+        return Ok(true);
+    }
+    let mut file = fs::File::open(path)?;
+    let mut header = [0u8; 16];
+    let n = file.read(&mut header)?;
+    Ok(matches_raster_magic(mime, &header[..n]))
+}
+
 #[cfg(target_os = "macos")]
 fn render_native_thumbnail(path: &Path, max_px: u32) -> Option<(Vec<u8>, bool)> {
     let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
@@ -286,6 +468,15 @@ pub fn serve_media(
     };
     let modified = meta.modified().unwrap_or(UNIX_EPOCH);
     let size = meta.len();
+    if size > MAX_MEDIA_BYTES {
+        return error_response(413);
+    }
+    let mime = mime_for_path(&real);
+    match verify_image_magic(&real, mime) {
+        Ok(true) => {}
+        Ok(false) => return error_response(415),
+        Err(_) => return error_response(404),
+    }
     let effective_width = req.width.filter(|_| supports_thumbnail(&real));
     let key = cache_key(&real, modified, size, effective_width);
     let etag = format!("\"{key}\"");
@@ -302,19 +493,25 @@ pub fn serve_media(
 
     if let Some(max_px) = effective_width {
         let can_disk_cache = cache.outside_vault(&vault.root());
-        if can_disk_cache && let Some((bytes, mime)) = cache.read_cached(&key) {
+        if can_disk_cache && let Some((bytes, cached_mime)) = cache.read_cached(&key) {
             return MediaResponse {
                 status: 200,
-                content_type: mime,
+                content_type: cached_mime,
                 etag: Some(etag),
                 cache_control: Some(IMMUTABLE_CACHE_CONTROL),
                 body: bytes,
             };
         }
-        if let Some((bytes, is_png)) = render_native_thumbnail(&real, max_px) {
-            if can_disk_cache {
-                cache.store_cached(&key, &bytes, is_png);
+        if let Some((bytes, is_png)) = cache.render_singleflight(&key, || {
+            if can_disk_cache && let Some((cached, cached_mime)) = cache.read_cached(&key) {
+                return Some((cached, cached_mime == "image/png"));
             }
+            let rendered = render_native_thumbnail(&real, max_px)?;
+            if can_disk_cache {
+                cache.store_cached(&key, &rendered.0, rendered.1);
+            }
+            Some(rendered)
+        }) {
             return MediaResponse {
                 status: 200,
                 content_type: if is_png { "image/png" } else { "image/jpeg" },
@@ -326,13 +523,21 @@ pub fn serve_media(
     }
 
     match fs::read(&real) {
-        Ok(bytes) => MediaResponse {
-            status: 200,
-            content_type: mime_for_path(&real),
-            etag: Some(etag),
-            cache_control: Some(IMMUTABLE_CACHE_CONTROL),
-            body: bytes,
-        },
+        Ok(bytes) => {
+            if bytes.len() as u64 > MAX_MEDIA_BYTES {
+                return error_response(413);
+            }
+            if !matches_raster_magic(mime, &bytes) {
+                return error_response(415);
+            }
+            MediaResponse {
+                status: 200,
+                content_type: mime,
+                etag: Some(etag),
+                cache_control: Some(IMMUTABLE_CACHE_CONTROL),
+                body: bytes,
+            }
+        }
         Err(_) => error_response(404),
     }
 }
@@ -373,7 +578,11 @@ pub fn handle_protocol_request(
 fn build_http_response(resp: MediaResponse) -> tauri::http::Response<Vec<u8>> {
     let mut builder = tauri::http::Response::builder()
         .status(resp.status)
-        .header("content-type", resp.content_type);
+        .header("content-type", resp.content_type)
+        .header("x-content-type-options", "nosniff");
+    if resp.content_type == "image/svg+xml" {
+        builder = builder.header("content-security-policy", SVG_CSP);
+    }
     if let Some(etag) = resp.etag {
         builder = builder.header("etag", etag);
     }
@@ -383,6 +592,7 @@ fn build_http_response(resp: MediaResponse) -> tauri::http::Response<Vec<u8>> {
     builder.body(resp.body).unwrap_or_else(|_| {
         tauri::http::Response::builder()
             .status(500)
+            .header("x-content-type-options", "nosniff")
             .body(Vec::new())
             .expect("valid fallback response")
     })
@@ -503,5 +713,85 @@ mod tests {
         cache.prune();
         let after_prune = fs::read_dir(cache_dir.path()).unwrap().count();
         assert!(after_prune <= 2, "expected pruned cache <= 2 files, got {after_prune}");
+    }
+
+    #[test]
+    fn enforces_svg_sandbox_headers_size_cap_magic_bytes_and_cache_confinement() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let cache_dir = tempfile::tempdir().unwrap();
+
+        fs::write(vault_dir.path().join("diagram.svg"), b"<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        fs::write(vault_dir.path().join("fake.jpg"), b"<html><body>not a jpeg</body></html>").unwrap();
+        let huge = fs::File::create(vault_dir.path().join("huge.png")).unwrap();
+        huge.set_len(MAX_MEDIA_BYTES + 1).unwrap();
+
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let cache = MediaCache::new(cache_dir.path().to_path_buf());
+
+        // SVG responses carry nosniff + sandbox CSP.
+        let svg_resp = serve_media(&vault, &cache, &MediaRequest { path: "diagram.svg".into(), width: None }, None);
+        assert_eq!(svg_resp.status, 200);
+        let http_svg = build_http_response(svg_resp);
+        assert_eq!(http_svg.headers().get("x-content-type-options").unwrap(), "nosniff");
+        assert_eq!(http_svg.headers().get("content-security-policy").unwrap(), SVG_CSP);
+
+        // Disguised HTML with .jpg extension is rejected with 415.
+        let fake_resp = serve_media(&vault, &cache, &MediaRequest { path: "fake.jpg".into(), width: None }, None);
+        assert_eq!(fake_resp.status, 415);
+        assert!(fake_resp.body.is_empty());
+
+        // Files larger than 32 MiB are rejected with 413 before fs::read.
+        let huge_resp = serve_media(&vault, &cache, &MediaRequest { path: "huge.png".into(), width: None }, None);
+        assert_eq!(huge_resp.status, 413);
+        assert!(huge_resp.body.is_empty());
+
+        // Symlinked cache directory pointing inside the vault is rejected by outside_vault.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let inside = vault_dir.path().join("nested_cache");
+            fs::create_dir_all(&inside).unwrap();
+            let link_parent = tempfile::tempdir().unwrap();
+            let symlink_cache = link_parent.path().join("thumbs-link");
+            std::os::unix::fs::symlink(&inside, &symlink_cache).unwrap();
+            let trapped = MediaCache::new(symlink_cache);
+            assert!(!trapped.outside_vault(&vault.root()));
+
+            // Cache dir and files get 0o700 / 0o600 permissions.
+            cache.store_cached("permcheck", b"\xFF\xD8\xFFtest", false);
+            assert_eq!(fs::metadata(cache_dir.path()).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(
+                fs::metadata(cache_dir.path().join("permcheck.jpg")).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+
+    #[test]
+    fn singleflight_deduplicates_concurrent_renders() {
+        let cache_dir = tempfile::tempdir().unwrap();
+        let cache = Arc::new(MediaCache::new(cache_dir.path().to_path_buf()));
+        let calls = Arc::new(AtomicU64::new(0));
+        let barrier = Arc::new(std::sync::Barrier::new(4));
+
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let cache = Arc::clone(&cache);
+            let calls = Arc::clone(&calls);
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                cache.render_singleflight("same-key", || {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    Some((b"\xFF\xD8\xFFok".to_vec(), false))
+                })
+            }));
+        }
+        for handle in handles {
+            let res = handle.join().unwrap();
+            assert_eq!(res, Some((b"\xFF\xD8\xFFok".to_vec(), false)));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }
