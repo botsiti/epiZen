@@ -1,6 +1,6 @@
 import { SearchVaultContext } from './workspace/searchContext';
 import { EmbeddedSearch } from './workspace/EmbeddedSearch';
-import { createContext, memo, useContext, useMemo, type ReactNode } from 'react';
+import { createContext, lazy, memo, Suspense, useContext, useMemo, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { VaultFile } from '../lib/api';
@@ -10,7 +10,7 @@ import { parseVaultUrl, remarkCallouts, remarkWikilinks, urlTransform } from '..
 import { VaultImage } from './VaultImage';
 import { openClicks } from './workspace/clicks';
 import { BaseBlock } from './bases/BaseBlock';
-import { BaseDocument } from './bases/BaseDocument';
+const BaseDocument = lazy(() => import('./bases/BaseDocument').then((m) => ({ default: m.BaseDocument })));
 import { ErrorBoundary } from './ErrorBoundary';
 import { useBases } from './bases/context';
 import { baseBlockOccurrence } from '../lib/bases/document';
@@ -87,7 +87,7 @@ const components: Components = {
     }
     const file = resolveLink(embed.target, files, path);
     if (file?.kind === 'image') return <VaultImage path={file.path} alt={alt ?? embed.target} width={width ? Number(width) : undefined} thumbWidth={width ? Math.min(2048, Number(width) * 2) : undefined} lazy />;
-    if (file?.kind === 'base') return <ErrorBoundary label="This base"><BaseDocument key={file.path} embedded path={file.path} from={path} defaultView={typeof node?.properties.dataBaseView === 'string' ? node.properties.dataBaseView : undefined} onOpenLink={onOpenLink} onRecover={onRecoverBase ?? bases?.onRecover} /></ErrorBoundary>;
+    if (file?.kind === 'base') return <ErrorBoundary label="This base"><Suspense fallback={null}><BaseDocument key={file.path} embedded path={file.path} from={path} defaultView={typeof node?.properties.dataBaseView === 'string' ? node.properties.dataBaseView : undefined} onOpenLink={onOpenLink} onRecover={onRecoverBase ?? bases?.onRecover} /></Suspense></ErrorBoundary>;
     return <EmbedLink target={embed.target} found={Boolean(file)} onOpen={(newTab) => onOpenLink(embed.target, path, newTab)} />;
   },
 };

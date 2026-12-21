@@ -7,8 +7,21 @@ interface PersistentWorkerState {
   root: string;
   worker: Worker;
   filesByPath: Map<string, VaultFile>;
-  textsByPath: Map<string, string | undefined>;
+  textSigByPath: Map<string, string | undefined>;
   exclusions: readonly string[];
+}
+
+/** Compact content fingerprint so main thread does not retain a duplicate copy of every note string. */
+function textSignature(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b);
+  }
+  return `${text.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
 }
 
 let active: PersistentWorkerState | undefined;
@@ -41,12 +54,12 @@ function ensureSyncedWorker(root: string, snapshot: SearchSnapshot): Worker {
     resetSearchWorker();
     const worker = new Worker(new URL('./fileSearch.worker.ts', import.meta.url), { type: 'module' });
     const filesByPath = new Map<string, VaultFile>();
-    const textsByPath = new Map<string, string | undefined>();
+    const textSigByPath = new Map<string, string | undefined>();
     for (const file of files) {
       filesByPath.set(file.path, file);
-      textsByPath.set(file.path, texts.get(file.path) ?? extra.get(file.path));
+      textSigByPath.set(file.path, textSignature(texts.get(file.path) ?? extra.get(file.path)));
     }
-    active = { root, worker, filesByPath, textsByPath, exclusions };
+    active = { root, worker, filesByPath, textSigByPath, exclusions };
     worker.postMessage({ type: 'init', files, texts, extra, exclusions });
     return worker;
   }
@@ -57,11 +70,12 @@ function ensureSyncedWorker(root: string, snapshot: SearchSnapshot): Worker {
   for (const file of files) {
     seen.add(file.path);
     const text = texts.get(file.path) ?? extra.get(file.path);
+    const sig = textSignature(text);
     const prevFile = active.filesByPath.get(file.path);
-    const prevText = active.textsByPath.get(file.path);
-    if (!prevFile || !sameFileMeta(prevFile, file) || prevText !== text) {
+    const prevSig = active.textSigByPath.get(file.path);
+    if (!prevFile || !sameFileMeta(prevFile, file) || prevSig !== sig) {
       active.filesByPath.set(file.path, file);
-      active.textsByPath.set(file.path, text);
+      active.textSigByPath.set(file.path, sig);
       upserts.push({ file, text });
     }
   }
@@ -69,7 +83,7 @@ function ensureSyncedWorker(root: string, snapshot: SearchSnapshot): Worker {
   for (const path of active.filesByPath.keys()) {
     if (!seen.has(path)) {
       active.filesByPath.delete(path);
-      active.textsByPath.delete(path);
+      active.textSigByPath.delete(path);
       removed.push(path);
     }
   }

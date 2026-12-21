@@ -2,7 +2,7 @@ import type { Settings, VaultFile } from './api';
 import { checkInSettings } from './plugins';
 import { addDays, addMonths, day, formatDate, parseDate, startOfMonth, startOfWeek } from './dates';
 import { noteFolder, noteTitle } from './links';
-import { parseNote } from './frontmatter';
+import { frontmatterHeader, parseNote } from './frontmatter';
 import { dateInName, type DateOrder, type PeriodDate } from './periodicNames';
 
 export type Period = 'day' | 'week' | 'month';
@@ -81,7 +81,11 @@ export function periodOf(path: string, settings: PeriodicSettings, text = '', re
     const date = linked && parseDate(linked.date, 'YYYY-MM-DD');
     return linked && date ? { period: linked.period, date: startOfPeriod(linked.period, date) } : undefined;
   }
-  const { properties, body } = parseNote(text);
+  const fm = text ? frontmatterHeader(text) : undefined;
+  const needsYaml = Boolean(fm && /(?:^|\n)[ \t]*['"]?(?:period|type|date)['"]?[ \t]*:/i.test(fm.header));
+  const { properties, body } = needsYaml
+    ? parseNote(text)
+    : { properties: {} as Record<string, unknown>, body: fm ? text.slice(fm.bodyStart) : text };
   const declared = PERIODS.find((period) => properties.period === period || properties.type === ({ day: 'daily', week: 'weekly', month: 'monthly' }[period]));
   const dateProperty = typeof properties.date === 'string' ? properties.date.replace(/T.*$/, '') : '';
   const metadata = parseDate(dateProperty, 'YYYY-MM-DD') ?? dateInName(dateProperty, recognition.dateOrder)?.date;

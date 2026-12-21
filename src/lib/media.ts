@@ -1,5 +1,5 @@
 import type { NoteText, VaultFile } from './api';
-import { parseNote } from './frontmatter';
+import { frontmatterHeader, parseNote } from './frontmatter';
 import { coverEmbed, field, kindOfFolder, kindSpec, LIBRARY_ROOT, type MediaKind } from './library';
 import { linkResolver, noteFolder, noteTitle } from './links';
 
@@ -34,7 +34,8 @@ const text = (value: unknown) => (typeof value === 'string' || typeof value === 
  */
 /** Reads one note as a rated media item, or `undefined` when it has no numeric rating. */
 export function readMediaItem(path: string, note: string, resolve: (target: string, from: string) => VaultFile | undefined): MediaItem | undefined {
-  if (!note.startsWith('---\n') && !note.startsWith('---\r\n')) return undefined;
+  const fm = frontmatterHeader(note);
+  if (!fm || !/(?:^|\n)[ \t]*['"]?rating['"]?[ \t]*:/i.test(fm.header)) return undefined;
   const { properties, body } = parseNote(note);
   const value = field(properties, 'rating');
   const rating = Number(value);

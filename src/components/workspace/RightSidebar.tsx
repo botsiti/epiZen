@@ -1,11 +1,13 @@
-import { memo, type ReactNode } from 'react';
+import { lazy, memo, Suspense, type ReactNode } from 'react';
 import type { Graph } from '../../lib/graph';
 import type { Backlink } from '../../lib/linkIndex';
 import { noteTitle } from '../../lib/links';
 import type { PanelId } from '../../lib/tabs';
 import { Backlinks } from '../Backlinks';
-import { GraphView, type GraphActions, type GraphSettingsProps } from '../GraphView';
+import type { GraphActions, GraphSettingsProps } from '../GraphView';
 import './workspace.css';
+
+const GraphView = lazy(() => import('../GraphView').then((m) => ({ default: m.GraphView })));
 
 interface Props {
   shortcuts?: ReactNode;
@@ -39,7 +41,9 @@ export const RightSidebar = memo(function RightSidebar({ note, backlinks, graph,
       {graphEnabled && <Panel id="graph" title="Local graph" count={note && graph ? neighbours : undefined} open={!closed.includes('graph')} onToggle={onTogglePanel}>
         {note && graph ? (
           <>
-            <GraphView key={note} graph={graph} center={note} compact {...graphControls} />
+            <Suspense fallback={null}>
+              <GraphView key={note} graph={graph} center={note} compact {...graphControls} />
+            </Suspense>
             <p className="panel-hint">{neighbours ? 'Drag a node to explore · ⌘-click to open a tab' : 'No visible connections.'}</p>
           </>
         ) : (

@@ -65,24 +65,35 @@ export function createPeriodicCatalog() {
       }
       return current;
     }
-    const configChanged = prevEnabled !== true || prevFiles !== files || prevSettings !== settings || prevRecognition !== recognition;
-    if (configChanged) {
+    const fullReset = prevEnabled !== true || prevSettings !== settings || prevRecognition !== recognition;
+    const filesChanged = prevFiles !== files;
+    if (fullReset) {
       prevEnabled = true;
-      prevFiles = files;
       prevSettings = settings;
       prevRecognition = recognition;
       perPath.clear();
     }
+    prevFiles = files;
 
-    let dirty = configChanged;
+    let dirty = fullReset;
+    const seen = filesChanged && !fullReset ? new Set<string>() : undefined;
     for (const file of files) {
       if (file.kind !== 'note') continue;
+      seen?.add(file.path);
       const text = texts.get(file.path);
       const cached = perPath.get(file.path);
       if (cached && cached.text === text) continue;
       const found = periodOf(file.path, settings, text, recognition);
       perPath.set(file.path, { text, found });
-      if (!cached || !samePeriodDate(cached.found, found)) dirty = true;
+      if (!samePeriodDate(cached?.found, found)) dirty = true;
+    }
+    if (seen) {
+      for (const [path, cached] of perPath) {
+        if (!seen.has(path)) {
+          perPath.delete(path);
+          if (cached.found !== undefined) dirty = true;
+        }
+      }
     }
 
     if (!dirty) return current;
@@ -110,11 +121,12 @@ export function createPeriodicCatalog() {
   };
 }
 
-/** Incremental rated-media shelves index: O(1) short-circuit on non-media note edits. */
+/** Incremental rated-media shelves index: O(Δ) on file/note updates and O(1) short-circuit on non-media edits. */
 export function createMediaIndex() {
   let prevFiles: readonly VaultFile[] | undefined;
   let prevEnabled: boolean | undefined;
   let prevResolve: ((target: string, from: string) => VaultFile | undefined) | undefined;
+  let prevImages = new Set<string>();
   const perPath = new Map<string, { text: string; item: MediaItem | undefined }>();
   let current: Shelf[] = [];
 
@@ -128,27 +140,55 @@ export function createMediaIndex() {
       if (prevEnabled !== false) {
         prevEnabled = false;
         prevFiles = undefined;
+        prevImages.clear();
         perPath.clear();
         current = [];
       }
       return current;
     }
-    const structureChanged = prevEnabled !== true || prevFiles !== files;
-    if (structureChanged) {
+    const fullReset = prevEnabled !== true;
+    let imagesChanged = false;
+    if (fullReset) {
       prevEnabled = true;
+      prevImages.clear();
+      perPath.clear();
+    }
+    if (fullReset || prevFiles !== files) {
+      const nextImages = new Set<string>();
+      for (const file of files) {
+        if (file.kind === 'image') nextImages.add(file.path);
+      }
+      if (!fullReset) {
+        imagesChanged = nextImages.size !== prevImages.size;
+        if (!imagesChanged) {
+          for (const path of nextImages) {
+            if (!prevImages.has(path)) { imagesChanged = true; break; }
+          }
+        }
+      }
+      prevImages = nextImages;
       prevFiles = files;
       prevResolve = resolve ?? linkResolver(files);
-      perPath.clear();
     } else if (resolve) {
       prevResolve = resolve;
     }
     const activeResolve = prevResolve ?? linkResolver(files);
 
-    let dirty = structureChanged;
+    let dirty = fullReset;
     for (const [path, cached] of perPath) {
       if (!texts.has(path)) {
         perPath.delete(path);
         if (cached.item !== undefined) dirty = true;
+      }
+    }
+    if (imagesChanged) {
+      for (const [path, cached] of perPath) {
+        if (cached.item === undefined) continue;
+        const text = texts.get(path);
+        if (text === undefined) continue;
+        const item = readMediaItem(path, text, activeResolve);
+        perPath.set(path, { text, item });
+        if (item?.cover !== cached.item.cover || item?.rating !== cached.item.rating) dirty = true;
       }
     }
     for (const [path, text] of texts) {
@@ -168,11 +208,12 @@ export function createMediaIndex() {
   };
 }
 
-/** Incremental Library index: only inspects paths under Rating/*, skipping all other vault notes. */
+/** Incremental Library index: only inspects paths under Rating/* and re-resolves covers only when image files change. */
 export function createLibraryIndex() {
   let prevFiles: readonly VaultFile[] | undefined;
   let prevEnabled: boolean | undefined;
   let prevResolve: ((target: string, from: string) => VaultFile | undefined) | undefined;
+  let prevImages = new Set<string>();
   const perPath = new Map<string, { text: string; entry: MediaEntry | undefined }>();
   let current = new Map<MediaKind, MediaEntry[]>(KINDS.map((spec) => [spec.kind, []]));
 
@@ -186,27 +227,54 @@ export function createLibraryIndex() {
       if (prevEnabled !== false) {
         prevEnabled = false;
         prevFiles = undefined;
+        prevImages.clear();
         perPath.clear();
         current = new Map<MediaKind, MediaEntry[]>(KINDS.map((spec) => [spec.kind, []]));
       }
       return current;
     }
-    const structureChanged = prevEnabled !== true || prevFiles !== files;
-    if (structureChanged) {
+    const fullReset = prevEnabled !== true;
+    let imagesChanged = false;
+    if (fullReset) {
       prevEnabled = true;
+      prevImages.clear();
+      perPath.clear();
+    }
+    if (fullReset || prevFiles !== files) {
+      const nextImages = new Set<string>();
+      for (const file of files) {
+        if (file.kind === 'image') nextImages.add(file.path);
+      }
+      if (!fullReset) {
+        imagesChanged = nextImages.size !== prevImages.size;
+        if (!imagesChanged) {
+          for (const path of nextImages) {
+            if (!prevImages.has(path)) { imagesChanged = true; break; }
+          }
+        }
+      }
+      prevImages = nextImages;
       prevFiles = files;
       prevResolve = resolve ?? linkResolver(files);
-      perPath.clear();
     } else if (resolve) {
       prevResolve = resolve;
     }
     const activeResolve = prevResolve ?? linkResolver(files);
 
-    let dirty = structureChanged;
+    let dirty = fullReset;
     for (const [path, cached] of perPath) {
       if (!texts.has(path)) {
         perPath.delete(path);
         if (cached.entry !== undefined) dirty = true;
+      }
+    }
+    if (imagesChanged) {
+      for (const [path, cached] of perPath) {
+        const text = texts.get(path);
+        if (text === undefined) continue;
+        const entry = readEntry(path, text, activeResolve);
+        perPath.set(path, { text, entry });
+        if (entry?.cover !== cached.entry?.cover) dirty = true;
       }
     }
     for (const [path, text] of texts) {

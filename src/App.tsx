@@ -3,14 +3,15 @@ import { appendCaptureToNote, collectVaultTags, formatOffsetIso } from './lib/ca
 import { capturePreferences } from './lib/capturePreferences';
 import { enrichCaptureWithYoutube } from './lib/captureYoutube';
 import { createEmptyQuickEntryDraft, type QuickEntryDraftState } from './components/capture/quickEntryDraft';
-import { CaptureToast, QuickEntryDialog, type CaptureNotice } from './components/capture/QuickEntryDialog';
+import { CaptureToast, type CaptureNotice } from './components/capture/CaptureToast';
+const QuickEntryDialog = lazy(() => import('./components/capture/QuickEntryDialog').then((m) => ({ default: m.QuickEntryDialog })));
 import { ClipReviewDialog, type ClipSaveInput } from './components/capture/ClipReviewDialog';
 import { LIBRARY_MEDIA_LABEL } from './lib/clip';
 import { excludedFromVault } from './lib/vaultExclusions';
 import { ControlBridge } from './components/control/useControlBridge';
 import { AgentAccessProvider, AgentStatus } from './components/connector/AgentAccess';
 import type { AssistantContext, OpenLanguageRequest } from './lib/assistant/types';
-import { parseNote } from './lib/frontmatter';
+import { clearParsedNoteCache, parseNote } from './lib/frontmatter';
 import { isLanguageLessonNote, isLanguageStudyNote } from './lib/language/markdown';
 import { PluginShortcuts, type PluginDestination } from './components/workspace/PluginShortcuts';
 import { WorkspaceCommands } from './components/workspace/WorkspaceCommands';
@@ -18,6 +19,8 @@ import { CORE_PLUGINS, type PluginId } from './lib/pluginCatalog';
 import { editorPreferences } from './lib/editorPreferences';
 import { AutosaveRecovery } from './components/useAutosave';
 import { setVaultImageScope } from './components/useVaultImage';
+import { clearRemoteImageCache } from './components/library/remoteImage';
+import { resetSearchWorker } from './components/workspace/searchWorkerClient';
 import { applyHabitRewards } from './lib/habitRewards';
 import { checkWallpaper } from './components/settings/checkWallpaper';
 import { LiveWallpaper } from './components/settings/WallpaperMedia';
@@ -211,6 +214,7 @@ import { buildTree, countFolders } from './lib/tree';
 
 const EMPTY_BACKLINKS: Backlink[] = [];
 const EMPTY_GENRES: string[] = [];
+const EMPTY_TAGS: string[] = [];
 
 export function App() {
   const [setup, setSetup] = useState<'existing' | 'create'>();
@@ -218,7 +222,14 @@ export function App() {
   const vault = status?.state === 'open' ? status.root : undefined;
   const vaultRef = useRef(vault);
   useEffect(() => { vaultRef.current = vault; }, [vault]);
-  useEffect(() => { setVaultImageScope(vault); }, [vault]);
+  useEffect(() => {
+    setVaultImageScope(vault);
+    return () => {
+      clearParsedNoteCache();
+      clearRemoteImageCache();
+      resetSearchWorker();
+    };
+  }, [vault]);
   const [files, setFiles] = useState<VaultFile[]>([]);
   const [fileMeta, setFileMeta] = useState<ReadonlyMap<string, FileMeta>>(() => new Map());
   const [folders, setFolders] = useState<string[]>([]);
@@ -477,6 +488,7 @@ export function App() {
   const center = view.kind === 'graph' ? view.center : undefined;
   const graphMode = center ? 'local' : 'global';
   const inheritedExclusions = status?.state === 'open' ? status.graphExclusions : undefined;
+  const isExcludedPath = useMemo(() => excludedFromVault(inheritedExclusions ?? []), [inheritedExclusions]);
   const filesWithMeta = useMemo(() => applyFileMeta(files, fileMeta), [files, fileMeta]);
   const searchVault = useMemo(() => vault && plugins.search ? { root: vault, files: filesWithMeta, texts, exclusions: inheritedExclusions } : undefined, [vault, plugins.search, filesWithMeta, texts, inheritedExclusions]);
   const shownGraph = useGraphProjection(showGraph ? graph : undefined, graphPrefs.views[graphMode], center, inheritedExclusions);
@@ -579,6 +591,8 @@ export function App() {
   );
   const activePeriodic = view.kind === 'note' ? catalog.byPath.get(view.path) : undefined;
   const activePeriodicDateKey = activePeriodic?.period === 'day' ? formatDate(activePeriodic.date, 'YYYY-MM-DD') : undefined;
+  const activeDayPath = view.kind === 'note' && activePeriodicDateKey ? view.path : undefined;
+  const activeDayText = activeDayPath !== undefined ? texts.get(activeDayPath) : undefined;
   const activePeriodicAsOf = useMemo(() => {
     if (!activePeriodic || activePeriodic.period !== 'day') return undefined;
     return activePeriodic.date > now ? now : activePeriodic.date;
@@ -600,26 +614,29 @@ export function App() {
       voiceSettings: reviewSettings.voice,
     };
   }, [features.language, activePeriodic?.period, vault, languageSettings, languageScope, languageAiConfig, reviewSettings.voice]);
+  const activeDayActivity = useMemo(() => {
+    const activeDate = activePeriodicDateKey ? parseDate(activePeriodicDateKey, 'YYYY-MM-DD') : undefined;
+    if (!activeDate || !activeDayPath) return undefined;
+    return projectDailyActivity({
+      date: activeDate,
+      dayPath: activeDayPath,
+      dayText: activeDayText,
+      files,
+      texts,
+      library: plugins.library ? library : undefined,
+      libraryEnabled: plugins.library,
+      isExcluded: isExcludedPath,
+      resolveLink: resolveVaultLink,
+      timeZone: systemCalendarZone(),
+    });
+  }, [activePeriodicDateKey, activeDayPath, activeDayText, files, texts, library, plugins.library, isExcludedPath, resolveVaultLink]);
   const periodicPage = useMemo((): PeriodicSpec | undefined => {
     if (view.kind !== 'note' || !activePeriodic) return undefined;
     const source = texts.get(view.path);
     const entry = activePeriodic.period === 'day' ? dayOf(activePeriodic.date) : undefined;
     const scoredDay = entry?.path === view.path && entry.day && source !== undefined ? { text: source, day: entry.day } : undefined;
-    const activity = activePeriodic.period === 'day'
-      ? projectDailyActivity({
-          date: activePeriodic.date,
-          dayPath: view.path,
-          dayText: source,
-          files,
-          texts,
-          library: plugins.library ? library : undefined,
-          libraryEnabled: plugins.library,
-          isExcluded: excludedFromVault(inheritedExclusions ?? []),
-          timeZone: systemCalendarZone(),
-        })
-      : undefined;
-    return { period: activePeriodic.period, date: activePeriodic.date, dayOf, weekOf, exists, scales: dailyFacts.scales, media: mediaByTitle, scoredDay, questPresets, questAreas, categories, calendarOnlyCategories: importRules.calendarOnlyCategories, quests, art, features, habits: habitCatalog.habits, habitStats: activeHabitSummaries, language: activeLanguageSpec, activity, vaultRoot: vault };
-  }, [view, activePeriodic, dayOf, weekOf, exists, dailyFacts.scales, texts, categories, importRules, questPresets, questAreas, mediaByTitle, quests, art, features, habitCatalog.habits, activeHabitSummaries, activeLanguageSpec, files, library, plugins.library, inheritedExclusions, vault]);
+    return { period: activePeriodic.period, date: activePeriodic.date, dayOf, weekOf, exists, scales: dailyFacts.scales, media: mediaByTitle, scoredDay, questPresets, questAreas, categories, calendarOnlyCategories: importRules.calendarOnlyCategories, quests, art, features, habits: habitCatalog.habits, habitStats: activeHabitSummaries, language: activeLanguageSpec, activity: activeDayActivity, vaultRoot: vault };
+  }, [view, activePeriodic, dayOf, weekOf, exists, dailyFacts.scales, texts, categories, importRules, questPresets, questAreas, mediaByTitle, quests, art, features, habitCatalog.habits, activeHabitSummaries, activeLanguageSpec, activeDayActivity, vault]);
   const currentNote = notePath(view);
   const linkTargets = useMemo(() => noteLinkTargets(notes, currentNote ?? '', preferences.fileDefaults, plugins.periodic
     ? ([[0, 'today'], [-1, 'yesterday'], [1, 'tomorrow']] as const).map(([offset, detail]) => ({
@@ -1376,8 +1393,7 @@ export function App() {
     if (destination === 'calendar' && navigation.calendar) go({ kind: 'calendar' });
   }, [focusToday, go, openPeriodicOrSay]);
   const textOf = useCallback((path: string) => texts.get(path), [texts]);
-  const isExcludedPath = useMemo(() => excludedFromVault(inheritedExclusions ?? []), [inheritedExclusions]);
-  const vaultTags = useMemo(() => collectVaultTags(texts, isExcludedPath), [texts, isExcludedPath]);
+  const vaultTags = useMemo(() => (captureOpen ? collectVaultTags(texts, isExcludedPath) : EMPTY_TAGS), [captureOpen, texts, isExcludedPath]);
   const openQuickEntry = useCallback((date?: Date) => {
     setCaptureError(undefined);
     if (date) {
@@ -2020,26 +2036,28 @@ export function App() {
       {finder?.mode === 'recent' && <ErrorBoundary label="Recent files"><FileFinder mode="recent" root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} /></ErrorBoundary>}
       {commandsOpen && <WorkspaceCommands commands={commands} onClose={() => setCommandsOpen(false)} />}
       {captureOpen && (
-        <QuickEntryDialog
-          draft={captureDraft}
-          onChange={setCaptureDraft}
-          onSubmit={submitQuickEntry}
-          onClose={() => setCaptureOpen(false)}
-          onPickFiles={() => void pickCaptureFiles()}
-          onDropFiles={(dropped) => void dropCaptureFiles(dropped)}
-          onClear={() => {
-            void captureDiscardBatch(captureDraft.batchId).catch(() => undefined);
-            setCaptureError(undefined);
-            setCaptureDraft(createEmptyQuickEntryDraft(now));
-          }}
-          vaultName={status.name}
-          files={files}
-          vaultTags={vaultTags}
-          isExcluded={isExcludedPath}
-          today={now}
-          busy={captureBusy}
-          error={captureError}
-        />
+        <Suspense fallback={null}>
+          <QuickEntryDialog
+            draft={captureDraft}
+            onChange={setCaptureDraft}
+            onSubmit={submitQuickEntry}
+            onClose={() => setCaptureOpen(false)}
+            onPickFiles={() => void pickCaptureFiles()}
+            onDropFiles={(dropped) => void dropCaptureFiles(dropped)}
+            onClear={() => {
+              void captureDiscardBatch(captureDraft.batchId).catch(() => undefined);
+              setCaptureError(undefined);
+              setCaptureDraft(createEmptyQuickEntryDraft(now));
+            }}
+            vaultName={status.name}
+            files={files}
+            vaultTags={vaultTags}
+            isExcluded={isExcludedPath}
+            today={now}
+            busy={captureBusy}
+            error={captureError}
+          />
+        </Suspense>
       )}
       {activePendingClip && (
         <ClipReviewDialog
