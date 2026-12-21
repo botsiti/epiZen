@@ -75,7 +75,7 @@ interface ViewProps extends NoteProps {
   /** A save reached the note. */
   onSaved: (path: string, text: string) => void;
   /** Called once when the editor settles on exit/leave so single heading rewrites can propagate safely. */
-  onHeadingSettled?: (path: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => void;
+  onHeadingSettled?: (path: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => Promise<void> | void;
   /** A save failed after the editor was closed: the text that didn't reach the note. */
   onUnsaved: (path: string, text: string, message: string) => void;
   /** What `[[` offers in the editor. */
@@ -592,7 +592,7 @@ interface EditorProps extends NoteProps {
   onRename: () => void;
   text: string;
   onSaved: (text: string) => void;
-  onHeadingSettled?: (path: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => void;
+  onHeadingSettled?: (path: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => Promise<void> | void;
   onDone: () => void;
   onUnsaved: (text: string, message: string) => void;
   linkTargets: LinkTarget[];
@@ -618,7 +618,6 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
   const failure = useRef<string | undefined>(undefined);
   const mounted = useRef(true);
   const initialHeadings = useRef<readonly NoteHeading[]>(extractHeadings(text));
-  const headingSettled = useRef(false);
   const report = useRef({ onSaved, onUnsaved, onHeadingSettled });
   useEffect(() => {
     report.current = { onSaved, onUnsaved, onHeadingSettled };
@@ -702,27 +701,23 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
     const nextState = state.kind === 'failed' ? 'unsaved' : state.kind === 'saving' ? 'saving' : dirty.current || latest.current !== saved.current ? 'dirty' : 'editing';
     draftHandle.current?.update(nextState);
   }, [state.kind]);
-  const settleHeadings = useCallback(() => {
-    if (headingSettled.current || failure.current !== undefined) return;
-    headingSettled.current = true;
+  const settleHeadings = useCallback((): Promise<void> => {
+    if (failure.current !== undefined) return Promise.resolve();
+    const before = initialHeadings.current;
     const after = extractHeadings(saved.current);
-    report.current.onHeadingSettled?.(path, initialHeadings.current, after);
+    initialHeadings.current = after;
+    const result = report.current.onHeadingSettled?.(path, before, after);
+    return result ? Promise.resolve(result) : Promise.resolve();
   }, [path]);
 
   // Leaving the note saves what is left, or hands it on if it can't be saved.
   // Tracked, so a quit right after leaving waits for this save too.
   useEffect(() => () => {
     clearTimeout(timer.current);
-    void trackSave(save(true).then(() => {
-      settleHeadings();
-      return unsaved();
-    }), 'note', path);
+    void trackSave(save(true).then(() => settleHeadings()).then(() => unsaved()), 'note', path);
   }, [path, save, settleHeadings, unsaved]);
   // So does closing the window or quitting, which never unmounts the editor.
-  useEffect(() => flushBeforeClose(() => save(true).then(() => {
-    settleHeadings();
-    return unsaved();
-  })), [save, settleHeadings, unsaved]);
+  useEffect(() => flushBeforeClose(() => save(true).then(() => settleHeadings()).then(() => unsaved())), [save, settleHeadings, unsaved]);
 
   const markDirty = useCallback((read: () => string) => {
     draftHandle.current?.update('dirty');
@@ -733,9 +728,9 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
   }, [save]);
   // Done closes the editor only once everything typed is in the note.
   const done = () =>
-    void save(true).then(() => {
+    void save(true).then(async () => {
       if (failure.current === undefined) {
-        settleHeadings();
+        await settleHeadings();
         onDone();
       }
     });

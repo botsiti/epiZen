@@ -3,6 +3,9 @@ import { noteFolder, noteTitle } from '../../lib/links';
 import type { NeighborhoodItem, NoteNeighborhood } from '../../lib/relationships';
 import './neighborhood.css';
 
+const SECTION_ITEM_LIMIT = 50;
+const EMPTY_EXPANDED: ReadonlySet<string> = new Set();
+
 interface FlatEntry {
   id: string;
   sectionKey: string;
@@ -78,10 +81,36 @@ export const NeighborhoodPanel = memo(function NeighborhoodPanel({
     return result;
   }, [neighborhood]);
 
+  const [expandedSections, setExpandedSections] = useState<{ center: string; keys: ReadonlySet<string> }>({
+    center: neighborhood.centerPath,
+    keys: EMPTY_EXPANDED,
+  });
+  const activeExpanded = expandedSections.center === neighborhood.centerPath ? expandedSections.keys : EMPTY_EXPANDED;
+  const expandSection = (key: string) => {
+    setExpandedSections((prev) => {
+      const next = new Set(prev.center === neighborhood.centerPath ? prev.keys : EMPTY_EXPANDED);
+      next.add(key);
+      return { center: neighborhood.centerPath, keys: next };
+    });
+  };
+
+  const visibleSections = useMemo(
+    () =>
+      sections.map((section) => {
+        const expanded = activeExpanded.has(section.key) || section.items.length <= SECTION_ITEM_LIMIT;
+        return {
+          ...section,
+          visibleItems: expanded ? section.items : section.items.slice(0, SECTION_ITEM_LIMIT),
+          hiddenCount: expanded ? 0 : section.items.length - SECTION_ITEM_LIMIT,
+        };
+      }),
+    [sections, activeExpanded],
+  );
+
   const flatEntries = useMemo<FlatEntry[]>(() => {
     const list: FlatEntry[] = [];
-    for (const section of sections) {
-      section.items.forEach((item, index) => {
+    for (const section of visibleSections) {
+      section.visibleItems.forEach((item, index) => {
         list.push({
           id: `${section.key}:${item.path ?? item.rawTarget}:${item.heading ?? ''}:${index}`,
           sectionKey: section.key,
@@ -90,7 +119,7 @@ export const NeighborhoodPanel = memo(function NeighborhoodPanel({
       });
     }
     return list;
-  }, [sections]);
+  }, [visibleSections]);
 
   const [focusState, setFocusState] = useState<{ center: string; index: number }>({
     center: neighborhood.centerPath,
@@ -215,8 +244,8 @@ export const NeighborhoodPanel = memo(function NeighborhoodPanel({
       </header>
 
       <div className="neighborhood-body">
-        {sections.length > 0 ? (
-          sections.map((section) => (
+        {visibleSections.length > 0 ? (
+          visibleSections.map((section) => (
             <div
               key={section.key}
               className="neighborhood-section"
@@ -229,7 +258,7 @@ export const NeighborhoodPanel = memo(function NeighborhoodPanel({
                 <span className="neighborhood-section-count">{section.items.length}</span>
               </div>
               <ul className="neighborhood-list">
-                {section.items.map((item, idx) => {
+                {section.visibleItems.map((item, idx) => {
                   const id = `${section.key}:${item.path ?? item.rawTarget}:${item.heading ?? ''}:${idx}`;
                   const flatIndex = entryIndexByKey.get(id) ?? -1;
                   const isFocused = flatIndex === focusedIndex;
@@ -291,6 +320,16 @@ export const NeighborhoodPanel = memo(function NeighborhoodPanel({
                   );
                 })}
               </ul>
+              {section.hiddenCount > 0 && (
+                <button
+                  type="button"
+                  className="neighborhood-show-more quiet-button"
+                  onClick={() => expandSection(section.key)}
+                  data-testid="neighborhood-show-more"
+                >
+                  Show {section.hiddenCount} more
+                </button>
+              )}
             </div>
           ))
         ) : (

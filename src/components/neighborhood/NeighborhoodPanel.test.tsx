@@ -189,3 +189,38 @@ describe('NeighborhoodPanel', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 });
+
+describe('NeighborhoodPanel large hub capping', () => {
+  it('caps sections over 50 items and expands on Show more click', () => {
+    const manyItems = Array.from({ length: 65 }, (_, i) => ({
+      path: `Notes/Item-${i}.md`,
+      title: `Item ${i}`,
+      folder: 'Notes',
+      rawTarget: `Item-${i}`,
+      missing: false,
+    }));
+    render(
+      <NeighborhoodPanel
+        neighborhood={{
+          centerPath: 'Notes/Hub.md',
+          outgoingGroups: [],
+          inverseGroups: [],
+          bodyBacklinks: manyItems,
+          bodyOutgoing: [],
+          totalConnections: 65,
+        }}
+        trail={[]}
+        onPreview={vi.fn()}
+        onPivot={vi.fn()}
+        onStepBack={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByTestId('neighborhood-row')).toHaveLength(50);
+    const showMore = screen.getByTestId('neighborhood-show-more');
+    expect(showMore).toHaveTextContent('Show 15 more');
+    fireEvent.click(showMore);
+    expect(screen.getAllByTestId('neighborhood-row')).toHaveLength(65);
+    expect(screen.queryByTestId('neighborhood-show-more')).toBeNull();
+  });
+});

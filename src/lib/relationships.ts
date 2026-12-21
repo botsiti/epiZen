@@ -121,6 +121,15 @@ export function inverseFieldMeta(field: string): InverseFieldMeta {
 
 const FRONTMATTER_HEAD = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
+function splitBom(text: string): { bom: string; content: string } {
+  return text.startsWith('\uFEFF') ? { bom: '\uFEFF', content: text.slice(1) } : { bom: '', content: text };
+}
+
+function normalizedBasename(pathOrTarget: string): string {
+  const withoutHeading = pathOrTarget.split('#')[0] ?? pathOrTarget;
+  return noteTitle(withoutHeading.trim()).normalize('NFC').toLowerCase();
+}
+
 /**
  * Extracts typed outgoing wikilink relationships from a single note's YAML frontmatter.
  * Reuses `parseNote` with an O(1) fast-path skip when frontmatter has no `[[` links.
@@ -130,11 +139,12 @@ export function extractNoteRelationships(
   text: string,
   resolve: (target: string, fromPath: string) => VaultFile | undefined,
 ): RelationshipEdge[] {
-  if (!text.startsWith('---\n') && !text.startsWith('---\r\n')) return [];
-  const head = FRONTMATTER_HEAD.exec(text);
+  const { content } = splitBom(text);
+  if (!content.startsWith('---\n') && !content.startsWith('---\r\n')) return [];
+  const head = FRONTMATTER_HEAD.exec(content);
   if (!head || !(head[1] ?? '').includes('[[')) return [];
 
-  const { properties, error } = parseNote(text);
+  const { properties, error } = parseNote(content);
   if (error) return [];
 
   const edges: RelationshipEdge[] = [];
@@ -203,13 +213,28 @@ function sameEdges(a: readonly RelationshipEdge[], b: readonly RelationshipEdge[
  */
 export function createRelationshipIndex() {
   let prevFiles: readonly VaultFile[] | undefined;
+  let prevFilePaths = new Set<string>();
   let prevResolve: ((target: string, fromPath: string) => VaultFile | undefined) | undefined;
-  const perPath = new Map<string, { text: string; edges: readonly RelationshipEdge[] }>();
+  const perPath = new Map<string, { text: string; edges: readonly RelationshipEdge[]; targetBasenames: ReadonlySet<string> }>();
   const outgoing = new Map<string, readonly RelationshipEdge[]>();
   // targetPath -> (sourcePath -> edges from sourcePath targeting targetPath)
   const incomingBySource = new Map<string, Map<string, RelationshipEdge[]>>();
   const incoming = new Map<string, readonly RelationshipEdge[]>();
   let current: RelationshipIndex = { outgoing, incoming };
+
+  const basenamesFor = (edges: readonly RelationshipEdge[]): ReadonlySet<string> => {
+    if (!edges.length) return new Set();
+    const set = new Set<string>();
+    for (const edge of edges) {
+      const rawName = normalizedBasename(edge.rawTarget);
+      if (rawName) set.add(rawName);
+      if (edge.targetPath) {
+        const targetName = normalizedBasename(edge.targetPath);
+        if (targetName) set.add(targetName);
+      }
+    }
+    return set;
+  };
 
   const rebuildIncomingForTarget = (targetPath: string) => {
     const sources = incomingBySource.get(targetPath);
@@ -269,22 +294,32 @@ export function createRelationshipIndex() {
     files: VaultFile[],
     resolve?: (target: string, fromPath: string) => VaultFile | undefined,
   ): RelationshipIndex => {
-    const structureChanged = prevFiles !== files;
-    if (structureChanged) {
+    let dirty = false;
+    const changedBasenames = new Set<string>();
+
+    if (prevFiles !== files) {
+      const nextFilePaths = new Set<string>();
+      for (const file of files) {
+        if (file.kind === 'note') nextFilePaths.add(file.path);
+      }
+      if (prevFiles !== undefined) {
+        for (const p of prevFilePaths) {
+          if (!nextFilePaths.has(p)) changedBasenames.add(normalizedBasename(p));
+        }
+        for (const p of nextFilePaths) {
+          if (!prevFilePaths.has(p)) changedBasenames.add(normalizedBasename(p));
+        }
+      }
       prevFiles = files;
+      prevFilePaths = nextFilePaths;
       prevResolve = resolve ?? linkResolver(files);
-      perPath.clear();
-      outgoing.clear();
-      incomingBySource.clear();
-      incoming.clear();
     } else if (resolve) {
       prevResolve = resolve;
     }
     const activeResolve = prevResolve ?? linkResolver(files);
 
-    let dirty = structureChanged;
-
-    for (const [path, cached] of [...perPath.entries()]) {
+    // Direct Map iteration supports deleting keys safely without cloning an entries array.
+    for (const [path, cached] of perPath) {
       if (!texts.has(path)) {
         perPath.delete(path);
         detachSource(path, cached.edges);
@@ -292,11 +327,21 @@ export function createRelationshipIndex() {
       }
     }
 
+    // O(Δ) re-resolution: only re-extract notes whose text changed OR that reference an added/removed basename.
     for (const [path, text] of texts) {
       const cached = perPath.get(path);
-      if (cached && cached.text === text) continue;
+      let needsReindex = !cached || cached.text !== text;
+      if (!needsReindex && cached && changedBasenames.size > 0 && cached.targetBasenames.size > 0) {
+        for (const name of cached.targetBasenames) {
+          if (changedBasenames.has(name)) {
+            needsReindex = true;
+            break;
+          }
+        }
+      }
+      if (!needsReindex) continue;
       const nextEdges = extractNoteRelationships(path, text, activeResolve);
-      perPath.set(path, { text, edges: nextEdges });
+      perPath.set(path, { text, edges: nextEdges, targetBasenames: basenamesFor(nextEdges) });
       if (!cached || !sameEdges(cached.edges, nextEdges)) {
         if (cached) detachSource(path, cached.edges);
         attachSource(path, nextEdges);
@@ -499,25 +544,26 @@ export function addRelationshipToFrontmatter(
 
   const fromPath = options?.fromPath ?? '';
   const resolve = options?.resolve;
+  const { bom, content } = splitBom(text);
 
-  // Case 1: No frontmatter at all — prepend clean YAML block.
-  if (!text.startsWith('---\n') && !text.startsWith('---\r\n')) {
+  // Case 1: No frontmatter at all — prepend clean YAML block (preserving optional leading BOM).
+  if (!content.startsWith('---\n') && !content.startsWith('---\r\n')) {
     const block = `---${eol}${field}:${eol}  - ${serializeYamlString(wikilink)}${eol}---${eol}`;
-    return text.length ? `${block}${eol}${text}` : block;
+    return content.length ? `${bom}${block}${eol}${content}` : `${bom}${block}`;
   }
 
-  const match = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(text);
+  const match = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(content);
   if (!match) {
     throw new Error('This note has an unclosed frontmatter block, so Epizen won’t edit it.');
   }
 
-  const openLen = text.startsWith('---\r\n') ? 5 : 4;
+  const openLen = content.startsWith('---\r\n') ? 5 : 4;
   const source = match[1] ?? '';
 
   // Empty frontmatter (`---\n---`)
   if (!source.trim()) {
-    const closeStart = text.indexOf('---', openLen);
-    return `${text.slice(0, openLen)}${field}:${eol}  - ${serializeYamlString(wikilink)}${eol}${text.slice(closeStart)}`;
+    const closeStart = content.indexOf('---', openLen);
+    return `${bom}${content.slice(0, openLen)}${field}:${eol}  - ${serializeYamlString(wikilink)}${eol}${content.slice(closeStart)}`;
   }
 
   const doc = parseDocument(source);
@@ -531,7 +577,7 @@ export function addRelationshipToFrontmatter(
   if (!pair) {
     const insertAt = openLen + source.length;
     const prefix = source.endsWith(eol) || source.endsWith('\n') ? '' : eol;
-    return `${text.slice(0, insertAt)}${prefix}${field}:${eol}  - ${serializeYamlString(wikilink)}${text.slice(insertAt)}`;
+    return `${bom}${content.slice(0, insertAt)}${prefix}${field}:${eol}  - ${serializeYamlString(wikilink)}${content.slice(insertAt)}`;
   }
 
   // Case 3: Field exists — inspect existing value.
@@ -562,12 +608,33 @@ export function addRelationshipToFrontmatter(
   const colonIdx = source.indexOf(':', keyRange[1]);
   if (colonIdx < 0) throw new Error(`Couldn’t locate “${field}” value in frontmatter.`);
   const replaceStart = openLen + colonIdx + 1;
-  const rawEnd = valRange ? valRange[1] : colonIdx + 1;
+  let rawEnd = valRange ? valRange[1] : colonIdx + 1;
+
+  // Preserve any inline `# comment` on the `field:` line when upgrading scalar/null to block list.
+  let inlineComment = '';
+  const lineEndInSource = (() => {
+    const nl = source.indexOf('\n', colonIdx + 1);
+    if (nl < 0) return source.length;
+    return nl > 0 && source[nl - 1] === '\r' ? nl - 1 : nl;
+  })();
+  if (!isSeq(pair.value) && rawEnd <= lineEndInSource) {
+    const restOfLine = source.slice(rawEnd, lineEndInSource);
+    const commentMatch = /^[ \t]*(#.*)$/.exec(restOfLine);
+    if (commentMatch) {
+      inlineComment = ` ${commentMatch[1]}`;
+      rawEnd = lineEndInSource;
+    }
+  } else if (isSeq(pair.value)) {
+    const keyLineTail = source.slice(colonIdx + 1, lineEndInSource);
+    const commentMatch = /^[ \t]*(#.*)$/.exec(keyLineTail);
+    if (commentMatch) inlineComment = ` ${commentMatch[1]}`;
+  }
+
   const valueSlice = source.slice(colonIdx + 1, rawEnd);
   const trailingNewline = valueSlice.endsWith(eol) ? eol : valueSlice.endsWith('\n') ? '\n' : '';
   const replaceEnd = openLen + rawEnd - trailingNewline.length;
 
-  return `${text.slice(0, replaceStart)}${eol}${blockBody}${text.slice(replaceEnd)}`;
+  return `${bom}${content.slice(0, replaceStart)}${inlineComment}${eol}${blockBody}${content.slice(replaceEnd)}`;
 }
 
 /**
@@ -584,10 +651,11 @@ export function removeRelationshipFromFrontmatter(
   if (!field) return text;
   const eol = lineEnding(text);
   if (!eol) throw new Error('This note mixes line endings, so Epizen won’t edit its frontmatter.');
-  const match = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  const { bom, content } = splitBom(text);
+  const match = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(content);
   if (!match) return text;
 
-  const openLen = text.startsWith('---\r\n') ? 5 : 4;
+  const openLen = content.startsWith('---\r\n') ? 5 : 4;
   const source = match[1] ?? '';
   const doc = parseDocument(source);
   if (doc.errors.length || !isMap(doc.contents)) {
@@ -614,7 +682,13 @@ export function removeRelationshipFromFrontmatter(
       lineStart -= source.slice(0, lineStart).endsWith('\r\n') ? 2 : 1;
     }
     const nextSource = source.slice(0, lineStart) + source.slice(end);
-    return `${text.slice(0, openLen)}${nextSource}${text.slice(openLen + source.length)}`;
+    // When removing the sole property in frontmatter, collapse `---\n\n---` cleanly to `---\n---`.
+    if (!nextSource.trim()) {
+      const afterSource = content.slice(openLen + source.length);
+      const closingTrimmed = afterSource.replace(/^\r?\n/, '');
+      return `${bom}${content.slice(0, openLen)}${closingTrimmed}`;
+    }
+    return `${bom}${content.slice(0, openLen)}${nextSource}${content.slice(openLen + source.length)}`;
   };
 
   if (isScalar(pair.value) && typeof pair.value.value === 'string') {
@@ -643,12 +717,21 @@ export function removeRelationshipFromFrontmatter(
 
     const colonIdx = source.indexOf(':', pair.key.range[1]);
     if (colonIdx < 0 || !valRange) return text;
+    const lineEndInSource = (() => {
+      const nl = source.indexOf('\n', colonIdx + 1);
+      if (nl < 0) return source.length;
+      return nl > 0 && source[nl - 1] === '\r' ? nl - 1 : nl;
+    })();
+    const keyLineTail = source.slice(colonIdx + 1, lineEndInSource);
+    const commentMatch = /^[ \t]*(#.*)$/.exec(keyLineTail);
+    const inlineComment = commentMatch ? ` ${commentMatch[1]}` : '';
+
     const replaceStart = openLen + colonIdx + 1;
     const valueSlice = source.slice(colonIdx + 1, valRange[1]);
     const trailingNewline = valueSlice.endsWith(eol) ? eol : valueSlice.endsWith('\n') ? '\n' : '';
     const replaceEnd = openLen + valRange[1] - trailingNewline.length;
     const blockBody = kept.map((entry) => `  - ${serializeYamlString(entry)}`).join(eol);
-    return `${text.slice(0, replaceStart)}${eol}${blockBody}${text.slice(replaceEnd)}`;
+    return `${bom}${content.slice(0, replaceStart)}${inlineComment}${eol}${blockBody}${content.slice(replaceEnd)}`;
   }
 
   return text;

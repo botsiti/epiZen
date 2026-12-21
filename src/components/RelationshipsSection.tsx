@@ -11,6 +11,8 @@ import { textIdentity } from '../lib/text';
 import { openClicks } from './workspace/clicks';
 import './relationships.css';
 
+const EMPTY_NOTES: readonly VaultFile[] = [];
+
 interface Props {
   notePath: string;
   outgoingGroups: readonly RelationshipGroup[];
@@ -43,12 +45,13 @@ export const RelationshipsSection = memo(function RelationshipsSection({
   const [error, setError] = useState<string>();
 
   const candidates = useMemo(() => {
+    if (!adding) return EMPTY_NOTES;
     const needle = textIdentity(query);
     return availableNotes
       .filter((file) => file.kind === 'note' && file.path !== notePath)
       .filter((file) => !needle || textIdentity(noteTitle(file.path)).includes(needle) || textIdentity(file.path).includes(needle))
       .slice(0, 8);
-  }, [availableNotes, notePath, query]);
+  }, [adding, availableNotes, notePath, query]);
 
   const safeActiveIndex = candidates.length ? Math.min(activeIndex, candidates.length - 1) : 0;
   const hasAny = outgoingGroups.length > 0 || inverseGroups.length > 0;
