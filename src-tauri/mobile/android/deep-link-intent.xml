@@ -2,5 +2,6 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="epizen" />
+                <data android:scheme="epizen" android:host="capture" />
+                <data android:scheme="epizen" android:host="clip" />
             </intent-filter>

@@ -18,6 +18,10 @@ tauri = { version = "~2.12", features = ["protocol-asset"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "=0.10.9"
+flate2 = "1"
+futures-util = "0.3"
+icu_normalizer = "2"
+zeroize = "1"
 tauri-plugin-dialog = "2.8"
 # Lookups for the library (src/net.rs): https only, to a fixed list of hosts. Pinned, with rustls
 # and the system's certificate store, and no cookies, proxies' auth or anything else.
@@ -35,8 +39,12 @@ xattr = "1"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 security-framework = "=3.7.0"
+security-framework-sys = "2"
+core-foundation = "0.10"
+
+[target.'cfg(target_os = "macos")'.dependencies]
 # Apple Calendar, through EventKit (src/eventkit.rs).
 block2 = "0.6"
 objc2 = "0.6"
