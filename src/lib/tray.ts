@@ -2,7 +2,7 @@ import { calendarMoment, systemCalendarZone } from './calendarZone';
 import { day, formatDate } from './dates';
 import { clock, formatMinutes, type Day } from './day';
 import { focusIdOf } from './timeblocks';
-import { CUSTOM_MINUTES, dayKey, elapsed, formatSeconds, restLeft, sessionTaskLine, shownSeconds, type PendingBreak, type Rest, type SessionTime, type TimerMode, type TimerPrefs, type TimerState } from './timer';
+import { CUSTOM_MINUTES, cycleCountForDay, dayKey, elapsed, formatSeconds, restLeft, sessionAttributionDay, sessionTaskLine, shownSeconds, type PendingBreak, type Rest, type SessionTime, type TimerMode, type TimerPrefs, type TimerState } from './timer';
 
 // The menu bar item and its panel (src-tauri/src/tray.rs), as the main window shapes them. The
 // timer is the main window's: it publishes what the item and the panel show, and the panel's
@@ -119,7 +119,9 @@ export interface PanelInput {
 
 export function panelView({ planColors, taskColor, scope, options, navigation, vault, today, calendarTimeZone, path, text, day, timer, unwritten, problem }: PanelInput): PanelView {
   const lines = text?.split('\n').map((line) => line.replace(/\r$/, '')) ?? [];
-  const { session, rest, pendingBreak, cycleCount, prefs } = timer;
+  const { session, rest, pendingBreak, prefs } = timer;
+  const todayIso = dayKey(today);
+  const cycleCompleted = cycleCountForDay(timer, session ? sessionAttributionDay(session) : todayIso);
   const currentLine = session && day && path !== undefined && options?.timer !== false
     ? sessionTaskLine(session.task, day.tasks, path, today, scope)
     : undefined;
@@ -167,7 +169,7 @@ export function panelView({ planColors, taskColor, scope, options, navigation, v
     } : {}),
     ...(rest ? { rest } : {}),
     ...(pendingBreak ? { pendingBreak } : {}),
-    cycle: { completed: cycleCount, target: prefs.longBreakInterval },
+    cycle: { completed: cycleCompleted, target: prefs.longBreakInterval },
     prefs,
     ...(warning ? { warning } : {}),
   };

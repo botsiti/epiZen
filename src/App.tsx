@@ -67,6 +67,7 @@ import { Home } from './components/home/Home';
 import { CategoryColors } from './components/CategoryColors';
 import { rewardCategory } from './lib/rewardRules';
 import { questActivity, taskTags } from './lib/questActivity';
+import { collectPomodoroSessions } from './lib/pomodoroStats';
 import { useQuestRules } from './components/settings/useQuestRules';
 const QuestPage = lazy(() => import('./components/insights/Insights').then((m) => ({ default: m.QuestPage })));
 const StatisticsPage = lazy(() => import('./components/insights/Insights').then((m) => ({ default: m.StatisticsPage })));
@@ -1130,7 +1131,8 @@ export function App() {
     showBreakAlert(alert, round);
   }, [showBreakAlert]);
   const timerDeps = useMemo((): TimerDeps => ({ save: (state) => updateSettings({ timer: state }), write: writeBlock, chime, onEvent: handleTimerEvent }), [writeBlock, handleTimerEvent]);
-  const timer = useTimerController(timerDeps, settings.timer, status?.state === 'open', plugins.timer);
+  const focusTodayIso = dayKey(focusToday);
+  const timer = useTimerController(timerDeps, settings.timer, status?.state === 'open', plugins.timer, focusTodayIso, calendarTimeZone);
   const focusSession = useTimerFocusSession(timer, vault, plugins.timer);
   // Daily Note task rows drive the same timer steps as the Calendar card, menu bar and sidebar pill.
   const focusControls = useMemo(() => ({ pause: timer.pause, resume: timer.resume, stop: timer.stop }), [timer]);
@@ -1378,6 +1380,14 @@ export function App() {
   // The menu bar item and its panel: the timer and today's tasks, published as they change; the
   // panel's buttons start, pause and stop this same timer.
   const todayEntry = useMemo(() => dayOf(focusToday), [dayOf, focusToday]);
+  const todayLoggedBlocks = useMemo(
+    () => (todayEntry.day ? collectPomodoroSessions([todayEntry]).length : undefined),
+    [todayEntry],
+  );
+  useEffect(() => {
+    if (!plugins.timer || !plugins.periodic || !vault || todayLoggedBlocks === undefined) return;
+    timer.reconcileDay(focusTodayIso, todayLoggedBlocks);
+  }, [plugins.timer, plugins.periodic, vault, todayLoggedBlocks, timer, focusTodayIso]);
   const hasLoggedToday = useMemo(() => dayOf(now).day?.tasks.some((task) => task.minutes || task.blocks.length), [dayOf, now]);
   const rewardDate = formatDate(hasLoggedToday ? addDays(now, 1) : now, 'YYYY-MM-DD');
   const trayColors = useTrayTaskColors(plugins.menubar && plugins.periodic && plugins.calendar ? vault : undefined, vaultName, todayEntry.path, focusToday, resolveTaskPath, taskColor, calendarTimeZone);

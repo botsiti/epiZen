@@ -94,6 +94,14 @@ describe('the panel’s view', () => {
     expect(view(initialTimer(), { unwritten: 2 }).warning).toBe('2 stretches of focus aren’t in the note yet. Open Epizen to see why.');
     expect(view(initialTimer(), { unwritten: 1, problem: 'The timer didn’t start: no.' }).warning).toBe('The timer didn’t start: no.');
   });
+
+  it('scopes the panel cycle counter strictly to today and resets previous-day counts to 0', () => {
+    const sameDay: TimerState = { ...initialTimer(), cycleCount: 3, cycleDay: '2026-09-01' };
+    expect(view(sameDay).cycle).toEqual({ completed: 3, target: 4 });
+
+    const previousDay: TimerState = { ...initialTimer(), cycleCount: 3, cycleDay: '2026-08-31' };
+    expect(view(previousDay).cycle).toEqual({ completed: 0, target: 4 });
+  });
 });
 
 describe('the panel at a moment', () => {

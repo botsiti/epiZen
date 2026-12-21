@@ -7,10 +7,12 @@ import {
   initialTimer,
   pause,
   readTimer,
+  reconcileCycleWithDayBlocks,
   resetCycle,
   restore,
   resume,
   retask,
+  rolloverCycleDayForDay,
   moveTimerNote,
   setPrefs,
   setRest,
@@ -85,6 +87,8 @@ export interface TimerController extends TimerActions {
   subscribe: (listener: () => void) => () => void;
   snapshot: () => TimerView;
   getApi: () => TimerApi;
+  /** Reconciles today's Pomodoro cycle counter against today's Markdown logged block count. */
+  reconcileDay: (dayIso: string, loggedBlockCount: number) => void;
 }
 
 /** True when only `session.heartbeat` changed (30s persistence beat that no UI renders). */
@@ -95,7 +99,8 @@ function isHeartbeatOnly(prev: TimerState, next: TimerState): boolean {
     prev.pending !== next.pending ||
     prev.prefs !== next.prefs ||
     prev.lastTask !== next.lastTask ||
-    prev.cycleCount !== next.cycleCount
+    prev.cycleCount !== next.cycleCount ||
+    prev.cycleDay !== next.cycleDay
   ) return false;
   const a = prev.session;
   const b = next.session;
@@ -184,14 +189,26 @@ class TimerRuntime {
   }
 
   /** Takes the timer from the settings once: a session that was running is paused at its last heartbeat. */
-  load(stored: unknown) {
+  load(stored: unknown, timeZone?: string) {
     if (this.loaded) return;
     this.loaded = true;
-    this.state = restore(readTimer(stored), Date.now());
+    this.state = restore(readTimer(stored), Date.now(), timeZone);
     this.syncClock();
     this.emit();
     // Saved even when nothing changed: the save writes the blocks owed from before the app closed.
     this.save(this.state);
+  }
+
+  /** Resets carried-over previous-day cycle state when the civil day advances while the app stays open. */
+  syncDay(dayIso: string) {
+    if (!this.loaded || !this.enabled) return;
+    this.set(rolloverCycleDayForDay(this.state, dayIso, Date.now()));
+  }
+
+  /** Caps today's cycle count against today's Markdown blocks + pending blocks so deleted sessions never linger. */
+  reconcileDay(dayIso: string, loggedBlockCount: number) {
+    if (!this.loaded || !this.enabled) return;
+    this.set(reconcileCycleWithDayBlocks(this.state, dayIso, loggedBlockCount));
   }
 
   apply(change: (state: TimerState, now: number) => TimerState) {
@@ -311,13 +328,23 @@ class TimerRuntime {
  * Creates a stable TimerController without subscribing the caller to timer state updates.
  * Pass it to `<TimerProvider>` so only leaf timer UIs re-render on timer transitions.
  */
-export function useTimerController(deps: TimerDeps, stored: unknown, ready: boolean, enabled = true): TimerController {
+export function useTimerController(
+  deps: TimerDeps,
+  stored: unknown,
+  ready: boolean,
+  enabled = true,
+  todayIso?: string,
+  timeZone?: string,
+): TimerController {
   const [runtime] = useState(() => new TimerRuntime(deps));
   useLayoutEffect(() => runtime.setDeps(deps), [runtime, deps]);
   useEffect(() => runtime.setEnabled(enabled), [runtime, enabled]);
   useEffect(() => {
-    if (ready && enabled) runtime.load(stored);
-  }, [runtime, ready, stored, enabled]);
+    if (ready && enabled) runtime.load(stored, timeZone);
+  }, [runtime, ready, stored, enabled, timeZone]);
+  useEffect(() => {
+    if (ready && enabled && todayIso) runtime.syncDay(todayIso);
+  }, [runtime, ready, enabled, todayIso]);
   useEffect(() => () => runtime.dispose(), [runtime]);
 
   return useMemo((): TimerController => {
@@ -349,6 +376,7 @@ export function useTimerController(deps: TimerDeps, stored: unknown, ready: bool
       subscribe: runtime.subscribe,
       snapshot: runtime.snapshot,
       getApi: (): TimerApi => ({ ...runtime.liveView(), ...actions }),
+      reconcileDay: (dayIso, loggedBlockCount) => runtime.reconcileDay(dayIso, loggedBlockCount),
     };
   }, [runtime]);
 }

@@ -3,6 +3,8 @@ import {
   blockBetween,
   cancel,
   clearTask,
+  cycleCountAt,
+  cycleCountForDay,
   dayKey,
   dayOfKey,
   dismissPendingBreak,
@@ -11,11 +13,13 @@ import {
   initialTimer,
   pause,
   readTimer,
+  reconcileCycleWithDayBlocks,
   resetCycle,
   restLeft,
   restore,
   resume,
   retask,
+  rolloverCycleDayForDay,
   setPrefs,
   setRest,
   settle,
@@ -393,5 +397,164 @@ describe('the timer', () => {
     const trimmed = stopTrimmed(runaway, at(15, 0), 45);
     expect(trimmed.session).toBeUndefined();
     expect(blocks(trimmed)).toEqual([['2026-10-27', min(10, 0), min(10, 45)]]);
+  });
+
+  it('scopes the Pomodoro long-break counter strictly to the current day (3 on Day 1 + 1 on Day 2 = 1/4 short break)', () => {
+    const taskDay2: TimerTask = { path: 'Calendar/28.10.2026.md', day: '2026-10-28', line: 3, label: 'next day', category: 'code' };
+    let state = setPrefs(initialTimer(), { minutes: 25, rest: 300, longBreak: 900, longBreakInterval: 4, autoStartBreak: false });
+
+    const runPomo = (s: TimerState, id: string, task: TimerTask, startMs: number) => {
+      let next = start(s, startMs, { id, task, mode: 'pomodoro', minutes: 25 });
+      next = heartbeat(next, startMs + 24 * 60_000 + 30_000);
+      return tick(next, startMs + 25 * 60_000);
+    };
+
+    // Complete 3 Pomodoros on Day 1 (2026-10-27)
+    for (let i = 1; i <= 3; i += 1) {
+      const done = runPomo(state, `d1-${i}`, TASK, at(9 + i, 0, 0, 27));
+      state = done.state;
+      expect(done.event).toMatchObject({ kind: 'focus', breakKind: 'short', cycleCompleted: i, cycleTarget: 4 });
+      expect(state.cycleCount).toBe(i);
+      expect(state.cycleDay).toBe('2026-10-27');
+    }
+
+    // Even before rollover, Day 2's cycle count is 0/4.
+    expect(cycleCountForDay(state, '2026-10-27')).toBe(3);
+    expect(cycleCountForDay(state, '2026-10-28')).toBe(0);
+    expect(cycleCountAt(state, at(9, 0, 0, 28))).toBe(0);
+
+    // 1st Pomodoro on Day 2 must NOT inherit Day 1's 3/4 count -> must be 1/4 short break.
+    const day2First = runPomo(state, 'd2-1', taskDay2, at(9, 0, 0, 28));
+    expect(day2First.event).toMatchObject({ kind: 'focus', breakKind: 'short', breakSeconds: 300, cycleCompleted: 1, cycleTarget: 4 });
+    expect(day2First.state.pendingBreak).toMatchObject({ kind: 'short', cycleCompleted: 1, cycleTarget: 4 });
+    expect(day2First.state.cycleCount).toBe(1);
+    expect(day2First.state.cycleDay).toBe('2026-10-28');
+  });
+
+  it('grants a long break on the 4th same-day Pomodoro and cycles cleanly across rounds 5 to 8', () => {
+    let state = setPrefs(initialTimer(), { minutes: 25, rest: 300, longBreak: 900, longBreakInterval: 4, autoStartBreak: false });
+    for (let round = 1; round <= 8; round += 1) {
+      const startMs = at(8 + round, 0, 0, 27);
+      state = start(state, startMs, { id: `r${round}`, task: TASK, mode: 'pomodoro', minutes: 25 });
+      state = heartbeat(state, startMs + 24 * 60_000 + 30_000);
+      const done = tick(state, startMs + 25 * 60_000);
+      state = done.state;
+      const expectedInCycle = ((round - 1) % 4) + 1;
+      const expectedKind = expectedInCycle === 4 ? 'long' : 'short';
+      expect(done.event).toMatchObject({ kind: 'focus', breakKind: expectedKind, cycleCompleted: expectedInCycle, cycleTarget: 4 });
+      expect(state.cycleCount).toBe(expectedInCycle === 4 ? 0 : expectedInCycle);
+      expect(state.cycleDay).toBe(expectedInCycle === 4 ? undefined : '2026-10-27');
+    }
+  });
+
+  it('resets carried-over cycle count to 0/4 on midnight rollover while open, across restart, and on legacy undated settings', () => {
+    let state = setPrefs(initialTimer(), { minutes: 25, rest: 300, longBreak: 900, longBreakInterval: 4, autoStartBreak: false });
+    for (let i = 1; i <= 3; i += 1) {
+      const startMs = at(10 + i, 0, 0, 27);
+      state = start(state, startMs, { id: `roll-${i}`, task: TASK, mode: 'pomodoro', minutes: 25 });
+      state = heartbeat(state, startMs + 24 * 60_000 + 30_000);
+      state = tick(state, startMs + 25 * 60_000).state;
+    }
+    expect(state.cycleCount).toBe(3);
+    expect(state.cycleDay).toBe('2026-10-27');
+
+    // (1) App stays open across midnight (explicit day sync & idle tick)
+    const rolledOpen = rolloverCycleDayForDay(state, '2026-10-28', at(0, 0, 5, 28));
+    expect(rolledOpen.cycleCount).toBe(0);
+    expect(rolledOpen.cycleDay).toBeUndefined();
+    expect(rolledOpen.pendingBreak).toBeUndefined();
+
+    const tickedMidnight = tick(state, at(0, 0, 5, 28)).state;
+    expect(tickedMidnight.cycleCount).toBe(0);
+    expect(tickedMidnight.cycleDay).toBeUndefined();
+
+    // (2) App restarts on Day 2 with Day 1's serialized settings
+    const reloadedSameDay = restore(readTimer(JSON.parse(JSON.stringify(state))), at(18, 0, 0, 27));
+    expect(reloadedSameDay.cycleCount).toBe(3);
+    expect(reloadedSameDay.cycleDay).toBe('2026-10-27');
+
+    const reloadedNextDay = restore(readTimer(JSON.parse(JSON.stringify(state))), at(8, 30, 0, 28));
+    expect(reloadedNextDay.cycleCount).toBe(0);
+    expect(reloadedNextDay.cycleDay).toBeUndefined();
+    expect(reloadedNextDay.pendingBreak).toBeUndefined();
+
+    // (3) Legacy settings without cycleDay never carry over a stale cycleCount
+    const legacy = readTimer({ cycleCount: 3, prefs: state.prefs });
+    expect(legacy.cycleCount).toBe(0);
+    expect(legacy.cycleDay).toBeUndefined();
+  });
+
+  it('attributes uninterrupted cross-midnight Pomodoros (23:50→00:15) to Day 1 without polluting Day 2', () => {
+    const taskDay2: TimerTask = { path: 'Calendar/28.10.2026.md', day: '2026-10-28', line: 3, label: 'morning work', category: 'code' };
+
+    // Case A: 3 Pomodoros on Day 1 + uninterrupted 4th started at 23:50 Day 1 finishing at 00:15 Day 2 -> long break, Day 2 starts at 0/4.
+    let stateA = setPrefs(initialTimer(), { minutes: 25, rest: 300, longBreak: 900, longBreakInterval: 4, autoStartBreak: false });
+    for (let i = 1; i <= 3; i += 1) {
+      const startMs = at(19 + i, 0, 0, 27);
+      stateA = start(stateA, startMs, { id: `xm-a-${i}`, task: TASK, mode: 'pomodoro', minutes: 25 });
+      stateA = heartbeat(stateA, startMs + 24 * 60_000 + 30_000);
+      stateA = tick(stateA, startMs + 25 * 60_000).state;
+    }
+    stateA = start(stateA, at(23, 50, 0, 27), { id: 'xm-a-4', task: TASK, mode: 'pomodoro', minutes: 25 });
+    // Crossing midnight while running keeps Day 1's 3/4 cycle intact until the session finishes.
+    stateA = rolloverCycleDayForDay(stateA, '2026-10-28', at(0, 1, 0, 28));
+    expect(stateA.cycleCount).toBe(3);
+    expect(stateA.cycleDay).toBe('2026-10-27');
+    stateA = heartbeat(stateA, at(0, 14, 30, 28));
+    const finishedA = tick(stateA, at(0, 15, 0, 28));
+    expect(finishedA.event).toMatchObject({ kind: 'focus', breakKind: 'long', breakSeconds: 900, cycleCompleted: 4, cycleTarget: 4 });
+    expect(finishedA.state.pendingBreak).toMatchObject({ kind: 'long', cycleCompleted: 4, cycleTarget: 4 });
+    expect(cycleCountForDay(finishedA.state, '2026-10-28')).toBe(0);
+    // Block attributes to Day 1 (23:50–24:15).
+    expect(blocks(finishedA.state).at(-1)).toEqual(['2026-10-27', min(23, 50), min(23, 50) + 25]);
+
+    // Case B: 2 Pomodoros on Day 1 + uninterrupted 3rd started at 23:50 Day 1 finishing at 00:15 Day 2 -> Day 1 is 3/4, Day 2 starts at 0/4.
+    let stateB = setPrefs(initialTimer(), { minutes: 25, rest: 300, longBreak: 900, longBreakInterval: 4, autoStartBreak: false });
+    for (let i = 1; i <= 2; i += 1) {
+      const startMs = at(20 + i, 0, 0, 27);
+      stateB = start(stateB, startMs, { id: `xm-b-${i}`, task: TASK, mode: 'pomodoro', minutes: 25 });
+      stateB = heartbeat(stateB, startMs + 24 * 60_000 + 30_000);
+      stateB = tick(stateB, startMs + 25 * 60_000).state;
+    }
+    stateB = start(stateB, at(23, 50, 0, 27), { id: 'xm-b-3', task: TASK, mode: 'pomodoro', minutes: 25 });
+    stateB = heartbeat(stateB, at(0, 14, 30, 28));
+    const finishedB = tick(stateB, at(0, 15, 0, 28));
+    expect(finishedB.event).toMatchObject({ kind: 'focus', breakKind: 'short', cycleCompleted: 3, cycleTarget: 4 });
+    expect(finishedB.state.cycleDay).toBe('2026-10-27');
+    expect(cycleCountForDay(finishedB.state, '2026-10-28')).toBe(0);
+
+    // Day 2 morning Pomodoro must start fresh at 0 -> finish as 1/4 short break, NOT 4/4 long break.
+    let day2B = start(finishedB.state, at(9, 0, 0, 28), { id: 'd2-fresh', task: taskDay2, mode: 'pomodoro', minutes: 25 });
+    expect(day2B.cycleCount).toBe(0);
+    day2B = heartbeat(day2B, at(9, 24, 30, 28));
+    const doneDay2B = tick(day2B, at(9, 25, 0, 28));
+    expect(doneDay2B.event).toMatchObject({ kind: 'focus', breakKind: 'short', cycleCompleted: 1, cycleTarget: 4 });
+    expect(doneDay2B.state.cycleCount).toBe(1);
+    expect(doneDay2B.state.cycleDay).toBe('2026-10-28');
+  });
+
+  it('reconciles today’s cycle count down when today’s Markdown sessions are deleted', () => {
+    let state = setPrefs(initialTimer(), { minutes: 25, rest: 300, longBreak: 900, longBreakInterval: 4, autoStartBreak: false });
+    for (let i = 1; i <= 3; i += 1) {
+      const startMs = at(10 + i, 0, 0, 27);
+      state = start(state, startMs, { id: `rec-${i}`, task: TASK, mode: 'pomodoro', minutes: 25 });
+      state = heartbeat(state, startMs + 24 * 60_000 + 30_000);
+      state = tick(state, startMs + 25 * 60_000).state;
+    }
+    // Simulate all pending blocks settled to disk.
+    for (const block of state.pending) state = settle(state, block.id);
+    expect(state.cycleCount).toBe(3);
+
+    // Deleting 2 blocks from today's Markdown caps cycleCount to 1; deleting all resets to 0.
+    const capped = reconcileCycleWithDayBlocks(state, '2026-10-27', 1);
+    expect(capped.cycleCount).toBe(1);
+    expect(capped.cycleDay).toBe('2026-10-27');
+
+    const cleared = reconcileCycleWithDayBlocks(state, '2026-10-27', 0);
+    expect(cleared.cycleCount).toBe(0);
+    expect(cleared.cycleDay).toBeUndefined();
+
+    // Another day's count is untouched by reconciliation for a different day.
+    expect(reconcileCycleWithDayBlocks(state, '2026-10-28', 0)).toBe(state);
   });
 });

@@ -147,6 +147,8 @@ export interface TimerState {
   lastTask?: TimerTask;
   /** Completed Pomodoros in the current cycle (`0` to `longBreakInterval - 1`). */
   cycleCount: number;
+  /** Civil day (`YYYY-MM-DD`) that `cycleCount` belongs to; previous-day counts never carry over. */
+  cycleDay?: string;
   pending: PendingBlock[];
   prefs: TimerPrefs;
 }
@@ -204,6 +206,72 @@ export function isRecentDay(taskDay: string, today: string): boolean {
 function isRecentTaskDay(task: TimerTask, now: number): boolean {
   const todayIso = calendarMoment(now, task.timeZone ?? systemCalendarZone()).toPlainDate().toString();
   return isRecentDay(task.day, todayIso);
+}
+
+/** The civil day (`YYYY-MM-DD`) that a session's open stretch attributes to. */
+export function sessionAttributionDay(session: Pick<Session, 'stretchStartedAt' | 'task'>): string {
+  return calendarMoment(session.stretchStartedAt, session.task.timeZone ?? systemCalendarZone()).toPlainDate().toString();
+}
+
+/** Returns the completed Pomodoro count in the current cycle strictly for `dayIso` (`YYYY-MM-DD`), or `0` for any other day. */
+export function cycleCountForDay(
+  state: Pick<TimerState, 'cycleCount' | 'cycleDay' | 'prefs'>,
+  dayIso: string,
+): number {
+  if (!state.cycleCount || state.cycleDay !== dayIso) return 0;
+  const target = clampInterval(state.prefs.longBreakInterval);
+  const count = Math.floor(state.cycleCount);
+  return count > 0 && count < target ? count : 0;
+}
+
+/** Returns the active Pomodoro cycle count for the civil day of `now` in `zone`. */
+export function cycleCountAt(
+  state: Pick<TimerState, 'cycleCount' | 'cycleDay' | 'prefs'>,
+  now: number,
+  zone = systemCalendarZone(),
+): number {
+  return cycleCountForDay(state, calendarMoment(now, zone).toPlainDate().toString());
+}
+
+/**
+ * Resets a carried-over Pomodoro cycle count once the calendar day advances past `cycleDay`,
+ * unless an uninterrupted Pomodoro started on `cycleDay` is still actively running across midnight.
+ */
+export function rolloverCycleDayForDay(state: TimerState, todayIso: string, now?: number): TimerState {
+  const activeDay = state.session?.mode === 'pomodoro' ? sessionAttributionDay(state.session) : undefined;
+  const staleCycle = Boolean((state.cycleCount > 0 || state.cycleDay !== undefined) && state.cycleDay !== todayIso && activeDay !== state.cycleDay);
+  const pendingBreak = state.pendingBreak;
+  const staleBreak = Boolean(
+    pendingBreak &&
+    now !== undefined &&
+    calendarMoment(pendingBreak.completedAt, pendingBreak.task.timeZone ?? systemCalendarZone()).toPlainDate().toString() !== todayIso &&
+    now - pendingBreak.completedAt > pendingBreak.seconds * 1000,
+  );
+  if (!staleCycle && !staleBreak) return state;
+  return {
+    ...state,
+    ...(staleCycle ? { cycleCount: 0, cycleDay: undefined } : {}),
+    ...(staleBreak ? { pendingBreak: undefined } : {}),
+  };
+}
+
+/** Resets stale previous-day Pomodoro cycle state for the civil day of `now` in `zone`. */
+export function rolloverCycleDay(state: TimerState, now: number, zone = systemCalendarZone()): TimerState {
+  return rolloverCycleDayForDay(state, calendarMoment(now, zone).toPlainDate().toString(), now);
+}
+
+/**
+ * Keeps today's cycle count consistent with today's Markdown time blocks (plus any unwritten pending
+ * blocks for today) so deleted sessions never trigger a premature long break.
+ */
+export function reconcileCycleWithDayBlocks(state: TimerState, dayIso: string, loggedBlockCount: number): TimerState {
+  if (state.cycleDay !== dayIso || state.cycleCount <= 0) return state;
+  const pendingForDay = state.pending.filter((block) => block.day === dayIso).length;
+  const maxAllowed = Math.max(0, Math.floor(loggedBlockCount)) + pendingForDay;
+  if (state.cycleCount <= maxAllowed) return state;
+  return maxAllowed === 0
+    ? { ...state, cycleCount: 0, cycleDay: undefined }
+    : { ...state, cycleCount: maxAllowed };
 }
 const clampMinutes = (minutes: number) => Math.min(CUSTOM_MINUTES.max, Math.max(CUSTOM_MINUTES.min, Math.round(minutes) || CUSTOM_MINUTES.min));
 const clampRest = (seconds: number) => Math.min(2 * 60 * 60, Math.max(10, Math.round(seconds) || DEFAULT_REST));
@@ -378,7 +446,18 @@ export function start(state: TimerState, now: number, next: { id: string; task: 
     heartbeat: now,
   };
   const prefs = { ...settled.prefs, mode: next.mode, minutes: next.mode === 'pomodoro' ? minutes : settled.prefs.minutes };
-  return { ...settled, session, rest: undefined, pendingBreak: undefined, lastTask: next.task, prefs };
+  const startDay = sessionAttributionDay(session);
+  const sameCycleDay = settled.cycleDay === startDay;
+  return {
+    ...settled,
+    session,
+    rest: undefined,
+    pendingBreak: undefined,
+    lastTask: next.task,
+    cycleCount: sameCycleDay ? settled.cycleCount : 0,
+    cycleDay: sameCycleDay && settled.cycleCount > 0 ? settled.cycleDay : undefined,
+    prefs,
+  };
 }
 
 export function pause(state: TimerState, now: number): TimerState {
@@ -464,9 +543,17 @@ export function tick(state: TimerState, now: number, nextId?: () => string): { s
     event = { kind: 'rest', breakKind: finishedKind, autoStartedFocus, task, nextMinutes: next.prefs.minutes };
   }
   const session = next.session;
-  if (session && session.pausedAt === undefined && now - session.heartbeat >= SLEEP_GAP_MS) {
-    // Mac slept while a Pomodoro or Stopwatch was running: auto-pause at the last pre-sleep
-    // heartbeat before checking Pomodoro completion so sleep minutes are never logged silently.
+  const pomodoroDueOnTime = Boolean(
+    session?.mode === 'pomodoro' &&
+    session.planned &&
+    session.pausedAt === undefined &&
+    elapsed(session, now) >= session.planned * 1000 &&
+    elapsed(session, now) - session.planned * 1000 < SLEEP_GAP_MS,
+  );
+  if (session && session.pausedAt === undefined && !pomodoroDueOnTime && now - session.heartbeat >= SLEEP_GAP_MS) {
+    // Mac slept while a Pomodoro or Stopwatch was running (or woke >= SLEEP_GAP_MS past planned end):
+    // auto-pause at the last pre-sleep heartbeat so sleep minutes are never logged silently, while
+    // still allowing backgrounded/App-Napped Pomodoros finishing on time via `epizen://timer-due`.
     const cutoff = Math.min(now, Math.max(session.heartbeat, session.segmentStartedAt));
     next = {
       ...next,
@@ -480,11 +567,13 @@ export function tick(state: TimerState, now: number, nextId?: () => string): { s
     };
   } else if (session?.mode === 'pomodoro' && session.planned && session.pausedAt === undefined && elapsed(session, now) >= session.planned * 1000) {
     const target = clampInterval(next.prefs.longBreakInterval);
-    const completedInCycle = (next.cycleCount ?? 0) + 1;
+    const sessionDay = sessionAttributionDay(session);
+    const completedInCycle = cycleCountForDay(next, sessionDay) + 1;
     const isLong = completedInCycle >= target;
     const breakKind: BreakKind = isLong ? 'long' : 'short';
     const breakSeconds = isLong ? next.prefs.longBreak : next.prefs.rest;
     const nextCycleCount = isLong ? 0 : completedInCycle;
+    const nextCycleDay = isLong ? undefined : sessionDay;
     const minutes = Math.max(1, Math.round(session.planned / 60));
     const sealed = seal(next, session, now);
     next = {
@@ -492,6 +581,7 @@ export function tick(state: TimerState, now: number, nextId?: () => string): { s
       session: undefined,
       lastTask: session.task,
       cycleCount: nextCycleCount,
+      cycleDay: nextCycleDay,
       rest: next.prefs.autoStartBreak ? { startedAt: now, seconds: breakSeconds, kind: breakKind } : undefined,
       pendingBreak: next.prefs.autoStartBreak
         ? undefined
@@ -510,6 +600,10 @@ export function tick(state: TimerState, now: number, nextId?: () => string): { s
     };
   } else if (session && session.pausedAt === undefined && now - session.heartbeat >= HEARTBEAT_SECONDS * 1000) {
     next = heartbeat(next, now);
+  }
+  if (!event || event.kind !== 'focus') {
+    const zone = next.session?.task.timeZone ?? next.lastTask?.timeZone ?? systemCalendarZone();
+    next = rolloverCycleDay(next, now, zone);
   }
   return { state: next, chime, event };
 }
@@ -544,7 +638,10 @@ export function skipBreakToFocus(state: TimerState, now: number, id: string): Ti
   return start(cleared, now, { id, task, mode: 'pomodoro', minutes: cleared.prefs.minutes });
 }
 
-export const resetCycle = (state: TimerState): TimerState => (state.cycleCount || state.pendingBreak ? { ...state, cycleCount: 0, pendingBreak: undefined } : state);
+export const resetCycle = (state: TimerState): TimerState =>
+  state.cycleCount || state.cycleDay || state.pendingBreak
+    ? { ...state, cycleCount: 0, cycleDay: undefined, pendingBreak: undefined }
+    : state;
 
 /** Chooses the active rest's length; updates short/long break preference accordingly. */
 export function setRest(state: TimerState, seconds: number, kind?: BreakKind): TimerState {
@@ -573,10 +670,11 @@ export function setPrefs(state: TimerState, patch: Partial<TimerPrefs>): TimerSt
     breakNotifications: patch.breakNotifications ?? state.prefs.breakNotifications,
   };
   const cycleCount = state.cycleCount >= nextInterval ? 0 : state.cycleCount;
+  const cycleDay = cycleCount > 0 ? state.cycleDay : undefined;
   const pendingBreak = state.pendingBreak
     ? { ...state.pendingBreak, seconds: state.pendingBreak.kind === 'long' ? nextLong : nextRest, cycleTarget: nextInterval }
     : undefined;
-  return { ...state, prefs, cycleCount, pendingBreak };
+  return { ...state, prefs, cycleCount, cycleDay, pendingBreak };
 }
 
 /** Marks a running session as alive now, for the next save. */
@@ -590,7 +688,7 @@ export function heartbeat(state: TimerState, now: number): TimerState {
  * went away is paused at its last heartbeat, so the time the app was closed never counts; a
  * rest that ran out is over. Pending blocks and Pomodoro history stay.
  */
-export function restore(state: TimerState, now: number): TimerState {
+export function restore(state: TimerState, now: number, zone?: string): TimerState {
   let next = state;
   const session = next.session;
   if (session && session.pausedAt === undefined) {
@@ -606,7 +704,7 @@ export function restore(state: TimerState, now: number): TimerState {
     };
   }
   if (next.rest && now >= next.rest.startedAt + next.rest.seconds * 1000) next = { ...next, rest: undefined };
-  return next;
+  return rolloverCycleDay(next, now, zone ?? next.session?.task.timeZone ?? next.lastTask?.timeZone ?? systemCalendarZone());
 }
 
 /** The block is in the note (or the user let it go): it is no longer owed. */
@@ -695,14 +793,18 @@ export function readTimer(value: unknown): TimerState {
   const restSeconds = num(restValue?.seconds);
   const restKind: BreakKind | undefined = restValue?.kind === 'long' ? 'long' : restValue?.kind === 'short' ? 'short' : undefined;
   const longBreakInterval = clampInterval(num(prefs.longBreakInterval) ?? initial.prefs.longBreakInterval);
+  const rawCycleDay = str(value.cycleDay);
+  const validCycleDay = rawCycleDay && DAY.test(rawCycleDay) ? rawCycleDay : undefined;
   const rawCycle = num(value.cycleCount);
-  const cycleCount = rawCycle !== undefined && rawCycle >= 0 ? Math.floor(rawCycle) % longBreakInterval : 0;
+  const cycleCount = validCycleDay && rawCycle !== undefined && rawCycle >= 0 ? Math.floor(rawCycle) % longBreakInterval : 0;
+  const cycleDay = cycleCount > 0 ? validCycleDay : undefined;
   return {
     session: readSession(value.session),
     rest: restStart !== undefined && restSeconds !== undefined ? { startedAt: restStart, seconds: restSeconds, ...(restKind ? { kind: restKind } : {}) } : undefined,
     pendingBreak: readPendingBreak(value.pendingBreak, longBreakInterval),
     lastTask: readTask(value.lastTask),
     cycleCount,
+    ...(cycleDay ? { cycleDay } : {}),
     pending: readPending(value.pending),
     prefs: {
       mode: prefs.mode === 'stopwatch' ? 'stopwatch' : 'pomodoro',
