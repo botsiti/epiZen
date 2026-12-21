@@ -166,6 +166,16 @@ fn main() {
         "clip_ack_pending",
         "clip_read_clipboard",
         "clip_commit_note",
+        "platform_info",
+        "mobile_vault_locations",
+        "open_mobile_vault",
+        "ensure_mobile_default_vault",
+        "git_sync_status",
+        "git_sync_connect",
+        "git_sync_disconnect",
+        "git_sync_pull",
+        "git_sync_push",
+        "git_sync_now",
     ];
     tauri_build::try_build(
         tauri_build::Attributes::new()

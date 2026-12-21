@@ -152,8 +152,12 @@ pub(crate) type Shared<'a> = State<'a, SharedVault>;
 pub(crate) type SharedSettings<'a> = State<'a, Arc<Settings>>;
 pub(crate) type SharedAssistant<'a> = State<'a, Arc<assistant::Assistant>>;
 
+pub(crate) const MAIN_WINDOW_LABEL: &str = "main";
+pub(crate) const CAPTURE_WINDOW_LABEL: &str = "capture";
+pub(crate) const TRAY_PANEL_LABEL: &str = "tray";
+
 pub(crate) fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
-    if window.label() == tray::MAIN {
+    if window.label() == MAIN_WINDOW_LABEL {
         Ok(())
     } else {
         Err("This action is only available from the main workspace.".to_owned())
@@ -163,8 +167,8 @@ pub(crate) fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), S
 /// Defense-in-depth window-label ACL matching `capabilities/{default,capture,tray}.json`.
 pub(crate) fn is_command_allowed_for_window(window_label: &str, command: &str) -> bool {
     match window_label {
-        tray::MAIN => true,
-        quick_entry::WINDOW => matches!(
+        MAIN_WINDOW_LABEL => true,
+        CAPTURE_WINDOW_LABEL => matches!(
             command,
             "get_appearance"
                 | "quick_entry_hide"
@@ -176,7 +180,7 @@ pub(crate) fn is_command_allowed_for_window(window_label: &str, command: &str) -
                 | "capture_stage_file"
                 | "capture_discard_batch"
         ),
-        tray::PANEL => matches!(
+        TRAY_PANEL_LABEL => matches!(
             command,
             "get_appearance"
                 | "tray_state"
