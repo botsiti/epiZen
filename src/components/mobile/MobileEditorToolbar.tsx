@@ -39,7 +39,8 @@ function wrapSelection(view: EditorView, before: string, after: string) {
 
 /**
  * Sticky keyboard-aware Markdown formatting bar (`visualViewport` aware).
- * Floats cleanly above the iOS/Android software keyboard without double scrollbars.
+ * Uses GPU-composited `transform: translate3d(...)` and sits above `MobileTabBar`
+ * whenever no software keyboard is visible (`keyboardOffset === 0`).
  */
 export function MobileEditorToolbar({ view, visible, onDone }: MobileEditorToolbarProps) {
   const [keyboardOffset, setKeyboardOffset] = useState(0);
@@ -62,22 +63,24 @@ export function MobileEditorToolbar({ view, visible, onDone }: MobileEditorToolb
 
   if (!visible || !view) return null;
 
-  const preventFocusLoss = (event: React.MouseEvent) => {
+  const preventFocusLoss = (event: React.MouseEvent | React.PointerEvent) => {
     event.preventDefault();
   };
 
   return (
     <div
-      className="mobile-editor-toolbar"
+      className={`mobile-editor-toolbar ${keyboardOffset === 0 ? 'is-above-tabbar' : ''}`}
       role="toolbar"
       aria-label="Markdown Formatting"
       data-testid="mobile-editor-toolbar"
-      style={{ bottom: `${keyboardOffset}px` }}
+      style={{ transform: `translate3d(0, -${keyboardOffset}px, 0)` }}
     >
       <button
         type="button"
         className="mobile-format-btn"
+        aria-label="Heading 1"
         onMouseDown={preventFocusLoss}
+        onPointerDown={preventFocusLoss}
         onClick={() => toggleLinePrefix(view, '# ')}
         data-testid="mobile-fmt-h1"
       >
@@ -86,7 +89,9 @@ export function MobileEditorToolbar({ view, visible, onDone }: MobileEditorToolb
       <button
         type="button"
         className="mobile-format-btn"
+        aria-label="Heading 2"
         onMouseDown={preventFocusLoss}
+        onPointerDown={preventFocusLoss}
         onClick={() => toggleLinePrefix(view, '## ')}
         data-testid="mobile-fmt-h2"
       >
@@ -95,7 +100,9 @@ export function MobileEditorToolbar({ view, visible, onDone }: MobileEditorToolb
       <button
         type="button"
         className="mobile-format-btn"
+        aria-label="Bold"
         onMouseDown={preventFocusLoss}
+        onPointerDown={preventFocusLoss}
         onClick={() => wrapSelection(view, '**', '**')}
         data-testid="mobile-fmt-bold"
       >
@@ -104,7 +111,9 @@ export function MobileEditorToolbar({ view, visible, onDone }: MobileEditorToolb
       <button
         type="button"
         className="mobile-format-btn"
+        aria-label="Checklist"
         onMouseDown={preventFocusLoss}
+        onPointerDown={preventFocusLoss}
         onClick={() => toggleLinePrefix(view, '- [ ] ')}
         data-testid="mobile-fmt-checklist"
       >
@@ -113,7 +122,9 @@ export function MobileEditorToolbar({ view, visible, onDone }: MobileEditorToolb
       <button
         type="button"
         className="mobile-format-btn"
+        aria-label="Wikilink"
         onMouseDown={preventFocusLoss}
+        onPointerDown={preventFocusLoss}
         onClick={() => wrapSelection(view, '[[', ']]')}
         data-testid="mobile-fmt-wikilink"
       >
@@ -124,6 +135,7 @@ export function MobileEditorToolbar({ view, visible, onDone }: MobileEditorToolb
         className="mobile-format-btn"
         aria-label="Undo"
         onMouseDown={preventFocusLoss}
+        onPointerDown={preventFocusLoss}
         onClick={() => {
           undo(view);
           view.focus();
@@ -137,6 +149,7 @@ export function MobileEditorToolbar({ view, visible, onDone }: MobileEditorToolb
         className="mobile-format-btn"
         aria-label="Redo"
         onMouseDown={preventFocusLoss}
+        onPointerDown={preventFocusLoss}
         onClick={() => {
           redo(view);
           view.focus();
@@ -148,7 +161,9 @@ export function MobileEditorToolbar({ view, visible, onDone }: MobileEditorToolb
       <button
         type="button"
         className="mobile-format-btn is-done"
+        aria-label="Done editing"
         onMouseDown={preventFocusLoss}
+        onPointerDown={preventFocusLoss}
         onClick={() => {
           view.contentDOM.blur();
           onDone?.();

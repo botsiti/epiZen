@@ -397,6 +397,12 @@
   border-top: 1px solid var(--hairline-strong);
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  will-change: transform;
+}
+
+.mobile-editor-toolbar.is-above-tabbar {
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: 6px;
 }
 
 .mobile-format-btn {
@@ -476,6 +482,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  max-height: calc(100dvh - 260px);
+  overflow-y: auto;
 }
 
 .mobile-note-item {
@@ -604,4 +612,9 @@
 
 .mobile-primary-btn:disabled {
   opacity: 0.5;
+}
+
+.mobile-shell :is(button, input, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
