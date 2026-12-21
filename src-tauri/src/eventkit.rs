@@ -14,9 +14,10 @@ use objc2_app_kit::NSColorSpace;
 use objc2_event_kit::{EKAuthorizationStatus, EKCalendar, EKEntityType, EKEvent, EKEventStore, EKSpan};
 use objc2_foundation::{NSArray, NSDate, NSError, NSString, NSTimeZone, NSURL};
 
-use crate::calendar::{SAME_START_MS, Access, CalendarInfo, Calendars, Event, EventChange, NewEvent, Occurrence, changed, check_times};
+use crate::calendar::{Access, CalendarInfo, Calendars, Event, EventChange, NewEvent, Occurrence, changed, check_times};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+const TIMED_FALLBACK_WINDOW_MS: i64 = 2 * 60 * 60 * 1000;
 /// How long the system's prompt waits for the user before Epizen stops asking.
 const PROMPT_WAIT: Duration = Duration::from_secs(600);
 
@@ -139,8 +140,9 @@ fn events_between_in_calendar(
     (0..found.count()).map(|i| found.objectAtIndex(i)).collect()
 }
 
-/// The occurrence the page means: tries O(1) `eventWithIdentifier` first, then falls back to a
-/// narrow ±1 minute single-calendar query instead of a 48-hour all-calendar scan.
+/// The occurrence the page means: tries O(1) `eventWithIdentifier` first, then falls back to
+/// bounded single-calendar queries (±2h for timed recurrences, ±24h for all-day shifts)
+/// while keeping identity matching strict on `id`, `calendar`, and `original_start`.
 fn occurrence(store: &EKEventStore, at: &Occurrence) -> Result<Retained<EKEvent>, String> {
     if !at.future {
         // SAFETY: `eventWithIdentifier` returns a retained EKEvent if present in the store.
@@ -151,14 +153,36 @@ fn occurrence(store: &EKEventStore, at: &Occurrence) -> Result<Retained<EKEvent>
             return Ok(found);
         }
     }
+    let nearby = events_between_in_calendar(
+        store,
+        at.start.saturating_sub(TIMED_FALLBACK_WINDOW_MS),
+        at.start.saturating_add(TIMED_FALLBACK_WINDOW_MS),
+        at.calendar.as_deref(),
+    );
+    if let Some(exact) = nearby
+        .iter()
+        .find(|candidate| event(candidate).is_some_and(|c| at.matches(&c)))
+    {
+        return Ok(exact.clone());
+    }
+    if let Some(shifted) = nearby.into_iter().find(|candidate| {
+        event(candidate).is_some_and(|c| {
+            (c.all_day || at.original_start.is_some())
+                && at.matches_within(&c, TIMED_FALLBACK_WINDOW_MS as u64)
+        })
+    }) {
+        return Ok(shifted);
+    }
     events_between_in_calendar(
         store,
-        at.start.saturating_sub(SAME_START_MS),
-        at.start.saturating_add(SAME_START_MS),
+        at.start.saturating_sub(DAY_MS),
+        at.start.saturating_add(DAY_MS),
         at.calendar.as_deref(),
     )
     .into_iter()
-    .find(|candidate| event(candidate).is_some_and(|candidate| at.matches(&candidate)))
+    .find(|candidate| {
+        event(candidate).is_some_and(|c| c.all_day && at.matches_within(&c, DAY_MS as u64))
+    })
     .ok_or_else(|| "That event has changed in Calendar.".to_owned())
 }
 

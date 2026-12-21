@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addTask, setProperty, setSummary, syncPlanDone } from './edits';
+import { parseNote } from './frontmatter';
+import { setBaseProperty } from './bases/propertyEdits';
 
 // The top of demo-vault/Calendar/2026/days 2026/29.09.2026.md, and its Tasks section.
 const DAY = `---
@@ -65,6 +67,35 @@ describe('setProperty', () => {
   it('only matches the whole name', () => {
     const text = '---\nmoody: 1\nmood: 2\n---\n';
     expect(setProperty(text, 'mood', '3')).toBe('---\nmoody: 1\nmood: 3\n---\n');
+  });
+
+  it('quotes YAML-special values, preserves inline comments, rejects blank-line lists and duplicates, and handles UTF-8 BOM', () => {
+    // Quotes values with YAML special chars cleanly and round-trips through parseNote.
+    const special = setProperty('---\nnote: old\n---\n', 'note', 'Part 1: Intro #draft [v1]');
+    expect(parseNote(special).error).toBeUndefined();
+    expect(parseNote(special).properties.note).toBe('Part 1: Intro #draft [v1]');
+
+    // Preserves inline comments on the property line.
+    const withComment = '---\nmood: 3 # baseline\n---\n';
+    expect(setProperty(withComment, 'mood', '5')).toBe('---\nmood: 5 # baseline\n---\n');
+
+    // Rejects blank-line-separated block lists and duplicate keys.
+    expect(() => setProperty('---\nrating:\n\n  - 80\n---\n', 'rating', '90')).toThrow(/more than one line/);
+    expect(() => setProperty('---\nmood: 1\nmood: 2\n---\n', 'mood', '3')).toThrow(/duplicate/i);
+
+    // UTF-8 BOM round-trips cleanly across parseNote, setProperty, setSummary, and setBaseProperty.
+    const bomNote = '\uFEFF---\nrating: 80\n---\n\nBody\n';
+    expect(parseNote(bomNote).properties.rating).toBe(80);
+    const updatedProp = setProperty(bomNote, 'rating', '95');
+    expect(updatedProp.startsWith('\uFEFF---\n')).toBe(true);
+    expect(parseNote(updatedProp).properties.rating).toBe(95);
+    const updatedBase = setBaseProperty(bomNote, 'rating', 80, 99);
+    expect(updatedBase.startsWith('\uFEFF---\n')).toBe(true);
+    expect(parseNote(updatedBase).properties.rating).toBe(99);
+    const updatedSummary = setSummary(bomNote, 'Calm day.');
+    expect(updatedSummary.startsWith('\uFEFF---\n')).toBe(true);
+    expect(parseNote(updatedSummary).properties.rating).toBe(80);
+    expect(updatedSummary).toContain('> [!tldr]+ **Summary of the day:**');
   });
 });
 

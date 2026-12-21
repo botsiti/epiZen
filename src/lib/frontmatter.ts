@@ -9,6 +9,11 @@ export interface ParsedNote {
   error?: string;
 }
 
+/** Splits an optional leading UTF-8 BOM (`\uFEFF`) so frontmatter parsers and mutators preserve it cleanly. */
+export function splitBom(text: string): { bom: string; body: string } {
+  return text.startsWith('\uFEFF') ? { bom: '\uFEFF', body: text.slice(1) } : { bom: '', body: text };
+}
+
 // Obsidian's frontmatter: a `---` line at the very top, YAML, then a closing `---` line.
 const FRONTMATTER = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 
@@ -17,8 +22,9 @@ const FRONTMATTER = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
  * When the frontmatter can't be parsed the body keeps the whole text, so nothing is hidden.
  */
 export function parseNote(text: string): ParsedNote {
-  if (!text.startsWith('---\n') && !text.startsWith('---\r\n')) return { properties: {}, body: text };
-  const match = FRONTMATTER.exec(text);
+  const { body } = splitBom(text);
+  if (!body.startsWith('---\n') && !body.startsWith('---\r\n')) return { properties: {}, body: text };
+  const match = FRONTMATTER.exec(body);
   if (!match) return { properties: {}, body: text };
 
   let data: unknown;
@@ -28,12 +34,12 @@ export function parseNote(text: string): ParsedNote {
     return { properties: {}, body: text, error: err instanceof Error ? err.message : String(err) };
   }
   if (data === null || data === undefined) {
-    return { properties: {}, body: text.slice(match[0].length) };
+    return { properties: {}, body: body.slice(match[0].length) };
   }
   if (typeof data !== 'object' || Array.isArray(data)) {
     return { properties: {}, body: text, error: 'Frontmatter is not a set of properties' };
   }
-  return { properties: data as Properties, body: text.slice(match[0].length) };
+  return { properties: data as Properties, body: body.slice(match[0].length) };
 }
 
 /** How a property value reads in the properties block. */

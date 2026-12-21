@@ -485,6 +485,20 @@ impl Vault {
         expected: &str,
         before_move: impl FnOnce(),
     ) -> Result<String, VaultError> {
+        let locked = self.lock_paths(&[path.to_owned()]);
+        let _guards: Vec<MutexGuard<'_, ()>> = locked
+            .iter()
+            .map(|m| m.lock().unwrap_or_else(|p| p.into_inner()))
+            .collect();
+        self.trash_note_with_unlocked(path, expected, before_move)
+    }
+
+    fn trash_note_with_unlocked(
+        &self,
+        path: &str,
+        expected: &str,
+        before_move: impl FnOnce(),
+    ) -> Result<String, VaultError> {
         let real = self.resolve(path, FileKind::Note)?;
         // Never delete the target of an alias, including an alias to another note in the vault.
         let mut checked = self.root.clone();
@@ -534,6 +548,7 @@ impl Vault {
             if fs::hard_link(&target, &real).is_ok() {
                 fs::remove_file(&target)?;
                 fs::remove_dir(&folder)?;
+                sync_parent_dir(&real);
                 return Err(VaultError::Changed(path.to_owned()));
             }
             return Err(VaultError::Io(io::Error::other(format!(
@@ -541,6 +556,8 @@ impl Vault {
                 target.display()
             ))));
         }
+        sync_parent_dir(&real);
+        sync_parent_dir(&target);
         Ok(target
             .strip_prefix(&self.root)
             .map_err(|_| VaultError::InvalidPath(path.to_owned()))?
@@ -560,6 +577,21 @@ impl Vault {
     }
 
     fn rename_note_with(
+        &self,
+        path: &str,
+        destination: &str,
+        expected: &str,
+        before_move: impl FnOnce(),
+    ) -> Result<(), VaultError> {
+        let locked = self.lock_paths(&[path.to_owned(), destination.to_owned()]);
+        let _guards: Vec<MutexGuard<'_, ()>> = locked
+            .iter()
+            .map(|m| m.lock().unwrap_or_else(|p| p.into_inner()))
+            .collect();
+        self.rename_note_with_unlocked(path, destination, expected, before_move)
+    }
+
+    fn rename_note_with_unlocked(
         &self,
         path: &str,
         destination: &str,
@@ -588,12 +620,16 @@ impl Vault {
         })?;
         if !fs::read(&target).is_ok_and(|bytes| bytes == expected.as_bytes()) {
             if rename_exclusive(&target, &source).is_ok() {
+                sync_parent_dir(&source);
+                sync_parent_dir(&target);
                 return Err(VaultError::Changed(path.to_owned()));
             }
             return Err(VaultError::Io(io::Error::other(format!(
                 "the note changed while renaming; its moved version is preserved at {destination}"
             ))));
         }
+        sync_parent_dir(&source);
+        sync_parent_dir(&target);
         Ok(())
     }
 
@@ -612,8 +648,8 @@ impl Vault {
             return Err(VaultError::Exists(destination.to_owned()));
         }
         let renamed_text = edits.iter().find(|edit| edit.path == path).map_or(expected, |edit| edit.text.as_str());
-        self.edit_before_move(&source, Some(path), expected, edits, before_step, || {
-            self.rename_note(path, destination, renamed_text)
+        self.edit_before_move(&source, Some(path), &[destination], expected, edits, before_step, || {
+            self.rename_note_with_unlocked(path, destination, renamed_text, || {})
         })
     }
 
@@ -645,11 +681,13 @@ impl Vault {
 
     fn trash_note_with_edits_at(&self, path: &str, expected: &str, edits: &[NoteEdit], before_step: impl FnMut(usize)) -> Result<String, VaultError> {
         let source = self.resolve(path, FileKind::Note)?;
-        self.edit_before_move(&source, None, expected, edits, before_step, || self.trash_note(path, expected))
+        self.edit_before_move(&source, None, &[], expected, edits, before_step, || {
+            self.trash_note_with_unlocked(path, expected, || {})
+        })
     }
 
     fn lock_paths(&self, paths: &[String]) -> Vec<Arc<Mutex<()>>> {
-        let mut keys: Vec<String> = paths.iter().map(|p| p.to_ascii_lowercase()).collect();
+        let mut keys: Vec<String> = paths.iter().map(|p| normalize_lock_key(p)).collect();
         keys.sort();
         keys.dedup();
         let mut table = self.path_locks.lock().unwrap_or_else(|p| p.into_inner());
@@ -658,18 +696,23 @@ impl Vault {
             .collect()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn edit_before_move<T>(
         &self,
         source: &Path,
         allowed_source_edit: Option<&str>,
+        extra_lock_paths: &[&str],
         expected: &str,
         edits: &[NoteEdit],
         mut before_step: impl FnMut(usize),
         move_source: impl FnOnce() -> Result<T, VaultError>,
     ) -> Result<T, VaultError> {
-        let mut lock_keys = Vec::with_capacity(edits.len() + 1);
+        let mut lock_keys = Vec::with_capacity(edits.len() + extra_lock_paths.len() + 1);
         if let Some(rel) = self.relative(source) {
             lock_keys.push(rel);
+        }
+        for extra in extra_lock_paths {
+            lock_keys.push((*extra).to_owned());
         }
         for edit in edits {
             lock_keys.push(edit.path.clone());
@@ -782,7 +825,7 @@ impl Vault {
         let mut applied: Vec<&NoteEdit> = Vec::new();
         for (index, edit) in edits.iter().enumerate() {
             before_step(index);
-            if let Err(error) = self.write_note(&edit.path, &edit.text, &edit.expected) {
+            if let Err(error) = self.write_text_with_unlocked(&edit.path, FileKind::Note, &edit.text, &edit.expected, |_| {}) {
                 return Err(self.rollback_note_edits(&applied, error));
             }
             applied.push(edit);
@@ -794,7 +837,9 @@ impl Vault {
     fn rollback_note_edits(&self, applied: &[&NoteEdit], cause: VaultError) -> VaultError {
         let mut conflicts = Vec::new();
         for edit in applied.iter().rev() {
-            if self.write_note(&edit.path, &edit.expected, &edit.text).is_err() { conflicts.push(edit.path.as_str()); }
+            if self.write_text_with_unlocked(&edit.path, FileKind::Note, &edit.expected, &edit.text, |_| {}).is_err() {
+                conflicts.push(edit.path.as_str());
+            }
         }
         if conflicts.is_empty() { return cause; }
         VaultError::Io(io::Error::other(format!(
@@ -880,6 +925,7 @@ impl Vault {
         match fs::hard_link(&temp, &target) {
             Ok(()) => {
                 let _ = fs::remove_file(&temp);
+                sync_parent_dir(&target);
                 Ok(true)
             }
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
@@ -892,7 +938,7 @@ impl Vault {
             }
             Err(err) if err.kind() == io::ErrorKind::Unsupported => {
                 let _ = fs::remove_file(&temp);
-                match self.create(path, FileKind::Image, bytes) {
+                match self.create_unlocked(path, FileKind::Image, bytes) {
                     Ok(()) => Ok(true),
                     Err(VaultError::Exists(_)) => {
                         if self.has_confined_image(path)? {
@@ -911,15 +957,20 @@ impl Vault {
         }
     }
 
-    /// Streams a general attachment or image into the vault without ever replacing an existing file.
+    /// Streams a general attachment or image into the vault atomically via hidden temp file,
+    /// `barrier_sync`, and non-clobbering link so readers never observe empty or partial bytes.
     /// Refuses `.md` and `.base` paths so shared files cannot create rogue indexed notes or bases.
-    /// Removes partial output immediately on I/O or size-limit errors.
     pub fn create_attachment_from_reader<R: Read>(
         &self,
         path: &str,
         reader: &mut R,
         max_bytes: u64,
     ) -> Result<(FileKind, u64, String), VaultError> {
+        let locked = self.lock_paths(&[path.to_owned()]);
+        let _guards: Vec<MutexGuard<'_, ()>> = locked
+            .iter()
+            .map(|m| m.lock().unwrap_or_else(|p| p.into_inner()))
+            .collect();
         let relative = plain_relative(path)?;
         let kind = match kind_of(relative) {
             Some(FileKind::Image) => FileKind::Image,
@@ -927,14 +978,10 @@ impl Vault {
             _ => return Err(VaultError::WrongKind(path.to_owned())),
         };
         let target = self.new_path(path, kind)?;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)
-            .map_err(|err| match err.kind() {
-                io::ErrorKind::AlreadyExists => VaultError::Exists(path.to_owned()),
-                _ => err.into(),
-            })?;
+        if fs::symlink_metadata(&target).is_ok() {
+            return Err(VaultError::Exists(path.to_owned()));
+        }
+        let (temp, mut file) = create_temp(&target)?;
         let mut hasher = Sha256::new();
         let mut buf = [0u8; 64 * 1024];
         let mut total: u64 = 0;
@@ -958,9 +1005,12 @@ impl Vault {
         };
         if let Err(err) = write_result.and_then(|()| barrier_sync(&file).map_err(VaultError::from)) {
             drop(file);
-            let _ = fs::remove_file(&target);
+            let _ = fs::remove_file(&temp);
             return Err(err);
         }
+        drop(file);
+        link_exclusive_temp(&temp, &target, path)?;
+        sync_parent_dir(&target);
         Ok((kind, total, format!("{:x}", hasher.finalize())))
     }
 
@@ -992,21 +1042,28 @@ impl Vault {
     }
 
     fn create(&self, path: &str, kind: FileKind, bytes: &[u8]) -> Result<(), VaultError> {
+        let locked = self.lock_paths(&[path.to_owned()]);
+        let _guards: Vec<MutexGuard<'_, ()>> = locked
+            .iter()
+            .map(|m| m.lock().unwrap_or_else(|p| p.into_inner()))
+            .collect();
+        self.create_unlocked(path, kind, bytes)
+    }
+
+    fn create_unlocked(&self, path: &str, kind: FileKind, bytes: &[u8]) -> Result<(), VaultError> {
         let target = self.new_path(path, kind)?;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)
-            .map_err(|err| match err.kind() {
-                io::ErrorKind::AlreadyExists => VaultError::Exists(path.to_owned()),
-                _ => err.into(),
-            })?;
-        // A file this call created and couldn't finish is removed rather than left half written.
+        if fs::symlink_metadata(&target).is_ok() {
+            return Err(VaultError::Exists(path.to_owned()));
+        }
+        let (temp, mut file) = create_temp(&target)?;
         if let Err(err) = file.write_all(bytes).and_then(|()| barrier_sync(&file)) {
             drop(file);
-            let _ = fs::remove_file(&target);
+            let _ = fs::remove_file(&temp);
             return Err(err.into());
         }
+        drop(file);
+        link_exclusive_temp(&temp, &target, path)?;
+        sync_parent_dir(&target);
         Ok(())
     }
 
@@ -1034,6 +1091,22 @@ impl Vault {
     }
 
     fn write_text_with(
+        &self,
+        path: &str,
+        kind: FileKind,
+        text: &str,
+        expected: &str,
+        before: impl FnMut(Step),
+    ) -> Result<(), VaultError> {
+        let locked = self.lock_paths(&[path.to_owned()]);
+        let _guards: Vec<MutexGuard<'_, ()>> = locked
+            .iter()
+            .map(|m| m.lock().unwrap_or_else(|p| p.into_inner()))
+            .collect();
+        self.write_text_with_unlocked(path, kind, text, expected, before)
+    }
+
+    fn write_text_with_unlocked(
         &self,
         path: &str,
         kind: FileKind,
@@ -1067,6 +1140,7 @@ impl Vault {
         // `temp` now holds whatever was at the note's path when the two traded places.
         if fs::read(&temp).is_ok_and(|replaced| replaced == expected.as_bytes()) {
             fs::remove_file(&temp)?;
+            sync_parent_dir(&real);
             return Ok(());
         }
         before(Step::SwapBack);
@@ -1089,6 +1163,7 @@ impl Vault {
         // if yet another save landed in that last instant, that one came out, and it is kept.
         if fs::read(&temp).is_ok_and(|ours| ours == text.as_bytes()) {
             fs::remove_file(&temp)?;
+            sync_parent_dir(&real);
             return Err(changed());
         }
         Err(kept(String::new()))
@@ -1547,6 +1622,58 @@ pub(crate) fn barrier_sync(file: &fs::File) -> io::Result<()> {
     file.sync_all()
 }
 
+#[cfg(target_os = "macos")]
+fn normalize_lock_key(path: &str) -> String {
+    objc2_foundation::NSString::from_str(path)
+        .precomposedStringWithCanonicalMapping()
+        .to_string()
+        .to_lowercase()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn normalize_lock_key(path: &str) -> String {
+    path.to_lowercase()
+}
+
+/// Persists parent directory entries after atomic creates, swaps, or renames.
+pub(crate) fn sync_parent_dir(path: &Path) {
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = fs::File::open(parent)
+    {
+        let _ = barrier_sync(&dir);
+    }
+}
+
+/// Atomically publishes a synced temp file at `target` without ever replacing an existing entry.
+fn link_exclusive_temp(temp: &Path, target: &Path, display_path: &str) -> Result<(), VaultError> {
+    match fs::hard_link(temp, target) {
+        Ok(()) => {
+            let _ = fs::remove_file(temp);
+            Ok(())
+        }
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            let _ = fs::remove_file(temp);
+            Err(VaultError::Exists(display_path.to_owned()))
+        }
+        Err(err) if err.kind() == io::ErrorKind::Unsupported => {
+            match rename_exclusive(temp, target) {
+                Ok(()) => Ok(()),
+                Err(rename_err) => {
+                    let _ = fs::remove_file(temp);
+                    match rename_err.kind() {
+                        io::ErrorKind::AlreadyExists => Err(VaultError::Exists(display_path.to_owned())),
+                        _ => Err(rename_err.into()),
+                    }
+                }
+            }
+        }
+        Err(err) => {
+            let _ = fs::remove_file(temp);
+            Err(err.into())
+        }
+    }
+}
+
 fn commit_staged_swap(
     path: &str,
     real: &Path,
@@ -1561,6 +1688,7 @@ fn commit_staged_swap(
     }
     if fs::read(&temp).is_ok_and(|replaced| replaced == expected.as_bytes()) {
         fs::remove_file(&temp)?;
+        sync_parent_dir(real);
         return Ok(());
     }
     let kept = |detail: String| {
@@ -2709,5 +2837,63 @@ mod tests {
             vault.create_attachment_from_reader(".hidden/file.pdf", &mut &pdf_bytes[..], 1024),
             Err(VaultError::InvalidPath(_))
         ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn serializes_concurrent_write_note_and_rename_note_and_links_with_zero_orphan_temps() {
+        let (dir, vault) = vault_with(&[
+            ("Old.md", "# Old\n"),
+            ("Backlink.md", "See [[Old]]\n"),
+            ("Other1.md", "Ref [[Old]] 1\n"),
+            ("Other2.md", "Ref [[Old]] 2\n"),
+            ("Other3.md", "Ref [[Old]] 3\n"),
+        ]);
+        let vault = Arc::new(vault);
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+
+        let v1 = Arc::clone(&vault);
+        let b1 = Arc::clone(&barrier);
+        let rename_thread = std::thread::spawn(move || {
+            let edits = vec![
+                NoteEdit { path: "Backlink.md".into(), expected: "See [[Old]]\n".into(), text: "See [[New]]\n".into() },
+                NoteEdit { path: "Other1.md".into(), expected: "Ref [[Old]] 1\n".into(), text: "Ref [[New]] 1\n".into() },
+                NoteEdit { path: "Other2.md".into(), expected: "Ref [[Old]] 2\n".into(), text: "Ref [[New]] 2\n".into() },
+                NoteEdit { path: "Other3.md".into(), expected: "Ref [[Old]] 3\n".into(), text: "Ref [[New]] 3\n".into() },
+            ];
+            b1.wait();
+            v1.rename_note_and_links("Old.md", "New.md", "# Old\n", &edits)
+        });
+
+        let v2 = Arc::clone(&vault);
+        let b2 = Arc::clone(&barrier);
+        let write_thread = std::thread::spawn(move || {
+            b2.wait();
+            v2.write_note("Backlink.md", "See [[Old]] + edit\n", "See [[Old]]\n")
+        });
+
+        let rename_res = rename_thread.join().unwrap();
+        let write_res = write_thread.join().unwrap();
+
+        // Exactly one winner and one CAS Changed conflict — never both succeeding or corrupting disk.
+        assert_ne!(rename_res.is_ok(), write_res.is_ok(), "rename={rename_res:?}, write={write_res:?}");
+        if rename_res.is_ok() {
+            assert!(matches!(write_res, Err(VaultError::Changed(_))));
+            assert_eq!(vault.read_note("New.md").unwrap(), "# Old\n");
+            assert_eq!(vault.read_note("Backlink.md").unwrap(), "See [[New]]\n");
+        } else {
+            assert!(matches!(rename_res, Err(VaultError::Changed(_))));
+            assert_eq!(vault.read_note("Old.md").unwrap(), "# Old\n");
+            assert_eq!(vault.read_note("Backlink.md").unwrap(), "See [[Old]] + edit\n");
+        }
+
+        // Zero orphaned hidden .epizen-*.tmp files left behind.
+        for entry in fs::read_dir(dir.path()).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(!name.contains(".epizen-"), "orphaned temp file: {name}");
+        }
+
+        // Unicode NFC + case-folded lock key equality.
+        assert_eq!(normalize_lock_key("Notes/Cafe\u{0301}.md"), normalize_lock_key("notes/caf\u{00e9}.md"));
     }
 }

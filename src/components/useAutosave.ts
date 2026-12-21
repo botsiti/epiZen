@@ -15,7 +15,7 @@ export interface AutosaveHandle {
  * the debounce timer is re-armed on completion instead of looping immediately with 0 ms debounce.
  * Explicit `flush()` (blur, Cmd+S, unmount, app close) drains all pending edits to completion.
  */
-export function useAutosave(kind: 'note' | 'preferences' = 'note', delay = 450): AutosaveHandle {
+export function useAutosave(kind: 'note' | 'preferences' = 'note', delay = 450, path?: string): AutosaveHandle {
   const recover = useContext(AutosaveRecovery);
   const recoveryTarget = useRef(recover);
   useLayoutEffect(() => { recoveryTarget.current = recover; }, [recover]);
@@ -70,9 +70,9 @@ export function useAutosave(kind: 'note' | 'preferences' = 'note', delay = 450):
       void trackSave(flush().then(problem => {
         if (problem && recovery.current) recovery.current.show(problem, recovery.current.text(), 'The last edit could not be saved. You can copy it here.');
         return problem;
-      }), kind);
+      }), kind, path);
     };
-  }, [flush, kind]);
+  }, [flush, kind, path]);
 
   const schedule = useCallback((write: () => Promise<string | undefined>, draft?: () => string) => {
     recovery.current = draft && recoveryTarget.current ? { text: draft, show: recoveryTarget.current } : undefined;

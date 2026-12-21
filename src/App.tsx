@@ -1513,6 +1513,11 @@ export function App() {
           clock = result.clock;
           return result.text;
         });
+        // If a NoteEditor is currently mounted on this path, reload it against the new disk text
+        // so its `saved` baseline never drifts into a permanent conflict on the next keystroke.
+        if (editing.current === savedPath || isNotePathBusy(savedPath)) {
+          setNoteVersion((v) => v + 1);
+        }
         await captureMarkCommitted(payload.requestId, savedPath, savedText, payload.batchId).catch(() => undefined);
         const label = sameDay(targetDate, now) ? 'Today' : formatDate(targetDate, 'D MMM');
         setCaptureNotice({
@@ -1540,6 +1545,9 @@ export function App() {
           clock = result.clock;
           return result.text;
         });
+        if (editing.current === targetPath || isNotePathBusy(targetPath)) {
+          setNoteVersion((v) => v + 1);
+        }
         await captureMarkCommitted(payload.requestId, targetPath, savedText, payload.batchId).catch(() => undefined);
         setCaptureNotice({
           message: `Saved to ${noteTitle(targetPath)}${clock ? ` · ${clock}` : ''}`,

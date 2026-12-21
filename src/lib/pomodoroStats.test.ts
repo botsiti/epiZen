@@ -61,6 +61,23 @@ describe('pomodoroStats', () => {
     expect(sessions[1]).toMatchObject({ taskLabel: 'Cross midnight', start: 23 * 60 + 39, end: 24 * 60 + 39, minutes: 60 });
   });
 
+  it('keeps distinct tasks sharing identical wall-clock intervals instead of deduplicating across tasks', () => {
+    const days: DayEntry[] = [
+      {
+        date: TODAY,
+        path: 'days/08.12.2026.md',
+        day: parseDay(
+          '### Tasks\n' +
+          '- [x] #daily/code — First task [minutes::25]\n    - 14:00–14:25\n' +
+          '- [x] #daily/study — Second task [minutes::25]\n    - 14:00–14:25\n',
+        ),
+      },
+    ];
+    const sessions = collectPomodoroSessions(days);
+    expect(sessions).toHaveLength(2);
+    expect(sessions.map((s) => s.taskLabel)).toEqual(['First task', 'Second task']);
+  });
+
   it('aggregates Today, This week, This month and This year counts, categories and buckets', () => {
     const stats = buildPomodoroStats(DAYS, TODAY, 10);
     expect(stats.totalAllTime).toBe(6);

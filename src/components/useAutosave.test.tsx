@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { whenSaved, flushAll } from '../lib/saving';
+import { whenSaved, flushAll, isNotePathBusy } from '../lib/saving';
 import { AutosaveRecovery, useAutosave } from './useAutosave';
 
 afterEach(() => {
@@ -85,4 +85,16 @@ it('flushes immediately when flush() is called and drains edits queued mid-fligh
   expect(done).toBe(true);
   expect(written).toEqual(['first', 'final']);
   view.unmount();
+});
+
+it('tracks note path in inflightPaths while an unmounting flush is in flight', async () => {
+  let finish!: () => void;
+  const view = renderHook(() => useAutosave('note', 450, 'Daily/2026-12-21.md'));
+  view.result.current.schedule(() => new Promise<undefined>((resolve) => {
+    finish = () => resolve(undefined);
+  }));
+  view.unmount();
+  expect(isNotePathBusy('Daily/2026-12-21.md')).toBe(true);
+  await act(async () => { finish(); await whenSaved(); });
+  expect(isNotePathBusy('Daily/2026-12-21.md')).toBe(false);
 });

@@ -21,8 +21,15 @@ describe('renaming note links', () => {
   });
 
   it('preserves code, comments, escaped links and Markdown link labels', () => {
-    const text = '`[[Notes/Old]]`\n\n```md\n[[Notes/Old]]\n```\n\n    [[Notes/Old]]\n\n<!-- [[Notes/Old]] -->\n\\[[Notes/Old]]\n[Label [[Notes/Old]]](https://example.com)\n[[Notes/Old]]';
+    const text = '`[[Notes/Old]]`\n\n```md\n[[Notes/Old]]\n```\n\n    [[Notes/Old]]\n\n<!-- [[Notes/Old]] -->\n%% [[Notes/Old]] %%\n\\[[Notes/Old]]\n[Label [[Notes/Old]]](https://example.com)\n[[Notes/Old]]';
     expect(change(text)).toBe(text.slice(0, -'[[Notes/Old]]'.length) + '[[Notes/New name]]');
+  });
+
+  it('does not rewrite links inside YAML frontmatter comments or BOM-prefixed comments', () => {
+    const text = '\uFEFF---\n# former link: [[Notes/Old]]\nrelated: "[[Notes/Old]]" # keep [[Notes/Old]]\n---\n%% hidden [[Notes/Old]] %%\n[[Notes/Old]]\n';
+    expect(change(text)).toBe(
+      '\uFEFF---\n# former link: [[Notes/Old]]\nrelated: "[[Notes/New name]]" # keep [[Notes/Old]]\n---\n%% hidden [[Notes/Old]] %%\n[[Notes/New name]]\n',
+    );
   });
 
   it('updates Markdown links and reference definitions while preserving labels, titles and fragments', () => {

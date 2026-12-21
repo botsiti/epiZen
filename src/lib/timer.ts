@@ -78,6 +78,8 @@ export interface Session {
   startedAt: number;
   /** Where the open stretch of focus began: since the start, or since the last real break. */
   stretchStartedAt: number;
+  /** Active focus counted in the current stretch before `segmentStartedAt` (excludes micro-pauses). */
+  stretchAccumulated?: number;
   /** When counting last began, at the start or a resume. */
   segmentStartedAt: number;
   /** Focus counted before `segmentStartedAt`. */
@@ -212,11 +214,19 @@ const clampInterval = (count: number) =>
 const readMelody = (value: unknown): ChimeMelody => (typeof value === 'string' && MELODY_IDS.has(value) ? (value as ChimeMelody) : 'aurora');
 
 /** The part of a session its time is counted from: all the menu bar's panel is sent of it. */
-export type SessionTime = Pick<Session, 'mode' | 'planned' | 'accumulated' | 'segmentStartedAt' | 'pausedAt' | 'stretchStartedAt' | 'sleepGap'>;
+export type SessionTime = Pick<Session, 'mode' | 'planned' | 'accumulated' | 'stretchAccumulated' | 'segmentStartedAt' | 'pausedAt' | 'stretchStartedAt' | 'sleepGap'>;
 
 /** Focus counted so far, in milliseconds: pauses don't count. */
 export const elapsed = (session: Pick<SessionTime, 'accumulated' | 'segmentStartedAt' | 'pausedAt'>, now: number) =>
   session.accumulated + (session.pausedAt === undefined ? Math.max(0, now - session.segmentStartedAt) : 0);
+
+/** Active focus milliseconds in the open stretch (excludes micro-pauses < 60s). */
+function stretchElapsed(session: Session, end: number): number {
+  if (session.stretchAccumulated !== undefined) {
+    return session.stretchAccumulated + (session.pausedAt === undefined ? Math.max(0, end - session.segmentStartedAt) : 0);
+  }
+  return Math.min(elapsed(session, end), Math.max(0, (session.pausedAt ?? end) - session.stretchStartedAt));
+}
 
 /** What the dial shows, in whole seconds: time left in a pomodoro, time so far on the stopwatch. */
 export function shownSeconds(session: SessionTime, now: number): number {
@@ -259,11 +269,16 @@ function cappedEnd(session: Session, end: number): number {
   return over > 0 ? end - over : end;
 }
 
-/** The open stretch, from its start to `end`, as a pending block attributed to `session.task.day`. */
-function seal(state: TimerState, session: Session, end: number): TimerState {
-  const block = blockBetween(session.stretchStartedAt, cappedEnd(session, end), session.task.timeZone);
+/**
+ * The open stretch, from its start for its active focus duration (excluding micro-pauses),
+ * attributed to the stretch's own civil day so post-midnight resumes never wrap into yesterday's morning.
+ */
+function seal(state: TimerState, session: Session, end: number, overrideDurationMs?: number): TimerState {
+  const effectiveEnd = cappedEnd(session, end);
+  const activeMs = overrideDurationMs ?? stretchElapsed(session, effectiveEnd);
+  const block = blockBetween(session.stretchStartedAt, session.stretchStartedAt + activeMs, session.task.timeZone);
   if (!block) return state;
-  const day = session.task.day;
+  const day = block.day;
   const id = `${session.id}@${day}T${block.start}-${block.end}`;
   if (state.pending.some((pending) => pending.id === id)) return state;
   return { ...state, pending: [...state.pending, { id, task: session.task, day, start: block.start, end: block.end }] };
@@ -357,6 +372,7 @@ export function start(state: TimerState, now: number, next: { id: string; task: 
     planned: next.mode === 'pomodoro' ? minutes * 60 : undefined,
     startedAt: now,
     stretchStartedAt: now,
+    stretchAccumulated: 0,
     segmentStartedAt: now,
     accumulated: 0,
     heartbeat: now,
@@ -368,7 +384,16 @@ export function start(state: TimerState, now: number, next: { id: string; task: 
 export function pause(state: TimerState, now: number): TimerState {
   const session = state.session;
   if (!session || session.pausedAt !== undefined) return state;
-  return { ...state, session: { ...session, accumulated: elapsed(session, now), pausedAt: now, heartbeat: now } };
+  return {
+    ...state,
+    session: {
+      ...session,
+      accumulated: elapsed(session, now),
+      stretchAccumulated: stretchElapsed(session, now),
+      pausedAt: now,
+      heartbeat: now,
+    },
+  };
 }
 
 /**
@@ -386,6 +411,7 @@ export function resume(state: TimerState, now: number): TimerState {
     sleepGap: undefined,
     segmentStartedAt: now,
     stretchStartedAt: real ? now : session.stretchStartedAt,
+    stretchAccumulated: real ? 0 : (session.stretchAccumulated ?? stretchElapsed(session, session.pausedAt)),
     heartbeat: now,
   };
   return { ...sealed, session: resumed };
@@ -404,8 +430,9 @@ export function stopTrimmed(state: TimerState, now: number, minutes: number): Ti
   if (!session) return state;
   const clamped = Math.min(MAX_BLOCK_MINUTES, Math.max(1, Math.round(minutes)));
   const maxEnd = session.pausedAt ?? now;
-  const targetEnd = Math.min(maxEnd, session.stretchStartedAt + clamped * 60_000);
-  return { ...seal(state, session, targetEnd), session: undefined };
+  const activeMs = stretchElapsed(session, maxEnd);
+  const trimmedMs = Math.min(activeMs, clamped * 60_000);
+  return { ...seal(state, session, maxEnd, trimmedMs), session: undefined };
 }
 
 /** Discards the active/paused session without sealing or writing any timeblock to Markdown. */
@@ -437,7 +464,21 @@ export function tick(state: TimerState, now: number, nextId?: () => string): { s
     event = { kind: 'rest', breakKind: finishedKind, autoStartedFocus, task, nextMinutes: next.prefs.minutes };
   }
   const session = next.session;
-  if (session?.mode === 'pomodoro' && session.planned && session.pausedAt === undefined && elapsed(session, now) >= session.planned * 1000) {
+  if (session && session.pausedAt === undefined && now - session.heartbeat >= SLEEP_GAP_MS) {
+    // Mac slept while a Pomodoro or Stopwatch was running: auto-pause at the last pre-sleep
+    // heartbeat before checking Pomodoro completion so sleep minutes are never logged silently.
+    const cutoff = Math.min(now, Math.max(session.heartbeat, session.segmentStartedAt));
+    next = {
+      ...next,
+      session: {
+        ...session,
+        accumulated: elapsed(session, cutoff),
+        stretchAccumulated: stretchElapsed(session, cutoff),
+        pausedAt: cutoff,
+        sleepGap: { from: cutoff, to: now },
+      },
+    };
+  } else if (session?.mode === 'pomodoro' && session.planned && session.pausedAt === undefined && elapsed(session, now) >= session.planned * 1000) {
     const target = clampInterval(next.prefs.longBreakInterval);
     const completedInCycle = (next.cycleCount ?? 0) + 1;
     const isLong = completedInCycle >= target;
@@ -466,18 +507,6 @@ export function tick(state: TimerState, now: number, nextId?: () => string): { s
       minutes,
       cycleCompleted: completedInCycle,
       cycleTarget: target,
-    };
-  } else if (session && session.mode === 'stopwatch' && session.pausedAt === undefined && now - session.heartbeat >= SLEEP_GAP_MS) {
-    // Mac slept while a Stopwatch was running: auto-pause at the last pre-sleep heartbeat so sleep hours are never logged silently.
-    const cutoff = Math.min(now, Math.max(session.heartbeat, session.segmentStartedAt));
-    next = {
-      ...next,
-      session: {
-        ...session,
-        accumulated: elapsed(session, cutoff),
-        pausedAt: cutoff,
-        sleepGap: { from: cutoff, to: now },
-      },
     };
   } else if (session && session.pausedAt === undefined && now - session.heartbeat >= HEARTBEAT_SECONDS * 1000) {
     next = heartbeat(next, now);
@@ -566,7 +595,15 @@ export function restore(state: TimerState, now: number): TimerState {
   const session = next.session;
   if (session && session.pausedAt === undefined) {
     const cutoff = Math.min(now, Math.max(session.heartbeat, session.segmentStartedAt));
-    next = { ...next, session: { ...session, accumulated: elapsed(session, cutoff), pausedAt: cutoff } };
+    next = {
+      ...next,
+      session: {
+        ...session,
+        accumulated: elapsed(session, cutoff),
+        stretchAccumulated: stretchElapsed(session, cutoff),
+        pausedAt: cutoff,
+      },
+    };
   }
   if (next.rest && now >= next.rest.startedAt + next.rest.seconds * 1000) next = { ...next, rest: undefined };
   return next;
@@ -601,6 +638,7 @@ function readSession(value: unknown): Session | undefined {
   const times = ['startedAt', 'stretchStartedAt', 'segmentStartedAt', 'accumulated', 'heartbeat'].map((key) => num(value[key]));
   const [startedAt, stretchStartedAt, segmentStartedAt, accumulated, beat] = times;
   if (!task || !id || !mode || startedAt === undefined || stretchStartedAt === undefined || segmentStartedAt === undefined || accumulated === undefined || beat === undefined) return undefined;
+  const stretchAccumulated = num(value.stretchAccumulated);
   const planned = num(value.planned);
   const rawGap = isRecord(value.sleepGap) ? value.sleepGap : undefined;
   const gapFrom = num(rawGap?.from);
@@ -608,7 +646,9 @@ function readSession(value: unknown): Session | undefined {
   const sleepGap = gapFrom !== undefined && gapTo !== undefined && gapTo >= gapFrom ? { from: gapFrom, to: gapTo } : undefined;
   return {
     id, task, mode, planned: mode === 'pomodoro' && planned ? planned : undefined,
-    startedAt, stretchStartedAt, segmentStartedAt, accumulated, pausedAt: num(value.pausedAt), heartbeat: beat,
+    startedAt, stretchStartedAt,
+    ...(stretchAccumulated !== undefined ? { stretchAccumulated } : {}),
+    segmentStartedAt, accumulated, pausedAt: num(value.pausedAt), heartbeat: beat,
     ...(sleepGap ? { sleepGap } : {}),
   };
 }

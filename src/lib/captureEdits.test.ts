@@ -206,4 +206,11 @@ describe('restoreCaptureInNote (Undo)', () => {
     expect(restoreCaptureInNote(back, removed)).toBe(back);
     expect(() => restoreCaptureInNote('# Just a note\n', removed)).toThrow(/Captures heading/);
   });
+
+  it('preserves a blank line before a following heading when restoring at span.end', () => {
+    const text = `### Captures\n\n${TEXT}\n### stream of consc\nQuiet.\n`;
+    const { text: after, removed } = removeCaptureFromNote(text, refOf(text, 'call the plumber about the sink'));
+    const restored = restoreCaptureInNote(after, removed);
+    expect(restored).toBe(`### Captures\n\n${TEXT}\n\n### stream of consc\nQuiet.\n`);
+  });
 });

@@ -65,11 +65,12 @@ describe('the timer', () => {
     expect(paused.pending).toEqual([]);
   });
 
-  it('resuming within a minute continues the same block', () => {
+  it('resuming within a minute continues the same block without counting paused seconds', () => {
     const resumed = resume(pause(begin('stopwatch'), at(10, 10)), at(10, 10, 45));
     expect(resumed.pending).toEqual([]);
     expect(resumed.session?.stretchStartedAt).toBe(at(10, 0));
-    expect(blocks(stop(resumed, at(10, 30)))).toEqual([['2026-10-27', min(10, 0), min(10, 30)]]);
+    // Active time: 10m + 19m15s = 29m15s -> 29 active minutes (excludes 45s micro-pause).
+    expect(blocks(stop(resumed, at(10, 30)))).toEqual([['2026-10-27', min(10, 0), min(10, 29)]]);
   });
 
   it('resuming after a longer pause writes the stretch up to the pause, and starts a new one', () => {
@@ -84,13 +85,13 @@ describe('the timer', () => {
   });
 
   it('completes a pomodoro: writes the block without shadow history, waits for break confirmation by default, and supports auto-start break when enabled', () => {
-    const running = begin('pomodoro', at(10, 0), 25);
+    const running = heartbeat(begin('pomodoro', at(10, 0), 25), at(10, 24, 30));
     const almost = tick(running, at(10, 24, 59));
     expect(almost.chime).toBeUndefined();
     expect(almost.state.session?.id).toBe('s1');
     expect(almost.state.pending).toEqual([]);
     // By default autoStartBreak is off: presents pendingBreak instead of auto-starting rest.
-    const done = tick(running, at(10, 25));
+    const done = tick(almost.state, at(10, 25));
     expect(done.chime).toBe('focus');
     expect(done.event).toMatchObject({ kind: 'focus', breakKind: 'short', breakSeconds: 300, autoStarted: false, cycleCompleted: 1, cycleTarget: 4 });
     expect(done.state.session).toBeUndefined();
@@ -120,6 +121,7 @@ describe('the timer', () => {
     for (let round = 1; round <= 3; round += 1) {
       const startAt = at(9 + round, 0);
       state = start(state, startAt, { id: `r${round}`, task: TASK, mode: 'pomodoro', minutes: 20 });
+      state = heartbeat(state, startAt + 19 * 60_000 + 30_000);
       const finished = tick(state, startAt + 20 * 60_000);
       state = finished.state;
       if (round < 3) {
@@ -141,6 +143,7 @@ describe('the timer', () => {
   it('offers a pending break when autoStartBreak is off, and auto-starts next Pomodoro when autoStartPomodoro is on', () => {
     let state = setPrefs(initialTimer(), { minutes: 20, rest: 300, longBreak: 1200, longBreakInterval: 2, autoStartBreak: false, autoStartPomodoro: true });
     state = start(state, at(10, 0), { id: 'p1', task: TASK, mode: 'pomodoro', minutes: 20 });
+    state = heartbeat(state, at(10, 19, 30));
     const done = tick(state, at(10, 20));
     expect(done.state.rest).toBeUndefined();
     expect(done.state.pendingBreak).toMatchObject({ kind: 'short', seconds: 300, minutes: 20, cycleCompleted: 1, cycleTarget: 2 });
@@ -161,6 +164,7 @@ describe('the timer', () => {
   it('continues an active Pomodoro cycle across midnight onto the starting task, but ignores tasks from earlier days', () => {
     let state = setPrefs(initialTimer(), { minutes: 20, rest: 300, autoStartBreak: true, autoStartPomodoro: true });
     state = start(state, at(23, 38), { id: 'late', task: TASK, mode: 'pomodoro', minutes: 20 });
+    state = heartbeat(state, at(23, 57, 30));
     const rested = tick(state, at(23, 58)).state;
     const afterMidnight = tick(rested, at(0, 5, 0, 28), () => 'next-round');
     expect(afterMidnight.chime).toBe('rest');
@@ -173,6 +177,7 @@ describe('the timer', () => {
     // Skipping a waiting break past midnight continues the active task cleanly.
     let waiting = setPrefs(initialTimer(), { minutes: 60, rest: 300, autoStartBreak: false });
     waiting = start(waiting, at(23, 39), { id: 'cross', task: TASK, mode: 'pomodoro', minutes: 60 });
+    waiting = heartbeat(waiting, at(0, 38, 30, 28));
     const finished = tick(waiting, at(0, 39, 0, 28)).state;
     expect(finished.pendingBreak?.task).toEqual(TASK);
     const skipped = skipBreakToFocus(finished, at(0, 40, 0, 28), 'round-2');
@@ -184,11 +189,46 @@ describe('the timer', () => {
   });
 
   it('counts a pomodoro’s pauses out of its round, and seals it where the round was reached', () => {
-    const paused = resume(pause(begin('pomodoro', at(10, 0), 25), at(10, 10)), at(10, 10, 30));
+    const paused = heartbeat(resume(pause(begin('pomodoro', at(10, 0), 25), at(10, 10)), at(10, 10, 30)), at(10, 25, 0));
     expect(tick(paused, at(10, 25, 15)).chime).toBeUndefined();
-    // Noticed late (the Mac slept): the block still ends when the 25 minutes were reached.
-    const done = tick(paused, at(11, 40));
+    // Noticed slightly late (< SLEEP_GAP_MS): the block still ends when the 25 active minutes were reached.
+    const done = tick(paused, at(10, 26, 15));
     expect(blocks(done.state)).toEqual([['2026-10-27', min(10, 0), min(10, 25)]]);
+  });
+
+  it('excludes repeated micro-pauses from logged Pomodoro and Stopwatch durations', () => {
+    // 25-min Pomodoro with three 50-second micro-pauses logs exactly 25 active minutes (not 27m).
+    let pomo = begin('pomodoro', at(10, 0), 25);
+    pomo = resume(pause(pomo, at(10, 5)), at(10, 5, 50));
+    pomo = resume(pause(pomo, at(10, 12, 50)), at(10, 13, 40));
+    pomo = resume(pause(pomo, at(10, 20, 40)), at(10, 21, 30));
+    pomo = heartbeat(pomo, at(10, 27, 0));
+    const finished = tick(pomo, at(10, 27, 30));
+    expect(finished.chime).toBe('focus');
+    expect(blocks(finished.state)).toEqual([['2026-10-27', min(10, 0), min(10, 25)]]);
+
+    // Stopwatch with five 55-second pauses logs only active focus minutes.
+    let sw = begin('stopwatch', at(11, 0));
+    let t = at(11, 0);
+    for (let i = 0; i < 5; i += 1) {
+      t += 2 * 60_000; // 2m active
+      sw = pause(sw, t);
+      t += 55_000; // 55s micro-pause
+      sw = resume(sw, t);
+    }
+    // Total active = 10m; wall-clock = 14m35s. Must log 10m (11:00–11:10).
+    expect(blocks(stop(sw, t))).toEqual([['2026-10-27', min(11, 0), min(11, 10)]]);
+  });
+
+  it('auto-pauses a running Pomodoro at its pre-sleep heartbeat on a SLEEP_GAP_MS jump instead of completing', () => {
+    let pomo = begin('pomodoro', at(10, 0), 25);
+    pomo = heartbeat(pomo, at(10, 10));
+    // Mac sleeps for 30 minutes (past planned 25m): must pause at 10:10 with sleepGap, not complete 25m.
+    const woke = tick(pomo, at(10, 40));
+    expect(woke.chime).toBeUndefined();
+    expect(woke.state.pending).toEqual([]);
+    expect(woke.state.session?.pausedAt).toBe(at(10, 10));
+    expect(woke.state.session?.sleepGap).toEqual({ from: at(10, 10), to: at(10, 40) });
   });
 
   it('rests for the length chosen, and a rest can be skipped or started by hand', () => {
@@ -262,7 +302,7 @@ describe('the timer', () => {
     const lateSw = start(initialTimer(), at(23, 39), { id: 's3', task: TASK, mode: 'stopwatch' });
     expect(blocks(stop(lateSw, at(0, 39, 0, 28)))).toEqual([['2026-10-27', min(23, 39), min(24, 39)]]);
     // Uninterrupted 60m Pomodoro 23:39 → 00:39 credits full 60m to 2026-10-27.
-    const latePomo = start(initialTimer(), at(23, 39), { id: 'p-cross', task: TASK, mode: 'pomodoro', minutes: 60 });
+    const latePomo = heartbeat(start(initialTimer(), at(23, 39), { id: 'p-cross', task: TASK, mode: 'pomodoro', minutes: 60 }), at(0, 38, 30, 28));
     expect(blocks(tick(latePomo, at(0, 39, 0, 28)).state)).toEqual([['2026-10-27', min(23, 39), min(24, 39)]]);
     // Starting at 23:59 → 00:59 logs full 60m instead of being dropped.
     const at2359 = start(initialTimer(), at(23, 59), { id: 's4', task: TASK, mode: 'stopwatch' });
@@ -270,11 +310,12 @@ describe('the timer', () => {
     // Sub-minute vs 1-minute cross-midnight boundary.
     expect(blockBetween(at(23, 59, 30), at(0, 0, 40, 28))).toEqual({ day: '2026-10-27', start: min(23, 59), end: 24 * 60 });
     expect(blockBetween(at(23, 59, 30), at(0, 0, 10, 28))).toBeUndefined();
-    // Pausing >= 60s after midnight and resuming keeps ALL stretches bound to the starting task's day (no next-day duplication).
+    // Pausing >= 60s after midnight and resuming attributes the post-midnight stretch to its own civil day
+    // so 00:07–00:39 never wraps backward into yesterday's morning.
     const resumed = resume(pause(lateSw, at(0, 5, 0, 28)), at(0, 7, 0, 28));
     expect(blocks(stop(resumed, at(0, 39, 0, 28)))).toEqual([
       ['2026-10-27', min(23, 39), min(24, 5)],
-      ['2026-10-27', min(0, 7), min(0, 39)],
+      ['2026-10-28', min(0, 7), min(0, 39)],
     ]);
   });
 

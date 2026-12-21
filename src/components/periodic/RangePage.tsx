@@ -315,7 +315,7 @@ function Reflection({ path, onRecover, heading, value, n, onSave }: { path: stri
   const mounted = useRef(true);
   const current = useRef(draft);
   const failed = useRef<string | undefined>(undefined);
-  const { schedule, flush } = useAutosave();
+  const { schedule, flush } = useAutosave('note', 450, path);
   const recover = useRef(onRecover);
   useEffect(() => { recover.current = onRecover; }, [onRecover]);
   useEffect(() => {

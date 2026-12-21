@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { VaultFile } from './api';
-import { findWikilinks, noteTitle, resolveLink, linkResolver } from './links';
+import { findWikilinks, markdownLinkTarget, noteTitle, resolveLink, linkResolver } from './links';
 
 const note = (path: string): VaultFile => ({ path, kind: 'note' });
 const image = (path: string): VaultFile => ({ path, kind: 'image' });
@@ -93,5 +93,19 @@ describe('general attachment resolution outside KNOWN_EXTENSION', () => {
       .toBe('Calendar/2026/days/_attachments/2026-12-17-1725-budget.xlsx');
     expect(resolveLink('_attachments/2026-12-17-1725-field-notes.pdf', files, 'Calendar/2026/days/2026-12-17.md')?.path)
       .toBe('Calendar/2026/days/_attachments/2026-12-17-1725-field-notes.pdf');
+  });
+
+  it('normalizes NFD/NFC self-links and handles raw or encoded %, ?, # in markdownLinkTarget', () => {
+    const nfd = 'Notes/Cafe\u0301.md';
+    const nfc = 'Notes/Caf\u00e9.md';
+    const resolve = linkResolver([{ path: nfd, kind: 'note' }]);
+    expect(resolve('', nfc)?.path).toBe(nfd);
+
+    expect(markdownLinkTarget('100%25%20Focus.md', 'Index.md')).toBe('/100% Focus.md');
+    expect(markdownLinkTarget('100% Focus.md', 'Index.md')).toBe('/100% Focus.md');
+    expect(markdownLinkTarget('C# Notes.md', 'Index.md')).toBe('/C# Notes.md');
+    expect(markdownLinkTarget('C# Notes.md#Section', 'Index.md')).toBe('/C# Notes.md');
+    expect(markdownLinkTarget('Why?.md', 'Index.md')).toBe('/Why?.md');
+    expect(markdownLinkTarget('Guide.md#Heading', 'Index.md')).toBe('/Guide.md');
   });
 });

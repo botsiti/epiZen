@@ -27,6 +27,7 @@ const INITIAL_LIMIT = 6;
 let toastIds = 0;
 const nextToastId = () => (toastIds += 1);
 const BATCH_SIZE = 12;
+const inFlightCaptureDeletes = new Set<string>();
 
 const PILL_LABEL: Record<ActivityKindFilter, string> = {
   all: 'All',
@@ -275,6 +276,9 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
    */
   const deleteNow = async (item: ActivityItem) => {
     if (!item.capture || !onDeleteCapture) return;
+    const deleteKey = `${vaultRoot ?? ''}:${item.id}`;
+    if (inFlightCaptureDeletes.has(deleteKey)) return;
+    inFlightCaptureDeletes.add(deleteKey);
     setEditingId(undefined);
     setExpandedId(undefined);
     setLightbox(undefined);
@@ -284,6 +288,8 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
       problem = await onDeleteCapture(item.capture.ref, (taken) => { removed = taken; });
     } catch (err) {
       problem = err instanceof Error ? err.message : String(err);
+    } finally {
+      inFlightCaptureDeletes.delete(deleteKey);
     }
         if (problem) {
       setStatusMessage(problem);

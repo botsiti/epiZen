@@ -2,7 +2,7 @@ import { focusRecording } from '../lib/api';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { initialTimer, skipBreakToFocus, start, startRest, tick, type TimerState } from '../lib/timer';
+import { heartbeat, initialTimer, skipBreakToFocus, start, startRest, tick, type TimerState } from '../lib/timer';
 import { panelView } from '../lib/tray';
 import { TrayPanel } from './TrayPanel';
 import { FocusSound } from './FocusSound';
@@ -85,7 +85,7 @@ describe('focus sounds', () => {
     await screen.findByRole('button', { name: 'Pause Brown noise' });
     fireEvent.change(screen.getByRole('slider'), { target: { value: '62' } });
     const audio = contexts[0]!;
-    const done = tick(running, finished).state;
+    const done = tick(heartbeat(running, finished - 1000), finished).state;
     rerender(show(done));
     expect(audio.suspend).toHaveBeenCalledOnce();
     expect(audio.close).not.toHaveBeenCalled();

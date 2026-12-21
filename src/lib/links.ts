@@ -70,7 +70,11 @@ const withExtension = (target: string, exact: boolean) => normalize(KNOWN_EXTENS
  * When several files match, the one in the linking note's folder wins, then the shortest path.
  */
 export function resolveLink(target: string, files: VaultFile[], fromPath?: string): VaultFile | undefined {
-  if (!target) return files.find((file) => file.path === fromPath);
+  if (!target) {
+    if (fromPath === undefined) return undefined;
+    const normFrom = normalize(fromPath);
+    return files.find((file) => normalize(file.path) === normFrom);
+  }
   if (explicit.test(target)) {
     const path = vaultLinkPath(target, fromPath ?? '');
     if (!path) return undefined;
@@ -111,14 +115,14 @@ export function linkResolver(files: VaultFile[]): (target: string, fromPath: str
   for (const file of files) {
     const path = normalize(file.path);
     if (!byPath.has(path)) byPath.set(path, file);
-    if (!original.has(file.path)) original.set(file.path, file);
+    if (!original.has(path)) original.set(path, file);
     add(byName, baseName(path), file);
     // Index folder suffixes too: [[2026/Plan]] should not scan the entire vault.
     let suffix = path;
     while (suffix.includes('/')) { add(bySuffix, suffix, file); suffix = suffix.slice(suffix.indexOf('/') + 1); }
   }
   return (target, fromPath) => {
-    if (!target) return original.get(fromPath);
+    if (!target) return original.get(normalize(fromPath));
     if (explicit.test(target)) {
       const path = vaultLinkPath(target, fromPath);
       return path ? byPath.get(normalize(path)) ?? byPath.get(withExtension(path, false)) : undefined;
@@ -138,16 +142,25 @@ export function linkResolver(files: VaultFile[]): (target: string, fromPath: str
   };
 }
 
+const KNOWN_LINK_TARGET = /^(.*?\.(?:md|base|svg|png|jpe?g|gif|webp))(?=[?#]|$)/i;
+
+function safeDecodeLinkComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value.replace(/%(?:[\da-f]{2})+/gi, (seq) => {
+      try { return decodeURIComponent(seq); } catch { return seq; }
+    });
+  }
+}
+
 /** A regular Markdown URL is relative to the note with a leading slash for the vault root. */
 export function markdownLinkTarget(href: string | undefined, fromPath: string): string | undefined {
   if (!href || /^(?:[a-z][a-z\d+.-]*:|\/\/|#|\?)/i.test(href)) return undefined;
-  const raw = href.split(/[?#]/, 1)[0] ?? '';
-  try {
-    const path = vaultLinkPath(decodeURIComponent(raw), fromPath);
-    return path ? `/${path}` : undefined;
-  } catch {
-    return undefined;
-  }
+  const known = KNOWN_LINK_TARGET.exec(href);
+  const raw = known ? known[1]! : (href.split(/[?#]/, 1)[0] ?? '');
+  const path = vaultLinkPath(safeDecodeLinkComponent(raw), fromPath);
+  return path ? `/${path}` : undefined;
 }
 
 /** A note's title is its file name without `.md`, as in Obsidian. */
