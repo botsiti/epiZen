@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { openExternalUrl, revealFile } from '../../lib/api';
 import type { CaptureEdit, CaptureRef, RemovedCapture } from '../../lib/captureEdits';
 import {
@@ -183,7 +183,7 @@ function OpenIcon() {
   );
 }
 
-function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, focusToken, sectionId, onEditCapture, onDeleteCapture, onRestoreCapture, onNoteAction }: Props) {
+const DailyActivityInner = memo(function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, focusToken, sectionId, onEditCapture, onDeleteCapture, onRestoreCapture, onNoteAction }: Props) {
   const [kind, setKind] = useState<ActivityKindFilter>('all');
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_LIMIT);
   const [expandedId, setExpandedId] = useState<string>();
@@ -695,9 +695,9 @@ function DailyActivityInner({ projection, vaultRoot, onOpenNote, onAddCapture, f
       {toast && <ActivityToast key={toast.id} toast={toast} onDismiss={dismissToast} />}
     </div>
   );
-}
+});
 
-export function DailyActivitySection(props: Props) {
+export const DailyActivitySection = memo(function DailyActivitySection(props: Props) {
   return (
     <ErrorBoundary
       label="Daily activity"
@@ -712,4 +712,4 @@ export function DailyActivitySection(props: Props) {
       <DailyActivityInner {...props} />
     </ErrorBoundary>
   );
-}
+});

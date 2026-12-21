@@ -1,0 +1,158 @@
+/* @vitest-environment node */
+import { describe, expect, it } from 'vitest';
+import type { VaultFile } from './api';
+import { projectDailyActivity } from './dailyActivity';
+import { day } from './dates';
+import { clearParsedNoteCache } from './frontmatter';
+import { buildLinkIndex, createLinkIndex } from './linkIndex';
+import { linkResolver } from './links';
+import { DEFAULT_PERIODIC, periodicCatalog } from './periodic';
+import { createLibraryIndex, createMediaIndex, createPeriodicCatalog } from './vaultIndex';
+
+function buildSyntheticVault(count: number) {
+  const files: VaultFile[] = [];
+  const texts = new Map<string, string>();
+  const baseMs = Date.UTC(2025, 0, 1, 12, 0, 0);
+  const targetDayMs = Date.UTC(2026, 5, 15, 14, 30, 0);
+
+  for (let i = 0; i < count; i += 1) {
+    const isToday = i === count - 1;
+    const isMedia = i % 50 === 0;
+    const isDaily = i < 365;
+    let path: string;
+    let text: string;
+    if (isDaily) {
+      const d = new Date(Date.UTC(2025, 0, 1 + i));
+      const iso = d.toISOString().slice(0, 10);
+      path = `${iso}.md`;
+      text = `---\nperiod: day\ndate: ${iso}\ndone: 80\n---\n\n### Tasks\n- [x] Walk\n`;
+    } else if (isMedia) {
+      path = `Rating/Albums/Album ${i}.md`;
+      text = `---\nrating: ${70 + (i % 30)}\nartist: Artist ${i}\n---\n\nNotes about album ${i}.\n`;
+    } else {
+      path = `Notes/Note ${i}.md`;
+      text = `---\ntags: [topic-${i % 20}]\nstatus: active\n---\n\nBody text referencing [[Note ${Math.max(365, i - 1)}]].\n`;
+    }
+    files.push({
+      path,
+      kind: 'note',
+      created: isToday ? targetDayMs : baseMs + i * 60_000,
+      modified: isToday ? targetDayMs : baseMs + i * 60_000,
+      size: text.length,
+    });
+    texts.set(path, text);
+  }
+  return { files, texts };
+}
+
+describe('5,000-note synthetic vault scale performance', () => {
+  it('keeps projectDailyActivity under 5 ms and incremental single-file add/remove under 15 ms', () => {
+    clearParsedNoteCache();
+    const { files, texts } = buildSyntheticVault(5_000);
+    const targetDate = day(2026, 5, 15);
+    const resolve = linkResolver(files);
+    const readLibrary = createLibraryIndex();
+    const library = readLibrary(texts, files, true, resolve);
+
+    // Warm up JIT once, then measure projectDailyActivity on 5,000 notes.
+    projectDailyActivity({
+      date: targetDate,
+      dayPath: '2026-06-15.md',
+      dayText: '---\nperiod: day\ndate: 2026-06-15\n---\n\n### Tasks\n',
+      files,
+      texts,
+      library,
+      libraryEnabled: true,
+      resolveLink: resolve,
+      timeZone: 'UTC',
+    });
+
+    const actStart = performance.now();
+    const projection = projectDailyActivity({
+      date: targetDate,
+      dayPath: '2026-06-15.md',
+      dayText: '---\nperiod: day\ndate: 2026-06-15\n---\n\n### Tasks\n',
+      files,
+      texts,
+      library,
+      libraryEnabled: true,
+      resolveLink: resolve,
+      timeZone: 'UTC',
+    });
+    const actMs = performance.now() - actStart;
+    expect(projection.counts.note).toBe(1);
+    expect(projection.items[0]?.path).toBe('Notes/Note 4999.md');
+    expect(actMs).toBeLessThan(5);
+
+    // Warm up incremental indexes on the 5,000-note vault.
+    const readPeriodic = createPeriodicCatalog();
+    const readLinks = createLinkIndex();
+    const readMedia = createMediaIndex();
+    readPeriodic(files, DEFAULT_PERIODIC, texts);
+    readLinks(texts, files, false, resolve);
+    readMedia(texts, files, true, resolve);
+
+    // Single-note addition across all three incremental indexes.
+    const addedFile: VaultFile = { path: 'Notes/Brand New.md', kind: 'note', created: Date.UTC(2026, 5, 15, 15, 0, 0), modified: Date.UTC(2026, 5, 15, 15, 0, 0), size: 32 };
+    const filesAdded = [...files, addedFile];
+    const textsAdded = new Map(texts).set(addedFile.path, '---\ntags: [fresh]\n---\nLinks to [[Note 4999]].\n');
+    const resolveAdded = linkResolver(filesAdded);
+
+    const addStart = performance.now();
+    const catAdded = readPeriodic(filesAdded, DEFAULT_PERIODIC, textsAdded);
+    const linksAdded = readLinks(textsAdded, filesAdded, false, resolveAdded);
+    const mediaAdded = readMedia(textsAdded, filesAdded, true, resolveAdded);
+    const addMs = performance.now() - addStart;
+
+    expect(catAdded.index.size).toBe(365);
+    expect(linksAdded.outgoing.get('Notes/Brand New.md')).toEqual(['Notes/Note 4999.md']);
+    expect(mediaAdded.length).toBeGreaterThan(0);
+    expect(addMs).toBeLessThan(15);
+
+    // Single-note removal across all three incremental indexes.
+    const removeStart = performance.now();
+    const catRemoved = readPeriodic(files, DEFAULT_PERIODIC, texts);
+    const linksRemoved = readLinks(texts, files, false, resolve);
+    const mediaRemoved = readMedia(texts, files, true, resolve);
+    const removeMs = performance.now() - removeStart;
+
+    expect(catRemoved.index.size).toBe(365);
+    expect(linksRemoved.outgoing.has('Notes/Brand New.md')).toBe(false);
+    expect(mediaRemoved.length).toBeGreaterThan(0);
+    expect(removeMs).toBeLessThan(15);
+
+    // Verify incremental periodic + link indexes match full rebuilds when a linked target appears/disappears.
+    const smallFiles: VaultFile[] = [
+      { path: 'Source.md', kind: 'note' },
+    ];
+    const smallTexts = new Map([['Source.md', 'See [[Target]] for details.']]);
+    const incLinks = createLinkIndex();
+    const before = incLinks(smallTexts, smallFiles, true);
+    expect(before.outgoing.get('Source.md')).toEqual([]);
+    expect(before.graphReferences.get('Source.md')?.additional).toEqual([{ path: 'Target.md', missing: true }]);
+
+    const withTargetFiles: VaultFile[] = [...smallFiles, { path: 'Folder/Target.md', kind: 'note' }];
+    const withTargetTexts = new Map(smallTexts).set('Folder/Target.md', '# Target');
+    const afterAdd = incLinks(withTargetTexts, withTargetFiles, true);
+    const expectedAdd = buildLinkIndex([...withTargetTexts].map(([path, text]) => ({ path, text })), withTargetFiles, true);
+    expect(afterAdd.outgoing).toEqual(expectedAdd.outgoing);
+    expect(afterAdd.backlinks).toEqual(expectedAdd.backlinks);
+    expect(afterAdd.graphReferences).toEqual(expectedAdd.graphReferences);
+
+    const afterRemove = incLinks(smallTexts, smallFiles, true);
+    const expectedRemove = buildLinkIndex([...smallTexts].map(([path, text]) => ({ path, text })), smallFiles, true);
+    expect(afterRemove.outgoing).toEqual(expectedRemove.outgoing);
+    expect(afterRemove.backlinks).toEqual(expectedRemove.backlinks);
+    expect(afterRemove.graphReferences).toEqual(expectedRemove.graphReferences);
+
+    // Periodic catalog parity after adding/removing a daily note.
+    const incPeriodic = createPeriodicCatalog();
+    const pFiles1: VaultFile[] = [{ path: '2026-06-15.md', kind: 'note' }];
+    const pTexts1 = new Map([['2026-06-15.md', '---\nperiod: day\ndate: 2026-06-15\n---\n']]);
+    expect(incPeriodic(pFiles1, DEFAULT_PERIODIC, pTexts1)).toEqual(periodicCatalog(pFiles1, DEFAULT_PERIODIC, pTexts1));
+    const pFiles2: VaultFile[] = [...pFiles1, { path: '2026-06-16.md', kind: 'note' }];
+    const pTexts2 = new Map(pTexts1).set('2026-06-16.md', '---\nperiod: day\ndate: 2026-06-16\n---\n');
+    expect(incPeriodic(pFiles2, DEFAULT_PERIODIC, pTexts2)).toEqual(periodicCatalog(pFiles2, DEFAULT_PERIODIC, pTexts2));
+    expect(incPeriodic(pFiles1, DEFAULT_PERIODIC, pTexts1)).toEqual(periodicCatalog(pFiles1, DEFAULT_PERIODIC, pTexts1));
+  });
+});

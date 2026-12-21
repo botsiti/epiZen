@@ -1,8 +1,8 @@
 import type { VaultFile } from './api';
-import { calendarMoment, systemCalendarZone } from './calendarZone';
+import { calendarDayStart, calendarMoment, systemCalendarZone } from './calendarZone';
 import { dailySections } from './dailySections';
-import { formatDate } from './dates';
-import { parseNote } from './frontmatter';
+import { addDays, formatDate } from './dates';
+import { frontmatterHeader, parseNote } from './frontmatter';
 import { allLibraryEntries, collectLibrary, kindSpec, type LibraryActivityVerb, type MediaEntry, type MediaKind } from './library';
 import { findWikilinks, linkResolver, noteFolder, noteTitle } from './links';
 import { readCaptureFields, type CaptureFields, type CaptureRef } from './captureEdits';
@@ -101,6 +101,7 @@ export interface DailyActivityInput {
   library?: ReadonlyMap<MediaKind, MediaEntry[]>;
   libraryEnabled?: boolean;
   isExcluded?: (path: string) => boolean;
+  resolveLink?: (target: string, fromPath: string) => VaultFile | undefined;
   timeZone?: string;
 }
 
@@ -509,11 +510,12 @@ export function parseCapturesSection(
   files: readonly VaultFile[],
   zone: string,
   isExcluded?: (path: string) => boolean,
+  resolveLink?: (target: string, fromPath: string) => VaultFile | undefined,
 ): { items: ActivityItem[]; ambiguousHeadings: boolean } {
   const lines = dayText.replace(/\r\n?/g, '\n').split('\n');
   const sections = dailySections(lines);
   if (sections.captures.length === 0) return { items: [], ambiguousHeadings: false };
-  const resolve = linkResolver([...files]);
+  const resolve = resolveLink ?? linkResolver([...files]);
   const items: ActivityItem[] = [];
   let order = 0;
 
@@ -555,15 +557,18 @@ export function parseCapturesSection(
 }
 
 const LEGACY_MEDIA_LINE = /^\*\*(Listened|Watched):\*\*\s*(.+)$/i;
+const HAS_LEGACY_MEDIA = /\*\*(?:Listened|Watched):\*\*/i;
 
 function parseLegacyDailyMedia(
   dayText: string,
   dayPath: string,
   files: readonly VaultFile[],
   isExcluded?: (path: string) => boolean,
+  resolveLink?: (target: string, fromPath: string) => VaultFile | undefined,
 ): { verb: 'Listened' | 'Watched'; rawTitle: string; resolved?: VaultFile; ambiguous: boolean; line: number }[] {
+  if (!HAS_LEGACY_MEDIA.test(dayText)) return [];
   const lines = dayText.replace(/\r\n?/g, '\n').split('\n');
-  const resolve = linkResolver([...files]);
+  const resolve = resolveLink ?? linkResolver([...files]);
   const results: { verb: 'Listened' | 'Watched'; rawTitle: string; resolved?: VaultFile; ambiguous: boolean; line: number }[] = [];
 
   // Count basename occurrences among notes to guard against matching duplicate-named works blindly.
@@ -636,40 +641,46 @@ function noteCreationInfo(
   file: VaultFile,
   noteText: string | undefined,
   zone: string,
+  dayStartMs: number,
+  dayEndMs: number,
+  dateIso: string,
 ): { day: string; timestamp?: number; iso?: string; clock?: string; provenance: TimeProvenance; label: string } | undefined {
   if (noteText !== undefined) {
-    const { properties, error } = parseNote(noteText);
-    if (!error) {
-      for (const key of ['createdAt', 'created_at', 'created']) {
-        const matchKey = Object.keys(properties).find((candidate) => candidate.toLowerCase() === key.toLowerCase());
-        if (!matchKey) continue;
-        const value = properties[matchKey];
-        const parsed = parseIsoTimestamp(value, zone);
-        if (parsed) {
-          return {
-            day: parsed.day,
-            timestamp: parsed.epochMs,
-            iso: parsed.iso,
-            clock: parsed.clock,
-            provenance: 'frontmatter',
-            label: `Note property (${matchKey})`,
-          };
-        }
-        if (typeof value === 'string' && DATE_ONLY.test(value.trim())) {
-          return {
-            day: value.trim(),
-            provenance: 'date-only',
-            label: `Note property (${matchKey}, time not recorded)`,
-          };
+    const fm = frontmatterHeader(noteText);
+    if (fm && /created/i.test(fm.header)) {
+      const { properties, error } = parseNote(noteText);
+      if (!error) {
+        for (const key of ['createdAt', 'created_at', 'created']) {
+          const matchKey = Object.keys(properties).find((candidate) => candidate.toLowerCase() === key.toLowerCase());
+          if (!matchKey) continue;
+          const value = properties[matchKey];
+          const parsed = parseIsoTimestamp(value, zone);
+          if (parsed) {
+            return {
+              day: parsed.day,
+              timestamp: parsed.epochMs,
+              iso: parsed.iso,
+              clock: parsed.clock,
+              provenance: 'frontmatter',
+              label: `Note property (${matchKey})`,
+            };
+          }
+          if (typeof value === 'string' && DATE_ONLY.test(value.trim())) {
+            return {
+              day: value.trim(),
+              provenance: 'date-only',
+              label: `Note property (${matchKey}, time not recorded)`,
+            };
+          }
         }
       }
     }
   }
   if (file.created !== undefined && Number.isFinite(file.created)) {
-    const day = isoDayInZone(file.created, zone);
+    if (file.created < dayStartMs || file.created >= dayEndMs) return undefined;
     const clock = clockInZone(file.created, zone);
     return {
-      day,
+      day: dateIso,
       timestamp: file.created,
       iso: new Date(file.created).toISOString(),
       clock,
@@ -688,9 +699,12 @@ function libraryDateVerb(kind: MediaKind): LibraryActivityVerb {
 export function projectDailyActivity(input: DailyActivityInput): DailyActivityProjection {
   const zone = input.timeZone ?? systemCalendarZone();
   const dateIso = formatDate(input.date, 'YYYY-MM-DD');
+  const dayStartMs = calendarDayStart(input.date, zone);
+  const dayEndMs = calendarDayStart(addDays(input.date, 1), zone);
   const libraryEnabled = input.libraryEnabled !== false;
   const isExcluded = input.isExcluded;
-  const fileByPath = new Map(input.files.map((file) => [file.path, file] as const));
+  let cachedResolve = input.resolveLink;
+  const resolveLazy = (target: string, fromPath: string) => (cachedResolve ??= linkResolver([...input.files]))(target, fromPath);
 
   const items: ActivityItem[] = [];
   let order = 0;
@@ -698,7 +712,7 @@ export function projectDailyActivity(input: DailyActivityInput): DailyActivityPr
   // 1. Captures from ### Captures in the daily note
   let ambiguousCaptureHeadings = false;
   if (input.dayText) {
-    const parsed = parseCapturesSection(input.dayText, input.dayPath ?? '', input.files, zone, isExcluded);
+    const parsed = parseCapturesSection(input.dayText, input.dayPath ?? '', input.files, zone, isExcluded, resolveLazy);
     ambiguousCaptureHeadings = parsed.ambiguousHeadings;
     for (const item of parsed.items) {
       items.push({ ...item, order: order++ });
@@ -712,6 +726,7 @@ export function projectDailyActivity(input: DailyActivityInput): DailyActivityPr
 
   // 2. Library additions, explicit ### Activity logs, and scalar consumption dates (all 5 kinds incl. video)
   if (libraryEnabled) {
+    const fileByPath = new Map(input.files.map((file) => [file.path, file] as const));
     const libMap =
       input.library ??
       collectLibrary(
@@ -735,7 +750,12 @@ export function projectDailyActivity(input: DailyActivityInput): DailyActivityPr
         if (ts && ts.day === dateIso) {
           addedFact = { timestamp: ts.epochMs, iso: ts.iso, clock: ts.clock, provenance: 'added-at', label: 'Added to Library' };
         }
-      } else if (file?.created !== undefined && Number.isFinite(file.created) && isoDayInZone(file.created, zone) === dateIso) {
+      } else if (
+        file?.created !== undefined &&
+        Number.isFinite(file.created) &&
+        file.created >= dayStartMs &&
+        file.created < dayEndMs
+      ) {
         addedFact = {
           timestamp: file.created,
           iso: new Date(file.created).toISOString(),
@@ -903,8 +923,8 @@ export function projectDailyActivity(input: DailyActivityInput): DailyActivityPr
   }
 
   // 3. Legacy daily media references (`**Listened:** [[Album]]`, `**Watched:** [[Film]]`)
-  if (input.dayText) {
-    const legacy = parseLegacyDailyMedia(input.dayText, input.dayPath ?? '', input.files, isExcluded);
+  if (input.dayText && HAS_LEGACY_MEDIA.test(input.dayText)) {
+    const legacy = parseLegacyDailyMedia(input.dayText, input.dayPath ?? '', input.files, isExcluded, resolveLazy);
     for (const ref of legacy) {
       if (ref.resolved && libraryEnabled) {
         const existing = libraryRowsByPathVerb.get(`${ref.resolved.path}::${ref.verb}`);
@@ -948,7 +968,7 @@ export function projectDailyActivity(input: DailyActivityInput): DailyActivityPr
     if (libraryPathsRepresented.has(file.path)) continue;
 
     const noteText = input.texts.get(file.path);
-    const created = noteCreationInfo(file, noteText, zone);
+    const created = noteCreationInfo(file, noteText, zone, dayStartMs, dayEndMs, dateIso);
     if (!created || created.day !== dateIso) continue;
 
     const folder = noteFolder(file.path);
