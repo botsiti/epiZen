@@ -32,7 +32,7 @@ export function useShortcuts(actions: ShortcutActions, enabled = true, fileKeys:
   }, [actions, enabled, fileKeys]);
 
   useEffect(() => {
-    const dialogOpen = () => document.querySelector('[aria-modal="true"], [data-recording-shortcut="true"]') !== null;
+    const dialogOpen = () => document.querySelector('[aria-modal="true"], [data-recording-shortcut="true"], [data-synthesis-bar="true"]') !== null;
     const press = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       const { actions: act, enabled, fileKeys } = latest.current;

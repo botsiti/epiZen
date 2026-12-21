@@ -238,3 +238,51 @@ describe('triageInbox mutations & undo', () => {
     ]);
   });
 });
+
+describe('triageInbox hardening (BOM frontmatter, undo conflict check, identity-preserving cache)', () => {
+  it('handles UTF-8 BOM frontmatter cleanly and refuses undo when _organized was externally edited', () => {
+    const bomNote = '\uFEFF---\nrating: 85\n---\n\n# Clipped\nBody.';
+    const marked = markNoteTriageField(bomNote, 'Inbox/Clipped.md', '_organized');
+    expect(marked.text.startsWith('\uFEFF---\n')).toBe(true);
+    expect(marked.text.match(/^\uFEFF?---$/gm)?.length).toBe(2);
+    expect(marked.text).toContain('_organized: true');
+
+    // External user edit changes `_organized: true` to `_organized: false`
+    const modified = marked.text.replace('_organized: true', '_organized: false');
+    expect(() => undoNoteTriageField(modified, marked.undo)).toThrow(/changed on disk/i);
+
+    // Unmodified note undoes cleanly and preserves BOM
+    const undone = undoNoteTriageField(marked.text, marked.undo);
+    expect(undone).toBe(bomNote);
+  });
+
+  it('preflight markCaptureTriageField detects conflicting daily capture edits before Evergreen creation', () => {
+    const originalDay = '### Captures\n- Feedback loops matter [captured:: 2026-12-20T09:00] ^cap1\n';
+    const ref = { line: 1, raw: '- Feedback loops matter [captured:: 2026-12-20T09:00] ^cap1', blockId: 'cap1' };
+    // Valid capture preflight passes
+    expect(markCaptureTriageField(originalDay, 'Daily/2026-12-20.md', ref, 'triaged').text).toContain('[triaged:: true]');
+    // Externally deleted/changed capture fails preflight before createNote would run
+    const changedDay = '### Captures\n- Completely different bullet ^other\n';
+    expect(() => markCaptureTriageField(changedDay, 'Daily/2026-12-20.md', ref, 'triaged')).toThrow();
+  });
+
+  it('returns the exact same result reference when unrelated notes change', () => {
+    const index = createTriageInboxIndex();
+    const files = [
+      note('Inbox/Clip.md'),
+      note('Notes/Unrelated.md'),
+    ];
+    const texts = new Map<string, string>([
+      ['Inbox/Clip.md', '---\nclipped: true\n---\nClipped body'],
+      ['Notes/Unrelated.md', 'Plain note'],
+    ]);
+    const resolve = linkResolver(files);
+    const first = index({ files, texts, periodicNotes: new Map(), todayIso: '2026-12-20', resolve });
+    expect(first).toHaveLength(1);
+
+    const nextTexts = new Map(texts);
+    nextTexts.set('Notes/Unrelated.md', 'Plain note edited');
+    const second = index({ files, texts: nextTexts, periodicNotes: new Map(), todayIso: '2026-12-20', resolve });
+    expect(second).toBe(first);
+  });
+});

@@ -203,7 +203,10 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
         const clean = markdown.trim();
         if (!view || !clean) return;
         const { from, to } = view.state.selection.main;
-        const pos = Math.max(from, to);
+        const docText = view.state.doc.toString();
+        const fmMatch = /^\uFEFF?---\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(docText);
+        const minPos = fmMatch ? fmMatch[0].length : (docText.startsWith('\uFEFF') ? 1 : 0);
+        const pos = Math.max(minPos, Math.max(from, to));
         const before = view.state.sliceDoc(Math.max(0, pos - 2), pos);
         const after = view.state.sliceDoc(pos, Math.min(view.state.doc.length, pos + 2));
         const lead = pos === 0 || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n';
@@ -223,7 +226,7 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
         const docLen = view.state.doc.length;
         const tail = view.state.sliceDoc(Math.max(0, docLen - 2), docLen);
         const lead = docLen === 0 ? '' : tail === '\n\n' ? '' : tail.endsWith('\n') ? '\n' : '\n\n';
-        const heading = title.trim() || 'Synthesis';
+        const heading = title.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200) || 'Synthesis';
         const insert = `${lead}## ${heading}\n\n${clean}\n`;
         view.dispatch({
           changes: { from: docLen, to: docLen, insert },

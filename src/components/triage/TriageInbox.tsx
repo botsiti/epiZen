@@ -74,6 +74,7 @@ export const TriageInbox = memo(function TriageInbox({
   const [filter, setFilter] = useState<FilterKind>('all');
   const [selectedId, setSelectedId] = useState<string | undefined>(items[0]?.id);
   const [busyId, setBusyId] = useState<string | undefined>();
+  const busyRef = useRef(false);
   const [error, setError] = useState<string | undefined>();
   const [toast, setToast] = useState<ToastState | undefined>();
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -154,7 +155,8 @@ export const TriageInbox = memo(function TriageInbox({
 
   const handleMarkOrganized = useCallback(
     async (item: TriageItem) => {
-      if (busyId) return;
+      if (busyRef.current || busyId) return;
+      busyRef.current = true;
       setBusyId(item.id);
       setError(undefined);
       const nextId = nextSelectionAfter(item.id);
@@ -168,6 +170,7 @@ export const TriageInbox = memo(function TriageInbox({
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
+        busyRef.current = false;
         setBusyId(undefined);
       }
     },
@@ -176,7 +179,8 @@ export const TriageInbox = memo(function TriageInbox({
 
   const handleDismiss = useCallback(
     async (item: TriageItem) => {
-      if (busyId) return;
+      if (busyRef.current || busyId) return;
+      busyRef.current = true;
       setBusyId(item.id);
       setError(undefined);
       const nextId = nextSelectionAfter(item.id);
@@ -190,6 +194,7 @@ export const TriageInbox = memo(function TriageInbox({
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
+        busyRef.current = false;
         setBusyId(undefined);
       }
     },
@@ -197,7 +202,8 @@ export const TriageInbox = memo(function TriageInbox({
   );
 
   const handleUndoClick = useCallback(async () => {
-    if (!toast || busyId) return;
+    if (!toast || busyRef.current || busyId) return;
+    busyRef.current = true;
     const currentToast = toast;
     setBusyId(currentToast.restoreId);
     setError(undefined);
@@ -208,6 +214,7 @@ export const TriageInbox = memo(function TriageInbox({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      busyRef.current = false;
       setBusyId(undefined);
     }
   }, [toast, busyId, clearToast, onUndo]);
@@ -250,7 +257,8 @@ export const TriageInbox = memo(function TriageInbox({
 
   const handlePromoteSubmit = useCallback(
     async (item: TriageCaptureItem) => {
-      if (busyId) return;
+      if (busyRef.current || busyId) return;
+      busyRef.current = true;
       setBusyId(item.id);
       setError(undefined);
       const nextId = nextSelectionAfter(item.id);
@@ -267,6 +275,7 @@ export const TriageInbox = memo(function TriageInbox({
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
+        busyRef.current = false;
         setBusyId(undefined);
       }
     },
@@ -275,12 +284,13 @@ export const TriageInbox = memo(function TriageInbox({
 
   const handleLinkCommit = useCallback(
     async (item: TriageItem, target: VaultFile) => {
-      if (busyId) return;
+      if (busyRef.current || busyId) return;
       const normalized = normalizeRelationshipFieldInput(linkField);
       if (item.kind === 'note' && !isValidRelationshipField(normalized)) {
         setError('Use a valid field name (letters, numbers, hyphens, or underscores; no leading "_").');
         return;
       }
+      busyRef.current = true;
       setBusyId(item.id);
       setError(undefined);
       try {
@@ -291,6 +301,7 @@ export const TriageInbox = memo(function TriageInbox({
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
+        busyRef.current = false;
         setBusyId(undefined);
       }
     },
@@ -303,15 +314,17 @@ export const TriageInbox = memo(function TriageInbox({
       if (event.defaultPrevented || event.isComposing) return;
       if (document.querySelector('[aria-modal="true"]') !== null) return;
 
+      if (isEditableTarget(event.target)) return;
+
       const key = keyOf(event);
       if (event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && key === 'e') {
-        if (!activeItem || busyId) return;
+        if (!activeItem || busyRef.current || busyId) return;
         event.preventDefault();
         void handleMarkOrganized(activeItem);
         return;
       }
 
-      if (isEditableTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (!filteredItems.length) return;
 
       if (event.key === 'ArrowDown') {
