@@ -343,7 +343,10 @@ export function restoreCaptureInNote(text: string, removed: RemovedCapture): str
   const home = sections.captures.find((span) => removed.line >= span.start && removed.line <= span.end);
   const next = [...lines];
   if (home && !CONTINUATION.test(lines[removed.line] ?? '')) {
-    const blankBack = removed.joinedBlank && !lines[removed.line - 1]?.trim() && Boolean(lines[removed.line]?.trim());
+    const followingLine = lines[removed.line] ?? '';
+    const blankBack =
+      (removed.joinedBlank && !lines[removed.line - 1]?.trim() && Boolean(followingLine.trim())) ||
+      (/^#{1,6}[ \t]/.test(followingLine) && Boolean(removed.lines.at(-1)?.trim()));
     next.splice(removed.line, 0, ...removed.lines, ...(blankBack ? [''] : []));
     return join(next);
   }

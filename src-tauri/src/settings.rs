@@ -317,6 +317,7 @@ impl Settings {
 
     pub fn save_assistant_actions(&self, value: &Value) -> io::Result<()> {
         let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let _file_lock = self.lock_settings_file()?;
         let path = self.file.with_file_name("assistant-actions.json");
         let dir = path.parent().unwrap_or(Path::new("."));
         fs::create_dir_all(dir)?;
@@ -324,7 +325,9 @@ impl Settings {
         let mut file = fs::File::create(&temp)?;
         file.write_all(&serde_json::to_vec(value)?)?;
         crate::vault::barrier_sync(&file)?;
+        drop(file);
         fs::rename(&temp, &path)?;
+        crate::vault::sync_parent_dir(&path);
         let fresh_stamp = FileStamp::of(&path);
         *self.assistant_actions_cache.lock().unwrap_or_else(|p| p.into_inner()) = Some((fresh_stamp, value.clone()));
         Ok(())
@@ -345,7 +348,9 @@ impl Settings {
         let mut file = fs::File::create(&temp)?;
         file.write_all(&serde_json::to_vec(settings)?)?;
         crate::vault::barrier_sync(&file)?;
+        drop(file);
         fs::rename(&temp, &self.file)?;
+        crate::vault::sync_parent_dir(&self.file);
         let fresh_stamp = FileStamp::of(&self.file);
         *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((fresh_stamp, settings.clone()));
         Ok(())
@@ -579,5 +584,32 @@ mod tests {
         // Malformed "capture" value falls back safely to default true.
         settings.update(object(json!({ "capture": "invalid" }))).unwrap();
         assert!(settings.capture_settings().fetch_youtube_metadata);
+    }
+
+    #[test]
+    fn concurrent_save_assistant_actions_across_handles_stays_valid_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let mut threads = Vec::new();
+        for worker in 0..4 {
+            let dir_path = path.clone();
+            let b = std::sync::Arc::clone(&barrier);
+            threads.push(std::thread::spawn(move || {
+                let handle = Settings::new(&dir_path);
+                b.wait();
+                for iter in 0..10 {
+                    handle
+                        .save_assistant_actions(&json!([{ "worker": worker, "iter": iter }]))
+                        .unwrap();
+                }
+            }));
+        }
+        for t in threads {
+            t.join().unwrap();
+        }
+        let final_val = Settings::new(&path).assistant_actions().unwrap();
+        assert!(final_val.is_array());
+        assert_eq!(final_val.as_array().unwrap().len(), 1);
     }
 }

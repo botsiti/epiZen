@@ -227,6 +227,32 @@ describe('the day page', () => {
     });
   });
 
+  it('recovers from a Summary disk conflict via explicit overwrite using the refreshed disk text', async () => {
+    const user = userEvent.setup();
+    const act = actions();
+    vi.mocked(act.onSetSummary)
+      .mockResolvedValueOnce('The daily summary changed on disk.')
+      .mockResolvedValueOnce(undefined);
+    const { rerender } = render(<PeriodicPage spec={spec('day')} path="d.md" text={DAY} actions={act} />);
+
+    await user.click(screen.getByTestId('summary'));
+    const field = screen.getByTestId('summary-field');
+    await user.clear(field);
+    await user.type(field, 'My draft summary.');
+    await user.tab();
+    await waitFor(() => expect(screen.getByTestId('summary-error')).toBeInTheDocument());
+
+    // External disk edit reloads text prop with a different summary.
+    const externalDay = DAY.replace('> Busy but calm.', '> External edit.');
+    rerender(<PeriodicPage spec={spec('day')} path="d.md" text={externalDay} actions={act} />);
+    expect(screen.getByTestId('summary-error')).toHaveTextContent('External edit.');
+
+    await user.click(screen.getByTestId('summary-overwrite'));
+    await waitFor(() =>
+      expect(act.onSetSummary).toHaveBeenLastCalledWith('My draft summary.', 'External edit.'),
+    );
+  });
+
   it('ticks a task, and adds one in the chosen category', async () => {
     const user = userEvent.setup();
     const act = actions();

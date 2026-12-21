@@ -4,7 +4,7 @@ import { habitValueField, readHabitTracking, type HabitTracking } from './habitM
 import { readHabitStyle, type HabitStyle } from './habitStyle';
 export type { HabitStyle } from './habitStyle';
 export type { HabitTracking } from './habitMeasurements';
-import { parseNote } from './frontmatter';
+import { parseNote, splitBom } from './frontmatter';
 import { addDays, formatDate, parseDate } from './dates';
 import { parseDay, type Day, type DayTask } from './day';
 import { toggleTask } from './dashboard';
@@ -155,7 +155,8 @@ export function changeHabit(source: string, shown: Habit, change: HabitLifecycle
     if (change.date < last.until) throw new Error('Resume on or after the archive date.');
     periods.push({ from: change.date, ...(change.restart ? { reset: true } : {}) });
   }
-  const eol = lineEnding(source); const header = /^---\r?\n([\s\S]*?)\r?\n---/.exec(source);
+  const { bom, body } = splitBom(source);
+  const eol = lineEnding(body); const header = /^---\r?\n([\s\S]*?)\r?\n---/.exec(body);
   if (!eol || !header) throw new Error('The habit note needs consistent Markdown frontmatter.');
   const doc = parseDocument(header[1]!);
   if (doc.errors.length || !isMap(doc.contents)) throw new Error('The habit properties cannot be read.');
@@ -163,16 +164,16 @@ export function changeHabit(source: string, shown: Habit, change: HabitLifecycle
   const value = pairs[0]?.value;
   if (pairs.length !== 1 || !isSeq(value) || !value.range) throw new Error('Resolve the habit tracking periods in the note editor.');
   const [from, to] = value.range; const offset = 3 + eol.length; const old = header[1]!.slice(from, to);
-  const next = source.slice(0, offset + from) + JSON.stringify(periods) + (old.endsWith(eol) ? eol : '') + source.slice(offset + to);
+  const next = bom + body.slice(0, offset + from) + JSON.stringify(periods) + (old.endsWith(eol) ? eol : '') + body.slice(offset + to);
   readHabit(shown.path!, next);
   return next;
 }
 
 export function changeHabitReward(habit: Habit, reward: HabitReward): string {
   if (!habit.path || habit.source === undefined) throw new Error('Continue this habit before editing its XP.');
-  const source = habit.source;
-  const eol = lineEnding(source);
-  const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source);
+  const { bom, body } = splitBom(habit.source);
+  const eol = lineEnding(body);
+  const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(body);
   if (!eol || !header) throw new Error('The habit note needs consistent Markdown frontmatter.');
   const yaml = header[1]!;
   const doc = parseDocument(yaml);
@@ -190,9 +191,9 @@ export function changeHabitReward(habit: Habit, reward: HabitReward): string {
     const [start, end] = node.range;
     const newline = yaml.slice(start, end).endsWith(eol) ? eol : '';
     const keyComment = node.flow ? '' : yaml.slice(keyEnd + 1, start).split(eol)[0]?.trim();
-    next = source.slice(0, offset + keyEnd + 1) + ' ' + value + (keyComment ? ' ' + keyComment : '') + newline + source.slice(offset + end);
+    next = bom + body.slice(0, offset + keyEnd + 1) + ' ' + value + (keyComment ? ' ' + keyComment : '') + newline + body.slice(offset + end);
   } else {
-    next = source.slice(0, offset + yaml.length) + eol + 'reward: ' + value + source.slice(offset + yaml.length);
+    next = bom + body.slice(0, offset + yaml.length) + eol + 'reward: ' + value + body.slice(offset + yaml.length);
   }
   if (!readHabit(habit.path, next)?.reward) throw new Error('The habit reward could not be saved.');
   return next;

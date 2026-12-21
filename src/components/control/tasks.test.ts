@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { readNote, writeNoteScoped } from '../../lib/api';
-import { dayKey, initialTimer, pause, resume, start, stop, tick, type TimerMode, type TimerTask } from '../../lib/timer';
+import { dayKey, heartbeat, initialTimer, pause, resume, start, stop, tick, type TimerMode, type TimerTask } from '../../lib/timer';
 import { createControl, type ControlHost } from './ports';
 
 vi.mock('../../lib/api', () => ({ readNote: vi.fn(), writeNoteScoped: vi.fn() }));
@@ -64,7 +64,8 @@ it.each([true, false])('starts either timer through a break (automatic rest %s)'
   for (const held of [0, 2000]) {
     const { snapshot, timer, press } = setup();
     timer.state.prefs.autoStartBreak = autoStartBreak;
-    timer.state = tick(timer.state, Date.now() + 42 * 60_000).state;
+    const doneAt = Date.now() + 42 * 60_000;
+    timer.state = tick(heartbeat(timer.state, doneAt - 1000), doneAt).state;
     expect(autoStartBreak ? timer.state.rest : timer.state.pendingBreak).toBeDefined();
     timer.state.pending = []; // Prior block persisted.
     expect(await press(await snapshot(), 1, held)).toEqual({ ok: true });

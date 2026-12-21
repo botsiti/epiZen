@@ -223,17 +223,19 @@ function Summary({ path, text, onSave }: { path: string; text?: string; onSave: 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(text ?? '');
   const [error, setError] = useState('');
+  const [expectedText, setExpectedText] = useState(text ?? '');
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const hasOpened = useRef(false);
   const expected = useRef(text ?? '');
   const latest = useRef(text ?? '');
   const focused = useRef(false);
-  const { schedule, flush } = useAutosave();
+  const { schedule, flush } = useAutosave('note', 450, path);
 
   const open = () => {
     const incoming = text ?? '';
     if (!hasOpened.current || incoming !== expected.current) {
       expected.current = incoming;
+      setExpectedText(incoming);
       latest.current = incoming;
       setDraft(incoming);
     }
@@ -253,6 +255,7 @@ function Summary({ path, text, onSave }: { path: string; text?: string; onSave: 
       try { problem = await onSave(next, expected.current); } catch (reason) { problem = String(reason); }
       if (problem) { setError(problem); setEditing(true); setDraft(latest.current); return path; }
       expected.current = next;
+      setExpectedText(next);
       if (!focused.current && latest.current === input) setEditing(false);
       return undefined;
     }, () => input);
@@ -298,7 +301,34 @@ function Summary({ path, text, onSave }: { path: string; text?: string; onSave: 
               }
             }}
           />
-          {error && <p role="alert">{error} <button type="button" onClick={() => change(draft)}>Retry</button></p>}
+          {error && (
+            <p role="alert" data-testid="summary-error">
+              {error}
+              {(text ?? '') !== expectedText ? (
+                <>
+                  {' '}
+                  {text ? `On disk: “${text}”. ` : 'On disk: empty. '}
+                  <button
+                    type="button"
+                    data-testid="summary-overwrite"
+                    onClick={() => {
+                      expected.current = text ?? '';
+                      setExpectedText(text ?? '');
+                      change(draft);
+                      void flush();
+                    }}
+                  >
+                    Overwrite with my draft
+                  </button>
+                </>
+              ) : (
+                <>
+                  {' '}
+                  <button type="button" onClick={() => change(draft)}>Retry</button>
+                </>
+              )}
+            </p>
+          )}
         </>
       ) : (
         <button type="button" className="summary-button" onClick={open} title="Write about the day" data-testid="summary">

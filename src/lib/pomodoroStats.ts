@@ -86,7 +86,7 @@ export function collectPomodoroSessions(days: readonly DayEntry[]): PomodoroSess
         const duration = Math.min(remaining, rawDuration);
         const end = block.start + duration;
         remaining -= duration;
-        const key = `${dayIso}@${block.start}-${end}`;
+        const key = `${dayIso}:${task.line}@${block.start}-${end}`;
         if (seen.has(key)) continue;
         seen.add(key);
         sessions.push({

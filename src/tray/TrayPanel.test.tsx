@@ -136,7 +136,7 @@ describe('the menu bar’s panel', () => {
   });
 
   it('asks whether to Relax, Skip or Exit in the menu bar when a Pomodoro finishes', async () => {
-    const running = start(initialTimer(), AT, { id: 'pomo-done', task: REVIEW, mode: 'pomodoro', minutes: 20 });
+    const running = heartbeat(start(initialTimer(), AT, { id: 'pomo-done', task: REVIEW, mode: 'pomodoro', minutes: 20 }), AT + 19 * 60_000 + 30_000);
     const finished = tick(running, AT + 20 * 60_000).state;
     const { send, user } = setup(finished, AT + 20 * 60_000);
     expect(screen.getByTestId('tray-break-prompt')).toHaveTextContent('You’ve got a Pomo.');

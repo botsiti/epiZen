@@ -94,6 +94,15 @@ impl Occurrence {
             && if self.calendar.is_some() { self.start == event.start }
                else { self.start.abs_diff(event.start) < SAME_START_MS as u64 }
     }
+
+    /// Strict fallback match for DST/timezone-shifted occurrences within a bounded window:
+    /// requires exact `id`, `calendar`, and (when present) `original_start`, plus `start` within `window_ms`.
+    pub fn matches_within(&self, event: &Event, window_ms: u64) -> bool {
+        self.id == event.id
+            && self.calendar.as_ref().is_none_or(|id| *id == event.calendar)
+            && self.original_start.is_none_or(|start| Some(start) == event.original_start)
+            && self.start.abs_diff(event.start) <= window_ms
+    }
 }
 
 /// The identity used by an existing Markdown focus ID before a provider move or detachment.
@@ -442,5 +451,39 @@ mod tests {
         let denied = MemoryCalendars::new(Access::Denied, Vec::new(), Vec::new());
         assert_eq!(denied.request_access(), Access::Denied);
         assert!(denied.calendars().is_err());
+    }
+
+    #[test]
+    fn occurrence_matches_within_supports_dst_and_all_day_shifts_strictly() {
+        let base_start = 1_786_730_400_000i64;
+        let orig = base_start;
+        let timed_event = Event {
+            id: "evt-rec".into(),
+            calendar: "work".into(),
+            title: "Standup".into(),
+            start: base_start + 3_600_000, // shifted +1h across DST
+            end: base_start + 5_400_000,
+            all_day: false,
+            recurring: true,
+            series_key: Some("series-1".into()),
+            original_start: Some(orig),
+            can_edit_future: true,
+            origin: None,
+            notes: None,
+            url: None,
+            writable: true,
+        };
+        let at = Occurrence {
+            id: "evt-rec".into(),
+            start: base_start,
+            calendar: Some("work".into()),
+            original_start: Some(orig),
+            future: false,
+        };
+        assert!(!at.matches(&timed_event));
+        assert!(at.matches_within(&timed_event, 2 * 3_600_000));
+        // Wrong original_start must still be rejected.
+        let wrong_occ = Occurrence { original_start: Some(orig + 86_400_000), ..at.clone() };
+        assert!(!wrong_occ.matches_within(&timed_event, 2 * 3_600_000));
     }
 }
