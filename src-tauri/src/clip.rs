@@ -38,6 +38,8 @@ pub const MAX_CLIP_FILENAME_STEM_CHARS: usize = 120;
 pub const MAX_CLIP_FOLDER_BYTES: usize = 240;
 /// Maximum folder nesting depth (`a/b/c/...`).
 pub const MAX_CLIP_FOLDER_DEPTH: usize = 8;
+/// Maximum number of unreviewed clip requests waiting in `clip-inbox/pending/`.
+pub const MAX_PENDING_CLIPS: usize = 64;
 const MAX_CLIP_COLLISION_ATTEMPTS: usize = 1000;
 
 static CLIP_LOCK: Mutex<()> = Mutex::new(());
@@ -259,8 +261,11 @@ pub fn sanitize_clip_title(raw: &str) -> Result<String, String> {
         return Err("Clip title exceeds the 200-byte limit.".to_owned());
     }
 
-    // Strip a trailing ".md" suffix (case-insensitive) so we never emit "Title.md.md".
-    let without_ext = if trimmed.len() > 3 && trimmed[trimmed.len() - 3..].eq_ignore_ascii_case(".md") {
+    // Strip a trailing ".md" suffix (case-insensitive) using ASCII byte comparison
+    // so multi-byte UTF-8 endings (e.g. emoji or accented characters) never slice mid-char.
+    let without_ext = if trimmed.len() > 3
+        && trimmed.as_bytes()[trimmed.len() - 3..].eq_ignore_ascii_case(b".md")
+    {
         &trimmed[..trimmed.len() - 3]
     } else {
         trimmed
@@ -440,6 +445,9 @@ pub fn parse_clip_deep_link(raw_url: &str) -> Result<ParsedClipDeepLink, String>
             if media.is_some() {
                 return Err("Note clip links cannot specify a library media kind.".to_owned());
             }
+            if folder.is_none() && title.eq_ignore_ascii_case("agents") {
+                return Err("Clip links cannot target vault-root AGENTS.md.".to_owned());
+            }
         }
     }
 
@@ -478,30 +486,64 @@ fn valid_clip_id(id: &str) -> Result<&str, String> {
     Ok(id)
 }
 
+fn ensure_private_dir(dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
 fn pending_dir(config_dir: &Path) -> Result<PathBuf, String> {
-    let dir = config_dir.join("clip-inbox").join("pending");
-    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    let root = config_dir.join("clip-inbox");
+    ensure_private_dir(&root)?;
+    let dir = root.join("pending");
+    ensure_private_dir(&dir)?;
     Ok(dir)
+}
+
+fn count_pending_json(dir: &Path) -> Result<usize, String> {
+    let mut count = 0usize;
+    for entry in fs::read_dir(dir).map_err(|err| err.to_string())? {
+        let entry = entry.map_err(|err| err.to_string())?;
+        if entry.path().extension().and_then(|e| e.to_str()) == Some("json") {
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
 fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let parent = path.parent().ok_or_else(|| "Invalid clip inbox path.".to_owned())?;
-    fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    ensure_private_dir(parent)?;
     let bytes = serde_json::to_vec_pretty(value).map_err(|err| err.to_string())?;
     static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = parent.join(format!(".epizen-clip-{}-{seq}.tmp", std::process::id()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .map_err(|err| err.to_string())?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&tmp).map_err(|err| err.to_string())?;
     if let Err(err) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
         drop(file);
         let _ = fs::remove_file(&tmp);
         return Err(err.to_string());
     }
     drop(file);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).map_err(|err| {
+            let _ = fs::remove_file(&tmp);
+            err.to_string()
+        })?;
+    }
     fs::rename(&tmp, path).map_err(|err| {
         let _ = fs::remove_file(&tmp);
         err.to_string()
@@ -526,7 +568,11 @@ pub fn enqueue_clip_deep_link(config_dir: &Path, raw_url: &str) -> Result<Pendin
     };
     let _guard = CLIP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let id = valid_clip_id(&pending.id)?;
-    let path = pending_dir(config_dir)?.join(format!("{id}.json"));
+    let dir = pending_dir(config_dir)?;
+    if count_pending_json(&dir)? >= MAX_PENDING_CLIPS {
+        return Err("Too many pending clips waiting for review. Review or discard existing clips first.".to_owned());
+    }
+    let path = dir.join(format!("{id}.json"));
     atomic_write_json(&path, &pending)?;
     Ok(pending)
 }
@@ -615,6 +661,9 @@ pub fn commit_clip_note_to_vault(vault: &Vault, request: &CommitClipRequest) -> 
     };
 
     let stem = sanitize_clip_title(&request.title)?;
+    if request.kind == ClipKind::Note && folder.is_empty() && stem.eq_ignore_ascii_case("agents") {
+        return Err("Cannot save a clip directly to vault-root AGENTS.md.".to_owned());
+    }
     let normalized = normalize_clip_content(&request.content, MAX_CLIP_CONTENT_BYTES)?;
 
     let vault_root = PathBuf::from(vault.root());
@@ -677,22 +726,37 @@ pub fn read_clipboard_text() -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-pub fn clip_list_pending(settings: SharedSettings<'_>) -> Result<Vec<PendingClipRequest>, String> {
+pub fn clip_list_pending(
+    window: tauri::WebviewWindow,
+    settings: SharedSettings<'_>,
+) -> Result<Vec<PendingClipRequest>, String> {
+    crate::require_main_window(&window)?;
     list_pending_clips(&settings.config_dir())
 }
 
 #[tauri::command]
-pub fn clip_ack_pending(settings: SharedSettings<'_>, clip_id: String) -> Result<(), String> {
+pub fn clip_ack_pending(
+    window: tauri::WebviewWindow,
+    settings: SharedSettings<'_>,
+    clip_id: String,
+) -> Result<(), String> {
+    crate::require_main_window(&window)?;
     remove_pending_clip(&settings.config_dir(), &clip_id)
 }
 
 #[tauri::command]
-pub fn clip_read_clipboard() -> Result<Option<String>, String> {
+pub fn clip_read_clipboard(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    crate::require_main_window(&window)?;
     read_clipboard_text()
 }
 
 #[tauri::command]
-pub async fn clip_commit_note(state: Shared<'_>, request: CommitClipRequest) -> Result<CommittedClipNote, String> {
+pub async fn clip_commit_note(
+    window: tauri::WebviewWindow,
+    state: Shared<'_>,
+    request: CommitClipRequest,
+) -> Result<CommittedClipNote, String> {
+    crate::require_main_window(&window)?;
     let state = std::sync::Arc::clone(&*state);
     run_blocking_result(move || {
         let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -936,5 +1000,71 @@ mod tests {
 
         remove_pending_clip(cfg.path(), &req.id).unwrap();
         assert!(list_pending_clips(cfg.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn handles_multibyte_utf8_titles_without_panicking() {
+        assert_eq!(sanitize_clip_title("🎉").unwrap(), "🎉");
+        assert_eq!(sanitize_clip_title("Note 🎉").unwrap(), "Note 🎉");
+        assert_eq!(sanitize_clip_title("éé").unwrap(), "éé");
+        assert_eq!(sanitize_clip_title("あa").unwrap(), "あa");
+        assert_eq!(sanitize_clip_title("日本語🎉.MD").unwrap(), "日本語🎉");
+        assert_eq!(sanitize_clip_title("Café.md").unwrap(), "Café");
+
+        let parsed = parse_clip_deep_link(
+            "epizen://clip?kind=note&title=%F0%9F%8E%89&content=Hello",
+        )
+        .unwrap();
+        assert_eq!(parsed.title, "🎉");
+    }
+
+    #[test]
+    fn rejects_vault_root_agents_md_via_clip_and_caps_pending_queue_with_private_perms() {
+        // Vault-root AGENTS.md (any casing) is blocked at parse and commit time.
+        for title in ["AGENTS", "agents", "Agents.md"] {
+            let url = format!("epizen://clip?kind=note&title={title}&content=override");
+            assert!(parse_clip_deep_link(&url).is_err(), "expected root {title} to fail");
+        }
+        // Subfolder AGENTS note is not vault-root.
+        assert!(parse_clip_deep_link("epizen://clip?kind=note&folder=Clippings&title=AGENTS&content=ok").is_ok());
+
+        let vault_dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        assert!(commit_clip_note_to_vault(
+            &vault,
+            &CommitClipRequest {
+                root: vault.root(),
+                kind: ClipKind::Note,
+                media: None,
+                folder: None,
+                title: "AGENTS".to_owned(),
+                content: "override".to_owned(),
+            },
+        )
+        .is_err());
+
+        // Cap pending queue at MAX_PENDING_CLIPS (64) and enforce 0o700/0o600 permissions.
+        let cfg = tempfile::tempdir().unwrap();
+        let mut last_id = String::new();
+        for i in 0..MAX_PENDING_CLIPS {
+            let url = format!("epizen://clip?kind=note&folder=Clippings&title=Note%20{i}&content=Body%20{i}");
+            last_id = enqueue_clip_deep_link(cfg.path(), &url).unwrap().id;
+        }
+        assert!(
+            enqueue_clip_deep_link(
+                cfg.path(),
+                "epizen://clip?kind=note&folder=Clippings&title=Overflow&content=Body",
+            )
+            .is_err()
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = cfg.path().join("clip-inbox").join("pending");
+            assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+            let file = dir.join(format!("{last_id}.json"));
+            assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        }
     }
 }

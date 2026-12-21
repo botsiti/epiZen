@@ -451,7 +451,7 @@ mod tests {
         assert_eq!(settings.last_vault(), None);
 
         settings
-            .set_last_vault(Path::new("/Users/me/Kaizen"))
+            .set_last_vault(Path::new("/vaults/sample-vault"))
             .unwrap();
         settings
             .update(object(
@@ -460,7 +460,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             settings.last_vault(),
-            Some(PathBuf::from("/Users/me/Kaizen"))
+            Some(PathBuf::from("/vaults/sample-vault"))
         );
         assert_eq!(settings.load()["periodic"]["day"]["format"], "DD.MM.YYYY");
 

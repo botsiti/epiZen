@@ -204,7 +204,7 @@ describe('renaming an open note', () => {
 });
 
 describe('remembering the tabs', () => {
-  const VAULT = '/Users/me/Kaizen';
+  const VAULT = '/vaults/sample-vault';
   const notes = new Set([DAY, ALBUM, INBOX]);
   const context = { vault: VAULT, notes };
 

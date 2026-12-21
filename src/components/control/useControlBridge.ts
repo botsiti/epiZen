@@ -20,7 +20,7 @@ function useControlBridge(host: ControlHost) {
     const handle = createControl(() => {
       if (closed) throw new Error('Disconnected');
       return latest.current;
-    }, { control: true, complete: true });
+    }, { control: true });
 
     async function connect() {
       try {

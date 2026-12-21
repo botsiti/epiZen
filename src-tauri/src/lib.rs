@@ -142,6 +142,45 @@ pub(crate) type Shared<'a> = State<'a, SharedVault>;
 pub(crate) type SharedSettings<'a> = State<'a, Arc<Settings>>;
 pub(crate) type SharedAssistant<'a> = State<'a, Arc<assistant::Assistant>>;
 
+pub(crate) fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() == tray::MAIN {
+        Ok(())
+    } else {
+        Err("This action is only available from the main workspace.".to_owned())
+    }
+}
+
+/// Defense-in-depth window-label ACL matching `capabilities/{default,capture,tray}.json`.
+pub(crate) fn is_command_allowed_for_window(window_label: &str, command: &str) -> bool {
+    match window_label {
+        tray::MAIN => true,
+        quick_entry::WINDOW => matches!(
+            command,
+            "get_appearance"
+                | "quick_entry_hide"
+                | "quick_entry_state"
+                | "quick_entry_submit"
+                | "capture_list_pending"
+                | "capture_ack_pending"
+                | "capture_pick_files"
+                | "capture_stage_file"
+                | "capture_discard_batch"
+        ),
+        tray::PANEL => matches!(
+            command,
+            "get_appearance"
+                | "tray_state"
+                | "tray_recording"
+                | "tray_command"
+                | "tray_open_main"
+                | "tray_hide"
+                | "tray_quit"
+                | "quick_entry_show"
+        ),
+        _ => false,
+    }
+}
+
 pub(crate) async fn run_blocking<T: Send + 'static>(
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, String> {
@@ -224,7 +263,8 @@ async fn read_canvas_text(state: Shared<'_>, root: String, path: String) -> Resu
 }
 
 #[tauri::command]
-async fn create_base(state: Shared<'_>, root: String, path: String, text: String) -> Result<(), String> {
+async fn create_base(window: tauri::WebviewWindow, state: Shared<'_>, root: String, path: String, text: String) -> Result<(), String> {
+    require_main_window(&window)?;
     let state = Arc::clone(&*state);
     run_blocking_result(move || {
         let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -236,7 +276,8 @@ async fn create_base(state: Shared<'_>, root: String, path: String, text: String
 }
 
 #[tauri::command]
-async fn write_base(state: Shared<'_>, root: String, path: String, text: String, expected: String) -> Result<(), String> {
+async fn write_base(window: tauri::WebviewWindow, state: Shared<'_>, root: String, path: String, text: String, expected: String) -> Result<(), String> {
+    require_main_window(&window)?;
     let state = Arc::clone(&*state);
     run_blocking_result(move || {
         let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -248,7 +289,8 @@ async fn write_base(state: Shared<'_>, root: String, path: String, text: String,
 }
 
 #[tauri::command]
-async fn write_note_scoped(state: Shared<'_>, root: String, path: String, text: String, expected: String) -> Result<(), String> {
+async fn write_note_scoped(window: tauri::WebviewWindow, state: Shared<'_>, root: String, path: String, text: String, expected: String) -> Result<(), String> {
+    require_main_window(&window)?;
     let state = Arc::clone(&*state);
     run_blocking_result(move || {
         let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -346,10 +388,12 @@ async fn bootstrap_workspace(
 
 #[tauri::command]
 async fn read_vault_notes_binary(
+    window: tauri::WebviewWindow,
     state: Shared<'_>,
     root: String,
     exclude: Option<Vec<String>>,
 ) -> Result<Response, String> {
+    require_main_window(&window)?;
     let state = Arc::clone(&*state);
     run_blocking_result(move || {
         let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -363,7 +407,8 @@ async fn read_vault_notes_binary(
 }
 
 #[tauri::command]
-async fn read_vault_snapshot(state: Shared<'_>, root: String) -> Result<Response, String> {
+async fn read_vault_snapshot(window: tauri::WebviewWindow, state: Shared<'_>, root: String) -> Result<Response, String> {
+    require_main_window(&window)?;
     let state = Arc::clone(&*state);
     run_blocking_result(move || {
         let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -376,7 +421,8 @@ async fn read_vault_snapshot(state: Shared<'_>, root: String) -> Result<Response
 }
 
 #[tauri::command]
-async fn read_all_notes(state: Shared<'_>) -> Result<Vec<NoteText>, String> {
+async fn read_all_notes(window: tauri::WebviewWindow, state: Shared<'_>) -> Result<Vec<NoteText>, String> {
+    require_main_window(&window)?;
     with_vault(state, Vault::read_all_notes).await
 }
 
@@ -582,7 +628,8 @@ async fn capture_mark_failed(
 }
 
 #[tauri::command]
-async fn open_external_url(url: String) -> Result<(), String> {
+async fn open_external_url(window: tauri::WebviewWindow, url: String) -> Result<(), String> {
+    require_main_window(&window)?;
     run_blocking_result(move || {
         let safe = validate_external_url(&url)?;
         if cfg!(feature = "e2e") {
@@ -618,7 +665,8 @@ async fn save_expense_photo(state: Shared<'_>, request: tauri::ipc::Request<'_>)
 }
 
 #[tauri::command]
-async fn create_note(state: Shared<'_>, path: String, text: String, root: Option<String>) -> Result<(), String> {
+async fn create_note(window: tauri::WebviewWindow, state: Shared<'_>, path: String, text: String, root: Option<String>) -> Result<(), String> {
+    require_main_window(&window)?;
     let state = Arc::clone(&*state);
     run_blocking_result(move || {
         let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -629,7 +677,8 @@ async fn create_note(state: Shared<'_>, path: String, text: String, root: Option
 }
 
 #[tauri::command]
-async fn create_folder(state: Shared<'_>, path: String, root: String) -> Result<(), String> {
+async fn create_folder(window: tauri::WebviewWindow, state: Shared<'_>, path: String, root: String) -> Result<(), String> {
+    require_main_window(&window)?;
     let state = Arc::clone(&*state);
     run_blocking_result(move || {
         let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -644,7 +693,8 @@ async fn list_folders(state: Shared<'_>) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-async fn trash_note(state: Shared<'_>, path: String, expected: String, root: Option<String>) -> Result<String, String> {
+async fn trash_note(window: tauri::WebviewWindow, state: Shared<'_>, path: String, expected: String, root: Option<String>) -> Result<String, String> {
+    require_main_window(&window)?;
     let state = Arc::clone(&*state);
     run_blocking_result(move || {
         let guard = state.read().unwrap_or_else(|error| error.into_inner());
@@ -676,6 +726,7 @@ async fn trash_note_with_edits(
 
 #[tauri::command]
 async fn rename_note(
+    window: tauri::WebviewWindow,
     state: Shared<'_>,
     root: String,
     path: String,
@@ -683,6 +734,7 @@ async fn rename_note(
     expected: String,
     edits: Vec<NoteEdit>,
 ) -> Result<(), String> {
+    require_main_window(&window)?;
     let state = Arc::clone(&*state);
     run_blocking_result(move || {
         // Hold `read()` to pin the active vault while `Vault`'s per-path write locks serialize overlapping edits.
@@ -693,19 +745,22 @@ async fn rename_note(
 }
 
 #[tauri::command]
-async fn reveal_note(state: Shared<'_>, path: String) -> Result<(), String> {
+async fn reveal_note(window: tauri::WebviewWindow, state: Shared<'_>, path: String) -> Result<(), String> {
+    require_main_window(&window)?;
     let real = with_vault(state, move |vault| vault.note_path(&path)).await?;
     run_blocking_result(move || reveal_in_finder(real)).await
 }
 
 #[tauri::command]
 async fn write_note(
+    window: tauri::WebviewWindow,
     state: Shared<'_>,
     path: String,
     text: String,
     expected: String,
     root: Option<String>,
 ) -> Result<(), String> {
+    require_main_window(&window)?;
     let state = Arc::clone(&*state);
     run_blocking_result(move || {
         let guard = state.read().unwrap_or_else(|error| error.into_inner());
@@ -857,10 +912,12 @@ async fn get_settings(settings: SharedSettings<'_>) -> Result<Map<String, Value>
 
 #[tauri::command]
 async fn update_settings(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     settings: SharedSettings<'_>,
     patch: Map<String, Value>,
 ) -> Result<Map<String, Value>, String> {
+    require_main_window(&window)?;
     if patch.keys().any(|key| Settings::is_private(key)) {
         return Err("Manage vault locations through the Vaults panel.".to_owned());
     }
@@ -1215,6 +1272,10 @@ pub fn run() {
             #[cfg(feature = "e2e")]
             let test_dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![tray::tray_test_show];
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+                if !is_command_allowed_for_window(invoke.message.webview_ref().label(), invoke.message.command()) {
+                    invoke.resolver.reject("This action is only available from the main workspace.");
+                    return true;
+                }
                 // Hidden tests must not add menu items or alerts to a live session.
                 if background && matches!(invoke.message.command(),
                     "tray_publish" | "prepare_timer_notifications" | "timer_notify" | "quick_entry_publish") {
@@ -1389,5 +1450,55 @@ mod raw_ipc_tests {
         }
         std::thread::sleep(std::time::Duration::from_millis(90));
         assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn isolates_capture_and_tray_windows_from_privileged_commands() {
+        for privileged in [
+            "write_note",
+            "write_note_scoped",
+            "read_all_notes",
+            "read_vault_snapshot",
+            "create_note",
+            "trash_note",
+            "rename_note",
+            "relocate_vault",
+            "open_external_url",
+            "clip_read_clipboard",
+            "clip_commit_note",
+            "update_settings",
+        ] {
+            assert!(is_command_allowed_for_window(tray::MAIN, privileged));
+            assert!(!is_command_allowed_for_window(quick_entry::WINDOW, privileged), "capture must not allow {privileged}");
+            assert!(!is_command_allowed_for_window(tray::PANEL, privileged), "tray must not allow {privileged}");
+            assert!(!is_command_allowed_for_window("unknown", privileged));
+        }
+
+        // Capture window keeps only its staging & quick-entry commands.
+        assert!(is_command_allowed_for_window(quick_entry::WINDOW, "quick_entry_submit"));
+        assert!(is_command_allowed_for_window(quick_entry::WINDOW, "capture_stage_file"));
+        assert!(is_command_allowed_for_window(quick_entry::WINDOW, "get_appearance"));
+        assert!(!is_command_allowed_for_window(quick_entry::WINDOW, "tray_quit"));
+
+        // Tray window keeps only tray_* + quick_entry_show + get_appearance.
+        assert!(is_command_allowed_for_window(tray::PANEL, "tray_state"));
+        assert!(is_command_allowed_for_window(tray::PANEL, "quick_entry_show"));
+        assert!(is_command_allowed_for_window(tray::PANEL, "get_appearance"));
+        assert!(!is_command_allowed_for_window(tray::PANEL, "capture_stage_file"));
+    }
+
+    #[test]
+    fn tauri_conf_enforces_hardened_csp_directives() {
+        let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"].as_str().unwrap();
+        for directive in [
+            "base-uri 'none'",
+            "form-action 'none'",
+            "object-src 'none'",
+            "frame-ancestors 'none'",
+        ] {
+            assert!(csp.contains(directive), "missing CSP directive: {directive}");
+        }
+        assert!(conf["app"]["security"]["devCsp"].as_str().is_some());
     }
 }

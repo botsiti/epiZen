@@ -18,7 +18,7 @@ beforeEach(() => {
 describe('raw binary IPC uploads', () => {
   it('sends Uint8Array directly with ASCII-safe x-epizen-meta for saveExpensePhoto and saveMediaCover', async () => {
     const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
-    await saveExpensePhoto('/Users/bot/Заметки', 'Calendar/Сентябрь.md', bytes, 'Attachments/Фото');
+    await saveExpensePhoto('/vaults/notes-unicode', 'Calendar/Сентябрь.md', bytes, 'Attachments/Фото');
     expect(invokeMock).toHaveBeenCalledTimes(1);
     const [cmd, body, opts] = invokeMock.mock.calls[0] as [string, unknown, { headers: Record<string, string> }];
     expect(cmd).toBe('save_expense_photo');
@@ -26,17 +26,17 @@ describe('raw binary IPC uploads', () => {
     const header = opts.headers['x-epizen-meta']!;
     expect(/^[ -~]+$/.test(header)).toBe(true);
     expect(JSON.parse(decodeURIComponent(header))).toEqual({
-      root: '/Users/bot/Заметки',
+      root: '/vaults/notes-unicode',
       notePath: 'Calendar/Сентябрь.md',
       folder: 'Attachments/Фото',
     });
 
-    await saveMediaCover('/Users/bot/Vault', 'Rating/kino/_attachments/Cover #1.jpg', bytes);
+    await saveMediaCover('/vaults/sample-vault', 'Rating/kino/_attachments/Cover #1.jpg', bytes);
     const [coverCmd, coverBody, coverOpts] = invokeMock.mock.calls[1] as [string, unknown, { headers: Record<string, string> }];
     expect(coverCmd).toBe('save_media_cover');
     expect(coverBody).toBe(bytes);
     expect(JSON.parse(decodeURIComponent(coverOpts.headers['x-epizen-meta']!))).toEqual({
-      root: '/Users/bot/Vault',
+      root: '/vaults/sample-vault',
       path: 'Rating/kino/_attachments/Cover #1.jpg',
     });
   });

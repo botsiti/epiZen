@@ -1919,7 +1919,9 @@ export function App() {
       onMenuBarChange={handleMenuBarChange}
     />
     <ControlBridge host={{
-      root: status.root, get timer() { return timer.getApi(); }, enabled: plugins.timer, settings: () => openSettingsSection('timer'),
+      root: status.root, get timer() { return timer.getApi(); }, enabled: plugins.timer,
+      allowComplete: settings.controlAllowComplete === true,
+      settings: () => openSettingsSection('timer'),
       notes: plugins.periodic ? {
         zone: calendarTimeZone, hidden: importRules.calendarOnlyCategories ?? [], editing: editingPath,
         path: (period, date) => periodicNotes.get(periodKey(period, date)),

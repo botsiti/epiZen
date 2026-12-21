@@ -65,12 +65,13 @@ describe('ClipReviewDialog', () => {
     });
   });
 
-  it('loads clipboard content for source=clipboard Library clips, locks Rating folder, and supports reload', async () => {
+  it('focuses Discard on mount so stray Enter/Space never saves and requires explicit Paste from clipboard', async () => {
     const user = userEvent.setup();
     const onReadClipboard = vi.fn<() => Promise<string | undefined>>()
       .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce('---\nAuthor: Frank Herbert\n---\n\n# Dune\n');
     const onSave = vi.fn(() => Promise.resolve());
+    const onDiscard = vi.fn();
 
     render(
       <ClipReviewDialog
@@ -79,7 +80,7 @@ describe('ClipReviewDialog', () => {
         files={FILES}
         onReadClipboard={onReadClipboard}
         onSave={onSave}
-        onDiscard={vi.fn()}
+        onDiscard={onDiscard}
       />,
     );
 
@@ -87,9 +88,18 @@ describe('ClipReviewDialog', () => {
     expect(screen.getByTestId('clip-review-folder')).toHaveValue('Rating/books');
     expect(screen.getByTestId('clip-review-folder')).toHaveAttribute('readonly');
 
+    // Initial focus lands on Discard (never on Save note) and clipboard is NOT read automatically.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('clip-review-discard')));
+    expect(onReadClipboard).not.toHaveBeenCalled();
+    expect(screen.getByTestId('clip-review-clipboard-prompt')).toBeInTheDocument();
+    expect(screen.getByTestId('clip-review-save')).toBeDisabled();
+
+    // First explicit click reads empty clipboard.
+    await user.click(screen.getByTestId('clip-review-reload-clipboard'));
     await waitFor(() => expect(screen.getByTestId('clip-review-clipboard-empty')).toBeInTheDocument());
     expect(screen.getByTestId('clip-review-save')).toBeDisabled();
 
+    // Second click loads clipboard content and enables Save.
     await user.click(screen.getByTestId('clip-review-reload-clipboard'));
 
     await waitFor(() =>
@@ -100,6 +110,28 @@ describe('ClipReviewDialog', () => {
 
     await user.click(screen.getByTestId('clip-review-save'));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not save when pressing Enter or Space immediately on mount of an inline clip', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn(() => Promise.resolve());
+    const onDiscard = vi.fn();
+
+    render(
+      <ClipReviewDialog
+        clip={INLINE_NOTE}
+        vaultName="Demo"
+        files={FILES}
+        onReadClipboard={() => Promise.resolve(undefined)}
+        onSave={onSave}
+        onDiscard={onDiscard}
+      />,
+    );
+
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('clip-review-discard')));
+    await user.keyboard('{Enter}');
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onDiscard).toHaveBeenCalledTimes(1);
   });
 
   it('discards on Escape without saving and blocks invalid note folder edits', async () => {

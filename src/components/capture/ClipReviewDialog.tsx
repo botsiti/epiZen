@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { PendingClipRequest, VaultFile } from '../../lib/api';
 import {
   formatClipBytes,
@@ -48,9 +48,7 @@ export function ClipReviewDialog({
   const [title, setTitle] = useState(clip.title);
   const [folder, setFolder] = useState(() => resolveClipDestinationFolder(clip, defaultNoteFolder));
   const [content, setContent] = useState(clip.source === 'inline' ? (clip.content ?? '') : '');
-  const [clipboardState, setClipboardState] = useState<'idle' | 'loading' | 'loaded' | 'empty' | 'error'>(
-    clip.source === 'clipboard' ? 'loading' : 'idle',
-  );
+  const [clipboardState, setClipboardState] = useState<'idle' | 'loading' | 'loaded' | 'empty' | 'error'>('idle');
   const [clipboardError, setClipboardError] = useState<string>();
   const [localError, setLocalError] = useState<string>();
   const contentRef = useRef<HTMLTextAreaElement>(null);
@@ -73,28 +71,6 @@ export function ClipReviewDialog({
     }
   }, [onReadClipboard]);
 
-  useEffect(() => {
-    if (clip.source !== 'clipboard') return;
-    let active = true;
-    void onReadClipboard().then(
-      (text) => {
-        if (!active) return;
-        if (text && text.trim()) {
-          setContent(text);
-          setClipboardState('loaded');
-        } else {
-          setClipboardState('empty');
-        }
-      },
-      (err: unknown) => {
-        if (!active) return;
-        setClipboardState('error');
-        setClipboardError(err instanceof Error ? err.message : String(err));
-      },
-    );
-    return () => { active = false; };
-  }, [clip.id, clip.source, onReadClipboard]);
-
   const existingNotePaths = useMemo(
     () => new Set(files.filter((file) => file.kind === 'note').map((file) => file.path)),
     [files],
@@ -116,13 +92,22 @@ export function ClipReviewDialog({
   const contentEmpty = !content.trim();
   const host = useMemo(() => formatClipHost(clip.url), [clip.url]);
 
+  const reservedRootAgents =
+    !isLibrary &&
+    folderCheck.ok &&
+    folderCheck.folder === '' &&
+    titleCheck.ok &&
+    titleCheck.stem.toLowerCase() === 'agents';
+
   const validationError = !titleCheck.ok
     ? titleCheck.error
     : !folderCheck.ok
       ? folderCheck.error
-      : contentTooLarge
-        ? `Clip content exceeds the ${MAX_CLIP_CONTENT_BYTES / 1024} KB limit.`
-        : undefined;
+      : reservedRootAgents
+        ? 'Cannot save a clip directly to vault-root AGENTS.md. Choose a subfolder or another title.'
+        : contentTooLarge
+          ? `Clip content exceeds the ${MAX_CLIP_CONTENT_BYTES / 1024} KB limit.`
+          : undefined;
 
   const canSave = !busy && !validationError && !contentEmpty && clipboardState !== 'loading';
 
@@ -227,7 +212,11 @@ export function ClipReviewDialog({
               disabled={busy || clipboardState === 'loading'}
               onClick={() => void loadClipboard()}
             >
-              {clipboardState === 'loading' ? 'Reading clipboard…' : 'Reload clipboard'}
+              {clipboardState === 'loading'
+                ? 'Reading clipboard…'
+                : clipboardState === 'idle'
+                  ? 'Paste from clipboard'
+                  : 'Reload clipboard'}
             </button>
           )}
         </div>
@@ -239,15 +228,21 @@ export function ClipReviewDialog({
           value={content}
           onChange={(event) => {
             setContent(event.target.value);
-            if (clipboardState === 'empty') setClipboardState('loaded');
+            if (clipboardState === 'empty' || clipboardState === 'idle') setClipboardState('loaded');
           }}
           placeholder={
             clip.source === 'clipboard'
-              ? 'Clipboard was empty — paste Markdown here or click Reload clipboard.'
+              ? 'Click Paste from clipboard to inspect clipboard text before saving, or paste Markdown here.'
               : 'Markdown content'
           }
           disabled={busy}
         />
+
+        {clip.source === 'clipboard' && clipboardState === 'idle' && !content && !shownError && (
+          <p className="clip-review-hint" data-testid="clip-review-clipboard-prompt">
+            Clipboard is not read automatically. Click Paste from clipboard to inspect it before saving.
+          </p>
+        )}
 
         {clip.source === 'clipboard' && clipboardState === 'empty' && !shownError && (
           <p className="clip-review-hint" data-testid="clip-review-clipboard-empty">
@@ -270,6 +265,7 @@ export function ClipReviewDialog({
               type="button"
               className="quiet-button"
               data-testid="clip-review-discard"
+              data-initial-focus=""
               disabled={busy}
               onClick={onDiscard}
             >
@@ -279,7 +275,6 @@ export function ClipReviewDialog({
               type="button"
               className="quick-entry-save"
               data-testid="clip-review-save"
-              data-initial-focus=""
               disabled={!canSave}
               onClick={submit}
             >

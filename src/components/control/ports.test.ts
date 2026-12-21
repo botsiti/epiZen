@@ -36,3 +36,10 @@ it('distinguishes rest from offered breaks and requires a deliberate reset', () 
   expect(timerCommand({ action: 'reset', held: 1999 }, 'idle')).toBeUndefined();
   expect(timerCommand({ action: 'reset', held: 2000 }, 'idle')).toBe('resetCycle');
 });
+it('defaults task completion writes to locked unless host.allowComplete is explicitly enabled', async () => {
+  const { host } = fixture();
+  const locked = createControl(() => host, { control: true });
+  expect(await locked('snapshot', { version: 1 })).toMatchObject({ control: true, complete: false });
+  const unlocked = createControl(() => ({ ...host, allowComplete: true }), { control: true });
+  expect(await unlocked('snapshot', { version: 1 })).toMatchObject({ control: true, complete: true });
+});

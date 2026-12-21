@@ -51,7 +51,8 @@ fn pick_folder(app: &AppHandle, title: &str) -> Result<Option<PathBuf>, String> 
 }
 
 #[tauri::command]
-pub(crate) async fn pick_vault(app: AppHandle, state: Shared<'_>, settings: SharedSettings<'_>) -> Result<Option<VaultStatus>, String> {
+pub(crate) async fn pick_vault(window: tauri::WebviewWindow, app: AppHandle, state: Shared<'_>, settings: SharedSettings<'_>) -> Result<Option<VaultStatus>, String> {
+    crate::require_main_window(&window)?;
     let state = Arc::clone(&*state);
     let settings = Arc::clone(&*settings);
     run_blocking_result(move || {
@@ -66,7 +67,8 @@ pub(crate) async fn pick_vault(app: AppHandle, state: Shared<'_>, settings: Shar
 }
 
 #[tauri::command]
-pub(crate) async fn open_recent_vault(app: AppHandle, state: Shared<'_>, settings: SharedSettings<'_>, root: String) -> Result<VaultStatus, String> {
+pub(crate) async fn open_recent_vault(window: tauri::WebviewWindow, app: AppHandle, state: Shared<'_>, settings: SharedSettings<'_>, root: String) -> Result<VaultStatus, String> {
+    crate::require_main_window(&window)?;
     let state = Arc::clone(&*state);
     let settings = Arc::clone(&*settings);
     run_blocking_result(move || {
@@ -97,7 +99,8 @@ fn activate(state: &mut VaultState, settings: &Settings, vault: Vault) -> Result
 }
 
 #[tauri::command]
-pub(crate) async fn create_vault(app: AppHandle, state: Shared<'_>, settings: SharedSettings<'_>, name: String) -> Result<Option<VaultStatus>, String> {
+pub(crate) async fn create_vault(window: tauri::WebviewWindow, app: AppHandle, state: Shared<'_>, settings: SharedSettings<'_>, name: String) -> Result<Option<VaultStatus>, String> {
+    crate::require_main_window(&window)?;
     let state = Arc::clone(&*state);
     let settings = Arc::clone(&*settings);
     run_blocking_result(move || {
@@ -128,8 +131,9 @@ fn known_folder(root: &str) -> Result<Vault, String> {
 
 #[tauri::command]
 pub(crate) async fn relocate_vault(
-    app: AppHandle, state: Shared<'_>, settings: SharedSettings<'_>, root: String, name: Option<String>,
+    window: tauri::WebviewWindow, app: AppHandle, state: Shared<'_>, settings: SharedSettings<'_>, root: String, name: Option<String>,
 ) -> Result<bool, String> {
+    crate::require_main_window(&window)?;
     let state = Arc::clone(&*state);
     let settings = Arc::clone(&*settings);
     run_blocking_result(move || {
