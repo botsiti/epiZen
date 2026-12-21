@@ -1352,7 +1352,7 @@ fn copy_metadata(from: &Path, to: &Path, file: &fs::File) -> io::Result<()> {
 }
 
 /// Atomically move only when the destination does not exist.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
@@ -1366,18 +1366,79 @@ fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    const RENAME_NOREPLACE: libc::c_uint = 1;
+    let from_c = CString::new(from.as_os_str().as_bytes())?;
+    let to_c = CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both paths are NUL-terminated and live for the duration of the syscall.
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from_c.as_ptr(),
+            libc::AT_FDCWD,
+            to_c.as_ptr(),
+            RENAME_NOREPLACE,
+        )
+    };
+    if rc == 0 {
+        return Ok(());
+    }
+    let err = io::Error::last_os_error();
+    match err.raw_os_error() {
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => rename_exclusive_fallback(from, to),
+        _ => Err(err),
+    }
+}
+
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+fn rename_exclusive_fallback(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::hard_link(from, to) {
+        Ok(()) => {
+            if let Err(err) = fs::remove_file(from) {
+                let _ = fs::remove_file(to);
+                return Err(err);
+            }
+            Ok(())
+        }
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Err(err),
+        Err(err)
+            if matches!(
+                err.raw_os_error(),
+                Some(libc::EPERM | libc::EACCES | libc::EOPNOTSUPP | libc::EXDEV | libc::ENOSYS)
+            ) =>
+        {
+            if fs::symlink_metadata(to).is_ok() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "destination already exists",
+                ));
+            }
+            fs::rename(from, to)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android",
+    target_os = "linux"
+)))]
 fn rename_exclusive(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
-        "Renaming notes requires macOS.",
+        "Renaming notes requires macOS, iOS, Android, or Linux.",
     ))
 }
 
-/// Trades the two paths' files in one step (macOS `renamex_np` with `RENAME_SWAP`). A volume
-/// that can't (exFAT, FAT, some network shares) gets no weaker way to save: the save fails and
-/// says why, and the note is left as it is.
-#[cfg(target_os = "macos")]
+/// Trades the two paths' files in one step (Darwin `renamex_np` with `RENAME_SWAP` on macOS/iOS,
+/// `renameat2(RENAME_EXCHANGE)` with rollback-safe backup swap fallback on Android/Linux).
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn swap(a: &Path, b: &Path) -> io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
@@ -1399,11 +1460,82 @@ fn swap(a: &Path, b: &Path) -> io::Result<()> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn swap(a: &Path, b: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    const RENAME_EXCHANGE: libc::c_uint = 2;
+    let (from, to) = (
+        CString::new(a.as_os_str().as_bytes())?,
+        CString::new(b.as_os_str().as_bytes())?,
+    );
+    // SAFETY: both are valid NUL-terminated paths that outlive the syscall.
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            RENAME_EXCHANGE,
+        )
+    };
+    if rc == 0 {
+        return Ok(());
+    }
+    let err = io::Error::last_os_error();
+    match err.raw_os_error() {
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => swap_fallback(a, b),
+        _ => Err(err),
+    }
+}
+
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+fn swap_fallback(a: &Path, b: &Path) -> io::Result<()> {
+    static SWAPS: AtomicU64 = AtomicU64::new(0);
+    let parent = b.parent().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "swap target has no parent directory")
+    })?;
+    let raw_name = b
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("note");
+    let mut base_end = raw_name.len().min(180);
+    while base_end > 0 && !raw_name.is_char_boundary(base_end) {
+        base_end -= 1;
+    }
+    let base_name = &raw_name[..base_end];
+    let pid = std::process::id();
+    let backup = loop {
+        let seq = SWAPS.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".{base_name}.epizen-swap-{pid}-{seq}.tmp"));
+        if fs::symlink_metadata(&candidate).is_err() {
+            break candidate;
+        }
+    };
+    fs::rename(b, &backup)?;
+    if let Err(err) = fs::rename(a, b) {
+        let _ = fs::rename(&backup, b);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&backup, a) {
+        let _ = fs::rename(b, a);
+        let _ = fs::rename(&backup, b);
+        return Err(err);
+    }
+    Ok(())
+}
+
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android",
+    target_os = "linux"
+)))]
 fn swap(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
-        "Epizen saves notes only on macOS, where it can swap files in one step",
+        "Epizen saves notes only on macOS, iOS, Android, or Linux.",
     ))
 }
 
@@ -2898,5 +3030,41 @@ mod tests {
 
         // Unicode NFC + case-folded lock key equality.
         assert_eq!(normalize_lock_key("Notes/Cafe\u{0301}.md"), normalize_lock_key("notes/caf\u{00e9}.md"));
+    }
+
+    #[test]
+    fn non_macos_swap_and_rename_exclusive_fallbacks_preserve_round_trip_and_non_clobber() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.md");
+        let b = dir.path().join("b.md");
+        fs::write(&a, "version-new").unwrap();
+        fs::write(&b, "version-old").unwrap();
+
+        // swap_fallback exchanges the contents of both files cleanly without leaving temp files.
+        swap_fallback(&a, &b).unwrap();
+        assert_eq!(fs::read_to_string(&a).unwrap(), "version-old");
+        assert_eq!(fs::read_to_string(&b).unwrap(), "version-new");
+        let leftovers: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".epizen-swap-"))
+            .collect();
+        assert!(leftovers.is_empty(), "swap_fallback must not leave backup temp files");
+
+        // rename_exclusive_fallback refuses to clobber an existing destination.
+        let src = dir.path().join("src.md");
+        let dst = dir.path().join("dst.md");
+        fs::write(&src, "from-src").unwrap();
+        fs::write(&dst, "existing-dst").unwrap();
+        let err = rename_exclusive_fallback(&src, &dst).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&src).unwrap(), "from-src");
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "existing-dst");
+
+        // rename_exclusive_fallback moves cleanly when destination does not exist.
+        let fresh = dir.path().join("fresh.md");
+        rename_exclusive_fallback(&src, &fresh).unwrap();
+        assert!(!src.exists());
+        assert_eq!(fs::read_to_string(&fresh).unwrap(), "from-src");
     }
 }

@@ -119,17 +119,11 @@ pub fn is_allowed_mobile_vault_path(candidate: &Path, locations: &[MobileVaultLo
     locations.iter().any(|loc| loc.path == normalized)
 }
 
-/// Seeds a minimal starter vault only when the directory contains no Markdown notes yet.
+/// Seeds a minimal starter vault only when the directory is completely empty.
+/// Uses `create_new(true)` so seeding can never overwrite an existing file even under races.
 pub fn seed_starter_vault(dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|err| format!("Couldn’t prepare vault folder: {err}"))?;
-    let has_notes = fs::read_dir(dir)
-        .map_err(|err| format!("Couldn’t inspect vault folder: {err}"))?
-        .filter_map(Result::ok)
-        .any(|entry| {
-            let path = entry.path();
-            path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("md")
-        });
-    if has_notes {
+    if dir_has_any_entry_recursive(dir)? {
         return Ok(());
     }
 
@@ -142,16 +136,44 @@ pub fn seed_starter_vault(dir: &Path) -> Result<(), String> {
     let welcome = format!(
         "---\ntitle: Welcome to Epizen\n---\n\n# Welcome to Epizen Mobile\n\nPlain Markdown notes, daily planning, habits, and Git sync in one calm workspace.\n\n- Open [[{today}]] for today’s daily note\n- Connect a GitHub repository or choose an iCloud Drive / local folder in Vault Sync\n"
     );
-    fs::write(dir.join("Welcome.md"), welcome).map_err(|err| err.to_string())?;
+    write_starter_file(&dir.join("Welcome.md"), &welcome)?;
 
     let daily = format!(
         "---\ndate: {today}\nperiod: {month}\nyear: {year}\nsummary: Calm planning on mobile\n---\n\n# {today}\n\n## Focus\n\n- [ ] Review priorities for today\n- [ ] Capture one quick note\n- [x] Set up Epizen Mobile\n\n## Notes\n\nReady for calm daily planning and writing.\n"
     );
-    fs::write(dir.join(format!("{today}.md")), daily).map_err(|err| err.to_string())?;
+    write_starter_file(&dir.join(format!("{today}.md")), &daily)?;
 
     let habit = "---\ntype: habit\nfrequency: daily\n---\n\n# Daily Reading\n\nRead 20 pages each day.\n";
-    fs::write(habits_dir.join("Daily Reading.md"), habit).map_err(|err| err.to_string())?;
+    write_starter_file(&habits_dir.join("Daily Reading.md"), habit)?;
     Ok(())
+}
+
+fn dir_has_any_entry_recursive(dir: &Path) -> Result<bool, String> {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        for entry in
+            fs::read_dir(&current).map_err(|err| format!("Couldn’t inspect vault folder: {err}"))?
+        {
+            let entry = entry.map_err(|err| format!("Couldn’t inspect vault folder: {err}"))?;
+            let path = entry.path();
+            if path.is_dir() || path.is_file() || path.is_symlink() {
+                return Ok(true);
+            }
+            stack.push(path);
+        }
+    }
+    Ok(false)
+}
+
+fn write_starter_file(path: &Path, content: &str) -> Result<(), String> {
+    use std::io::Write;
+    match fs::OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut file) => file
+            .write_all(content.as_bytes())
+            .map_err(|err| err.to_string()),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 fn today_iso_date() -> String {
@@ -159,6 +181,20 @@ fn today_iso_date() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
+    #[cfg(unix)]
+    {
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        let t = secs as libc::time_t;
+        // SAFETY: `t` and `tm` are valid stack values and `localtime_r` is thread-safe.
+        if !unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+            return format!(
+                "{:04}-{:02}-{:02}",
+                tm.tm_year + 1900,
+                tm.tm_mon + 1,
+                tm.tm_mday
+            );
+        }
+    }
     let days = secs.div_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
     format!("{year:04}-{month:02}-{day:02}")
@@ -471,5 +507,29 @@ mod tests {
             fs::read_to_string(vault_dir.join("Welcome.md")).unwrap(),
             "Custom user text"
         );
+    }
+
+    #[test]
+    fn seed_starter_vault_skips_nested_existing_habit_without_overwriting_or_creating_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("SubfolderOnlyVault");
+        let habits_dir = vault_dir.join("Habits");
+        fs::create_dir_all(&habits_dir).unwrap();
+        let custom_habit = "---\ntype: habit\nhabit_id: reading-42\n---\n\n# Custom Reading Log\n";
+        fs::write(habits_dir.join("Daily Reading.md"), custom_habit).unwrap();
+
+        seed_starter_vault(&vault_dir).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(habits_dir.join("Daily Reading.md")).unwrap(),
+            custom_habit
+        );
+        assert!(!vault_dir.join("Welcome.md").exists());
+        let top_entries: Vec<_> = fs::read_dir(&vault_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(top_entries, vec!["Habits".to_owned()]);
     }
 }

@@ -11,6 +11,11 @@ function isNarrowViewport(): boolean {
   return window.innerWidth > 0 && window.innerWidth < MOBILE_BREAKPOINT_PX;
 }
 
+function isCoarsePointer(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(pointer: coarse)').matches;
+}
+
 export interface MobileModeState {
   isNativeMobile: boolean;
   isNarrow: boolean;
@@ -18,12 +23,14 @@ export interface MobileModeState {
 }
 
 /**
- * Activates the touch-first Mobile Shell on native iOS/Android Tauri targets
- * or narrow mobile viewports (< 768px), leaving desktop >= 768px untouched.
+ * Activates the touch-first Mobile Shell strictly on native iOS/Android Tauri targets
+ * or narrow touch viewports (< 768px with coarse pointer), so narrow macOS desktop
+ * windows (720–767px, fine pointer) are never hijacked out of the desktop workspace.
  */
 export function useMobileMode(): MobileModeState {
   const [isNativeMobile, setIsNativeMobile] = useState(false);
   const [isNarrow, setIsNarrow] = useState<boolean>(isNarrowViewport);
+  const [pointerIsCoarse, setPointerIsCoarse] = useState<boolean>(isCoarsePointer);
 
   useEffect(() => {
     let active = true;
@@ -41,19 +48,29 @@ export function useMobileMode(): MobileModeState {
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT_PX - 1}px)`);
-    const update = () => setIsNarrow(mql.matches);
-    update();
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', update);
-      return () => mql.removeEventListener('change', update);
+    const widthMql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT_PX - 1}px)`);
+    const pointerMql = window.matchMedia('(pointer: coarse)');
+    const updateWidth = () => setIsNarrow(widthMql.matches);
+    const updatePointer = () => setPointerIsCoarse(pointerMql.matches);
+    updateWidth();
+    updatePointer();
+    const cleanups: (() => void)[] = [];
+    if (typeof widthMql.addEventListener === 'function') {
+      widthMql.addEventListener('change', updateWidth);
+      cleanups.push(() => widthMql.removeEventListener('change', updateWidth));
     }
-    return undefined;
+    if (typeof pointerMql.addEventListener === 'function') {
+      pointerMql.addEventListener('change', updatePointer);
+      cleanups.push(() => pointerMql.removeEventListener('change', updatePointer));
+    }
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
   }, []);
 
   return {
     isNativeMobile,
     isNarrow,
-    isMobileShell: isNativeMobile || isNarrow,
+    isMobileShell: isNativeMobile || (isNarrow && pointerIsCoarse),
   };
 }

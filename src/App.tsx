@@ -77,7 +77,7 @@ const LibraryView = lazy(() => import('./components/library/LibraryView').then((
 import { useLibraryFilters } from './components/library/useLibraryFilters';
 import type { PeriodicSpec } from './components/periodic/types';
 import { MissingNote, NoVault, Problem, Unsaved } from './components/Screens';
-import { MobileShell } from './components/mobile/MobileShell';
+const MobileShell = lazy(() => import('./components/mobile/MobileShell').then((m) => ({ default: m.MobileShell })));
 import type { MobileModuleId } from './components/mobile/MobileMoreDrawer';
 import type { MobilePeriod } from './components/mobile/MobilePeriodicView';
 import { useMobileMode } from './components/mobile/useMobileMode';
@@ -1044,7 +1044,7 @@ export function App() {
       const target = prev.tabs[Math.min(at, prev.tabs.length - 1)];
       return target ? activate(prev, target.id) : prev;
     }),
-  }, status?.state === 'open' && !setup && !fileBusy, fileKeys);
+  }, status?.state === 'open' && !setup && !fileBusy && !mobileMode.isMobileShell, fileKeys);
   // A link to a missing day, week or month creates that note, like the calendar; any other
   // missing note is only explained, never created.
   const openLink = useCallback(
@@ -2831,26 +2831,28 @@ export function App() {
       },
     }}>
     <PluginDisplayProvider value={pluginDisplay}><CategoryColors.Provider value={taskColor}>{mobileMode.isMobileShell ? (
-      <MobileShell
-        vaultName={status.name}
-        isNativeMobile={mobileMode.isNativeMobile}
-        files={files}
-        texts={texts}
-        habits={mobileHabits}
-        linkTargets={linkTargets}
-        resolvePeriodicPath={resolveMobilePeriodicPath}
-        onSavePeriodicNote={handleMobileSavePeriodic}
-        onSaveNote={handleMobileSaveNote}
-        onCreateNote={handleMobileCreateNote}
-        onOpenModuleView={handleMobileOpenModule}
-        onVaultChanged={(next) => {
-          setStatus(next);
-          void refresh();
-        }}
-        onSynced={() => void refresh()}
-        activeModuleTitle={view.kind === 'home' ? undefined : `${view.kind[0]?.toUpperCase() ?? ''}${view.kind.slice(1)}`}
-        featureContent={<AutosaveRecovery value={onAutosaveRecover}>{workspaceMainContent}</AutosaveRecovery>}
-      />
+      <Suspense fallback={null}>
+        <MobileShell
+          vaultName={status.name}
+          isNativeMobile={mobileMode.isNativeMobile}
+          files={files}
+          texts={texts}
+          habits={mobileHabits}
+          linkTargets={linkTargets}
+          resolvePeriodicPath={resolveMobilePeriodicPath}
+          onSavePeriodicNote={handleMobileSavePeriodic}
+          onSaveNote={handleMobileSaveNote}
+          onCreateNote={handleMobileCreateNote}
+          onOpenModuleView={handleMobileOpenModule}
+          onVaultChanged={(next) => {
+            setStatus(next);
+            void refresh();
+          }}
+          onSynced={() => void refresh()}
+          activeModuleTitle={view.kind === 'home' ? undefined : `${view.kind[0]?.toUpperCase() ?? ''}${view.kind.slice(1)}`}
+          featureContent={<AutosaveRecovery value={onAutosaveRecover}>{workspaceMainContent}</AutosaveRecovery>}
+        />
+      </Suspense>
     ) : (<div className={['app', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
       onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
