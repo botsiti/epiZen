@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createNote, onAgentRequest, replyToAgent, startAgentAccess, stopAgentAccess, writeNote } from '../../lib/api';
+import { createNote, onAgentRequest, readNote, replyToAgent, startAgentAccess, stopAgentAccess, writeNote } from '../../lib/api';
+import { isNotePathBusy, noteDraftState, serializeByPath } from '../../lib/saving';
 import { AGENT_INSTRUCTIONS_PATH, canWriteDefaultAgentsMd, classifyAgentInstructions, defaultVaultAgentsMd, type AgentInstructionsStatus } from '../../lib/connector/agentInstructions';
 import { buildClientSnippet, CLIENT_IDS, type ClientId, type ConnectorProfile } from '../../lib/connector/clientSnippets';
 import { createSession, type Access, type Review } from '../../lib/connector/session';
@@ -25,6 +26,8 @@ interface Controls {
   modeChange: (mode: Access) => void;
   liveControl: boolean;
   liveControlChange: (allowed: boolean) => void;
+  includeAgentInstructions: boolean;
+  includeAgentInstructionsChange: (allowed: boolean) => void;
   enabled: boolean;
   busy: boolean;
   connect: () => void;
@@ -49,6 +52,7 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
   const link = useRef<Connection>(undefined);
   const [mode, setMode] = useState<Access>('read');
   const [liveControl, setLiveControl] = useState(false);
+  const [includeAgentInstructions, setIncludeAgentInstructions] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [proposal, setProposal] = useState<Review>();
@@ -70,7 +74,7 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
     if (link.current || busy) return;
     setBusy(true); setError(undefined); setCheckResult(undefined);
     const scope = crypto.randomUUID();
-    const session = createSession(agentPorts(() => current.current, setProposal), mode, { liveControl });
+    const session = createSession(agentPorts(() => current.current, setProposal), mode, { liveControl, includeAgentInstructions });
     const connection: Connection = { scope, session };
     link.current = connection;
     try {
@@ -136,26 +140,45 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
   const agentsMdStatus = classifyAgentInstructions(host.context.texts.get(AGENT_INSTRUCTIONS_PATH));
   const writeAgentsMd = async (forceOverwriteCustom = false) => {
     if (agentsMdBusy) return;
-    const activeHost = current.current;
-    const existing = activeHost.context.texts.get(AGENT_INSTRUCTIONS_PATH);
-    const guard = canWriteDefaultAgentsMd(existing, forceOverwriteCustom);
-    if (!guard.allowed) {
-      setAgentsMdNote(guard.reason);
+    if (isNotePathBusy(AGENT_INSTRUCTIONS_PATH)) {
+      setAgentsMdNote('Finish editing AGENTS.md before updating it.');
       return;
     }
+    const activeHost = current.current;
+    const root = activeHost.context.root;
     setAgentsMdBusy(true);
     setAgentsMdNote(undefined);
-    const root = activeHost.context.root;
-    const template = defaultVaultAgentsMd(root.split('/').at(-1));
     try {
-      if (existing === undefined) {
-        await createNote(AGENT_INSTRUCTIONS_PATH, template, root);
-        activeHost.upsertFile?.({ path: AGENT_INSTRUCTIONS_PATH, kind: 'note' }, template);
-      } else {
-        await writeNote(AGENT_INSTRUCTIONS_PATH, template, existing, root);
-      }
-      activeHost.saved(AGENT_INSTRUCTIONS_PATH, template);
-      setAgentsMdNote(existing === undefined ? 'Created vault-root AGENTS.md.' : 'Restored default AGENTS.md.');
+      await serializeByPath(root, AGENT_INSTRUCTIONS_PATH, async () => {
+        if (noteDraftState(AGENT_INSTRUCTIONS_PATH)) {
+          setAgentsMdNote('Finish editing AGENTS.md before updating it.');
+          return;
+        }
+        let existing: string | undefined;
+        try {
+          existing = await readNote(AGENT_INSTRUCTIONS_PATH, root);
+        } catch (readErr: unknown) {
+          const msg = reason(readErr);
+          if (!/not found|no such file|does not exist|enoent|missing/i.test(msg)) {
+            throw readErr;
+          }
+          existing = undefined;
+        }
+        const guard = canWriteDefaultAgentsMd(existing, forceOverwriteCustom);
+        if (!guard.allowed) {
+          setAgentsMdNote(guard.reason);
+          return;
+        }
+        const template = defaultVaultAgentsMd(root.split('/').at(-1));
+        if (existing === undefined) {
+          await createNote(AGENT_INSTRUCTIONS_PATH, template, root);
+          activeHost.upsertFile?.({ path: AGENT_INSTRUCTIONS_PATH, kind: 'note' }, template);
+        } else {
+          await writeNote(AGENT_INSTRUCTIONS_PATH, template, existing, root);
+        }
+        activeHost.saved(AGENT_INSTRUCTIONS_PATH, template);
+        setAgentsMdNote(existing === undefined ? 'Created vault-root AGENTS.md.' : 'Restored default AGENTS.md.');
+      });
     } catch (e) {
       setAgentsMdNote(reason(e));
     } finally {
@@ -175,6 +198,8 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
     modeChange: setMode,
     liveControl,
     liveControlChange: setLiveControl,
+    includeAgentInstructions,
+    includeAgentInstructionsChange: setIncludeAgentInstructions,
     testConnection: () => void handlers.current.testConnection(),
     checkResult,
     agentsMdStatus,
@@ -188,7 +213,7 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
     disconnect: triggerDisconnect,
     proposal,
     resolve: triggerResolve,
-  }), [vaultLabel, mode, liveControl, checkResult, agentsMdStatus, agentsMdBusy, agentsMdNote, triggerWriteAgentsMd, enabled, busy, error, triggerConnect, triggerDisconnect, proposal, triggerResolve]);
+  }), [vaultLabel, mode, liveControl, includeAgentInstructions, checkResult, agentsMdStatus, agentsMdBusy, agentsMdNote, triggerWriteAgentsMd, enabled, busy, error, triggerConnect, triggerDisconnect, proposal, triggerResolve]);
   return <AccessContext value={controls}>{children}</AccessContext>;
 }
 
@@ -227,7 +252,7 @@ export function AgentAccess() {
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
 
   if (!controls) return <p>Open a vault to connect a local agent.</p>;
-  const { name, enabled, mode, liveControl, busy, error, proposal, resolve, checkResult, agentsMdStatus, agentsMdBusy, agentsMdNote } = controls;
+  const { name, enabled, mode, liveControl, includeAgentInstructions, busy, error, proposal, resolve, checkResult, agentsMdStatus, agentsMdBusy, agentsMdNote } = controls;
   const agentsStatusLabel = agentsMdStatus === 'custom'
     ? 'Present (custom)'
     : agentsMdStatus === 'managed'
@@ -290,7 +315,16 @@ export function AgentAccess() {
       <button className="primary-button" type="button" disabled={busy} onClick={() => resolve(true)}>Apply</button>
     </section>}
     <h3>Vault instructions (AGENTS.md)</h3>
-    <p>Optional vault-root <code>AGENTS.md</code> auto-loaded on compact MCP overview calls (bounded to 8 KiB) so agents follow your vault’s Markdown conventions.</p>
+    <p>Optional vault-root <code>AGENTS.md</code> shared on opt-in with connected agents as untrusted convention data (bounded to 8 KiB). Agent edits to <code>AGENTS.md</code> always require review.</p>
+    <label className="agent-access-toggle">
+      <input
+        type="checkbox"
+        disabled={busy || enabled}
+        checked={includeAgentInstructions}
+        onChange={e => controls.includeAgentInstructionsChange(e.target.checked)}
+      />
+      <span>Share AGENTS.md with connected agents</span>
+    </label>
     <div className="preferences-card agent-instructions-card">
       <div>
         <strong>AGENTS.md</strong>
