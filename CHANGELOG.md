@@ -3,6 +3,26 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.34.0 — 2026-12-21
+
+Introduces the Wisdom Layer across Markdown, graph navigation, and AI synthesis: managed
+vault-root `AGENTS.md` auto-loading in compact MCP, native lazy Mermaid diagrams with
+sanitized SVG rendering and live editor previews, heading wikilinks (`[[Note#Heading]]`)
+with autocomplete and settled rename rewrites, dynamic frontmatter relationships with
+automatic inverses, Neighborhood Mode, Knowledge Triage Inbox (`⌘E`) with Evergreen
+promotion and Undo, and Inline Synthesis (`⇧⌘K`) over linked neighborhoods and periodic
+reflections.
+
+Adds iOS and Android v1 mobile apps on Tauri 2 with a touch-first Mobile Shell, pure-Rust
+GitHub Git sync with conflict-safe recovery and truncated-tree protection, secure token
+storage, and atomic cross-platform vault saves.
+
+Hardens core security, vault integrity, timer accuracy, and 5,000-note scale speed with
+per-path write locks, atomic creates, directory fsync barriers, BOM-safe YAML parsing,
+window-scoped Tauri command ACLs, stricter CSP, daily-scoped Pomodoro long-break cycles,
+shared parsed-note caching, and O(Δ) incremental vault indexes.
+[Release notes](releases/0.34.0.md).
+
 ## 0.33.1 — 2026-12-20
 
 Fixes a regression in Daily Notes where the summary `<textarea>` remained visible underneath
