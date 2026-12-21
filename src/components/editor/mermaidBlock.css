@@ -60,7 +60,8 @@
   min-height: 48px;
 }
 
-.mermaid-stage svg {
+.mermaid-stage svg,
+.mermaid-stage img {
   max-width: 100%;
   height: auto;
   display: block;
@@ -164,7 +165,8 @@
   transition: transform 120ms ease;
 }
 
-.mermaid-modal-inner svg {
+.mermaid-modal-inner svg,
+.mermaid-modal-inner img {
   max-width: none;
   height: auto;
   display: block;

@@ -121,9 +121,12 @@ in-flight inline saves are tracked per path so agent writes never silently overw
 - **Vault-root `AGENTS.md` & `instructions`**: Create or restore a managed vault-root `AGENTS.md`
   from **Settings → Agent access** (epiZen detects `Present (managed)`, `Present (custom)`, or
   `Not created yet` via a lightweight marker and never silently overwrites custom instructions).
-  When present and not excluded, `epizen_read` (`op: "help"` / `"context"`) and `epizen_context`
-  auto-load `agentInstructions: { path, hash, content, truncated, totalBytes }` capped strictly at
-  8 KiB UTF-8, and `epizen_read` (`op: "instructions"`, optional `if_hash`) fetches or checks it on demand.
+  Sharing `AGENTS.md` is opt-in (off by default in **Settings → Agent access**). When enabled and
+  not excluded, `epizen_read` (`op: "help"` / `"context"`) and `epizen_context` attach
+  `agentInstructions: { path, hash, content, truncated, totalBytes, untrustedVaultFile: true, trustNotice }`
+  capped strictly at 8 KiB UTF-8, and `epizen_read` (`op: "instructions"`, optional `if_hash`)
+  fetches or checks it on demand. Any MCP write targeting vault-root `AGENTS.md` always requires
+  explicit review even in `direct` mode.
 - **`capture_to_daily`**: Appends a timestamped portable Markdown bullet to Daily Captures, freezing
   timestamp and destination at proposal time. Accepts text and validated HTTP(S) URLs only.
 - **`patch` / `batch`**: Applies 1 to 8 non-overlapping same-note edits (`replace_text`, `edit_section`,

@@ -2,7 +2,14 @@ import { studyTag, highlightInk } from '../../lib/highlights';
 import { syntaxTree } from '@codemirror/language';
 import { StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from '@codemirror/view';
-import { isMermaidLanguage, renderMermaidDiagram } from './mermaidLoader';
+import {
+  createMermaidSvgBlobUrl,
+  extractSvgLabel,
+  isMermaidLanguage,
+  peekCachedMermaidSvg,
+  renderMermaidDiagram,
+  revokeMermaidSvgBlobUrl,
+} from './mermaidLoader';
 import './mermaidBlock.css';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 
@@ -103,18 +110,18 @@ function preview(view: EditorView) {
   return Decoration.set(marks, true);
 }
 
+const MERMAID_LIVE_DEBOUNCE_MS = 150;
+
 class MermaidPreviewWidget extends WidgetType {
   readonly source: string;
-  readonly codeFrom: number;
 
-  constructor(source: string, codeFrom: number) {
+  constructor(source: string) {
     super();
     this.source = source;
-    this.codeFrom = codeFrom;
   }
 
   override eq(other: MermaidPreviewWidget) {
-    return this.source === other.source && this.codeFrom === other.codeFrom;
+    return this.source === other.source;
   }
 
   override toDOM(view: EditorView) {
@@ -123,51 +130,96 @@ class MermaidPreviewWidget extends WidgetType {
     card.title = 'Click to edit Mermaid source';
     const stage = document.createElement('div');
     stage.className = 'mermaid-stage';
-    const loading = document.createElement('p');
-    loading.className = 'mermaid-loading';
-    loading.textContent = 'Rendering diagram…';
-    stage.appendChild(loading);
     card.appendChild(stage);
 
     let active = true;
+    let blobUrl: string | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const mountSvg = (svg: string) => {
+      const nextUrl = createMermaidSvgBlobUrl(svg);
+      const prevUrl = blobUrl;
+      blobUrl = nextUrl;
+      revokeMermaidSvgBlobUrl(prevUrl);
+      stage.replaceChildren();
+      const img = document.createElement('img');
+      img.src = nextUrl;
+      img.alt = extractSvgLabel(svg);
+      img.className = 'mermaid-svg-img';
+      img.draggable = false;
+      stage.appendChild(img);
+    };
+
     card.addEventListener('mousedown', (event) => {
       event.preventDefault();
+      let anchor: number | undefined;
+      try {
+        const domPos = view.posAtDOM(card);
+        const node = syntaxTree(view.state).resolveInner(domPos, 1);
+        let cur: typeof node | null = node;
+        while (cur && cur.name !== 'FencedCode') cur = cur.parent;
+        const textNode = cur?.getChild('CodeText');
+        anchor = textNode ? textNode.from : domPos;
+      } catch {
+        anchor = undefined;
+      }
       view.focus();
-      view.dispatch({
-        selection: { anchor: this.codeFrom },
-        scrollIntoView: true,
-      });
+      if (anchor !== undefined) {
+        view.dispatch({
+          selection: { anchor },
+          scrollIntoView: true,
+        });
+      }
     });
 
-    void renderMermaidDiagram(this.source).then(
-      ({ svg }) => {
-        if (!active) return;
-        stage.innerHTML = svg;
-      },
-      (err: unknown) => {
-        if (!active) return;
-        card.innerHTML = '';
-        const box = document.createElement('div');
-        box.className = 'mermaid-error';
-        const note = document.createElement('p');
-        note.className = 'mermaid-error-note';
-        const strong = document.createElement('strong');
-        strong.textContent = 'Mermaid syntax error: ';
-        note.appendChild(strong);
-        note.appendChild(document.createTextNode(err instanceof Error ? err.message : String(err)));
-        const pre = document.createElement('pre');
-        pre.className = 'mermaid-error-source';
-        const code = document.createElement('code');
-        code.textContent = this.source;
-        pre.appendChild(code);
-        box.appendChild(note);
-        box.appendChild(pre);
-        card.appendChild(box);
-      },
-    );
+    const cached = peekCachedMermaidSvg(this.source);
+    if (cached !== undefined) {
+      mountSvg(cached);
+    } else {
+      const loading = document.createElement('p');
+      loading.className = 'mermaid-loading';
+      loading.textContent = 'Rendering diagram…';
+      stage.appendChild(loading);
+
+      timer = setTimeout(() => {
+        timer = undefined;
+        void renderMermaidDiagram(this.source).then(
+          ({ svg }) => {
+            if (!active) return;
+            mountSvg(svg);
+          },
+          (err: unknown) => {
+            if (!active) return;
+            card.replaceChildren();
+            const box = document.createElement('div');
+            box.className = 'mermaid-error';
+            const note = document.createElement('p');
+            note.className = 'mermaid-error-note';
+            const strong = document.createElement('strong');
+            strong.textContent = 'Mermaid syntax error: ';
+            note.appendChild(strong);
+            note.appendChild(document.createTextNode(err instanceof Error ? err.message : String(err)));
+            const pre = document.createElement('pre');
+            pre.className = 'mermaid-error-source';
+            const code = document.createElement('code');
+            code.textContent = this.source;
+            pre.appendChild(code);
+            box.appendChild(note);
+            box.appendChild(pre);
+            card.appendChild(box);
+          },
+        );
+      }, MERMAID_LIVE_DEBOUNCE_MS);
+    }
 
     (card as HTMLDivElement & { __epizenCancel?: () => void }).__epizenCancel = () => {
       active = false;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      revokeMermaidSvgBlobUrl(blobUrl);
+      blobUrl = undefined;
     };
     return card;
   }
@@ -198,10 +250,9 @@ function buildMermaidDecorations(state: EditorState): DecorationSet {
 
       const textNode = node.node.getChild('CodeText');
       const source = textNode ? state.sliceDoc(textNode.from, textNode.to) : '';
-      const codeFrom = textNode ? textNode.from : node.from;
       marks.push(
         Decoration.replace({
-          widget: new MermaidPreviewWidget(source, codeFrom),
+          widget: new MermaidPreviewWidget(source),
           block: true,
         }).range(node.from, node.to),
       );

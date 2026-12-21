@@ -6,7 +6,7 @@ import { excludedFromVault } from '../vaultExclusions';
 import { calendarDay, systemCalendarZone } from '../calendarZone';
 import { CORE_PLUGINS, type PluginId } from '../pluginCatalog';
 import { parseAppIntent, type AppIntent } from '../control/intents';
-import { AGENT_INSTRUCTIONS_PATH, buildAgentInstructions, resolveVaultAgentsText, type AgentInstructionsPayload } from './agentInstructions';
+import { AGENT_INSTRUCTIONS_PATH, buildAgentInstructions, isProtectedAgentsPath, resolveVaultAgentsText, type AgentInstructionsPayload } from './agentInstructions';
 import { changeDaily, editFields, exact, logMedia, organize, propertyChange, type FilePlan } from './changes';
 import { CursorStore, dailyDigest, queryBaseCollection, queryLibraryCollection } from './collections';
 import { ConnectorError, sanitizeMessage, toErrorPayload } from './errors';
@@ -19,6 +19,8 @@ export type Access = 'read' | 'review' | 'direct';
 export interface SessionOptions {
   /** Independent live app control grant (UI navigation, focus timer, search/capture/refresh). */
   liveControl?: boolean;
+  /** Opt-in flag to share vault-root AGENTS.md with connected agents as untrusted convention data. */
+  includeAgentInstructions?: boolean;
 }
 export interface Review { id: string; description: string; change?: AssistantChange }
 export interface Ports extends AssistantToolPorts {
@@ -105,6 +107,7 @@ function parseNoteArgs(fields: Fields): ReadNoteTargetArgs {
 
 export function createSession(ports: Ports, access: Access, options: SessionOptions = {}) {
   const liveAllowed = options.liveControl === true;
+  const shareAgentsMd = options.includeAgentInstructions === true;
   const root = ports.context().root;
   const abort = new AbortController();
   const index = new VaultIndex();
@@ -161,6 +164,7 @@ export function createSession(ports: Ports, access: Access, options: SessionOpti
   }
 
   async function loadVaultAgentsInstructions(work: Workspace): Promise<AgentInstructionsPayload | undefined> {
+    if (!shareAgentsMd) return undefined;
     const resolved = resolveVaultAgentsText(work.context.files, work.context.texts, work.exclusions);
     if (!resolved.present) return undefined;
     if (resolved.text !== undefined) return buildAgentInstructions(resolved.text);
@@ -178,10 +182,11 @@ export function createSession(ports: Ports, access: Access, options: SessionOpti
     }
     if (operation === 'instructions') {
       exact(fields, 'if_hash');
+      if (!shareAgentsMd) return { path: AGENT_INSTRUCTIONS_PATH, present: false, optInRequired: true };
       const payload = await loadVaultAgentsInstructions(work);
       if (!payload) return { path: AGENT_INSTRUCTIONS_PATH, present: false };
       if (fields.if_hash !== undefined && string(fields.if_hash, 'if_hash', 64) === payload.hash) {
-        return { path: payload.path, hash: payload.hash, unchanged: true };
+        return { path: payload.path, hash: payload.hash, unchanged: true, untrustedVaultFile: true };
       }
       return {
         path: payload.path,
@@ -190,6 +195,8 @@ export function createSession(ports: Ports, access: Access, options: SessionOpti
         truncated: payload.truncated,
         totalBytes: payload.totalBytes,
         managed: payload.managed,
+        untrustedVaultFile: payload.untrustedVaultFile,
+        trustNotice: payload.trustNotice,
       };
     }
     if (operation === 'search') {
@@ -212,7 +219,7 @@ export function createSession(ports: Ports, access: Access, options: SessionOpti
       return queryLibraryCollection(work, fields, cursors);
     }
     if (operation === 'daily_digest') {
-      return dailyDigest(work, fields, cursors);
+      return dailyDigest(work, fields, cursors, shareAgentsMd);
     }
     if (operation === 'note') {
       const parsedArgs = parseNoteArgs(fields);
@@ -449,7 +456,10 @@ export function createSession(ports: Ports, access: Access, options: SessionOpti
       return { status: 'completed', ...(planned.openPath ? { path: planned.openPath } : {}) };
     } };
 
-    const immediate = !file && (isControl ? access !== 'review' : access === 'direct');
+    const targetsProtectedAgents =
+      (file !== undefined && (isProtectedAgentsPath(file.path) || (file.destination !== undefined && isProtectedAgentsPath(file.destination)))) ||
+      (change?.kind === 'note' && isProtectedAgentsPath(change.path));
+    const immediate = !file && !targetsProtectedAgents && (isControl ? access !== 'review' : access === 'direct');
     if (immediate) {
       try { return await resolve(id, true); }
       catch (error) { ports.review(proposal); throw error; }
@@ -506,6 +516,8 @@ export function createSession(ports: Ports, access: Access, options: SessionOpti
               content: agents.content,
               truncated: agents.truncated,
               totalBytes: agents.totalBytes,
+              untrustedVaultFile: agents.untrustedVaultFile,
+              trustNotice: agents.trustNotice,
             },
           } : {}),
         };
@@ -558,6 +570,8 @@ export function createSession(ports: Ports, access: Access, options: SessionOpti
             content: agents.content,
             truncated: agents.truncated,
             totalBytes: agents.totalBytes,
+            untrustedVaultFile: agents.untrustedVaultFile,
+            trustNotice: agents.trustNotice,
           },
         } : {}),
       };

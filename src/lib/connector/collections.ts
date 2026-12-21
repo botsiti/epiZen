@@ -544,7 +544,7 @@ const DIGEST_GROUPS = new Set<DigestGroup>(['tasks', 'habits', 'captures', 'medi
  * Returns one compact bounded summary for a single local day reusing Part 1's
  * `projectDailyActivity` and `dayOf`, respecting exclusions and disabled plugins.
  */
-export function dailyDigest(work: Workspace, args: Fields, cursors: CursorStore): Record<string, unknown> {
+export function dailyDigest(work: Workspace, args: Fields, cursors: CursorStore, includeAgentInstructions = false): Record<string, unknown> {
   if (!work.plugins.periodic) throw new ConnectorError('disabled', 'Enable Periodic notes first.');
   const { context, plugins } = work;
   const exclude = excludedFromVault(work.exclusions ?? []);
@@ -604,9 +604,11 @@ export function dailyDigest(work: Workspace, args: Fields, cursors: CursorStore)
 
   const out: Record<string, unknown> = { date: dateIso };
   if (dayEntry.path) out.path = dayEntry.path;
-  const agents = resolveVaultAgentsText(context.files, context.texts, work.exclusions);
-  if (agents.present && agents.text !== undefined) {
-    out.instructionsHash = instructionsHash(agents.text);
+  if (includeAgentInstructions) {
+    const agents = resolveVaultAgentsText(context.files, context.texts, work.exclusions);
+    if (agents.present && agents.text !== undefined) {
+      out.instructionsHash = instructionsHash(agents.text);
+    }
   }
 
   let hasMore = false;
