@@ -291,7 +291,19 @@ export const getRewardSettings = (root: string) => invoke<unknown>('reward_setti
 export const saveRewardSettings = (root: string, expectedRevision: number, value: unknown) => invoke<number>('save_reward_settings', { root, expectedRevision, value });
 
 // Connector writes and Language review. Credentials are stored by the backend in macOS Keychain.
+export interface AssistantModelEntry {
+  id: string;
+  label: string;
+}
+export interface AssistantModelsCatalog {
+  provider: 'openai' | 'codex';
+  source: 'codex-cache' | 'curated' | 'fixture';
+  models: AssistantModelEntry[];
+  cacheAgeSeconds?: number;
+  stale: boolean;
+}
 export const assistantConnection = (provider: 'openai' | 'codex' = 'openai') => invoke<{ configured: boolean }>('assistant_connection', { provider });
+export const assistantModels = (provider: 'openai' | 'codex' = 'openai') => invoke<AssistantModelsCatalog>('assistant_models', { provider });
 export const assistantReadNote = (root: string, path: string) => invoke<string>('assistant_read_note', { root, path });
 export const assistantPrepareCover = (action: { id: string; root: string; note: string; path: string; url: string }) => invoke<string>('assistant_prepare_cover', { action });
 export const assistantApplyNote = (action: { id: string; root: string; path: string; before: string | null; after: string }) => invoke<string>('assistant_apply_note', { action });

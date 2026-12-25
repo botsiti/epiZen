@@ -8,6 +8,7 @@
   "permissions": [
     "core:default",
     "allow-assistant-connection",
+    "allow-assistant-models",
     "allow-assistant-cancel",
     "allow-assistant-read-note",
     "allow-assistant-apply-note",

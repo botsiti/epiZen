@@ -1,5 +1,6 @@
 import { useShortcuts } from '../workspace/useShortcuts';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { VaultFile } from '../../lib/api';
 import { PROPOSE_NOTE_SYNTHESIS_TOOL, type SynthesisPort } from '../../lib/assistant/synthesis';
@@ -7,6 +8,26 @@ import { createLinkIndex } from '../../lib/linkIndex';
 import { linkResolver } from '../../lib/links';
 import { createRelationshipIndex } from '../../lib/relationships';
 import { InlineSynthesisBar } from './InlineSynthesisBar';
+
+vi.mock('../../lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/api')>();
+  return {
+    ...actual,
+    assistantModels: vi.fn(() =>
+      Promise.resolve({
+        provider: 'codex' as const,
+        source: 'curated' as const,
+        models: [
+          { id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' },
+          { id: 'gpt-6.2-sol', label: 'gpt-6.2-sol' },
+          { id: 'gpt-6.3-astra', label: 'gpt-6.3-astra' },
+        ],
+        stale: false,
+      }),
+    ),
+    updateSettings: vi.fn(),
+  };
+});
 
 const files: VaultFile[] = [
   { path: 'Notes/Core.md', kind: 'note' },
@@ -162,6 +183,7 @@ describe('InlineSynthesisBar component', () => {
     });
 
     expect(screen.getByTestId('synthesis-loading')).toHaveTextContent('Synthesizing…');
+    expect(screen.getByTestId('synthesis-inline-model-select')).toBeDisabled();
     expect(screen.getByTestId('synthesis-cancel-btn')).toBeInTheDocument();
 
     await act(async () => {
@@ -371,5 +393,108 @@ describe('InlineSynthesisBar modal isolation, shortcut suppression & Reading mod
     expect(screen.queryByTestId('synthesis-action-insert')).toBeNull();
     expect(screen.getByTestId('synthesis-action-append')).toBeInTheDocument();
     expect(screen.getByTestId('synthesis-action-create-evergreen')).toBeInTheDocument();
+  });
+
+  it('supports panel-only model override for both Run and preset paths, layers Escape, disables during runs, writes no settings, and resets on navigation/reopen', async () => {
+    const user = userEvent.setup();
+    const { updateSettings } = await import('../../lib/api');
+    const port = makeSuccessPort();
+    const onClose = vi.fn();
+
+    const { rerender, unmount } = render(
+      <InlineSynthesisBar
+        contextInput={baseContextInput}
+        settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'default' }}
+        port={port}
+        onInsertAtCursor={vi.fn()}
+        onAppendSection={vi.fn()}
+        onCreateEvergreen={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+
+    const picker = screen.getByRole('combobox', { name: 'Model for this Synthesis panel' });
+    expect(picker).toHaveAttribute('data-value', '');
+    expect(picker).toHaveTextContent('gpt-6.1-sol (default)');
+
+    // Open picker then press Escape: closes picker ONLY, does NOT close InlineSynthesisBar
+    await user.click(picker);
+    expect(picker).toHaveAttribute('aria-expanded', 'true');
+    await user.keyboard('{Escape}');
+    expect(picker).toHaveAttribute('aria-expanded', 'false');
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Select an override model: does NOT write settings and does NOT trigger a run
+    await user.click(picker);
+    await user.click(screen.getByRole('option', { name: 'gpt-6.3-astra' }));
+    expect(picker).toHaveAttribute('data-value', 'gpt-6.3-astra');
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(port.respond).not.toHaveBeenCalled();
+
+    // Run button uses the override model
+    await user.click(screen.getByTestId('synthesis-run-btn'));
+    expect(port.respond).toHaveBeenLastCalledWith(
+      expect.objectContaining({ provider: 'codex', model: 'gpt-6.3-astra' }),
+      expect.any(AbortSignal),
+    );
+
+    // Preset click also uses the override model
+    await user.click(screen.getByTestId('synthesis-preset-tensions'));
+    expect(port.respond).toHaveBeenLastCalledWith(
+      expect.objectContaining({ provider: 'codex', model: 'gpt-6.3-astra' }),
+      expect.any(AbortSignal),
+    );
+
+    // Navigating to a different note resets override back to vault default
+    rerender(
+      <InlineSynthesisBar
+        contextInput={{ ...baseContextInput, notePath: 'Notes/Systems Thinking.md' }}
+        settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'default' }}
+        port={port}
+        onInsertAtCursor={vi.fn()}
+        onAppendSection={vi.fn()}
+        onCreateEvergreen={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.getByRole('combobox', { name: 'Model for this Synthesis panel' })).toHaveAttribute('data-value', '');
+
+    // Switching provider resets override back to vault default
+    await user.click(screen.getByRole('combobox', { name: 'Model for this Synthesis panel' }));
+    await user.click(screen.getByRole('option', { name: 'gpt-6.2-sol' }));
+    expect(screen.getByRole('combobox', { name: 'Model for this Synthesis panel' })).toHaveAttribute('data-value', 'gpt-6.2-sol');
+    rerender(
+      <InlineSynthesisBar
+        contextInput={{ ...baseContextInput, notePath: 'Notes/Systems Thinking.md' }}
+        settings={{ enabled: true, provider: 'openai', model: 'gpt-6.1-sol', effort: 'default' }}
+        port={port}
+        onInsertAtCursor={vi.fn()}
+        onAppendSection={vi.fn()}
+        onCreateEvergreen={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.getByRole('combobox', { name: 'Model for this Synthesis panel' })).toHaveAttribute('data-value', '');
+
+    // Closing (unmount) and reopening resets override
+    await user.click(screen.getByRole('combobox', { name: 'Model for this Synthesis panel' }));
+    await user.click(screen.getByRole('option', { name: 'gpt-6.2-sol' }));
+    unmount();
+    render(
+      <InlineSynthesisBar
+        contextInput={baseContextInput}
+        settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'default' }}
+        port={port}
+        onInsertAtCursor={vi.fn()}
+        onAppendSection={vi.fn()}
+        onCreateEvergreen={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.getByRole('combobox', { name: 'Model for this Synthesis panel' })).toHaveAttribute('data-value', '');
+
+    // Second Escape when picker is closed closes InlineSynthesisBar
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

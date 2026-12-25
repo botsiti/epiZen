@@ -17,8 +17,60 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
+fn workspace_label_allowed(label: &str) -> Result<(), String> {
+    if label == "main" { Ok(()) } else { Err("This action requires the main workspace.".to_owned()) }
+}
+
 fn workspace_only(window: &tauri::WebviewWindow) -> Result<(), String> {
-    if window.label() == "main" { Ok(()) } else { Err("This action requires the main workspace.".to_owned()) }
+    workspace_label_allowed(window.label())
+}
+
+pub(crate) fn is_valid_model_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantModelEntry {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantModelsCatalog {
+    pub provider: &'static str,
+    pub source: &'static str,
+    pub models: Vec<AssistantModelEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_age_seconds: Option<u64>,
+    pub stale: bool,
+}
+
+pub(crate) fn curated_models(provider: Provider) -> AssistantModelsCatalog {
+    let entries = ["gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.3-astra"]
+        .into_iter()
+        .map(|slug| AssistantModelEntry { id: slug.to_owned(), label: slug.to_owned() })
+        .collect();
+    AssistantModelsCatalog {
+        provider: match provider {
+            Provider::Codex => "codex",
+            Provider::Openai => "openai",
+        },
+        source: "curated",
+        models: entries,
+        cache_age_seconds: None,
+        stale: false,
+    }
+}
+
+#[cfg(any(test, feature = "e2e"))]
+fn fixture_models(provider: Provider) -> AssistantModelsCatalog {
+    let mut catalog = curated_models(provider);
+    catalog.source = "fixture";
+    catalog
 }
 
 #[derive(Default)]
@@ -186,6 +238,24 @@ pub async fn assistant_connection(window: tauri::WebviewWindow, assistant: crate
     Ok(ConnectionStatus { configured: assistant.key()?.is_some() })
 }
 #[tauri::command]
+pub async fn assistant_models(window: tauri::WebviewWindow, provider: Option<Provider>) -> Result<AssistantModelsCatalog, String> {
+    workspace_only(&window)?;
+    let provider = provider.unwrap_or_default();
+    #[cfg(any(test, feature = "e2e"))]
+    {
+        Ok(fixture_models(provider))
+    }
+    #[cfg(not(any(test, feature = "e2e")))]
+    {
+        if provider == Provider::Codex {
+            crate::run_blocking_result(move || Ok(codex::cached_models())).await
+        } else {
+            Ok(curated_models(Provider::Openai))
+        }
+    }
+}
+
+#[tauri::command]
 pub async fn assistant_set_key(window: tauri::WebviewWindow, assistant: crate::SharedAssistant<'_>, key: Option<String>) -> Result<ConnectionStatus, String> {
     workspace_only(&window)?;
     assistant.set_key(key.map(|value| value.trim().to_owned()))?;
@@ -212,7 +282,7 @@ impl AgentRequest {
             return Err("Only structured Language requests are supported.".into());
         }
         if !matches!(self.effort.as_str(), "default" | "low" | "medium" | "high" | "xhigh") { return Err("Choose a supported reasoning effort.".into()); }
-        if self.model.is_empty() || self.model.len() > 128 || !self.model.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b)) {
+        if !is_valid_model_id(&self.model) {
             return Err("Choose a valid model identifier.".to_owned());
         }
         if self.instructions.len() > 100_000 || self.input.is_empty() || self.input.len() > 400 {
@@ -701,5 +771,26 @@ mod tests {
         assert_eq!(out["output"][0]["name"], "propose_note_synthesis");
         let args: Value = serde_json::from_str(out["output"][0]["arguments"].as_str().unwrap()).unwrap();
         assert_eq!(args["title"], "Synthesis: Systems Thinking");
+    }
+    #[test]
+    fn assistant_models_enforces_main_window_acl_and_deterministic_fixture_output() {
+        assert!(workspace_label_allowed("main").is_ok());
+        assert!(workspace_label_allowed("tray").is_err());
+        assert!(workspace_label_allowed("capture").is_err());
+
+        let codex = fixture_models(Provider::Codex);
+        assert_eq!(codex.provider, "codex");
+        assert_eq!(codex.source, "fixture");
+        assert!(!codex.stale);
+        assert_eq!(codex.cache_age_seconds, None);
+        assert_eq!(
+            codex.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.3-astra"]
+        );
+
+        let openai = fixture_models(Provider::Openai);
+        assert_eq!(openai.provider, "openai");
+        assert_eq!(openai.source, "fixture");
+        assert_eq!(openai.models.len(), 3);
     }
 }

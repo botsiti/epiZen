@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { assistantConnection, setAssistantKey } from '../../lib/api';
+import { isValidModelId } from '../../lib/assistant/models';
 import type { AssistantSettings } from '../../lib/assistant/types';
 import {
   MAX_SYNTHESIS_MAX_TOKENS,
@@ -8,6 +9,7 @@ import {
   type SynthesisSettings as SynthesisPreferences,
 } from '../../lib/synthesisSettings';
 import { Select } from '../Select';
+import { AssistantModelPicker } from './AssistantModelPicker';
 import { SettingRow } from './SettingRow';
 
 interface Props {
@@ -64,7 +66,7 @@ export function SynthesisSettings({ value, onChange, assistant, onSaveAssistant 
         await onSaveAssistant({ ...assistant, enabled: false });
       } else {
         const cleanModel = model.trim();
-        if (!/^[\w.-]{1,128}$/.test(cleanModel)) throw new Error('Enter a valid model name.');
+        if (!isValidModelId(cleanModel)) throw new Error('Enter a valid model name.');
         const nextProvider = provider === 'openai' ? 'openai' : 'codex';
         if (nextProvider === 'openai' && apiKey.trim()) {
           await setAssistantKey(apiKey.trim());
@@ -121,19 +123,18 @@ export function SynthesisSettings({ value, onChange, assistant, onSaveAssistant 
           </label>
           {provider !== 'offline' && (
             <>
-              <label>
-                Model
-                <input
-                  type="text"
-                  aria-label="Synthesis model"
-                  data-testid="synthesis-model-input"
-                  value={model}
-                  onChange={(event) => {
-                    setModel(event.target.value);
-                    setStatus('');
-                  }}
-                />
-              </label>
+              <AssistantModelPicker
+                provider={provider === 'openai' ? 'openai' : 'codex'}
+                value={model}
+                ariaLabel="Synthesis model"
+                selectTestId="synthesis-model-select"
+                inputTestId="synthesis-model-input"
+                onChange={(next) => {
+                  setModel(next);
+                  setStatus('');
+                  setError('');
+                }}
+              />
               <label>
                 Reasoning effort
                 <Select
@@ -143,6 +144,7 @@ export function SynthesisSettings({ value, onChange, assistant, onSaveAssistant 
                   onChange={(next) => {
                     setEffort(next);
                     setStatus('');
+                    setError('');
                   }}
                   options={EFFORT_OPTIONS}
                 />

@@ -1,17 +1,27 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { assistantConnection, setAssistantKey, voiceConnection } from '../../lib/api';
+import { assistantConnection, assistantModels, setAssistantKey, voiceConnection } from '../../lib/api';
 import { DEFAULT_ASSISTANT, reviewPreferencesPatch, vaultReviewSettings } from '../../lib/assistant/types';
 import { LanguageReviewSettings } from './LanguageReviewSettings';
 
 vi.mock('../../lib/api', () => ({
-  assistantConnection: vi.fn(), setAssistantKey: vi.fn(), voiceConnection: vi.fn(),
+  assistantConnection: vi.fn(), assistantModels: vi.fn(), setAssistantKey: vi.fn(), voiceConnection: vi.fn(),
 }));
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(voiceConnection).mockResolvedValue({ configured: true });
+  vi.mocked(assistantModels).mockResolvedValue({
+    provider: 'codex',
+    source: 'codex-cache',
+    models: [
+      { id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' },
+      { id: 'gpt-6.2-sol', label: 'gpt-6.2-sol' },
+      { id: 'gpt-6.3-astra', label: 'gpt-6.3-astra' },
+    ],
+    stale: false,
+  });
 });
 
 it('keeps a failed provider choice available and allows a return to offline practice', async () => {
@@ -23,13 +33,15 @@ it('keeps a failed provider choice available and allows a return to offline prac
   const submit = screen.getByRole('button', { name: 'Save review settings' });
   await user.click(provider);
   await user.click(screen.getByRole('option', { name: 'ChatGPT subscription via Codex' }));
+  await user.click(screen.getByTestId('language-review-model-select'));
+  await user.click(screen.getByRole('option', { name: 'gpt-6.3-astra' }));
   await user.click(submit);
   expect(await screen.findByRole('alert')).toHaveTextContent('codex login');
   expect(provider).toHaveAttribute('data-value', 'codex');
   expect(save).not.toHaveBeenCalled();
   await user.click(submit);
   expect(await screen.findByText('Review settings saved.')).toBeVisible();
-  expect(save).toHaveBeenCalledWith(expect.objectContaining({ enabled: true, provider: 'codex' }));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ enabled: true, provider: 'codex', model: 'gpt-6.3-astra' }));
   await user.click(provider);
   await user.click(screen.getByRole('option', { name: 'Offline practice' }));
   await user.click(submit);

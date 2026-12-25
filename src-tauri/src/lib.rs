@@ -1217,6 +1217,7 @@ pub fn run() {
         .invoke_handler({
             let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             assistant::assistant_connection,
+            assistant::assistant_models,
             assistant::assistant_cancel,
             assistant::assistant_read_note,
             assistant::assistant_apply_note,

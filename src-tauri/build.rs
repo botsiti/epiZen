@@ -60,6 +60,7 @@ fn main() {
     }
     const APP_COMMANDS: &[&str] = &[
         "assistant_connection",
+        "assistant_models",
         "assistant_cancel",
         "assistant_read_note",
         "assistant_apply_note",
