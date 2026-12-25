@@ -186,16 +186,24 @@ function parseDelimiterRow(line: string): TableAlignment[] | null {
   return alignments;
 }
 
+export interface FindGfmTablesOptions {
+  /**
+   * When true (default, full-note mode), a leading `---`...`---` block is excluded as YAML frontmatter.
+   * Set false for slice editors (such as Library Thoughts) whose leading `---` is a horizontal rule.
+   */
+  allowFrontmatter?: boolean;
+}
+
 /**
  * Compute per-line exclusion mask for YAML frontmatter, fenced code blocks,
  * HTML comments (`<!-- ... -->`), and Obsidian comments (`%% ... %%`).
  */
-function buildExcludedLines(lines: readonly LineSpan[]): boolean[] {
+function buildExcludedLines(lines: readonly LineSpan[], allowFrontmatter = true): boolean[] {
   const excluded = new Array<boolean>(lines.length).fill(false);
 
   let i = 0;
-  // 1. YAML frontmatter at top of document
-  if (lines.length >= 2 && /^---[ \t]*$/.test(lines[0]!.text)) {
+  // 1. YAML frontmatter at top of document (only in full-note mode)
+  if (allowFrontmatter && lines.length >= 2 && /^---[ \t]*$/.test(lines[0]!.text)) {
     for (let j = 1; j < lines.length; j += 1) {
       if (/^---[ \t]*$/.test(lines[j]!.text)) {
         for (let k = 0; k <= j; k += 1) excluded[k] = true;
@@ -324,10 +332,11 @@ function normalizeRow(cells: readonly string[], cols: number): string[] {
  * Find all valid GFM pipe tables in `doc`, excluding YAML frontmatter,
  * fenced code blocks, HTML comments, and Obsidian `%%` comments.
  */
-export function findGfmTables(doc: string): GfmTable[] {
+export function findGfmTables(doc: string, options?: FindGfmTablesOptions): GfmTable[] {
   if (!doc) return [];
+  const allowFrontmatter = options?.allowFrontmatter ?? true;
   const lines = splitLinesWithOffsets(doc);
-  const excluded = buildExcludedLines(lines);
+  const excluded = buildExcludedLines(lines, allowFrontmatter);
   const tables: GfmTable[] = [];
 
   let i = 0;

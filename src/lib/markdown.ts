@@ -76,6 +76,24 @@ function embedNode(link: WikilinkMatch): Image {
 
 const CALLOUT = /^\[!([\w-]+)\]([+-]?)[ \t]*/;
 
+export interface CalloutMarker {
+  /** Normalized lowercase callout type, e.g. `note`, `warning`, `tldr`. */
+  type: string;
+  /** Optional Obsidian fold indicator (`+` expanded, `-` collapsed, `''` none). */
+  fold: '+' | '-' | '';
+  /** UTF-16 length of the matched `[!type][+-]?[ \t]*` prefix. */
+  matchLength: number;
+}
+
+/** Shared Obsidian callout prefix decoder used by both Reading mode and Live Preview. */
+export function parseCalloutMarker(text: string): CalloutMarker | undefined {
+  const match = CALLOUT.exec(text);
+  if (!match) return undefined;
+  const type = (match[1] ?? 'note').toLowerCase();
+  const fold: CalloutMarker['fold'] = match[2] === '+' || match[2] === '-' ? match[2] : '';
+  return { type, fold, matchLength: match[0].length };
+}
+
 /** Obsidian callouts: a blockquote whose first line is `[!type] Title`. */
 export function remarkCallouts() {
   return (tree: Root) => {
@@ -84,11 +102,11 @@ export function remarkCallouts() {
       if (first?.type !== 'paragraph') return;
       const head = first.children[0];
       if (head?.type !== 'text') return;
-      const match = CALLOUT.exec(head.value);
-      if (!match) return;
+      const parsed = parseCalloutMarker(head.value);
+      if (!parsed) return;
 
-      const type = (match[1] ?? 'note').toLowerCase();
-      head.value = head.value.slice(match[0].length);
+      const { type, matchLength } = parsed;
+      head.value = head.value.slice(matchLength);
       const { title, rest } = splitFirstLine(first.children);
       const titleNode: Paragraph = {
         type: 'paragraph',

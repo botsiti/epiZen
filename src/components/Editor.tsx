@@ -2,7 +2,7 @@ import type { SearchLocation } from '../lib/fileSearch';
 import { autocompletion, type CompletionSource } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { findBlockMatch } from '../lib/blockLinks';
-import { createLivePreview, livePreviewRefreshEffect, noteMarkdown, type LivePreviewLinkResolver } from './editor/livePreview';
+import { createLivePreview, livePreviewRefreshEffect, noteMarkdown, type LivePreviewDocumentMode, type LivePreviewLinkResolver } from './editor/livePreview';
 import { extractHeadings, findHeadingMatch } from '../lib/headingLinks';
 import { findTableAtPos, findTableCellAtPos, serializeGfmTable, updateTableCell } from '../lib/gfmTables';
 import type { HeadingJump } from './NoteMarkdown';
@@ -44,6 +44,10 @@ interface Props {
   searchLocation?: SearchLocation;
   formatting?: boolean;
   live?: boolean;
+  /** 'note' (default) parses leading YAML frontmatter; 'slice' (e.g. Thoughts) treats leading `---` as a normal divider. */
+  documentMode?: LivePreviewDocumentMode;
+  /** True on passive preview hosts where mutating Live Preview controls (such as task checkboxes) must stay disabled. */
+  passive?: boolean;
   onOpenWikiLink?: (target: string) => void;
   toolbar?: boolean;
   /** The text the editor starts with. Later changes to it are ignored; remount to load another note. */
@@ -225,7 +229,7 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ editorRef, searchLocation, scrollToHeading, formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, blockSource, resolvePreviewLink, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
+export function Editor({ editorRef, searchLocation, scrollToHeading, formatting, live = false, documentMode = 'note', passive = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, blockSource, resolvePreviewLink, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
@@ -255,10 +259,15 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
   }, [onChange, onDirty, linkTargets, headingsFor, blockSource, resolvePreviewLink]);
 
   // Built once per mount: the parent remounts the editor (with `key`) to show another note.
-  const setup = useRef({ initial, lineSeparator, extensions, empty });
+  const setup = useRef({ initial, lineSeparator, extensions, empty, documentMode, passive });
   useEffect(() => {
-    const { initial: doc, lineSeparator: separator, extensions: extra = [], empty: hint } = setup.current;
-    livePlugin.current = createLivePreview((destination, docText) => previewLinkResolver.current?.(destination, docText));
+    const { initial: doc, lineSeparator: separator, extensions: extra = [], empty: hint, documentMode: docMode, passive: isPassive } = setup.current;
+    livePlugin.current = createLivePreview({
+      resolveLink: (destination, docText) => previewLinkResolver.current?.(destination, docText),
+      documentMode: docMode,
+      passive: isPassive,
+      onOpenLink: (target) => openWiki.current?.(target),
+    });
     const view = new EditorView({
       parent: host.current ?? undefined,
       state: EditorState.create({

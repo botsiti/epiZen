@@ -497,6 +497,7 @@ function ThoughtsEditor({
       <div className="media-thoughts-editor" ref={box}>
         <Editor
           live
+          documentMode="slice"
           initial={initial}
           lineSeparator={separator}
           onChange={change}

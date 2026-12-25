@@ -1,6 +1,5 @@
 import { stripTerminalBlockId } from '../../lib/blockLinks';
-import { splitWikilinkAlias, type FragmentKind } from '../../lib/wikilinkSyntax';
-import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { splitWikilinkAlias } from '../../lib/wikilinkSyntax';
 import { syntaxTree } from '@codemirror/language';
 import { StateEffect, StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from '@codemirror/view';
@@ -8,40 +7,42 @@ import { highlightInk, studyTag } from '../../lib/highlights';
 import {
   createMermaidSvgBlobUrl,
   extractSvgLabel,
-  isMermaidLanguage,
   peekCachedMermaidSvg,
   renderMermaidDiagram,
   revokeMermaidSvgBlobUrl,
 } from './mermaidLoader';
 import './mermaidBlock.css';
 import { tablePreviewField } from './liveTables';
+import {
+  initialCaretUntouchedField,
+  isPosInSpans,
+  isRangeActive,
+  isResolvedLinkNode,
+  noteMarkdown,
+  overlapsAnySpan,
+  previewConfigFacet,
+  previewIndexField,
+  type LivePreviewAssetInfo,
+  type LivePreviewAssetResolver,
+  type LivePreviewConfig,
+  type LivePreviewDocumentMode,
+  type LivePreviewLinkInfo,
+  type LivePreviewLinkResolver,
+  type MermaidBlock,
+} from './previewIndex';
 
-export interface LivePreviewLinkInfo {
-  /** Resolved note exists in the vault. */
-  noteExists: boolean;
-  fragmentKind?: FragmentKind;
-  /** Heading part when split (undefined when link points to a whole note, including `#`-in-title notes). */
-  heading?: string;
-  /** Block ID (without `^`) when `fragmentKind === 'block'`. */
-  blockId?: string;
-  /** True when `heading` is set and does not match any heading in the target note yet. */
-  missingHeading?: boolean;
-  /** True when `blockId` is set and does not exist in the target note yet. */
-  missingBlock?: boolean;
-  /** True when `blockId` appears multiple times in the target note (ambiguous). */
-  duplicateBlock?: boolean;
-  /** Short excerpt of the matched target block for tooltip preview. */
-  blockExcerpt?: string;
-  /** Note target portion before `#`/`^` (empty string for same-note links). */
-  target?: string;
-  /** True for same-note `[[#Heading]]` or `[[#^id]]`. */
-  isSameNote?: boolean;
-}
+export { noteMarkdown, previewIndexField };
+export type {
+  LivePreviewAssetInfo,
+  LivePreviewAssetResolver,
+  LivePreviewConfig,
+  LivePreviewDocumentMode,
+  LivePreviewLinkInfo,
+  LivePreviewLinkResolver,
+};
 
 /** Dispatched when target notes/headings/texts change so live-preview link decorations refresh immediately. */
 export const livePreviewRefreshEffect = StateEffect.define<void>();
-
-export type LivePreviewLinkResolver = (rawDestination: string, currentDoc: string) => LivePreviewLinkInfo | undefined;
 
 class HeadingSeparatorWidget extends WidgetType {
   toDOM() {
@@ -54,22 +55,6 @@ class HeadingSeparatorWidget extends WidgetType {
 }
 
 const headingSeparator = new HeadingSeparatorWidget();
-
-const highlightDelimiter = { resolve: 'Highlight', mark: 'HighlightMark' };
-export const noteMarkdown = markdown({ base: markdownLanguage, extensions: [{
-  defineNodes: [{ name: 'Highlight' }, { name: 'HighlightMark' }, { name: 'WikiLink' }],
-  parseInline: [
-    { name: 'Highlight', before: 'Emphasis', parse(cx, next, pos) {
-      if (next !== 61 || cx.char(pos + 1) !== 61 || cx.char(pos + 2) === 61 || cx.char(pos - 1) === 61) return -1;
-      return cx.addDelimiter(highlightDelimiter, pos, pos + 2, !/\s/.test(cx.slice(pos + 2, pos + 3)), !/\s/.test(cx.slice(pos - 1, pos)));
-    } },
-    { name: 'WikiLink', before: 'Link', parse(cx, next, pos) {
-      if (next !== 91 || cx.char(pos + 1) !== 91) return -1;
-      const match = /^\[\[[^\]\n]+\]\]/.exec(cx.slice(pos, cx.end));
-      return match ? cx.addElement(cx.elt('WikiLink', pos, pos + match[0].length)) : -1;
-    } },
-  ],
-}] });
 
 interface Span { from: number; to: number }
 
@@ -113,8 +98,10 @@ function decorateStudyTags(state: EditorState, tags: Span[], marks: Range<Decora
 function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
   const marks: Range<Decoration>[] = [];
   const { state } = view;
-  const tree = syntaxTree(state);
-  const edited = (from: number, to: number) => state.selection.ranges.some(range => range.from <= to && range.to >= from);
+  const index = state.field(previewIndexField);
+  const tree = index.bodyTree ?? syntaxTree(state);
+  const treeOffset = index.bodyTree ? index.bodyTreeOffset : 0;
+  const edited = (from: number, to: number) => isRangeActive(state, from, to);
   const hide = (from: number, to: number) => { if (from < to) marks.push(Decoration.replace({}).range(from, to)); };
   let docText: string | undefined;
   const currentDoc = () => (docText ??= state.doc.toString());
@@ -122,18 +109,30 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
   // Only parsed HTMLTag children participate. Code, escapes and raw HTML blocks stay literal.
   const visited = new Set<string>();
   for (const bounds of view.visibleRanges) {
-    tree.iterate({ ...bounds, enter(node) {
-      const { from, to, name } = node;
+    const iterFrom = Math.max(0, bounds.from - treeOffset);
+    const iterTo = Math.max(0, bounds.to - treeOffset);
+    if (iterTo <= iterFrom && bounds.to < treeOffset) continue;
+    tree.iterate({ from: iterFrom, to: Math.min(tree.length, iterTo), enter(node) {
+      const from = node.from + treeOffset;
+      const to = node.to + treeOffset;
+      const { name } = node;
+      if (overlapsAnySpan(from, to, index.excludedRanges)) {
+        if (isPosInSpans(from, index.excludedRanges) && isPosInSpans(Math.max(from, to - 1), index.excludedRanges)) {
+          return false;
+        }
+      }
       if (name === 'Paragraph' || name === 'TableCell' || name === 'Emphasis' || name === 'StrongEmphasis' ||
           name === 'Strikethrough' || name === 'Link' || name.startsWith('ATXHeading') || name.startsWith('SetextHeading') || name === 'Task') {
         const key = from + '/' + to + '/' + name;
         if (!visited.has(key)) {
           visited.add(key);
-          decorateStudyTags(state, node.node.getChildren('HTMLTag'), marks);
+          const htmlTags = node.node.getChildren('HTMLTag').map((t) => ({ from: t.from + treeOffset, to: t.to + treeOffset }));
+          if (htmlTags.length > 0) decorateStudyTags(state, htmlTags, marks);
         }
       }
       if (name === 'Highlight') marks.push(Decoration.mark({ tagName: 'mark', class: 'cm-note-highlight' }).range(from, to));
       if (name === 'WikiLink') {
+        if (isPosInSpans(from, index.excludedRanges)) return false;
         const rawInner = state.sliceDoc(from + 2, to - 2);
         const split = splitWikilinkAlias(rawInner);
         const destination = split.rawDestination;
@@ -228,13 +227,22 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
         return;
       }
       const parent = node.node.parent;
-      if (!parent || edited(parent.from, parent.to)) return;
+      if (!parent) return;
+      const parentFrom = parent.from + treeOffset;
+      const parentTo = parent.to + treeOffset;
+      if (edited(parentFrom, parentTo)) return;
       if (name === 'HeaderMark') hide(from, state.sliceDoc(to, to + 1) === ' ' ? to + 1 : to);
       if (['EmphasisMark', 'HighlightMark', 'StrikethroughMark'].includes(name) || name === 'CodeMark' && parent.name === 'InlineCode') hide(from, to);
-      if (parent.name === 'Link' && (name === 'URL' || name === 'LinkMark' || name === 'LinkTitle')) hide(from, to);
+      if (
+        parent.name === 'Link' &&
+        (name === 'URL' || name === 'LinkMark' || name === 'LinkTitle' || name === 'LinkLabel') &&
+        isResolvedLinkNode(state, parent, index, treeOffset)
+      ) {
+        hide(from, to);
+      }
     } });
   }
-  // Hide terminal ` ^block-id` and standalone `^block-id` markers outside selection.
+  // Hide terminal ` ^block-id` and standalone `^block-id` markers outside selection, YAML, code, and comments.
   const seenLines = new Set<number>();
   for (const bounds of view.visibleRanges) {
     let pos = bounds.from;
@@ -242,26 +250,24 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
       const line = state.doc.lineAt(pos);
       if (!seenLines.has(line.number)) {
         seenLines.add(line.number);
-        if (!edited(line.from, line.to)) {
+        if (!overlapsAnySpan(line.from, Math.max(line.from + 1, line.to), index.excludedRanges) && !edited(line.from, line.to)) {
           const text = line.text;
           const standalone = /^[ \t]*(\^[A-Za-z0-9-]+)[ \t]*$/.exec(text);
           if (standalone) {
             const caretIdx = text.indexOf('^');
-            marks.push(
-              Decoration.mark({ class: 'cm-block-id-marker' }).range(
-                line.from + caretIdx,
-                line.from + caretIdx + standalone[1]!.length,
-              ),
-            );
+            const idFrom = line.from + caretIdx;
+            const idTo = idFrom + standalone[1]!.length;
+            if (!isPosInSpans(idFrom, index.excludedRanges)) {
+              marks.push(Decoration.mark({ class: 'cm-block-id-marker' }).range(idFrom, idTo));
+            }
           } else {
             const stripped = stripTerminalBlockId(text);
             if (stripped.id && stripped.idFrom !== undefined && stripped.idTo !== undefined) {
-              marks.push(
-                Decoration.mark({ class: 'cm-block-id-marker' }).range(
-                  line.from + stripped.idFrom,
-                  line.from + stripped.idTo,
-                ),
-              );
+              const idFrom = line.from + stripped.idFrom;
+              const idTo = line.from + stripped.idTo;
+              if (!isPosInSpans(idFrom, index.excludedRanges)) {
+                marks.push(Decoration.mark({ class: 'cm-block-id-marker' }).range(idFrom, idTo));
+              }
             }
           }
         }
@@ -397,32 +403,19 @@ class MermaidPreviewWidget extends WidgetType {
 }
 
 function buildMermaidDecorations(state: EditorState): DecorationSet {
+  const index = state.field(previewIndexField);
   const marks: Range<Decoration>[] = [];
-  const tree = syntaxTree(state);
-  const edited = (from: number, to: number) =>
-    state.selection.ranges.some((range) => range.from <= to && range.to >= from);
-
-  tree.iterate({
-    enter(node) {
-      if (node.name !== 'FencedCode') return;
-      const info = node.node.getChild('CodeInfo');
-      if (!info) return;
-      const lang = state.sliceDoc(info.from, info.to);
-      if (!isMermaidLanguage(lang)) return;
-      if (edited(node.from, node.to)) return false;
-
-      const textNode = node.node.getChild('CodeText');
-      const source = textNode ? state.sliceDoc(textNode.from, textNode.to) : '';
-      marks.push(
-        Decoration.replace({
-          widget: new MermaidPreviewWidget(source),
-          block: true,
-        }).range(node.from, node.to),
-      );
-      return false;
-    },
-  });
-
+  for (const block of index.blocks) {
+    if (block.kind !== 'mermaid') continue;
+    const mermaid: MermaidBlock = block;
+    if (isRangeActive(state, mermaid.from, mermaid.to)) continue;
+    marks.push(
+      Decoration.replace({
+        widget: new MermaidPreviewWidget(mermaid.source),
+        block: true,
+      }).range(mermaid.from, mermaid.to),
+    );
+  }
   return Decoration.set(marks, true);
 }
 
@@ -431,7 +424,8 @@ const mermaidPreviewField = StateField.define<DecorationSet>({
     return buildMermaidDecorations(state);
   },
   update(value, tr) {
-    if (tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
+    const indexChanged = tr.startState.field(previewIndexField, false) !== tr.state.field(previewIndexField, false);
+    if (tr.docChanged || tr.selection || indexChanged) {
       return buildMermaidDecorations(tr.state);
     }
     return value;
@@ -439,19 +433,30 @@ const mermaidPreviewField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-export function createLivePreview(resolveLink?: LivePreviewLinkResolver): Extension {
+export function createLivePreview(options?: LivePreviewLinkResolver | Partial<LivePreviewConfig>): Extension {
+  const config: Partial<LivePreviewConfig> = typeof options === 'function' ? { resolveLink: options } : (options ?? {});
+  const resolveLink = config.resolveLink;
+
   const livePreviewPlugin = ViewPlugin.fromClass(class {
     decorations;
     constructor(view: EditorView) { this.decorations = preview(view, resolveLink); }
     update(update: ViewUpdate) {
       const refreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(livePreviewRefreshEffect)));
-      if (refreshed || update.docChanged || update.selectionSet || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+      const indexChanged = update.startState.field(previewIndexField, false) !== update.state.field(previewIndexField, false);
+      if (refreshed || indexChanged || update.docChanged || update.selectionSet || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
         this.decorations = preview(update.view, resolveLink);
       }
     }
   }, { decorations: plugin => plugin.decorations });
 
-  return [livePreviewPlugin, mermaidPreviewField, tablePreviewField];
+  return [
+    previewConfigFacet.of(config),
+    initialCaretUntouchedField,
+    previewIndexField,
+    livePreviewPlugin,
+    mermaidPreviewField,
+    tablePreviewField,
+  ];
 }
 
 export const livePreview: Extension = createLivePreview();
