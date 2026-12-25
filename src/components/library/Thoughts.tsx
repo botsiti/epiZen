@@ -9,7 +9,7 @@ import type { WikilinkMatch } from '../../lib/links';
 import { createNoteLinkAdapters } from '../../lib/noteLinkAdapters';
 import { flushBeforeClose, registerNoteDraft, trackSave } from '../../lib/saving';
 import { lineEnding } from '../../lib/text';
-import { composeThoughtsOverlay, firstThoughtLead, locateHeadingInThoughts, splitThoughts } from '../../lib/thoughts';
+import { composeThoughtsOverlay, firstThoughtLead, locateJumpInThoughts, splitThoughts } from '../../lib/thoughts';
 import { Editor } from '../Editor';
 import { NoteMarkdown, type HeadingJump } from '../NoteMarkdown';
 import { order } from '../periodic/effects';
@@ -17,12 +17,15 @@ import { order } from '../periodic/effects';
 interface Props {
   spec: KindSpec;
   path: string;
+  vaultRoot?: string;
   /** The note as it is now. */
   text: string;
   files: VaultFile[];
   /** Per-note heading index for cross-note heading links, autocomplete, and validation. */
   headings?: HeadingIndex;
-  /** Incoming heading jump targeting this media note. */
+  /** Vault note texts for lazy on-demand block lookup. */
+  texts?: ReadonlyMap<string, string>;
+  /** Incoming heading or block jump targeting this media note. */
   scrollToHeading?: HeadingJump;
   /** The cover's embed in the note's body: the hero shows it, so the text doesn't again. */
   cover?: WikilinkMatch;
@@ -52,9 +55,11 @@ interface Props {
 export function Thoughts({
   spec,
   path,
+  vaultRoot,
   text,
   files,
   headings,
+  texts,
   scrollToHeading,
   cover,
   onOpenLink,
@@ -74,7 +79,7 @@ export function Thoughts({
   // A note with mixed line endings is only shown: saving would change lines that weren't touched.
   const separator = lineEnding(text);
   const jumpRegion = useMemo(
-    () => (scrollToHeading ? locateHeadingInThoughts(text, scrollToHeading.heading, cover) : undefined),
+    () => (scrollToHeading ? locateJumpInThoughts(text, scrollToHeading, cover) : undefined),
     [scrollToHeading, text, cover],
   );
   const linksJump = jumpRegion === 'links' ? scrollToHeading : undefined;
@@ -93,7 +98,9 @@ export function Thoughts({
         path={path}
         body={links}
         files={files}
+        vaultRoot={vaultRoot}
         headings={headings}
+        texts={texts}
         scrollToHeading={linksJump}
         onOpenLink={onOpenLink}
       />
@@ -105,9 +112,11 @@ export function Thoughts({
       {editing && separator ? (
         <ThoughtsEditor
           path={path}
+          vaultRoot={vaultRoot}
           fullText={text}
           files={files}
           headings={headings}
+          texts={texts}
           scrollToHeading={thoughtsJump}
           initial={parts.thoughts}
           lead={parts.thoughts ? '' : firstThoughtLead(text)}
@@ -192,9 +201,11 @@ const DONE_KEYS = [
 
 interface EditorProps {
   path: string;
+  vaultRoot?: string;
   fullText: string;
   files: VaultFile[];
   headings?: HeadingIndex;
+  texts?: ReadonlyMap<string, string>;
   scrollToHeading?: HeadingJump;
   initial: string;
   /** What a first thought is written after (`firstThoughtLead`); `''` when the note has text. */
@@ -222,9 +233,11 @@ interface EditorProps {
  */
 function ThoughtsEditor({
   path,
+  vaultRoot,
   fullText,
   files,
   headings,
+  texts,
   scrollToHeading,
   initial,
   lead,
@@ -381,11 +394,13 @@ function ThoughtsEditor({
     () =>
       createNoteLinkAdapters({
         path,
+        vaultRoot,
         files,
         headings,
+        texts,
         overlaySelfDoc: (sliceDoc) => composeThoughtsOverlay(fullText, sliceDoc, lead),
       }),
-    [path, files, headings, fullText, lead],
+    [path, vaultRoot, files, headings, texts, fullText, lead],
   );
 
   const label = { idle: '', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];
@@ -428,6 +443,7 @@ function ThoughtsEditor({
           linkTargets={linkTargets}
           headingsFor={headingsFor}
           resolvePreviewLink={resolvePreviewLink}
+          previewRevision={texts ?? headings}
           onOpenWikiLink={(target) => onOpenLink(target, path, true)}
           scrollToHeading={scrollToHeading}
           extensions={DONE_KEYS}

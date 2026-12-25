@@ -1,6 +1,7 @@
 import type { NoteEdit, NoteText, VaultFile } from './api';
 import { escaped, linkSpans, type Span } from './linkSpans';
 import { findWikilinks, linkResolver, noteTitle } from './links';
+import { stripTerminalBlockId } from './blockLinks';
 import { parseWikilinkDestination, splitWikilinkAlias, type FragmentDelimiter, type FragmentKind } from './wikilinkSyntax';
 
 export interface NoteHeading {
@@ -118,6 +119,7 @@ export function extractHeadings(text: string): NoteHeading[] {
   let fenceChar: string | undefined;
   let fenceLen = 0;
   let inHtmlComment = false;
+  let inObsidianComment = false;
 
   for (; i < lines.length; i += 1) {
     const rawLine = i === 0 ? firstLine : (lines[i] ?? '');
@@ -131,7 +133,22 @@ export function extractHeadings(text: string): NoteHeading[] {
     }
     const stripped = stripHtmlCommentsOnLine(rawLine, inHtmlComment);
     inHtmlComment = stripped.inComment;
-    const line = stripped.text;
+    let line = '';
+    let c = 0;
+    while (c < stripped.text.length) {
+      if (inObsidianComment) {
+        const end = stripped.text.indexOf('%%', c);
+        if (end < 0) break;
+        c = end + 2;
+        inObsidianComment = false;
+      } else if (stripped.text.startsWith('%%', c) && !escaped(stripped.text, c)) {
+        inObsidianComment = true;
+        c += 2;
+      } else {
+        line += stripped.text[c]!;
+        c += 1;
+      }
+    }
     if (!line.trim()) continue;
 
     const open = FENCE_OPEN.exec(line);
@@ -145,7 +162,8 @@ export function extractHeadings(text: string): NoteHeading[] {
         continue;
       }
     }
-    const match = ATX_HEADING.exec(line);
+    const withoutId = stripTerminalBlockId(line).text;
+    const match = ATX_HEADING.exec(withoutId);
     if (!match) continue;
     const headingText = match[2]!.trim();
     if (!headingText) continue;

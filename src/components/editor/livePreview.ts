@@ -1,7 +1,8 @@
-import { splitWikilinkAlias } from '../../lib/wikilinkSyntax';
+import { stripTerminalBlockId } from '../../lib/blockLinks';
+import { splitWikilinkAlias, type FragmentKind } from '../../lib/wikilinkSyntax';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
-import { StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
+import { StateEffect, StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from '@codemirror/view';
 import { highlightInk, studyTag } from '../../lib/highlights';
 import {
@@ -17,15 +18,27 @@ import './mermaidBlock.css';
 export interface LivePreviewLinkInfo {
   /** Resolved note exists in the vault. */
   noteExists: boolean;
+  fragmentKind?: FragmentKind;
   /** Heading part when split (undefined when link points to a whole note, including `#`-in-title notes). */
   heading?: string;
+  /** Block ID (without `^`) when `fragmentKind === 'block'`. */
+  blockId?: string;
   /** True when `heading` is set and does not match any heading in the target note yet. */
   missingHeading?: boolean;
-  /** Note target portion before `#` (empty string for same-note `[[#Heading]]`). */
+  /** True when `blockId` is set and does not exist in the target note yet. */
+  missingBlock?: boolean;
+  /** True when `blockId` appears multiple times in the target note (ambiguous). */
+  duplicateBlock?: boolean;
+  /** Short excerpt of the matched target block for tooltip preview. */
+  blockExcerpt?: string;
+  /** Note target portion before `#`/`^` (empty string for same-note links). */
   target?: string;
-  /** True for same-note `[[#Heading]]`. */
+  /** True for same-note `[[#Heading]]` or `[[#^id]]`. */
   isSameNote?: boolean;
 }
+
+/** Dispatched when target notes/headings/texts change so live-preview link decorations refresh immediately. */
+export const livePreviewRefreshEffect = StateEffect.define<void>();
 
 export type LivePreviewLinkResolver = (rawDestination: string, currentDoc: string) => LivePreviewLinkInfo | undefined;
 
@@ -126,10 +139,16 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
         const info = resolveLink?.(destination, currentDoc());
         const classes = ['cm-note-link'];
         if (info && !info.noteExists) classes.push('cm-note-link-missing');
-        else if (info?.missingHeading) classes.push('cm-note-link-missing-heading');
-        const title = info?.missingHeading
-          ? `Heading not found yet · ⌘-click to open ${info.target || destination}`
-          : '⌘-click to open ' + destination;
+        else if (info?.missingHeading || info?.missingBlock || info?.duplicateBlock) classes.push('cm-note-link-missing-heading');
+        const title = info?.duplicateBlock
+          ? `Duplicate block ID ^${info.blockId} in ${info.target || 'this note'} · ⌘-click to open`
+          : info?.missingBlock
+            ? `Block ^${info.blockId} not found yet · ⌘-click to open ${info.target || destination}`
+            : info?.missingHeading
+              ? `Heading not found yet · ⌘-click to open ${info.target || destination}`
+              : info?.blockExcerpt
+                ? `${info.blockExcerpt} · ⌘-click to open`
+                : '⌘-click to open ' + destination;
         marks.push(Decoration.mark({
           class: classes.join(' '),
           attributes: { 'data-wikilink': destination, title },
@@ -143,6 +162,30 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
             hide(from, from + 2);
             hide(from + 2 + split.sepFrom, to);
           } else {
+            const hasBlock = info ? info.fragmentKind === 'block' && Boolean(info.blockId) : /(?:^|[^\\])#?\^[A-Za-z0-9-]+$/.test(rawInner.trim());
+            if (hasBlock) {
+              const isSameNote = info ? Boolean(info.isSameNote) : /^#?\^/.test(rawInner.trimStart());
+              const hcIdx = rawInner.lastIndexOf('#^');
+              const delimIdx = hcIdx >= 0 ? hcIdx : rawInner.lastIndexOf('^');
+              const delimLen = hcIdx >= 0 ? 2 : 1;
+              if (delimIdx >= 0) {
+                if (isSameNote) {
+                  // Hide `[[#` leaving `^id`, or `[[` leaving `^id`
+                  hide(from, from + 2 + delimIdx + (delimLen === 2 ? 1 : 0));
+                } else {
+                  const beforeDelim = rawInner.slice(0, delimIdx);
+                  const slash = beforeDelim.lastIndexOf('/');
+                  hide(from, slash >= 0 ? from + 2 + slash + 1 : from + 2);
+                  // Replace `#^` (or `^`) delimiter with ` › ` keeping `^` visible via `sepTo` before `^`
+                  let sepFrom = from + 2 + delimIdx;
+                  const sepTo = from + 2 + delimIdx + (delimLen === 2 ? 1 : 0);
+                  while (sepFrom > from + 2 && state.sliceDoc(sepFrom - 1, sepFrom) === ' ') sepFrom -= 1;
+                  marks.push(Decoration.replace({ widget: headingSeparator }).range(sepFrom, sepTo));
+                }
+                hide(to - 2, to);
+                return;
+              }
+            }
             const hasHeading = info ? Boolean(info.heading) : rawInner.includes('#');
             if (hasHeading) {
               const isSameNote = info ? Boolean(info.isSameNote) : rawInner.trimStart().startsWith('#');
@@ -189,6 +232,42 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
       if (['EmphasisMark', 'HighlightMark', 'StrikethroughMark'].includes(name) || name === 'CodeMark' && parent.name === 'InlineCode') hide(from, to);
       if (parent.name === 'Link' && (name === 'URL' || name === 'LinkMark' || name === 'LinkTitle')) hide(from, to);
     } });
+  }
+  // Hide terminal ` ^block-id` and standalone `^block-id` markers outside selection.
+  const seenLines = new Set<number>();
+  for (const bounds of view.visibleRanges) {
+    let pos = bounds.from;
+    while (pos <= bounds.to) {
+      const line = state.doc.lineAt(pos);
+      if (!seenLines.has(line.number)) {
+        seenLines.add(line.number);
+        if (!edited(line.from, line.to)) {
+          const text = line.text;
+          const standalone = /^[ \t]*(\^[A-Za-z0-9-]+)[ \t]*$/.exec(text);
+          if (standalone) {
+            const caretIdx = text.indexOf('^');
+            marks.push(
+              Decoration.mark({ class: 'cm-block-id-marker' }).range(
+                line.from + caretIdx,
+                line.from + caretIdx + standalone[1]!.length,
+              ),
+            );
+          } else {
+            const stripped = stripTerminalBlockId(text);
+            if (stripped.id && stripped.idFrom !== undefined && stripped.idTo !== undefined) {
+              marks.push(
+                Decoration.mark({ class: 'cm-block-id-marker' }).range(
+                  line.from + stripped.idFrom,
+                  line.from + stripped.idTo,
+                ),
+              );
+            }
+          }
+        }
+      }
+      if (line.to >= bounds.to) break;
+      pos = line.to + 1;
+    }
   }
   return Decoration.set(marks, true);
 }
@@ -364,7 +443,8 @@ export function createLivePreview(resolveLink?: LivePreviewLinkResolver): Extens
     decorations;
     constructor(view: EditorView) { this.decorations = preview(view, resolveLink); }
     update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+      const refreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(livePreviewRefreshEffect)));
+      if (refreshed || update.docChanged || update.selectionSet || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
         this.decorations = preview(update.view, resolveLink);
       }
     }

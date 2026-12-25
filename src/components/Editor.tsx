@@ -1,13 +1,14 @@
 import type { SearchLocation } from '../lib/fileSearch';
 import { autocompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { createLivePreview, noteMarkdown, type LivePreviewLinkResolver } from './editor/livePreview';
+import { findBlockMatch } from '../lib/blockLinks';
+import { createLivePreview, livePreviewRefreshEffect, noteMarkdown, type LivePreviewLinkResolver } from './editor/livePreview';
 import { extractHeadings, findHeadingMatch } from '../lib/headingLinks';
 import type { HeadingJump } from './NoteMarkdown';
 import { usePluginDisplay } from './workspace/PluginDisplay';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { Compartment, EditorState, type Extension } from '@codemirror/state';
-import { EditorView, keymap, placeholder } from '@codemirror/view';
+import { Compartment, EditorState, StateEffect, StateField, type Extension } from '@codemirror/state';
+import { Decoration, type DecorationSet, EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { createPortal } from 'react-dom';
 import { selectionMenu } from './editor/formatMenu';
@@ -43,8 +44,10 @@ interface Props {
   linkTargets?: LinkTarget[];
   /** What `[[Note#` and `[[#` offer. Kept current without rebuilding the editor. */
   headingsFor?: HeadingTargetLookup;
-  /** Optional resolver so live preview renders heading links and missing-heading states. */
+  /** Optional resolver so live preview renders heading/block links and missing states. */
   resolvePreviewLink?: LivePreviewLinkResolver;
+  /** Optional opaque revision token to refresh live-preview link decorations when target notes change. */
+  previewRevision?: unknown;
   /** Scroll smoothly to a matching heading in the document. */
   scrollToHeading?: HeadingJump;
   /** More CodeMirror extensions. */
@@ -54,6 +57,29 @@ interface Props {
   /** Exposes the mounted CodeMirror view for external toolbars (such as mobile formatting). */
   onViewReady?: (view: EditorView | null) => void;
 }
+
+const setJumpHighlight = StateEffect.define<{ from: number; to: number } | null>();
+const jumpHighlightField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    let next = value.map(tr.changes);
+    for (const effect of tr.effects) {
+      if (effect.is(setJumpHighlight)) {
+        if (!effect.value) {
+          next = Decoration.none;
+        } else {
+          const from = Math.max(0, Math.min(effect.value.from, tr.state.doc.length));
+          const to = Math.max(from, Math.min(effect.value.to, tr.state.doc.length));
+          next = to > from
+            ? Decoration.set([Decoration.mark({ class: 'cm-jump-target' }).range(from, to)])
+            : Decoration.set([Decoration.line({ class: 'cm-jump-target' }).range(tr.state.doc.lineAt(from).from)]);
+        }
+      }
+    }
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 
 // The source looks like the note it makes: headings sized, emphasis set, Markdown's own marks faint.
 const highlight = HighlightStyle.define([
@@ -98,7 +124,7 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ editorRef, searchLocation, scrollToHeading, formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, resolvePreviewLink, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
+export function Editor({ editorRef, searchLocation, scrollToHeading, formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, resolvePreviewLink, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
@@ -146,6 +172,7 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
             if (!target) return false;
             event.preventDefault(); openWiki.current(target); return true;
           } }),
+          jumpHighlightField,
           placeholder(hint),
           autocompletion({ override: [wikilinkSource(() => targets.current, (noteQuery, doc) => headingsLookup.current ? headingsLookup.current(noteQuery, doc) : (!noteQuery ? extractHeadings(doc) : []))], icons: false }),
           theme,
@@ -177,13 +204,47 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
   }, []);
 
   useEffect(() => { editor.current?.dispatch({ effects: mode.current.reconfigure(live && livePlugin.current ? livePlugin.current : []) }); }, [live]);
+  // Refresh live-preview link decorations when target notes / headings / texts change externally.
+  useEffect(() => {
+    if (previewRevision === undefined) return;
+    editor.current?.dispatch({ effects: livePreviewRefreshEffect.of(undefined) });
+  }, [previewRevision]);
+
+  const consumedJumpRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     const view = editor.current;
     if (!scrollToHeading || !view) return;
-    const matched = findHeadingMatch(extractHeadings(view.state.doc.toString()), scrollToHeading.heading);
-    if (!matched) return;
-    const line = view.state.doc.line(Math.min(matched.line, view.state.doc.lines));
-    view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: 'start', yMargin: 24 }) });
+    if (consumedJumpRef.current === scrollToHeading.token) return;
+    const docText = view.state.doc.toString();
+    let targetFrom: number | undefined;
+    let targetTo: number | undefined;
+    if (scrollToHeading.blockId) {
+      const match = findBlockMatch(docText, scrollToHeading.blockId);
+      if (match.status === 'found') {
+        targetFrom = Math.min(match.block.from, view.state.doc.length);
+        targetTo = Math.min(match.block.to, view.state.doc.length);
+      }
+    } else if (scrollToHeading.heading) {
+      const matched = findHeadingMatch(extractHeadings(docText), scrollToHeading.heading);
+      if (matched) {
+        const line = view.state.doc.line(Math.min(matched.line, view.state.doc.lines));
+        targetFrom = line.from;
+        targetTo = line.to;
+      }
+    }
+    if (targetFrom === undefined || targetTo === undefined) return;
+    consumedJumpRef.current = scrollToHeading.token;
+    view.dispatch({
+      selection: { anchor: targetFrom },
+      effects: [
+        EditorView.scrollIntoView(targetFrom, { y: 'start', yMargin: 24 }),
+        setJumpHighlight.of({ from: targetFrom, to: targetTo }),
+      ],
+    });
+    const timer = setTimeout(() => {
+      if (editor.current === view) view.dispatch({ effects: setJumpHighlight.of(null) });
+    }, 1600);
+    return () => clearTimeout(timer);
   }, [scrollToHeading]);
   useEffect(() => {
     const view = editor.current;
