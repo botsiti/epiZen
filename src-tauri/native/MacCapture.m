@@ -56,6 +56,17 @@ void epizen_unregister_global_hotkey(void) {
     gHotkeyCallback = NULL;
 }
 
+int32_t epizen_app_is_active(void) {
+    if ([NSThread isMainThread]) {
+        return NSApp != nil && [NSApp isActive] ? 1 : 0;
+    }
+    __block int32_t active = 0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        active = NSApp != nil && [NSApp isActive] ? 1 : 0;
+    });
+    return active;
+}
+
 void epizen_capture_previous_app(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;

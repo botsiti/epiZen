@@ -1,17 +1,32 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { DEFAULT_FILE_KEYS, FILE_COMMANDS, fileChord, fileKeyProblem, type FileCommand, type FileKeys } from './fileShortcuts';
+import { useNativeHotkeyCapture } from './useNativeHotkeyCapture';
 
 export function FileHotkeys({ value, commands, onSave }: { value: FileKeys; commands: readonly typeof FILE_COMMANDS[number][]; onSave?: (keys: FileKeys) => Promise<void> }) {
   const [recording, setRecording] = useState<FileCommand>();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
-  const save = async (id: FileCommand, chords: string[]) => {
+  const save = useCallback(async (id: FileCommand, chords: string[]) => {
     if (!onSave || busy) return;
     setBusy(true); setRecording(undefined); setProblem('');
     try { await onSave({ ...value, [id]: chords }); }
     catch (error) { setProblem(`Could not save shortcut. ${String(error)}`); }
     finally { setBusy(false); }
-  };
+  }, [busy, onSave, value]);
+
+  const handleNativeChord = useCallback((chord: string) => {
+    if (!recording) return;
+    const valid = /^(?=.*[⌃⌘])⌃?⌥?⇧?⌘?[A-Z]$/.test(chord);
+    const conflict = valid ? fileKeyProblem(chord, value) : 'Use Command or Control with a letter.';
+    if (conflict) {
+      setRecording(undefined);
+      setProblem(conflict);
+    } else {
+      void save(recording, [...value[recording], chord]);
+    }
+  }, [recording, save, value]);
+
+  useNativeHotkeyCapture(recording !== undefined, handleNativeChord);
   if (!commands.length) return null;
   return <section><h3>Files</h3><dl>{commands.map(({ id, label }) => <div className="workspace-shortcut" key={id}><dt>{label}</dt><dd className="file-hotkey-actions">
     {!value[id].length && <span>Unassigned</span>}

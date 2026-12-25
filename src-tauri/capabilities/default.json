@@ -111,6 +111,8 @@
     "allow-capture-ack-pending",
     "allow-get-global-capture-shortcut",
     "allow-set-global-capture-shortcut",
+    "allow-begin-hotkey-capture",
+    "allow-end-hotkey-capture",
     "allow-clip-list-pending",
     "allow-clip-ack-pending",
     "allow-clip-read-clipboard",

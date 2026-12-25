@@ -136,6 +136,10 @@ export const captureListPending = () => invoke<PendingInboxBatch[]>('capture_lis
 export const captureAckPending = (batchId: string) => invoke<void>('capture_ack_pending', { batchId });
 export const getGlobalCaptureShortcut = () => invoke<string>('get_global_capture_shortcut');
 export const setGlobalCaptureShortcut = (shortcut: string) => invoke<string>('set_global_capture_shortcut', { shortcut });
+export const beginHotkeyCapture = (leaseMs?: number) => invoke<number>('begin_hotkey_capture', { leaseMs });
+export const endHotkeyCapture = (sessionId?: number) => invoke<void>('end_hotkey_capture', { sessionId });
+export const onHotkeyCaptured = (cb: (payload: { sessionId: number; shortcut: string }) => void) =>
+  listen<{ sessionId: number; shortcut: string }>('epizen://hotkey-captured', (event) => cb(event.payload));
 
 export const onQuickEntryState = (fn: (state: unknown) => void) =>
   listen<unknown>('epizen://quick-entry-state', ({ payload }) => fn(payload));
