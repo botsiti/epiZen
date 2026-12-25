@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -9,6 +10,7 @@ import {
   type FormEvent,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import type { CalendarEvent } from '../../lib/api';
 import { useTaskColor } from '../CategoryColors';
@@ -258,6 +260,15 @@ interface DeleteConfig {
   actions: DeleteAction[];
 }
 
+function shouldAnimateDisclosure(el: HTMLElement | null): boolean {
+  if (typeof window === 'undefined') return false;
+  if (document.documentElement.dataset.motion === 'off') return false;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
+  if (!el) return false;
+  const duration = window.getComputedStyle(el).transitionDuration;
+  return Boolean(duration && duration !== '0s' && duration !== '0ms');
+}
+
 function CalendarEditor({
   kind,
   when,
@@ -265,6 +276,7 @@ function CalendarEditor({
   autosave,
   invalid,
   deleteConfig,
+  closeRef,
   children,
 }: {
   kind: 'task' | 'event';
@@ -273,6 +285,7 @@ function CalendarEditor({
   autosave: EditorAutosave;
   invalid: boolean;
   deleteConfig?: DeleteConfig;
+  closeRef?: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
 }) {
   const label = `Edit ${kind}`;
@@ -493,6 +506,7 @@ function CalendarEditor({
                 </button>
               )}
               <button
+                ref={closeRef}
                 type="button"
                 className="primary-button"
                 disabled={deleting}
@@ -568,11 +582,84 @@ export function EditTask({
   const [newStep, setNewStep] = useState('');
   const [stepError, setStepError] = useState<string>();
   const [stepBusy, setStepBusy] = useState(false);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [sessionsSettledClosed, setSessionsSettledClosed] = useState(true);
+  const [sessionsVisualOpen, setSessionsVisualOpen] = useState(false);
+  const sessionsPanelId = useId();
+  const sessionsPanelRef = useRef<HTMLDivElement>(null);
+  const blockListRef = useRef<HTMLUListElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const openFrameRef = useRef<number | undefined>(undefined);
+  const pendingBlockFocusRef = useRef<
+    { kind: 'edit'; line: number; index: number } | { kind: 'delete'; index: number; deletedLine: number } | undefined
+  >(undefined);
   const [editingBlockLine, setEditingBlockLine] = useState<number>();
   const [blockStartText, setBlockStartText] = useState('');
   const [blockEndText, setBlockEndText] = useState('');
   const [blockError, setBlockError] = useState<string>();
   const [blockBusy, setBlockBusy] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(closeTimerRef.current);
+      if (openFrameRef.current !== undefined) cancelAnimationFrame(openFrameRef.current);
+    };
+  }, []);
+
+  const toggleSessions = () => {
+    clearTimeout(closeTimerRef.current);
+    if (openFrameRef.current !== undefined) {
+      cancelAnimationFrame(openFrameRef.current);
+      openFrameRef.current = undefined;
+    }
+    const animate = shouldAnimateDisclosure(sessionsPanelRef.current);
+    if (sessionsOpen) {
+      setSessionsOpen(false);
+      setSessionsVisualOpen(false);
+      if (!animate) {
+        setSessionsSettledClosed(true);
+      } else {
+        closeTimerRef.current = setTimeout(() => setSessionsSettledClosed(true), 240);
+      }
+    } else {
+      setSessionsOpen(true);
+      setSessionsSettledClosed(false);
+      if (!animate) {
+        setSessionsVisualOpen(true);
+      } else {
+        openFrameRef.current = requestAnimationFrame(() => {
+          openFrameRef.current = undefined;
+          setSessionsVisualOpen(true);
+        });
+      }
+    }
+  };
+
+  useEffect(() => {
+    const pending = pendingBlockFocusRef.current;
+    if (!pending) return;
+    if (pending.kind === 'edit') {
+      if (editingBlockLine !== undefined) return;
+      pendingBlockFocusRef.current = undefined;
+      const list = blockListRef.current;
+      if (!list) return;
+      const byLine = list.querySelector<HTMLElement>(`[data-block-line="${pending.line}"]`);
+      const fallback = list.children[Math.min(pending.index, Math.max(0, list.children.length - 1))] as HTMLElement | undefined;
+      (byLine ?? fallback)?.querySelector<HTMLButtonElement>('[data-testid="edit-block-btn"], [data-testid="delete-block-btn"]')?.focus();
+      return;
+    }
+    if (task.blocks.some((b) => b.line === pending.deletedLine)) return;
+    pendingBlockFocusRef.current = undefined;
+    if (task.blocks.length === 0) {
+      closeButtonRef.current?.focus();
+      return;
+    }
+    const list = blockListRef.current;
+    const nextIndex = Math.min(pending.index, task.blocks.length - 1);
+    const row = list?.children[nextIndex] as HTMLElement | undefined;
+    row?.querySelector<HTMLButtonElement>('[data-testid="edit-block-btn"], [data-testid="delete-block-btn"]')?.focus();
+  }, [editingBlockLine, blockBusy, task.blocks]);
   const initialBase: TaskBaseline = {
     done: task.done,
     words: task.label,
@@ -694,7 +781,7 @@ export function EditTask({
           : undefined;
 
   return (
-    <CalendarEditor kind="task" when={when} onCancel={onCancel} autosave={autosave} invalid={invalid} deleteConfig={deleteConfig}>
+    <CalendarEditor kind="task" when={when} onCancel={onCancel} autosave={autosave} invalid={invalid} deleteConfig={deleteConfig} closeRef={closeButtonRef}>
       {timing}
       {onEditSource && <button type="button" className="quiet-chip" disabled={autosave.saving || invalid} onClick={() => {
         void autosave.flush().then((failed) => { if (!failed) onEditSource(); });
@@ -910,130 +997,171 @@ export function EditTask({
       </div>
       {task.blocks.length > 0 && (
         <div className="edit-task-blocks" data-testid="edit-task-blocks">
-          <div className="edit-task-subtasks-head">
-            <span>Logged sessions</span>
-            <small>
-              {task.blocks.length} {task.blocks.length === 1 ? 'block' : 'blocks'} · {formatMinutes(task.blocks.reduce((sum, block) => sum + (block.end - block.start), 0))}
-            </small>
-          </div>
-          <ul className="edit-task-block-list">
-            {task.blocks.map((block) => {
-              const isEditing = editingBlockLine === block.line;
-              const label = formatTimeBlock(block);
-              return (
-                <li key={block.line} className="edit-block-item" data-testid="edit-task-block">
-                  {isEditing ? (
-                    <div className="edit-block-editor">
-                      <input
-                        type="text"
-                        value={blockStartText}
-                        disabled={blockBusy}
-                        aria-label="Session start time"
-                        placeholder="HH:MM"
-                        onChange={(event) => setBlockStartText(event.target.value)}
-                        data-testid="edit-block-start"
-                      />
-                      <span aria-hidden="true">–</span>
-                      <input
-                        type="text"
-                        value={blockEndText}
-                        disabled={blockBusy}
-                        aria-label="Session end time"
-                        placeholder="HH:MM"
-                        onChange={(event) => setBlockEndText(event.target.value)}
-                        data-testid="edit-block-end"
-                      />
-                      <button
-                        type="button"
-                        className="step-button"
-                        disabled={blockBusy}
-                        data-testid="edit-block-save"
-                        onClick={() => {
-                          if (!onEditBlock || blockBusy) return;
-                          const startMin = parseClockInput(blockStartText);
-                          const rawEnd = parseClockInput(blockEndText);
-                          if (startMin === undefined || rawEnd === undefined) {
-                            setBlockError('Use 24-hour HH:MM times (e.g. 23:39 and 00:39).');
-                            return;
-                          }
-                          if (rawEnd === startMin) {
-                            setBlockError('End time must differ from start time.');
-                            return;
-                          }
-                          const endMin = rawEnd < startMin ? rawEnd + 24 * 60 : rawEnd;
-                          setBlockBusy(true);
-                          setBlockError(undefined);
-                          void onEditBlock(block, startMin, endMin).then((err) => {
-                            setBlockBusy(false);
-                            if (err) setBlockError(err);
-                            else setEditingBlockLine(undefined);
-                          });
-                        }}
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        className="quiet-chip"
-                        disabled={blockBusy}
-                        onClick={() => {
-                          setEditingBlockLine(undefined);
-                          setBlockError(undefined);
-                        }}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <span className="edit-block-range">{label}</span>
-                      <small className="edit-block-duration">{formatMinutes(block.end - block.start)}</small>
-                      <div className="edit-block-actions">
-                        {onEditBlock && (
+          <button
+            type="button"
+            className="edit-task-blocks-toggle"
+            aria-expanded={sessionsOpen}
+            aria-controls={sessionsPanelId}
+            data-testid="edit-task-blocks-toggle"
+            onClick={toggleSessions}
+          >
+            <span className="edit-task-blocks-label">Logged sessions</span>
+            <span className="edit-task-blocks-summary">
+              <small>
+                {task.blocks.length} {task.blocks.length === 1 ? 'block' : 'blocks'} · {formatMinutes(task.blocks.reduce((sum, block) => sum + (block.end - block.start), 0))}
+              </small>
+              <svg className="edit-task-blocks-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
+          </button>
+          <div
+            id={sessionsPanelId}
+            ref={sessionsPanelRef}
+            className={`edit-task-blocks-panel${sessionsVisualOpen ? ' is-open' : ''}`}
+            hidden={!sessionsOpen && sessionsSettledClosed}
+            inert={!sessionsOpen}
+            aria-hidden={!sessionsOpen}
+            data-testid="edit-task-blocks-panel"
+            onTransitionEnd={(event) => {
+              if (event.target !== event.currentTarget || event.propertyName !== 'grid-template-rows') return;
+              if (!sessionsOpen) {
+                clearTimeout(closeTimerRef.current);
+                setSessionsSettledClosed(true);
+              }
+            }}
+          >
+            <div className="edit-task-blocks-panel-inner">
+              <ul ref={blockListRef} className="edit-task-block-list">
+                {task.blocks.map((block, blockIndex) => {
+                  const isEditing = editingBlockLine === block.line;
+                  const label = formatTimeBlock(block);
+                  return (
+                    <li key={block.line} data-block-line={block.line} className="edit-block-item" data-testid="edit-task-block">
+                      {isEditing ? (
+                        <div className="edit-block-editor">
+                          <input
+                            type="text"
+                            value={blockStartText}
+                            disabled={blockBusy}
+                            aria-label="Session start time"
+                            placeholder="HH:MM"
+                            onChange={(event) => setBlockStartText(event.target.value)}
+                            data-testid="edit-block-start"
+                          />
+                          <span aria-hidden="true">–</span>
+                          <input
+                            type="text"
+                            value={blockEndText}
+                            disabled={blockBusy}
+                            aria-label="Session end time"
+                            placeholder="HH:MM"
+                            onChange={(event) => setBlockEndText(event.target.value)}
+                            data-testid="edit-block-end"
+                          />
+                          <button
+                            type="button"
+                            className="step-button"
+                            disabled={blockBusy}
+                            data-testid="edit-block-save"
+                            onClick={() => {
+                              if (!onEditBlock || blockBusy) return;
+                              const startMin = parseClockInput(blockStartText);
+                              const rawEnd = parseClockInput(blockEndText);
+                              if (startMin === undefined || rawEnd === undefined) {
+                                setBlockError('Use 24-hour HH:MM times (e.g. 23:39 and 00:39).');
+                                return;
+                              }
+                              if (rawEnd === startMin) {
+                                setBlockError('End time must differ from start time.');
+                                return;
+                              }
+                              const endMin = rawEnd < startMin ? rawEnd + 24 * 60 : rawEnd;
+                              setBlockBusy(true);
+                              setBlockError(undefined);
+                              void onEditBlock(block, startMin, endMin).then((err) => {
+                                setBlockBusy(false);
+                                if (err) {
+                                  setBlockError(err);
+                                } else {
+                                  pendingBlockFocusRef.current = { kind: 'edit', line: block.line, index: blockIndex };
+                                  setEditingBlockLine(undefined);
+                                }
+                              });
+                            }}
+                          >
+                            Save
+                          </button>
                           <button
                             type="button"
                             className="quiet-chip"
                             disabled={blockBusy}
-                            aria-label={`Edit time block ${label}`}
-                            data-testid="edit-block-btn"
                             onClick={() => {
-                              setEditingBlockLine(block.line);
-                              setBlockStartText(clock(block.start));
-                              setBlockEndText(clock(block.end));
+                              pendingBlockFocusRef.current = { kind: 'edit', line: block.line, index: blockIndex };
+                              setEditingBlockLine(undefined);
                               setBlockError(undefined);
                             }}
                           >
-                            Edit
+                            Cancel
                           </button>
-                        )}
-                        {onDeleteBlock && (
-                          <button
-                            type="button"
-                            className="edit-subtask-remove"
-                            disabled={blockBusy}
-                            aria-label={`Delete time block ${label}`}
-                            data-testid="delete-block-btn"
-                            onClick={() => {
-                              if (blockBusy) return;
-                              setBlockBusy(true);
-                              setBlockError(undefined);
-                              void onDeleteBlock(block).then((err) => {
-                                setBlockBusy(false);
-                                if (err) setBlockError(err);
-                              });
-                            }}
-                          >
-                            ×
-                          </button>
-                        )}
-                      </div>
-                    </>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          {blockError && <span className="cal-editor-meta is-error">{blockError}</span>}
+                        </div>
+                      ) : (
+                        <>
+                          <span className="edit-block-range">{label}</span>
+                          <small className="edit-block-duration">{formatMinutes(block.end - block.start)}</small>
+                          <div className="edit-block-actions">
+                            {onEditBlock && (
+                              <button
+                                type="button"
+                                className="quiet-chip"
+                                disabled={blockBusy}
+                                aria-label={`Edit time block ${label}`}
+                                data-testid="edit-block-btn"
+                                onClick={() => {
+                                  setEditingBlockLine(block.line);
+                                  setBlockStartText(clock(block.start));
+                                  setBlockEndText(clock(block.end));
+                                  setBlockError(undefined);
+                                }}
+                              >
+                                Edit
+                              </button>
+                            )}
+                            {onDeleteBlock && (
+                              <button
+                                type="button"
+                                className="edit-subtask-remove"
+                                disabled={blockBusy}
+                                aria-label={`Delete time block ${label}`}
+                                data-testid="delete-block-btn"
+                                onClick={() => {
+                                  if (blockBusy) return;
+                                  setBlockBusy(true);
+                                  setBlockError(undefined);
+                                  void onDeleteBlock(block).then((err) => {
+                                    setBlockBusy(false);
+                                    if (err) {
+                                      setBlockError(err);
+                                    } else {
+                                      pendingBlockFocusRef.current = { kind: 'delete', index: blockIndex, deletedLine: block.line };
+                                      if (editingBlockLine === block.line) setEditingBlockLine(undefined);
+                                    }
+                                  });
+                                }}
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              {blockError && <span className="cal-editor-meta is-error" role="alert">{blockError}</span>}
+            </div>
+          </div>
         </div>
       )}
       {note && (

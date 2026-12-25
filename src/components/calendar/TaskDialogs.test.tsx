@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 import { flushAll, whenSaved } from '../../lib/saving';
 import { AutosaveRecovery } from '../useAutosave';
-import { parseDay } from '../../lib/day';
+import { parseDay, type DayTask, type TimeBlock } from '../../lib/day';
 import { EditEvent, EditTask } from './TaskDialogs';
 
 const event = { id: 'meeting', calendar: 'demo', title: 'Review', start: 0, end: 3600000, allDay: false, writable: true };
@@ -38,7 +40,8 @@ it.each([true, false])('recovers the latest draft after leaving the editor (inva
   expect(save).toHaveBeenCalledTimes(invalid ? 0 : 1);
 });
 
-it('displays cross-midnight logged timeblocks with (+1) and supports inline Edit and Delete in EditTask', async () => {
+it('collapses logged sessions by default, displays cross-midnight (+1), and supports inline Edit and Delete', async () => {
+  const user = userEvent.setup();
   const task = parseDay('### Tasks\n- [ ] #daily/code — Deep work [minutes::60]\n    - 23:39–00:39\n').tasks[0]!;
   const onEditBlock = vi.fn().mockResolvedValue(undefined);
   const onDeleteBlock = vi.fn().mockResolvedValue(undefined);
@@ -52,14 +55,139 @@ it('displays cross-midnight logged timeblocks with (+1) and supports inline Edit
       onDeleteBlock={onDeleteBlock}
     />,
   );
+  const toggle = screen.getByTestId('edit-task-blocks-toggle');
+  const panel = screen.getByTestId('edit-task-blocks-panel');
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(toggle).toHaveAttribute('aria-controls', panel.id);
+  expect(toggle).toHaveTextContent('Logged sessions');
+  expect(toggle).toHaveTextContent('1 block · 1h 0m');
+  expect(panel).toHaveAttribute('hidden');
+  expect(screen.queryByRole('button', { name: /Edit time block/ })).toBeNull();
+  expect(screen.getByTestId('edit-block-btn')).not.toBeVisible();
+
+  // Keyboard open with Enter and close with Space
+  toggle.focus();
+  await user.keyboard('{Enter}');
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(panel).not.toHaveAttribute('hidden');
   expect(screen.getByTestId('edit-task-blocks')).toHaveTextContent('23:39–00:39 (+1)');
-  expect(screen.getByTestId('edit-task-blocks')).toHaveTextContent('1h 0m');
+  expect(screen.getByTestId('edit-block-btn')).toBeVisible();
+
+  await user.keyboard(' ');
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(panel).toHaveAttribute('hidden');
+
+  await user.click(toggle);
   fireEvent.click(screen.getByTestId('edit-block-btn'));
   fireEvent.change(screen.getByTestId('edit-block-end'), { target: { value: '00:15' } });
   fireEvent.click(screen.getByTestId('edit-block-save'));
   await waitFor(() => expect(onEditBlock).toHaveBeenCalledWith(task.blocks[0], 23 * 60 + 39, 24 * 60 + 15));
+  await waitFor(() => expect(screen.getByTestId('edit-block-btn')).toHaveFocus());
   fireEvent.click(await screen.findByTestId('delete-block-btn'));
   await waitFor(() => expect(onDeleteBlock).toHaveBeenCalledWith(task.blocks[0]));
+});
+
+it('omits logged sessions at zero blocks and formats plural counts', () => {
+  const emptyTask = parseDay('### Tasks\n- [ ] #daily/code — Empty\n').tasks[0]!;
+  const { rerender } = render(<EditTask task={emptyTask} categories={['code']} onCancel={vi.fn()} onSave={vi.fn()} />);
+  expect(screen.queryByTestId('edit-task-blocks')).toBeNull();
+
+  const multiTask = parseDay('### Tasks\n- [ ] #daily/code — Multi\n    - 09:00–09:45\n    - 10:00–11:15\n').tasks[0]!;
+  rerender(<EditTask task={multiTask} categories={['code']} onCancel={vi.fn()} onSave={vi.fn()} />);
+  expect(screen.getByTestId('edit-task-blocks-toggle')).toHaveTextContent('2 blocks · 2h 0m');
+});
+
+it('preserves in-progress block edit drafts across collapse/expand and announces row errors', async () => {
+  const user = userEvent.setup();
+  const task = parseDay('### Tasks\n- [ ] #daily/code — Drafts\n    - 09:00–09:30\n').tasks[0]!;
+  const onEditBlock = vi.fn().mockResolvedValue('Note changed on disk.');
+  render(
+    <EditTask
+      task={task}
+      categories={['code']}
+      onCancel={vi.fn()}
+      onSave={vi.fn()}
+      onEditBlock={onEditBlock}
+    />,
+  );
+  const toggle = screen.getByTestId('edit-task-blocks-toggle');
+  await user.click(toggle);
+  await user.click(screen.getByTestId('edit-block-btn'));
+  fireEvent.change(screen.getByTestId('edit-block-end'), { target: { value: '09:55' } });
+
+  // Collapse then expand: inline editor and draft text survive
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await user.click(toggle);
+  expect(screen.getByTestId('edit-block-end')).toHaveValue('09:55');
+
+  // Error is announced with role="alert" and disclosure stays open
+  await user.click(screen.getByTestId('edit-block-save'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Note changed on disk.');
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+});
+
+it('preserves disclosure across live block updates and restores focus on delete including last block', async () => {
+  const user = userEvent.setup();
+  const initial = parseDay('### Tasks\n- [ ] #daily/code — Focus test [minutes::90]\n    - 09:00–09:30\n    - 10:00–10:30\n    - 11:00–11:30\n').tasks[0]!;
+
+  function Harness() {
+    const [task, setTask] = useState<DayTask>(initial);
+    const handleEdit = (block: TimeBlock, start: number, end: number) => {
+      setTask((prev) => ({
+        ...prev,
+        blocks: prev.blocks.map((b) => (b.line === block.line ? { ...b, start, end } : b)),
+      }));
+      return Promise.resolve(undefined);
+    };
+    const handleDelete = (block: TimeBlock) => {
+      setTask((prev) => ({
+        ...prev,
+        blocks: prev.blocks.filter((b) => b.line !== block.line),
+      }));
+      return Promise.resolve(undefined);
+    };
+    return (
+      <EditTask
+        task={task}
+        categories={['code']}
+        onCancel={vi.fn()}
+        onSave={vi.fn()}
+        onEditBlock={handleEdit}
+        onDeleteBlock={handleDelete}
+      />
+    );
+  }
+
+  render(<Harness />);
+  const toggle = screen.getByTestId('edit-task-blocks-toggle');
+  await user.click(toggle);
+  expect(toggle).toHaveTextContent('3 blocks · 1h 30m');
+
+  // Edit middle block: disclosure stays open, summary updates, focus returns to its Edit button
+  const editButtons = screen.getAllByTestId('edit-block-btn');
+  await user.click(editButtons[1]!);
+  fireEvent.change(screen.getByTestId('edit-block-end'), { target: { value: '10:45' } });
+  await user.click(screen.getByTestId('edit-block-save'));
+  await waitFor(() => expect(toggle).toHaveTextContent('3 blocks · 1h 45m'));
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await waitFor(() => expect(screen.getAllByTestId('edit-block-btn')[1]).toHaveFocus());
+
+  // Delete middle block: disclosure stays open, focus moves to surviving next row action (now index 1)
+  await user.click(screen.getAllByTestId('delete-block-btn')[1]!);
+  await waitFor(() => expect(toggle).toHaveTextContent('2 blocks · 1h 0m'));
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await waitFor(() => expect(screen.getAllByTestId('edit-block-btn')[1]).toHaveFocus());
+
+  // Delete remaining last row (index 1): focus moves to nearest surviving row (index 0)
+  await user.click(screen.getAllByTestId('delete-block-btn')[1]!);
+  await waitFor(() => expect(toggle).toHaveTextContent('1 block · 30m'));
+  await waitFor(() => expect(screen.getAllByTestId('edit-block-btn')[0]).toHaveFocus());
+
+  // Delete final block: section unmounts, focus moves to dialog Close button
+  await user.click(screen.getByTestId('delete-block-btn'));
+  await waitFor(() => expect(screen.queryByTestId('edit-task-blocks')).toBeNull());
+  await waitFor(() => expect(screen.getByTestId('edit-task-close')).toHaveFocus());
 });
 
 it('lets the user recover a task whose logged minutes exceed 1440 down into 0..1440', async () => {
