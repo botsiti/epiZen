@@ -1,3 +1,4 @@
+import { splitWikilinkAlias } from '../../lib/wikilinkSyntax';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
 import { StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
@@ -120,8 +121,8 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
       if (name === 'Highlight') marks.push(Decoration.mark({ tagName: 'mark', class: 'cm-note-highlight' }).range(from, to));
       if (name === 'WikiLink') {
         const rawInner = state.sliceDoc(from + 2, to - 2);
-        const pipe = rawInner.indexOf('|');
-        const destination = (pipe < 0 ? rawInner : rawInner.slice(0, pipe)).trim();
+        const split = splitWikilinkAlias(rawInner);
+        const destination = split.rawDestination;
         const info = resolveLink?.(destination, currentDoc());
         const classes = ['cm-note-link'];
         if (info && !info.noteExists) classes.push('cm-note-link-missing');
@@ -134,9 +135,13 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
           attributes: { 'data-wikilink': destination, title },
         }).range(from, to));
         if (!edited(from, to)) {
-          if (pipe >= 0) {
-            hide(from, from + 2 + pipe + 1);
+          if (split.hasAliasSeparator && split.alias) {
+            hide(from, from + 2 + split.sepTo);
             hide(to - 2, to);
+          } else if (split.hasAliasSeparator) {
+            // Empty alias (`[[Note|]]`): show destination rather than hiding the whole link.
+            hide(from, from + 2);
+            hide(from + 2 + split.sepFrom, to);
           } else {
             const hasHeading = info ? Boolean(info.heading) : rawInner.includes('#');
             if (hasHeading) {

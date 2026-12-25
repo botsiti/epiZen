@@ -1,11 +1,16 @@
 import type { VaultFile } from './api';
+import { parseWikilinkDestination, splitWikilinkAlias, type FragmentDelimiter } from './wikilinkSyntax';
 
 export interface Wikilink {
-  /** Note name or path, without `#heading` or `|alias`. */
+  /** Note name or path, without `#heading`, `^block`, or `|alias`. */
   target: string;
   heading?: string;
+  blockId?: string;
+  fragmentDelimiter?: FragmentDelimiter;
   alias?: string;
-  /** Exact trimmed destination between `[[` and `|` / `]]`, preserving `#` in note titles. */
+  /** True when the alias separator was GFM table-escaped (`\|`). */
+  escapedPipe?: boolean;
+  /** Exact trimmed destination between `[[` and `|` / `\|` / `]]`, preserving `#` in note titles. */
   rawDestination?: string;
   /** `![[...]]`: show the file in place instead of linking to it. */
   embed: boolean;
@@ -16,20 +21,25 @@ export interface WikilinkMatch extends Wikilink {
   length: number;
 }
 
-// [[target]], [[target#heading]], [[target|alias]], and the same with a leading `!` for embeds.
-const WIKILINK = /(!?)\[\[([^[\]|#\n]*)(?:#([^[\]|\n]*))?(?:\|([^[\]\n]*))?\]\]/g;
+// Matches [[...]] and ![[...]] without spanning newlines or nested brackets; alias & fragment
+// splitting is delegated to the unified wikilinkSyntax parser (table `\|` and `^block` aware).
+const WIKILINK = /(!?)\[\[([^[\]\n]+?)\]\]/g;
 
 export function findWikilinks(text: string): WikilinkMatch[] {
   return Array.from(text.matchAll(WIKILINK), (match) => {
-    const inner = match[0].slice(match[1] ? 3 : 2, -2);
-    const pipe = inner.indexOf('|');
-    const rawDestination = (pipe < 0 ? inner : inner.slice(0, pipe)).trim();
+    const embed = match[1] === '!';
+    const inner = match[2] ?? '';
+    const split = splitWikilinkAlias(inner);
+    const dest = parseWikilinkDestination(inner.slice(split.destFrom, split.destTo));
     return {
-      target: (match[2] ?? '').trim(),
-      heading: match[3]?.trim() || undefined,
-      alias: match[4]?.trim() || undefined,
-      rawDestination,
-      embed: match[1] === '!',
+      target: dest.target,
+      heading: dest.fragmentKind === 'heading' ? dest.heading : undefined,
+      blockId: dest.fragmentKind === 'block' ? dest.blockId : undefined,
+      fragmentDelimiter: dest.fragmentDelimiter,
+      alias: split.alias,
+      escapedPipe: split.escapedPipe || undefined,
+      rawDestination: split.rawDestination,
+      embed,
       index: match.index,
       length: match[0].length,
     };

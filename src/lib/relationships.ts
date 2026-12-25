@@ -513,7 +513,10 @@ function stringMatchesRelationshipTarget(
     if (resolve && wantedResolved) {
       const candidate = resolveHeadingWikilink(rawDest, resolve, fromPath);
       if (candidate.file && wantedResolved.file && samePath(candidate.file.path, wantedResolved.file.path)) {
-        if ((candidate.headingKey ?? '') === (wantedResolved.headingKey ?? '')) return true;
+        const sameKind = (candidate.fragmentKind ?? 'none') === (wantedResolved.fragmentKind ?? 'none');
+        const sameHeading = (candidate.headingKey ?? '') === (wantedResolved.headingKey ?? '');
+        const sameBlock = (candidate.blockId?.toLowerCase() ?? '') === (wantedResolved.blockId?.toLowerCase() ?? '');
+        if (sameKind && sameHeading && sameBlock) return true;
       }
     }
     return false;

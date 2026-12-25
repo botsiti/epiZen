@@ -5,7 +5,8 @@ import type { LinkTarget } from '../../lib/completion';
 import { formatDate } from '../../lib/dates';
 import { registerNoteDraft } from '../../lib/saving';
 import { useToday } from '../../lib/useToday';
-import { resolveLink } from '../../lib/links';
+import { resolveHeadingWikilink } from '../../lib/headingLinks';
+import { linkResolver } from '../../lib/links';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { VaultSyncSheet } from '../sync/VaultSyncSheet';
 import { MobileMoreDrawer, type MobileModuleId } from './MobileMoreDrawer';
@@ -124,24 +125,13 @@ export function MobileShell({
     await onSavePeriodicNote(todayPath, next, todayText, todayExists);
   };
 
+  const resolveFile = useMemo(() => linkResolver(files), [files]);
   const handleOpenWikiLink = (target: string) => {
-    // Strip optional `|Alias` and `#Heading` (supporting PR #90 heading links) and normalize NFC.
-    const withoutAlias = (target.split('|')[0] ?? target).trim();
-    const withoutHeading = (withoutAlias.split('#')[0] ?? withoutAlias).trim();
-    if (!withoutHeading) return;
-    const normalized = withoutHeading.normalize('NFC');
-    const resolved =
-      resolveLink(normalized, files, activeNotePath) ??
-      files.find((file) => {
-        const cleanFile = file.path.normalize('NFC');
-        const base = cleanFile.split('/').pop()?.replace(/\.md$/i, '').toLowerCase();
-        const needle = normalized.replace(/\.md$/i, '').toLowerCase();
-        return cleanFile.toLowerCase() === normalized.toLowerCase() || base === needle;
-      });
-    if (resolved) {
+    const resolved = resolveHeadingWikilink(target, resolveFile, activeNotePath ?? '');
+    if (resolved.file && resolved.file.kind === 'note') {
       setShowingFeature(false);
       setTab('notes');
-      setActiveNotePath(resolved.path);
+      setActiveNotePath(resolved.file.path);
     }
   };
 

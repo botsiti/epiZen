@@ -73,4 +73,38 @@ describe('wikilinkSource', () => {
     expect(hashTitleHeading?.from).toBe('[[C# Notes#'.length);
     expect(hashTitleHeading?.options.map((o) => o.label)).toEqual(['Generics']);
   });
+
+  it('invalidates note validFor on #, ^, and |, suppresses inside aliases, and keeps wiki mode with suffixes', () => {
+    const withHeadings = wikilinkSource(
+      () => [
+        { label: 'ADHD', insert: 'ADHD', markdown: '[ADHD](ADHD.md)' },
+      ],
+      (noteQuery) => (noteQuery === 'ADHD' ? extractHeadings('#### ADHD refocused after trip\n') : []),
+    );
+    const run = (doc: string, pos = doc.length) =>
+      withHeadings(new CompletionContext(EditorState.create({ doc }), pos, false)) as CompletionResult | null;
+
+    const noteRes = run('[[ADHD');
+    expect(noteRes).not.toBeNull();
+    const validFor = noteRes!.validFor as RegExp;
+    expect(validFor.test('ADHD')).toBe(true);
+    expect(validFor.test('ADHD#')).toBe(false);
+    expect(validFor.test('ADHD^')).toBe(false);
+    expect(validFor.test('ADHD|')).toBe(false);
+
+    const headRes = run('[[ADHD#');
+    expect(headRes?.options[0]).toMatchObject({ label: 'ADHD refocused after trip', detail: 'H4' });
+    const headValid = headRes!.validFor as RegExp;
+    expect(headValid.test('refocused')).toBe(true);
+    expect(headValid.test('^abc')).toBe(false);
+    expect(headValid.test('refocused|Alias')).toBe(false);
+
+    expect(run('[[ADHD|Alias')).toBeNull();
+    expect(run('[[ADHD\\|TableAlias')).toBeNull();
+    expect(run('[[ADHD^')).toBeNull();
+    expect(run('[[ADHD#^')).toBeNull();
+
+    const withAliasSuffix = run('[[ADH|Custom]]', '[[ADH'.length);
+    expect(withAliasSuffix?.options[0]?.apply).toBe('ADHD');
+  });
 });

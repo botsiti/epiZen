@@ -67,3 +67,33 @@ describe('createLivePreview combined integration', () => {
     expect(img?.getAttribute('src')).toBe('blob:epizen-test-mermaid');
   });
 });
+
+describe('livePreview table-escaped alias and empty alias handling', () => {
+  it('hides destination and escaped table pipe without leaving a stray backslash, and falls back on empty alias', () => {
+    const doc = 'Intro\n\n| Ref |\n| --- |\n| [[ADHD#Tips\\|Read tips]] |\n\n[[ADHD|]]\n';
+    const view = new EditorView({
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [
+          noteMarkdown,
+          createLivePreview((dest) => ({
+            noteExists: dest.startsWith('ADHD'),
+            heading: dest.includes('#') ? dest.split('#')[1] : undefined,
+            missingHeading: false,
+            target: 'ADHD',
+            isSameNote: false,
+          })),
+        ],
+      }),
+      parent: document.body,
+    });
+    const tableLink = view.dom.querySelector('[data-wikilink="ADHD#Tips"]');
+    expect(tableLink).not.toBeNull();
+    expect(tableLink?.textContent).toBe('Read tips');
+    const emptyAliasLink = view.dom.querySelector('[data-wikilink="ADHD"]');
+    expect(emptyAliasLink).not.toBeNull();
+    expect(emptyAliasLink?.textContent).toBe('ADHD');
+    view.destroy();
+  });
+});

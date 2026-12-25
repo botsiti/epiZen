@@ -1,6 +1,7 @@
 import type { NoteEdit, NoteText, VaultFile } from './api';
 import { escaped, linkSpans, type Span } from './linkSpans';
 import { findWikilinks, linkResolver, noteTitle } from './links';
+import { parseWikilinkDestination, splitWikilinkAlias, type FragmentDelimiter, type FragmentKind } from './wikilinkSyntax';
 
 export interface NoteHeading {
   /** Heading text with leading `#` markers and optional closing `#` stripped. */
@@ -18,15 +19,21 @@ export type HeadingIndex = ReadonlyMap<string, readonly NoteHeading[]>;
 export interface ResolvedHeadingLink {
   /** Resolved target file, if found. */
   file: VaultFile | undefined;
-  /** Note portion before `#` (empty string for same-note `[[#Heading]]`). */
+  /** Note portion before `#`/`^` (empty string for same-note `[[#Heading]]` / `[[#^id]]`). */
   target: string;
+  /** Fragment kind (`none`, `heading`, or `block`). */
+  fragmentKind?: FragmentKind;
+  /** Exact fragment delimiter spelling (`'#'`, `'#^'`, or `'^'`). */
+  fragmentDelimiter?: FragmentDelimiter;
   /** Heading portion after `#`, only populated when the left side resolves to a file (or same-note `#`). */
   heading: string | undefined;
   /** Loose heading key when `heading` is present. */
   headingKey: string | undefined;
-  /** True for same-note links like `[[#Heading]]`. */
+  /** Block ID fragment (without leading `^`), when `fragmentKind === 'block'`. */
+  blockId?: string;
+  /** True for same-note links like `[[#Heading]]` or `[[#^id]]`. */
   isSameNote: boolean;
-  /** Original trimmed destination before `|alias`. */
+  /** Original trimmed destination before `|alias` or `\|alias`. */
   rawDestination: string;
 }
 
@@ -208,61 +215,19 @@ export function resolveHeadingWikilink(
   resolve: (target: string, fromPath: string) => VaultFile | undefined,
   fromPath = '',
 ): ResolvedHeadingLink {
-  const pipe = rawTarget.indexOf('|');
-  const destination = (pipe >= 0 ? rawTarget.slice(0, pipe) : rawTarget).trim();
-
-  if (destination.startsWith('#')) {
-    const heading = destination.slice(1).trim() || undefined;
-    const file = fromPath ? resolve('', fromPath) : undefined;
-    return {
-      file,
-      target: '',
-      heading,
-      headingKey: heading ? headingLinkKey(heading) : undefined,
-      isSameNote: true,
-      rawDestination: destination,
-    };
-  }
-
-  if (destination) {
-    const whole = resolve(destination, fromPath);
-    if (whole) {
-      return {
-        file: whole,
-        target: destination,
-        heading: undefined,
-        headingKey: undefined,
-        isSameNote: false,
-        rawDestination: destination,
-      };
-    }
-
-    let hash = destination.lastIndexOf('#');
-    while (hash > 0) {
-      const left = destination.slice(0, hash).trim();
-      const right = destination.slice(hash + 1).trim();
-      const found = left ? resolve(left, fromPath) : undefined;
-      if (found) {
-        return {
-          file: found,
-          target: left,
-          heading: right || undefined,
-          headingKey: right ? headingLinkKey(right) : undefined,
-          isSameNote: false,
-          rawDestination: destination,
-        };
-      }
-      hash = destination.lastIndexOf('#', hash - 1);
-    }
-  }
-
+  const parsed = parseWikilinkDestination(rawTarget, resolve, fromPath);
+  const heading = parsed.fragmentKind === 'heading' ? parsed.heading : undefined;
+  const blockId = parsed.fragmentKind === 'block' ? parsed.blockId : undefined;
   return {
-    file: undefined,
-    target: destination,
-    heading: undefined,
-    headingKey: undefined,
-    isSameNote: false,
-    rawDestination: destination,
+    file: parsed.file,
+    target: parsed.target,
+    fragmentKind: parsed.fragmentKind,
+    fragmentDelimiter: parsed.fragmentDelimiter,
+    heading,
+    headingKey: heading ? headingLinkKey(heading) : undefined,
+    blockId,
+    isSameNote: parsed.isSameNote,
+    rawDestination: parsed.rawDestination,
   };
 }
 
@@ -284,6 +249,11 @@ export function findHeadingMatch(
 export function formatHeadingWikilinkLabel(resolved: ResolvedHeadingLink, alias?: string): string {
   const custom = alias?.trim();
   if (custom) return custom;
+  if (resolved.fragmentKind === 'block' && resolved.blockId) {
+    if (resolved.isSameNote || !resolved.target) return `^${resolved.blockId}`;
+    const noteLabel = resolved.file ? noteTitle(resolved.file.path) : noteTitle(resolved.target);
+    return `${noteLabel} › ^${resolved.blockId}`;
+  }
   if (resolved.heading) {
     if (resolved.isSameNote || !resolved.target) return resolved.heading;
     const noteLabel = resolved.file ? noteTitle(resolved.file.path) : noteTitle(resolved.target);
@@ -474,8 +444,8 @@ export function rewriteHeadingLinksInText(
     const innerStart = bracket + 2;
     const innerEnd = link.index + link.length - 2;
     const inner = text.slice(innerStart, innerEnd);
-    const pipe = inner.indexOf('|');
-    const destSlice = pipe < 0 ? inner : inner.slice(0, pipe);
+    const split = splitWikilinkAlias(inner);
+    const destSlice = inner.slice(split.destFrom, split.destTo);
 
     let hash = -1;
     if (resolved.isSameNote) {

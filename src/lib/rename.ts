@@ -2,6 +2,7 @@ import { escaped, linkSpans, type Span } from './linkSpans';
 import type { NoteEdit, NoteText, VaultFile } from './api';
 import { resolveHeadingWikilink } from './headingLinks';
 import { encodeLinkPath, findWikilinks, noteTitle, relativeLinkPath, linkResolver } from './links';
+import { parseWikilinkDestination, splitWikilinkAlias } from './wikilinkSyntax';
 
 interface Replacement extends Span { text: string }
 const normalized = (path: string) => path.normalize('NFC').toLowerCase();
@@ -45,26 +46,30 @@ function rewriteLinks(text: string, from: string, oldPath: string, newPath: stri
         target = relative.startsWith('../') ? relative : `./${relative}`;
       } else target = linkTarget.startsWith('/') || !full.includes('/') ? `/${full}` : full;
     }
-    // Preserve whitespace within the brackets and every byte of the alias/fragment,
-    // including `#` characters inside note titles (e.g. `[[C# Notes#Section|Alias]]`).
+    // Preserve whitespace within the brackets and every byte of the alias (`|` or `\|`) and
+    // fragment (`#Heading`, `#^block`, `^block`), including `#` in note titles (`[[C# Notes#Section|Alias]]`).
     const start = bracket + 2;
     const inner = text.slice(start, link.index + link.length - 2);
-    const pipe = inner.indexOf('|');
-    const destSlice = pipe < 0 ? inner : inner.slice(0, pipe);
-    let raw = destSlice;
-    if (resolved.heading !== undefined) {
-      let hash = destSlice.lastIndexOf('#');
-      while (hash > 0) {
-        if (destSlice.slice(0, hash).trim() === linkTarget) {
-          raw = destSlice.slice(0, hash);
-          break;
-        }
-        hash = destSlice.lastIndexOf('#', hash - 1);
-      }
+    const split = splitWikilinkAlias(inner);
+    const destSlice = inner.slice(split.destFrom, split.destTo);
+    const parsedDest = parseWikilinkDestination(destSlice, before, from);
+    const editFrom = start + parsedDest.targetFrom;
+    const editTo = start + parsedDest.targetTo;
+    let replacement = target;
+    // Escape YAML string quotes when rewriting inside quoted frontmatter scalars.
+    const front = text.startsWith('---') || text.startsWith('\uFEFF---')
+      ? /^(?:\uFEFF)?---\r?\n[\s\S]*?^---[ \t]*\r?(?:\n|$)/m.exec(text)
+      : null;
+    if (front && editFrom < front[0].length) {
+      const lineStart = text.lastIndexOf('\n', editFrom) + 1;
+      const beforeOnLine = text.slice(lineStart, editFrom);
+      const doubleQuotes = (beforeOnLine.match(/(?<!\\)"/g) ?? []).length;
+      const singleQuotes = (beforeOnLine.match(/'/g) ?? []).length;
+      if (doubleQuotes % 2 === 1) replacement = replacement.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      else if (singleQuotes % 2 === 1) replacement = replacement.replace(/'/g, "''");
     }
-    const leading = raw.length - raw.trimStart().length;
-    if (target === raw.trim()) continue;
-    replacements.push({ from: start + leading, to: start + raw.trimEnd().length, text: target });
+    if (replacement === text.slice(editFrom, editTo)) continue;
+    replacements.push({ from: editFrom, to: editTo, text: replacement });
   }
   for (const span of urls) {
     if (covered(span.from, blocked)) continue;
