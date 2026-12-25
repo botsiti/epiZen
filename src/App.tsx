@@ -86,7 +86,7 @@ import { useMobileMode } from './components/mobile/useMobileMode';
 import { VaultSetup } from './components/workspace/VaultSetup';
 import { VaultManager, type VaultOperation } from './components/workspace/VaultManager';
 import { changedPeriodicLocations, calendarLocations, createStarterVault, starterNotes, vaultPreferences, vaultPreferencesPatch } from './lib/vaultSetup';
-import { librarySources } from './lib/librarySources';
+import { albumStorefront as readAlbumStorefront, librarySources } from './lib/librarySources';
 import { attachmentLocation, creationFolder } from './lib/filePreferences';
 import { noteLinkTargets } from './lib/fileLinks';
 import { relocatedNoteSettings, taskPathResolver } from './lib/noteRelocation';
@@ -497,6 +497,7 @@ export function App() {
   const languageAiConfig = useMemo((): LanguageAiConfig => ({ enabled: reviewSettings.enabled, provider: reviewSettings.provider, model: reviewSettings.model, effort: reviewSettings.effort }), [reviewSettings.enabled, reviewSettings.provider, reviewSettings.model, reviewSettings.effort]);
   const features = useMemo(() => ({ ...periodicFeatures(settings.periodicFeatures), habits: plugins.habits, thoughtRecords: plugins.cbt, language: plugins.language, quests: plugins.quests, timer: plugins.timer, statistics: plugins.statistics, checkIns: { ...savedCheckIns(settings, status?.state === 'open' ? status.root : ''), enabled: plugins.checkins } }), [settings, status, plugins]);
   const sources = useMemo(() => librarySources(settings.librarySources), [settings.librarySources]);
+  const storefront = useMemo(() => readAlbumStorefront(settings.albumStorefront), [settings.albumStorefront]);
   const podcasts = useMemo(() => podcastSettings(settings.podcasts), [settings.podcasts]);
   const resolveVaultLink = useMemo(() => linkResolver(files), [files]);
   const readPeriodicCatalog = useMemo(() => createPeriodicCatalog(), []);
@@ -1146,7 +1147,7 @@ export function App() {
         : next.language
           ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, configuredPlugins, homeSections, undefined, undefined, undefined, next.language)
           : {};
-      setSettings(await updateSettings({ ...patch, ...pluginPatch, ...(next.capture ? { capture: next.capture } : {}), ...(next.editor ? { editor: next.editor } : {}), ...(next.calendarTimeZone !== undefined ? { calendarTimeZone: next.calendarTimeZone } : {}), ...(!preferences.complete && settings.libraryFilters === undefined ? { libraryFilters: DEFAULT_FILTERS } : {}), librarySources: next.sources, lifetimeYears: next.lifetimeYears, birthDate: next.birthDate.trim() || null, podcasts: next.podcasts, periodicFeatures: next.features }));
+      setSettings(await updateSettings({ ...patch, ...pluginPatch, ...(next.capture ? { capture: next.capture } : {}), ...(next.editor ? { editor: next.editor } : {}), ...(next.calendarTimeZone !== undefined ? { calendarTimeZone: next.calendarTimeZone } : {}), ...(!preferences.complete && settings.libraryFilters === undefined ? { libraryFilters: DEFAULT_FILTERS } : {}), librarySources: next.sources, ...(next.albumStorefront ? { albumStorefront: next.albumStorefront } : {}), lifetimeYears: next.lifetimeYears, birthDate: next.birthDate.trim() || null, podcasts: next.podcasts, periodicFeatures: next.features }));
     },
     [settings, status, periodic, recognition, homeSections, languageSettings, configuredPlugins, plugins.timer, preferences.complete, saveRewards],
   );
@@ -2698,6 +2699,7 @@ export function App() {
                 onDelete={deleteLibraryNote}
                 podcastArtwork={podcasts.artwork}
                 sources={sources}
+                albumStorefront={storefront}
                 onChanged={applyVaultDelta}
                 onDelta={(delta) => void applyVaultDelta(delta)}
               />
@@ -2731,7 +2733,7 @@ export function App() {
                   onOpenStatistics={plugins.statistics ? () => go({ kind: 'statistics' }) : undefined}
                 />
               )}
-              capture={capturePrefs} wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} />} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} sources={sources} fileDefaults={preferences.fileDefaults} periodic={periodic} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
+              capture={capturePrefs} wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} />} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} sources={sources} albumStorefront={storefront} fileDefaults={preferences.fileDefaults} periodic={periodic} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
             {view.kind === 'problem' && <Problem title={view.title} message={view.message} onBack={back} />}
             </PluginRoute></Suspense>
           </Fragment>

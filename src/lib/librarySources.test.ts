@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { DEFAULT_SOURCES, librarySources } from './librarySources';
+import { albumStorefront, DEFAULT_SOURCES, DEFAULT_STOREFRONT, librarySources, resolveStorefront, SOURCE_OPTIONS } from './librarySources';
 import { allowedUrl, parseSearch, searchRequests } from './lookup';
 
 it('validates source choices separately for each media kind', () => {
@@ -26,4 +26,23 @@ it('finds Wikipedia podcast shows without pretending they have an episode feed',
   expect(found[0]).toMatchObject({ title: 'A show', cover: 'https://upload.wikimedia.org/show.jpg', from: 'wikipedia' });
   expect(found[0]?.episodes).toBeUndefined();
   expect(parseSearch('wikipedia-podcast', { wikipedia: { unexpected: true } })).toEqual([]);
+});
+
+it('defaults albums to Auto while preserving explicit iTunes, MusicBrainz and Wikipedia choices', () => {
+  expect(DEFAULT_SOURCES.album).toBe('auto-album');
+  expect(SOURCE_OPTIONS.album).toEqual(['auto-album', 'itunes-album', 'musicbrainz', 'wikipedia-album']);
+  expect(librarySources({ album: 'itunes-album' }).album).toBe('itunes-album');
+  expect(librarySources({ album: 'musicbrainz' }).album).toBe('musicbrainz');
+  expect(librarySources({ album: 'auto-album' }).album).toBe('auto-album');
+});
+
+it('validates and resolves album storefront preferences from locale', () => {
+  expect(albumStorefront(undefined)).toBe(DEFAULT_STOREFRONT);
+  expect(albumStorefront('JP')).toBe('jp');
+  expect(albumStorefront('invalid')).toBe('auto');
+  expect(resolveStorefront('jp', 'en-US')).toBe('jp');
+  expect(resolveStorefront('auto', 'ja-JP')).toBe('jp');
+  expect(resolveStorefront('auto', 'en-GB')).toBe('gb');
+  expect(resolveStorefront('auto', 'ja')).toBe('jp');
+  expect(resolveStorefront('auto', 'xx-ZZ')).toBe('us');
 });

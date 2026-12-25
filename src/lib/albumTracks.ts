@@ -49,22 +49,48 @@ export function albumEditions(answer: unknown): TrackEdition[] {
   });
 }
 
+export interface AlbumTracksOptions {
+  /** Independent timeout in milliseconds so slow Wikipedia lookups never block Save. */
+  timeoutMs?: number;
+}
+
 /** Use the chosen Wikipedia page, or an unambiguous match on both album and credited artist. */
-export async function lookupAlbumTracks(title: string, artist: string, picked: LookupResult | undefined, ask: (url: string) => Promise<unknown>): Promise<string[]> {
-  const matches = (album: LookupResult) => textIdentity(album.title) === textIdentity(title)
-    && textIdentity(album.maker ?? '') === textIdentity(artist);
-  let album = picked?.from === 'wikipedia' && matches(picked) ? picked : undefined;
-  if (!album) {
-    if (!artist.trim()) return [];
-    const [search] = searchRequests('wikipedia-album', `${title} ${artist}`);
-    if (!search) return [];
-    const candidates = parseSearch('wikipedia-album', { wikipedia: await ask(search.url) }).filter(matches);
-    if (candidates.length !== 1) return [];
-    [album] = candidates;
+export async function lookupAlbumTracks(
+  title: string,
+  artist: string,
+  picked: LookupResult | undefined,
+  ask: (url: string) => Promise<unknown>,
+  options?: AlbumTracksOptions,
+): Promise<string[]> {
+  const run = async (): Promise<string[]> => {
+    const matches = (album: LookupResult) => textIdentity(album.title) === textIdentity(title)
+      && textIdentity(album.maker ?? '') === textIdentity(artist);
+    let album = picked?.from === 'wikipedia' && matches(picked) ? picked : undefined;
+    if (!album) {
+      if (!artist.trim()) return [];
+      const [search] = searchRequests('wikipedia-album', `${title} ${artist}`);
+      if (!search) return [];
+      const candidates = parseSearch('wikipedia-album', { wikipedia: await ask(search.url) }).filter(matches);
+      if (candidates.length !== 1) return [];
+      [album] = candidates;
+    }
+    const page = /^wikipedia:([1-9]\d*)$/.exec(album?.id ?? '');
+    if (!page) return [];
+    const editions = albumEditions(await ask(albumTracksUrl(Number(page[1]))));
+    const standard = editions.filter((edition) => !/\b(?:bonus|deluxe|reissue|remaster(?:ed)?)\b/i.test(edition.title));
+    return standard.length === 1 ? standard[0]!.tracks : [];
+  };
+  const timeoutMs = options?.timeoutMs;
+  if (!timeoutMs || timeoutMs <= 0) return run();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      run(),
+      new Promise<string[]>((resolve) => {
+        timer = setTimeout(() => resolve([]), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
-  const page = /^wikipedia:([1-9]\d*)$/.exec(album?.id ?? '');
-  if (!page) return [];
-  const editions = albumEditions(await ask(albumTracksUrl(Number(page[1]))));
-  const standard = editions.filter((edition) => !/\b(?:bonus|deluxe|reissue|remaster(?:ed)?)\b/i.test(edition.title));
-  return standard.length === 1 ? standard[0]!.tracks : [];
 }

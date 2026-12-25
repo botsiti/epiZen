@@ -69,7 +69,7 @@ export const KINDS: readonly KindSpec[] = [
     mocAlias: 'music',
     coverWidth: 240,
     aspect: 1,
-    source: 'musicbrainz',
+    source: 'auto-album',
   },
   {
     kind: 'film',

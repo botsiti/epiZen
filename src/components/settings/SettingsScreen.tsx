@@ -30,7 +30,7 @@ import { PeriodicFolders, PeriodicRecognitionFields } from '../periodic/Periodic
 import { type PodcastSettings } from '../../lib/podcasts';
 import type { FileKeys } from '../workspace/fileShortcuts';
 import { ShortcutReference } from '../workspace/ShortcutReference';
-import { DEFAULT_SOURCES, type LibrarySources } from '../../lib/librarySources';
+import { DEFAULT_SOURCES, DEFAULT_STOREFRONT, type AlbumStorefront, type LibrarySources } from '../../lib/librarySources';
 import { DEFAULT_FILE_PREFERENCES, folderProblem, type FilePreferences } from '../../lib/filePreferences';
 import { SettingRow } from './SettingRow';
 import { DailyImport } from './DailyImport';
@@ -58,6 +58,7 @@ export interface SettingsDraft {
   podcasts: PodcastSettings;
   features: PeriodicFeatures;
   sources: LibrarySources;
+  albumStorefront?: AlbumStorefront;
   fileDefaults: FilePreferences;
 }
 interface Props {
@@ -91,6 +92,7 @@ interface Props {
   folders: string[];
   features: PeriodicFeatures;
   sources?: LibrarySources;
+  albumStorefront?: AlbumStorefront;
   fileDefaults?: FilePreferences;
   recognition?: PeriodicRecognition;
   files?: VaultFile[];
@@ -98,7 +100,7 @@ interface Props {
   onSave: (settings: SettingsDraft) => Promise<void>;
 }
 
-export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, sources = DEFAULT_SOURCES, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
+export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, sources = DEFAULT_SOURCES, albumStorefront = DEFAULT_STOREFRONT, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
   const id = useId();
   const heading = useRef<HTMLElement>(null);
   const [section, setSection] = useState<Section>(initialSection ?? (plugins ? 'plugins' : 'periodic'));
@@ -120,6 +122,7 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
   const [featureDraft, setFeatureDraft] = useState(features);
   const [podcastDraft, setPodcastDraft] = useState(podcasts);
   const [sourceDraft, setSourceDraft] = useState(sources);
+  const [storefrontDraft, setStorefrontDraft] = useState<AlbumStorefront>(albumStorefront);
   const [appearanceDraft, setAppearanceDraft] = useState<Appearance>();
   const [fileDraft, setFileDraft] = useState(fileDefaults);
   const [saving, setSaving] = useState(false);
@@ -178,7 +181,7 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
     finally { setSaving(false); }
     return undefined;
   };
-  const describe = () => JSON.stringify({ periodic: draft, birth, years, plugins: pluginDraft, recognition: recognitionDraft, sources: sourceDraft, podcasts: podcastDraft, files: fileDraft, rewards: rulesDraft, features: featureDraft, zone: zoneDraft, calendarImport: importsDraft, capture: captureDraft, editor: editorDraft }, null, 2);
+  const describe = () => JSON.stringify({ periodic: draft, birth, years, plugins: pluginDraft, recognition: recognitionDraft, sources: sourceDraft, albumStorefront: storefrontDraft, podcasts: podcastDraft, files: fileDraft, rewards: rulesDraft, features: featureDraft, zone: zoneDraft, calendarImport: importsDraft, capture: captureDraft, editor: editorDraft }, null, 2);
   const recoveryText = useRef(describe);
   const saveLatest = useRef(save);
   useLayoutEffect(() => { saveLatest.current = save; recoveryText.current = describe; });
@@ -289,8 +292,8 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
             onBirth={(next) => { setBirth(next); changed(); }} onYears={(next) => { setYears(next); changed(); }}
             onSections={(home) => { setPluginDraft({ ...pluginDraft, home }); changed(); }} />}
           {section === 'quests' && (rules ? <QuestRuleFields draft={rules} onManageCategories={manageCategories} onChange={changeRules} /> : rulesStatus)}
-          {section === 'library' && <LibraryPreferences sources={sourceDraft} podcasts={podcastDraft}
-            onSources={(next) => { setSourceDraft(next); changed(); }} onPodcasts={(next) => { setPodcastDraft(next); changed(); }} />}
+          {section === 'library' && <LibraryPreferences sources={sourceDraft} storefront={storefrontDraft} podcasts={podcastDraft}
+            onSources={(next) => { setSourceDraft(next); changed(); }} onStorefront={(next) => { setStorefrontDraft(next); changed(); }} onPodcasts={(next) => { setPodcastDraft(next); changed(); }} />}
           {section === 'files' && <>
             <FileLocationPreferences value={fileDraft} folders={folders} onChange={(next) => { setFileDraft(next); changed(); }} />
             <section className="pref-group" data-testid="settings-captures">
