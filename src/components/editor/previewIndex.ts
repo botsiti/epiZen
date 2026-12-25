@@ -1,12 +1,15 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
-import { Facet, StateField, type EditorState, type Text } from '@codemirror/state';
+import { Facet, StateEffect, StateField, type EditorState, type Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 import { frontmatterHeader, parseNote, type Properties } from '../../lib/frontmatter';
 import { findGfmTables, type GfmTable } from '../../lib/gfmTables';
 import { parseCalloutMarker, type CalloutMarker } from '../../lib/markdown';
 import type { FragmentKind } from '../../lib/wikilinkSyntax';
 import { isMermaidLanguage } from './mermaidLoader';
+
+/** Dispatched when target notes/headings/texts change so live-preview link decorations refresh immediately. */
+export const livePreviewRefreshEffect = StateEffect.define<void>();
 
 export interface LivePreviewLinkInfo {
   /** Resolved note exists in the vault. */

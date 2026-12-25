@@ -1,0 +1,119 @@
+/* Live Preview Editing Mode parity styles (zero backdrop-filter, neutral surface, Reading mode tokens). */
+
+.cm-callout-card {
+  margin: var(--space-3) 0;
+  padding: var(--space-4) var(--space-5);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--text);
+  cursor: text;
+}
+
+.cm-callout-card > :last-child {
+  margin-bottom: 0;
+}
+
+.cm-callout-title {
+  margin-bottom: var(--space-2);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: var(--track-ui);
+  text-transform: uppercase;
+  line-height: 1.4;
+}
+
+.cm-callout-card:not(:has(.cm-callout-body)) .cm-callout-title {
+  margin-bottom: 0;
+}
+
+.cm-callout-body > p {
+  margin: 0 0 var(--space-3);
+}
+
+.cm-callout-body > :last-child {
+  margin-bottom: 0;
+}
+
+.cm-callout-body ul,
+.cm-callout-body ol {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-5);
+}
+
+.cm-callout-body li.task-list-item {
+  list-style: none;
+  margin-left: calc(-1 * var(--space-5));
+}
+
+.cm-callout-body input[type='checkbox'] {
+  margin: 0 var(--space-3) 0 0;
+  vertical-align: -1px;
+  accent-color: var(--accent);
+}
+
+.cm-callout-quote {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-4);
+  border-left: 2px solid var(--border);
+  color: var(--text-muted);
+}
+
+.cm-callout-pre {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-recessed, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.cm-callout-pre code {
+  background: none;
+  padding: 0;
+  color: inherit;
+}
+
+.cm-callout-table {
+  width: 100%;
+  margin: 0 0 var(--space-3);
+  border-collapse: collapse;
+  font-size: 14.5px;
+}
+
+.cm-callout-table th,
+.cm-callout-table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.cm-callout-hr {
+  margin: var(--space-4) 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* Single-line thematic break replacement matching Reading mode .note-body hr (1px solid --border). */
+.cm-hr-widget {
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  height: 1.7em;
+  vertical-align: middle;
+  cursor: text;
+}
+
+.cm-hr-line {
+  display: block;
+  width: 100%;
+  height: 0;
+  border-top: 1px solid var(--border);
+}
