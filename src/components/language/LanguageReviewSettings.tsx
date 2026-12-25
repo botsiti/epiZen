@@ -10,8 +10,14 @@ interface Props {
 
 /** Practice works offline. Only an explicit choice enables a review provider. */
 export function LanguageReviewSettings({ value, onSave }: Props) {
+  const [seenValue, setSeenValue] = useState(value);
   const [provider, setProvider] = useState(value.enabled ? value.provider : 'offline');
   const [model, setModel] = useState(value.model);
+  if (value !== seenValue) {
+    setSeenValue(value);
+    setProvider(value.enabled ? value.provider : 'offline');
+    setModel(value.model);
+  }
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');

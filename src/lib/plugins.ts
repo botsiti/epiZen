@@ -1,13 +1,15 @@
 import { dailyCalendarImport, type DailyCalendarImport } from './dailyCalendarImport';
 import type { Settings } from './api';
 import { DEFAULT_LANGUAGE_SETTINGS, normalizeLanguageSettings, savedLanguageSettings, type LanguageSettings } from './language/types';
+import { DEFAULT_SYNTHESIS_SETTINGS, normalizeSynthesisSettings, savedSynthesisSettings, type SynthesisDefaultPreset, type SynthesisSettings } from './synthesisSettings';
 import type { PluginDisplays } from './pluginDisplay';
 
 import { CORE_PLUGINS, pluginDependencies, type PluginId } from './pluginCatalog';
 export { CORE_PLUGINS, requiredPlugin, type PluginId } from './pluginCatalog';
 export { DEFAULT_LANGUAGE_SETTINGS, normalizeLanguageSettings, savedLanguageSettings, type LanguageSettings };
+export { DEFAULT_SYNTHESIS_SETTINGS, normalizeSynthesisSettings, savedSynthesisSettings, type SynthesisDefaultPreset, type SynthesisSettings };
 export type PluginSettings = Record<PluginId, boolean>;
-export interface PluginConfiguration { enabled: PluginSettings; home: HomeSections; checks: CheckInSettings; display: PluginDisplays; language: LanguageSettings }
+export interface PluginConfiguration { enabled: PluginSettings; home: HomeSections; checks: CheckInSettings; display: PluginDisplays; language: LanguageSettings; synthesis: SynthesisSettings }
 export const NO_PLUGINS = Object.fromEntries(CORE_PLUGINS.map(({ id }) => [id, false])) as PluginSettings;
 export const ALL_PLUGINS = Object.fromEntries(CORE_PLUGINS.map(({ id }) => [id, true])) as PluginSettings;
 export const CHECK_INS = [{ key: 'mood', label: 'Mood' }, { key: 'energy', label: 'Energy' }, { key: 'focus', label: 'Focus' }, { key: 'soc', label: 'Social' }, { key: 'sleep', label: 'Sleep' }] as const;
@@ -50,6 +52,7 @@ export function pluginSettings(settings: Settings, root: string): PluginSettings
     // Vault search was a core command before it had its own switch.
     if (id === 'search') return [id, true];
     if (id === 'editingToolbar') return [id, existing];
+    if (id === 'synthesis') return [id, existing];
     if (id === 'language') return [id, false];
     if (id === 'habits' && legacyDefaults) return [id, legacy.habits !== false];
     if (id === 'cbt' && legacyDefaults) return [id, legacy.thoughtRecords !== false];
@@ -66,9 +69,9 @@ export function setPlugin(configured: PluginSettings, id: PluginId, enabled: boo
   if (enabled) for (const parent of pluginDependencies[id]) next[parent] = true;
   return next;
 }
-export function pluginPreferencesPatch(settings: Settings, root: string, plugins: PluginSettings, sections: HomeSections, checks?: CheckInSettings, display?: PluginDisplays, imports?: DailyCalendarImport, language?: LanguageSettings): Settings {
+export function pluginPreferencesPatch(settings: Settings, root: string, plugins: PluginSettings, sections: HomeSections, checks?: CheckInSettings, display?: PluginDisplays, imports?: DailyCalendarImport, language?: LanguageSettings, synthesis?: SynthesisSettings): Settings {
   const vaults = record(settings.vaults);
-  return { vaults: { ...vaults, [root]: { ...record(vaults[root]), plugins, homeSections: sections, ...(checks ? { checkIns: checks } : {}), ...(display ? { pluginDisplay: display } : {}), ...(imports ? { dailyCalendarImport: imports } : {}), ...(language ? { language: normalizeLanguageSettings(language) } : {}) } } };
+  return { vaults: { ...vaults, [root]: { ...record(vaults[root]), plugins, homeSections: sections, ...(checks ? { checkIns: checks } : {}), ...(display ? { pluginDisplay: display } : {}), ...(imports ? { dailyCalendarImport: imports } : {}), ...(language ? { language: normalizeLanguageSettings(language) } : {}), ...(synthesis ? { synthesis: normalizeSynthesisSettings(synthesis) } : {}) } } };
 }
 export function savedCheckIns(settings: Settings, root: string): CheckInSettings {
   const vault = record(record(settings.vaults)[root]);

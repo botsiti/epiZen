@@ -1,4 +1,5 @@
 import { editingToolbarPlugin } from './builtins/editingToolbar';
+import { synthesisPlugin } from './builtins/synthesis';
 import { searchPlugin } from './builtins/search';
 import { homePlugin } from './builtins/home';
 import { basesPlugin } from './builtins/bases';
@@ -19,6 +20,7 @@ import type { View } from './tabs';
 /** All Core Plugins ship with the app. These keys are the stable per-vault settings IDs. */
 const corePlugins = {
   editingToolbar: editingToolbarPlugin,
+  synthesis: synthesisPlugin,
   home: homePlugin,
   search: searchPlugin,
   bases: basesPlugin,

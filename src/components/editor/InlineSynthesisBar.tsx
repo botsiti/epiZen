@@ -9,6 +9,7 @@ import {
   type SynthesisPresetId,
 } from '../../lib/assistant/synthesis';
 import type { AssistantSettings } from '../../lib/assistant/types';
+import { resolveSynthesisPreset, type SynthesisDefaultPreset } from '../../lib/synthesisSettings';
 import './inlineSynthesis.css';
 
 export const INLINE_SYNTHESIS_SHORTCUT_LABEL = '⇧⌘K';
@@ -16,6 +17,7 @@ export const INLINE_SYNTHESIS_SHORTCUT_LABEL = '⇧⌘K';
 export interface InlineSynthesisBarProps {
   contextInput: Omit<BuildSynthesisContextInput, 'preset'>;
   settings: Pick<AssistantSettings, 'enabled' | 'provider' | 'model' | 'effort'>;
+  defaultPreset?: SynthesisDefaultPreset;
   /** Optional custom port for deterministic testing. */
   port?: SynthesisPort;
   /** True only in active edit mode; in Reading mode "Insert at cursor" is hidden to protect frontmatter. */
@@ -35,6 +37,7 @@ export interface InlineSynthesisBarProps {
 export const InlineSynthesisBar = memo(function InlineSynthesisBar({
   contextInput,
   settings,
+  defaultPreset = 'auto',
   port,
   canInsertAtCursor = true,
   onInsertAtCursor,
@@ -44,7 +47,7 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
   onClose,
 }: InlineSynthesisBarProps) {
   const [selectedPreset, setSelectedPreset] = useState<SynthesisPresetId | undefined>(
-    contextInput.activePeriod ? 'distill' : 'neighborhood',
+    () => resolveSynthesisPreset(defaultPreset, Boolean(contextInput.activePeriod)),
   );
   const [customPrompt, setCustomPrompt] = useState('');
   const [running, setRunning] = useState(false);

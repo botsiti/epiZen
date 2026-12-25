@@ -12,6 +12,7 @@ const keywords: Partial<Record<PluginId, string>> = {
   calendar: 'time zone timezone daily note import recurring events tasks categories routine calendar-only iCloud',
   checkins: 'mood energy focus social sleep',
   language: 'english cefr placement grammar vocabulary speaking writing essay study notes folder daily practice goal feedback',
+  synthesis: 'ai inline summarize distill evergreen linked notes daily captures codex openai model effort tokens bulb corner',
 };
 
 export const SECTIONS: { id: Section; title: string; group: string; words: string }[] = [

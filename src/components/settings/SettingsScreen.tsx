@@ -34,7 +34,9 @@ import { DEFAULT_SOURCES, DEFAULT_STOREFRONT, type AlbumStorefront, type Library
 import { DEFAULT_FILE_PREFERENCES, folderProblem, type FilePreferences } from '../../lib/filePreferences';
 import { SettingRow } from './SettingRow';
 import { DailyImport } from './DailyImport';
-import { ALL_PLUGINS, DEFAULT_HOME_SECTIONS, DEFAULT_LANGUAGE_SETTINGS, checkInSettings, effectivePlugins, normalizeLanguageSettings, setPlugin, type PluginConfiguration, type PluginSettings, type HomeSections, type LanguageSettings } from '../../lib/plugins';
+import { ALL_PLUGINS, DEFAULT_HOME_SECTIONS, DEFAULT_LANGUAGE_SETTINGS, DEFAULT_SYNTHESIS_SETTINGS, checkInSettings, effectivePlugins, normalizeLanguageSettings, normalizeSynthesisSettings, setPlugin, type PluginConfiguration, type PluginSettings, type HomeSections, type LanguageSettings, type SynthesisSettings as SynthesisPreferences } from '../../lib/plugins';
+import type { AssistantSettings } from '../../lib/assistant/types';
+import { SynthesisSettings } from './SynthesisSettings';
 import { languageFolderProblem } from '../../lib/language/types';
 import { PluginOptions, PluginPreferences } from './PluginPreferences';
 import { pluginDisplays, type PluginDisplays } from '../../lib/pluginDisplay';
@@ -51,6 +53,7 @@ export interface SettingsDraft {
   plugins?: PluginSettings;
   homeSections?: HomeSections;
   language?: LanguageSettings;
+  synthesis?: SynthesisPreferences;
   recognition?: PeriodicRecognition;
   periodic: PeriodicSettings;
   autoCreateDaily?: boolean;
@@ -79,6 +82,7 @@ interface Props {
   appearance?: Appearance; onSaveAppearance?: (value: Appearance) => Promise<void>; appearanceError?: string;
   habitSettings?: ReactNode;
   languageReview?: ReactNode;
+  synthesisAssistant?: { value: AssistantSettings; onSave: (value: AssistantSettings) => Promise<void> };
   timerSettings?: () => ReactNode;
   menuBarNotice?: ReactNode;
   pluginDisplay?: PluginDisplays;
@@ -86,6 +90,7 @@ interface Props {
   plugins?: PluginSettings;
   homeSections?: HomeSections;
   language?: LanguageSettings;
+  synthesis?: SynthesisPreferences;
   periodic: PeriodicSettings;
   autoCreateDaily?: boolean;
   birthDate: string;
@@ -102,13 +107,13 @@ interface Props {
   onSave: (settings: SettingsDraft) => Promise<void>;
 }
 
-export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, periodic, autoCreateDaily = true, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, sources = DEFAULT_SOURCES, albumStorefront = DEFAULT_STOREFRONT, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
+export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, synthesisAssistant, periodic, autoCreateDaily = true, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, synthesis, sources = DEFAULT_SOURCES, albumStorefront = DEFAULT_STOREFRONT, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
   const id = useId();
   const heading = useRef<HTMLElement>(null);
   const [section, setSection] = useState<Section>(initialSection ?? (plugins ? 'plugins' : 'periodic'));
   const [seenSection, setSeenSection] = useState(initialSection);
   if (initialSection !== seenSection) { setSeenSection(initialSection); if (initialSection) setSection(initialSection); }
-  const [pluginDraft, setPluginDraft] = useState<PluginConfiguration>(() => ({ enabled: plugins ?? ALL_PLUGINS, home: homeSections, checks: checkInSettings(features.checkIns), display: pluginDisplay ?? pluginDisplays(), language: language ?? DEFAULT_LANGUAGE_SETTINGS }));
+  const [pluginDraft, setPluginDraft] = useState<PluginConfiguration>(() => ({ enabled: plugins ?? ALL_PLUGINS, home: homeSections, checks: checkInSettings(features.checkIns), display: pluginDisplay ?? pluginDisplays(), language: language ?? DEFAULT_LANGUAGE_SETTINGS, synthesis: synthesis ?? DEFAULT_SYNTHESIS_SETTINGS }));
   const [selectedPeriod, setSelectedPeriod] = useState<Period>('day');
   const [query, setQuery] = useState('');
   const [draft, setDraft] = useState(periodic);
@@ -174,7 +179,8 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
     try {
       const nextFeatures = plugins ? { ...featureDraft, habits: pluginDraft.enabled.habits, thoughtRecords: pluginDraft.enabled.cbt, checkIns: { ...pluginDraft.checks, enabled: pluginDraft.enabled.checkins } } : featureDraft;
       const nextLanguage = normalizeLanguageSettings(pluginDraft.language);
-      await onSave({ ...(captureDraft ? { capture: captureDraft } : {}), ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage } : language ? { language: nextLanguage } : {}), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, autoCreateDaily: autoDailyDraft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
+      const nextSynthesis = normalizeSynthesisSettings(pluginDraft.synthesis);
+      await onSave({ ...(captureDraft ? { capture: captureDraft } : {}), ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage, synthesis: nextSynthesis } : { ...(language ? { language: nextLanguage } : {}), ...(synthesis ? { synthesis: nextSynthesis } : {}) }), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, autoCreateDaily: autoDailyDraft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
       if (rewards) deferredRewardsRef.current = false;
       if (revisionRef.current === startedRevision) {
         if (!keepBlankCategory) setRulesDraft(undefined);
@@ -276,6 +282,14 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
           </div>}
           {section === 'plugins' && <PluginPreferences {...pluginControls} />}
           {section === 'language' && running.language && languageReview}
+          {section === 'synthesis' && (running.synthesis
+            ? <SynthesisSettings
+                value={pluginDraft.synthesis}
+                onChange={(next) => { setPluginDraft({ ...pluginDraft, synthesis: next }); changed(); }}
+                assistant={synthesisAssistant?.value}
+                onSaveAssistant={synthesisAssistant?.onSave}
+              />
+            : <p className="preferences-footnote">Enable Synthesis to configure AI provider and preferences.</p>)}
           {inlinePlugin && <div className="plugin-list"><PluginOptions {...pluginControls} plugin={inlinePlugin} /></div>}
           {period && <>
             <div className="preferences-periods" role="group" aria-label="Periodic note type">
