@@ -1146,3 +1146,80 @@ export function logMediaActivity(
   };
   return { text: finalText, entry };
 }
+
+
+// ---------------------------------------------------------------- Inline card metadata & title editing
+
+const CONTROL_CHARS = /[\r\n\p{Cc}]/u;
+const FULLWIDTH_DIGITS = /[\uFF10-\uFF19]/g;
+
+/** Normalizes a media card title draft and returns an error string if invalid. */
+export function inlineTitleProblem(value: string): string | undefined {
+  const normalized = value.normalize('NFC');
+  if (CONTROL_CHARS.test(normalized)) return 'A note name must be a single line.';
+  const trimmed = normalized.trim();
+  const baseProblem = noteNameProblem(trimmed);
+  if (baseProblem) return baseProblem;
+  const base = trimmed.replace(/\.md$/i, '').trim();
+  if (!base) return 'Give the note a name.';
+  if (base.startsWith('.')) return "A note name can't start with a dot.";
+  if (/^00\./i.test(base)) return 'Overview names starting with "00." are reserved.';
+  if (base.length > 200) return 'A note name must be 200 characters or fewer.';
+  return undefined;
+}
+
+/** Normalizes a creator field (Artist / Director / Author / Channel); empty clears the value. */
+export function normalizeMakerInput(value: string): { value: string; error?: string } {
+  const normalized = value.normalize('NFC');
+  if (CONTROL_CHARS.test(normalized)) return { value: normalized, error: 'Enter a single line.' };
+  return { value: normalized.trim() };
+}
+
+/** Normalizes a Year field (converting full-width Japanese digits `０-９` to ASCII); empty clears the value. */
+export function normalizeYearInput(value: string): { value: string; error?: string } {
+  const ascii = value
+    .normalize('NFC')
+    .replace(FULLWIDTH_DIGITS, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .trim();
+  if (!ascii) return { value: '' };
+  if (!/^\d{1,4}$/.test(ascii)) {
+    return { value: ascii, error: 'Enter a year with 1–4 digits, or leave blank to clear.' };
+  }
+  return { value: ascii };
+}
+
+/**
+ * Conditionally updates a media note's creator or year frontmatter property on fresh note text.
+ * Resolves existing key casing, rejects conflicting duplicate case variants, checks same-field
+ * concurrent edits when `expectedCurrent` is provided, and delegates to `setProperty`.
+ */
+export function setMediaMetadataField(
+  text: string,
+  spec: KindSpec,
+  fieldKind: 'maker' | 'year',
+  rawValue: string,
+  expectedCurrent?: string,
+): string | undefined {
+  const canonicalKey = fieldKind === 'maker' ? spec.keys.maker : spec.keys.year;
+  if (!canonicalKey) throw new Error(`${spec.one} notes do not have a ${fieldKind} field.`);
+  const parsed = fieldKind === 'maker' ? normalizeMakerInput(rawValue) : normalizeYearInput(rawValue);
+  if (parsed.error) throw new Error(parsed.error);
+
+  const { properties } = parseNote(text);
+  const wanted = canonicalKey.toLowerCase();
+  const matchingKeys = Object.keys(properties).filter((name) => name.toLowerCase() === wanted);
+  if (matchingKeys.length > 1) {
+    throw new Error(`This note defines multiple ${canonicalKey} keys (${matchingKeys.join(', ')}). Edit it in Markdown to resolve.`);
+  }
+  const effectiveKey = matchingKeys[0] ?? canonicalKey;
+  const currentRaw = properties[effectiveKey];
+  const currentValue = currentRaw === null || currentRaw === undefined ? '' : typeof currentRaw === 'string' || typeof currentRaw === 'number' ? String(currentRaw).trim() : undefined;
+  if (currentValue === undefined) {
+    throw new Error(`${effectiveKey} has a structured YAML value; edit it in Markdown.`);
+  }
+  if (expectedCurrent !== undefined && currentValue !== expectedCurrent.trim()) {
+    throw new Error(`${effectiveKey} changed elsewhere in this note.`);
+  }
+  if (currentValue === parsed.value) return undefined;
+  return setProperty(text, effectiveKey, parsed.value);
+}

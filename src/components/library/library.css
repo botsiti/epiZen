@@ -1180,6 +1180,10 @@
 }
 
 .media-byline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  align-items: baseline;
   margin: 0;
   font-size: 17px;
 }
@@ -1191,6 +1195,92 @@
 .media-year {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.media-inline-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+  vertical-align: baseline;
+}
+
+.media-inline-wrap.is-heading {
+  display: flex;
+  width: 100%;
+}
+
+.media-inline-trigger {
+  display: inline;
+  max-width: 100%;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: text;
+  transition:
+    background var(--dur-fast) var(--ease-press),
+    border-color var(--dur-fast) var(--ease-press),
+    color var(--dur-fast) var(--ease-press);
+}
+
+.media-inline-trigger:hover {
+  border-color: var(--glass-line);
+  background: rgb(255 255 255 / 4%);
+}
+
+.media-inline-trigger:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: var(--focus-field);
+}
+
+.media-inline-trigger.is-placeholder {
+  color: var(--text-faint);
+}
+
+.media-inline-trigger.is-placeholder:hover {
+  color: var(--text-muted);
+}
+
+.media-inline-input {
+  max-width: 100%;
+  padding: 2px 8px;
+  margin: -3px -8px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface-recessed);
+  color: var(--text);
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  box-shadow: var(--focus-field);
+  outline: none;
+}
+
+.media-inline-input.is-year {
+  width: 6.5ch;
+  font-variant-numeric: tabular-nums;
+}
+
+.media-inline-title-input {
+  display: block;
+  width: 100%;
+  resize: none;
+  overflow: hidden;
+}
+
+.media-inline-error {
+  font: 400 12.5px/1.4 var(--font-ui);
+  letter-spacing: 0;
+  color: var(--text);
 }
 
 .media-genres {

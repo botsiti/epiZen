@@ -194,3 +194,168 @@ addedAt: 2026-12-17T13:02:00-05:00
     expect(typeof onLogActivity.mock.calls[0]?.[0]?.at).toBe('number');
   });
 });
+
+describe('MediaPage inline title, creator and year editing', () => {
+  const ALBUM = `---
+Artist: advantage Lucy
+Year: 1999
+rating: 71
+listened: 2026-12-17
+---
+[[00. Music 2026 MOC|music 2026]]
+`;
+
+  it('edits title inline without opening a Rename modal, supports Unicode, Enter/blur single commit, Esc cancel, and retains failed drafts', async () => {
+    const onRenameInline = vi
+      .fn<(name: string) => Promise<void>>()
+      .mockRejectedValueOnce(new Error('A file with this name already exists'))
+      .mockResolvedValueOnce(undefined);
+    const onRenameModal = vi.fn();
+
+    render(
+      <MediaPage
+        spec={kindSpec('album')}
+        path="Rating/music/ファンファーレ.md"
+        text={ALBUM}
+        files={files}
+        onOpenLink={vi.fn()}
+        onSetProperty={vi.fn()}
+        onRename={onRenameModal}
+        onRenameInline={onRenameInline}
+        onSaveThoughts={vi.fn(() => Promise.resolve())}
+        onUnsavedThoughts={vi.fn()}
+        linkTargets={[]}
+        onEdit={vi.fn()}
+        onOpenLibrary={vi.fn()}
+      />,
+    );
+
+    // Clicking title activates inline editor directly (never calls modal onRename).
+    fireEvent.click(screen.getByTestId('media-title'));
+    expect(onRenameModal).not.toHaveBeenCalled();
+    const titleInput = screen.getByTestId('media-title-input');
+    expect(titleInput).toHaveValue('ファンファーレ');
+
+    // IME composition Enter is ignored.
+    fireEvent.compositionStart(titleInput);
+    fireEvent.keyDown(titleInput, { key: 'Enter' });
+    expect(onRenameInline).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(titleInput);
+
+    // Reserved 00. overview title shows inline validation error and does not call rename.
+    fireEvent.change(titleInput, { target: { value: '00. Music 2026 MOC' } });
+    fireEvent.keyDown(titleInput, { key: 'Enter' });
+    expect(screen.getByTestId('media-title-error')).toHaveTextContent(/reserved/i);
+    expect(onRenameInline).not.toHaveBeenCalled();
+
+    // Failed rename retains draft and shows inline error.
+    fireEvent.change(titleInput, { target: { value: 'Fanfare' } });
+    fireEvent.keyDown(titleInput, { key: 'Enter' });
+    await waitFor(() => expect(screen.getByTestId('media-title-error')).toHaveTextContent(/already exists/i));
+    expect(screen.getByTestId('media-title-input')).toHaveValue('Fanfare');
+    expect(onRenameInline).toHaveBeenCalledTimes(1);
+
+    // Retrying with blur commits once and closes.
+    fireEvent.change(screen.getByTestId('media-title-input'), { target: { value: 'ファンファーレ (1999)' } });
+    fireEvent.blur(screen.getByTestId('media-title-input'));
+    await waitFor(() => expect(onRenameInline).toHaveBeenCalledTimes(2));
+    expect(onRenameInline).toHaveBeenLastCalledWith('ファンファーレ (1999)');
+    await waitFor(() => expect(screen.queryByTestId('media-title-input')).toBeNull());
+
+    // Escape cancels without committing.
+    fireEvent.click(screen.getByTestId('media-title'));
+    fireEvent.change(screen.getByTestId('media-title-input'), { target: { value: 'Discard Me' } });
+    fireEvent.keyDown(screen.getByTestId('media-title-input'), { key: 'Escape' });
+    expect(screen.queryByTestId('media-title-input')).toBeNull();
+    expect(onRenameInline).toHaveBeenCalledTimes(2);
+  });
+
+  it('edits creator and year inline with quiet placeholders, full-width Japanese digit normalization, and clearing', async () => {
+    const onSetMetadata = vi.fn<(field: 'maker' | 'year', value: string, expected?: string) => Promise<void>>(() => Promise.resolve());
+    const blankAlbum = `---
+Artist:
+Year:
+rating:
+---
+[[00. Music 2026 MOC|music 2026]]
+`;
+    render(
+      <MediaPage
+        spec={kindSpec('album')}
+        path="Rating/music/Untitled.md"
+        text={blankAlbum}
+        files={files}
+        onOpenLink={vi.fn()}
+        onSetProperty={vi.fn()}
+        onSetMetadata={onSetMetadata}
+        onSaveThoughts={vi.fn(() => Promise.resolve())}
+        onUnsavedThoughts={vi.fn()}
+        linkTargets={[]}
+        onEdit={vi.fn()}
+        onOpenLibrary={vi.fn()}
+      />,
+    );
+
+    // Placeholders visible when maker and year are blank.
+    expect(screen.getByTestId('media-maker')).toHaveTextContent('Add artist');
+    expect(screen.getByTestId('media-year')).toHaveTextContent('Add year');
+
+    // Edit artist inline.
+    fireEvent.click(screen.getByTestId('media-maker'));
+    fireEvent.change(screen.getByTestId('media-maker-input'), { target: { value: 'Polaris' } });
+    fireEvent.keyDown(screen.getByTestId('media-maker-input'), { key: 'Enter' });
+    await waitFor(() => expect(onSetMetadata).toHaveBeenCalledWith('maker', 'Polaris', ''));
+
+    // Edit year inline with full-width Japanese digits -> normalized to ASCII 2004.
+    fireEvent.click(screen.getByTestId('media-year'));
+    const yearInput = screen.getByTestId('media-year-input');
+    expect(yearInput).toHaveAttribute('inputmode', 'numeric');
+    fireEvent.change(yearInput, { target: { value: '２００４' } });
+    fireEvent.keyDown(yearInput, { key: 'Enter' });
+    await waitFor(() => expect(onSetMetadata).toHaveBeenCalledWith('year', '2004', ''));
+
+    // Invalid year shows inline error and keeps draft open.
+    fireEvent.click(screen.getByTestId('media-year'));
+    fireEvent.change(screen.getByTestId('media-year-input'), { target: { value: 'not-a-year' } });
+    fireEvent.keyDown(screen.getByTestId('media-year-input'), { key: 'Enter' });
+    expect(screen.getByTestId('media-year-error')).toHaveTextContent(/1–4 digits/);
+    expect(screen.getByTestId('media-year-input')).toHaveValue('not-a-year');
+  });
+
+  it('allows clearing existing creator and year and edits podcast episode Author (show)', async () => {
+    const onSetMetadata = vi.fn<(field: 'maker' | 'year', value: string, expected?: string) => Promise<void>>(() => Promise.resolve());
+    const podcastText = `---
+Author: Lex Fridman Podcast
+Rating: 85
+Year: 2024
+---
+[[00. Podcast 2026]]
+`;
+    render(
+      <MediaPage
+        spec={kindSpec('podcast')}
+        path="Rating/podcasts/Episode.md"
+        text={podcastText}
+        files={files}
+        onOpenLink={vi.fn()}
+        onSetProperty={vi.fn()}
+        onSetMetadata={onSetMetadata}
+        onSaveThoughts={vi.fn(() => Promise.resolve())}
+        onUnsavedThoughts={vi.fn()}
+        linkTargets={[]}
+        onEdit={vi.fn()}
+        onOpenLibrary={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('media-maker'));
+    fireEvent.change(screen.getByTestId('media-maker-input'), { target: { value: '' } });
+    fireEvent.keyDown(screen.getByTestId('media-maker-input'), { key: 'Enter' });
+    await waitFor(() => expect(onSetMetadata).toHaveBeenCalledWith('maker', '', 'Lex Fridman Podcast'));
+
+    fireEvent.click(screen.getByTestId('media-year'));
+    fireEvent.change(screen.getByTestId('media-year-input'), { target: { value: '' } });
+    fireEvent.keyDown(screen.getByTestId('media-year-input'), { key: 'Enter' });
+    await waitFor(() => expect(onSetMetadata).toHaveBeenCalledWith('year', '', '2024'));
+  });
+});
