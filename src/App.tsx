@@ -2840,6 +2840,7 @@ export function App() {
                 onRename={() => chooseNoteAction(view.path, 'rename')}
                 onRenameInline={(name) => runNoteAction('rename', view.path, name)}
                 onSaved={noteSaved}
+                onExternalNoteUpdated={noteSaved}
                 onHeadingSettled={handleHeadingSettled}
                 onLanguageSaved={indexSavedNote}
                 languageNote={languageNoteContext}

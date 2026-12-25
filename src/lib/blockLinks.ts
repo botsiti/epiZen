@@ -121,15 +121,20 @@ export function parseHeadingBlockLine(line: string): {
   const m = ATX_HEADING_RE.exec(line);
   if (!m) return undefined;
   const level = m[1]!.length;
-  // First check for terminal ` ^id` at the very end of the heading line.
-  const strippedId = stripTerminalBlockId(line);
+  // Recognize `## Heading ^id`, `## Heading ## ^id`, and `## Heading ^id ##`.
+  let strippedId = stripTerminalBlockId(line);
   const contentPart = strippedId.text;
-  // Trim optional closing ` ###` from contentPart (CommonMark: closing hashes must be preceded by space/tab).
   const closingMatch = /([ \t]+#+[ \t]*)$/.exec(contentPart);
-  const beforeClosing = closingMatch ? contentPart.slice(0, closingMatch.index) : contentPart;
+  let beforeClosing = closingMatch ? contentPart.slice(0, closingMatch.index) : contentPart;
+  if (!strippedId.id && closingMatch) {
+    const innerId = stripTerminalBlockId(beforeClosing);
+    if (innerId.id) {
+      strippedId = innerId;
+      beforeClosing = innerId.text;
+    }
+  }
   const trailingWs = /[ \t]*$/.exec(beforeClosing)?.[0].length ?? 0;
   const insertOffsetInLine = beforeClosing.length - trailingWs;
-  // Re-extract text after leading `# `
   const headMatch = ATX_HEADING_RE.exec(beforeClosing);
   const cleanText = (headMatch ? headMatch[2]! : '').trim();
   if (!cleanText) return undefined;

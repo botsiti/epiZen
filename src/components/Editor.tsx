@@ -1,5 +1,5 @@
 import type { SearchLocation } from '../lib/fileSearch';
-import { autocompletion } from '@codemirror/autocomplete';
+import { autocompletion, type CompletionSource } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { findBlockMatch } from '../lib/blockLinks';
 import { createLivePreview, livePreviewRefreshEffect, noteMarkdown, type LivePreviewLinkResolver } from './editor/livePreview';
@@ -44,6 +44,8 @@ interface Props {
   linkTargets?: LinkTarget[];
   /** What `[[Note#` and `[[#` offer. Kept current without rebuilding the editor. */
   headingsFor?: HeadingTargetLookup;
+  /** Optional inline block picker completion source (`[[Note^`, `[[#^`). */
+  blockSource?: CompletionSource;
   /** Optional resolver so live preview renders heading/block links and missing states. */
   resolvePreviewLink?: LivePreviewLinkResolver;
   /** Optional opaque revision token to refresh live-preview link decorations when target notes change. */
@@ -114,17 +116,51 @@ const theme = EditorView.theme(
       borderRadius: 'var(--radius)',
       overflow: 'hidden',
     },
-    '.cm-tooltip.cm-tooltip-autocomplete > ul': { fontFamily: 'var(--font-ui)', fontSize: '13.5px', maxHeight: '240px' },
-    '.cm-tooltip.cm-tooltip-autocomplete > ul > li': { padding: '4px 12px', color: 'var(--text-muted)' },
-    '.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--accent-soft)', color: 'var(--text)' },
-    '.cm-completionDetail': { marginLeft: '12px', color: 'var(--text-faint)', fontStyle: 'normal' },
+    '.cm-tooltip.cm-tooltip-autocomplete > ul': {
+      fontFamily: 'var(--font-ui)',
+      fontSize: '13.5px',
+      maxHeight: '300px',
+      maxWidth: '480px',
+      minWidth: '240px',
+    },
+    '.cm-tooltip.cm-tooltip-autocomplete > ul > li': {
+      display: 'flex',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: '12px',
+      padding: '6px 12px',
+      color: 'var(--text-muted)',
+      whiteSpace: 'pre-wrap',
+      lineHeight: '1.45',
+    },
+    '.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+      backgroundColor: 'var(--accent-soft)',
+      color: 'var(--text)',
+    },
+    '.cm-completionLabel': {
+      display: '-webkit-box',
+      WebkitLineClamp: '3',
+      WebkitBoxOrient: 'vertical',
+      overflow: 'hidden',
+      flex: '1 1 auto',
+      wordBreak: 'break-word',
+    },
+    '.cm-completionDetail': {
+      marginLeft: '8px',
+      flex: '0 0 auto',
+      fontSize: '11.5px',
+      fontFamily: 'var(--font-mono)',
+      color: 'var(--text-faint)',
+      fontStyle: 'normal',
+      alignSelf: 'center',
+    },
     '.cm-completionMatchedText': { color: 'var(--accent)', textDecoration: 'none' },
   },
   { dark: true },
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ editorRef, searchLocation, scrollToHeading, formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, resolvePreviewLink, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
+export function Editor({ editorRef, searchLocation, scrollToHeading, formatting, live = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, blockSource, resolvePreviewLink, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
@@ -138,6 +174,7 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
   const reportDirty = useRef(onDirty);
   const targets = useRef(linkTargets);
   const headingsLookup = useRef(headingsFor);
+  const blockLookup = useRef(blockSource);
   const previewLinkResolver = useRef(resolvePreviewLink);
   const livePlugin = useRef<ReturnType<typeof createLivePreview> | null>(null);
   const readyRef = useRef(onViewReady);
@@ -147,8 +184,9 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
     reportDirty.current = onDirty;
     targets.current = linkTargets;
     headingsLookup.current = headingsFor;
+    blockLookup.current = blockSource;
     previewLinkResolver.current = resolvePreviewLink;
-  }, [onChange, onDirty, linkTargets, headingsFor, resolvePreviewLink]);
+  }, [onChange, onDirty, linkTargets, headingsFor, blockSource, resolvePreviewLink]);
 
   // Built once per mount: the parent remounts the editor (with `key`) to show another note.
   const setup = useRef({ initial, lineSeparator, extensions, empty });
@@ -174,7 +212,22 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
           } }),
           jumpHighlightField,
           placeholder(hint),
-          autocompletion({ override: [wikilinkSource(() => targets.current, (noteQuery, doc) => headingsLookup.current ? headingsLookup.current(noteQuery, doc) : (!noteQuery ? extractHeadings(doc) : []))], icons: false }),
+          autocompletion({
+            override: [
+              wikilinkSource(
+                () => targets.current,
+                (noteQuery, doc) =>
+                  headingsLookup.current
+                    ? headingsLookup.current(noteQuery, doc)
+                    : !noteQuery
+                      ? extractHeadings(doc)
+                      : [],
+              ),
+              (context) => (blockLookup.current ? blockLookup.current(context) : null),
+            ],
+            icons: false,
+            interactionDelay: 0,
+          }),
           theme,
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return;

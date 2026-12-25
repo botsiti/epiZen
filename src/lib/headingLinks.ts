@@ -1,7 +1,7 @@
 import type { NoteEdit, NoteText, VaultFile } from './api';
 import { escaped, linkSpans, type Span } from './linkSpans';
 import { findWikilinks, linkResolver, noteTitle } from './links';
-import { stripTerminalBlockId } from './blockLinks';
+import { parseHeadingBlockLine } from './blockLinks';
 import { parseWikilinkDestination, splitWikilinkAlias, type FragmentDelimiter, type FragmentKind } from './wikilinkSyntax';
 
 export interface NoteHeading {
@@ -65,7 +65,6 @@ export function headingLinkKey(raw: string): string {
   return cleaned.replace(/\s+/g, ' ').trim();
 }
 
-const ATX_HEADING = /^[ \t]{0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/;
 const FENCE_OPEN = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/;
 const FRONTMATTER_BLOCK = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
@@ -162,16 +161,13 @@ export function extractHeadings(text: string): NoteHeading[] {
         continue;
       }
     }
-    const withoutId = stripTerminalBlockId(line).text;
-    const match = ATX_HEADING.exec(withoutId);
-    if (!match) continue;
-    const headingText = match[2]!.trim();
-    if (!headingText) continue;
+    const parsedHeading = parseHeadingBlockLine(line);
+    if (!parsedHeading) continue;
     headings.push({
-      text: headingText,
-      level: match[1]!.length,
+      text: parsedHeading.text,
+      level: parsedHeading.level,
       line: i + 1,
-      key: headingLinkKey(headingText),
+      key: headingLinkKey(parsedHeading.text),
     });
   }
 
