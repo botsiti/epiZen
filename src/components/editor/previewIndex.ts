@@ -210,6 +210,10 @@ export interface PreviewIndex {
   excludedRanges: readonly Span[];
   /** Normalized CommonMark link reference definition labels present in the document. */
   linkReferences: ReadonlySet<string>;
+  /** Normalized CommonMark link reference definition URLs keyed by normalized label. */
+  linkReferenceUrls: ReadonlyMap<string, string>;
+  /** GFM footnote definitions (`[^id]: ...`) mapped from lowercase id to 1-based ordinal. */
+  footnoteDefinitions: ReadonlyMap<string, number>;
   /** Body tree used when YAML contained fence-like text that derailed CM's syntaxTree. */
   bodyTree: Tree | null;
   /** Document offset added to `bodyTree` positions (equals `frontmatter.bodyStart` when `bodyTree` is non-null). */
@@ -549,6 +553,8 @@ export function buildPreviewIndex(state: EditorState, prevRebuilds = 0): Preview
   }
 
   const linkReferences = new Set<string>();
+  const linkReferenceUrls = new Map<string, string>();
+  const footnoteDefinitions = new Map<string, number>();
   const codeAndHtmlCommentSpans: Span[] = [];
   const candidateCallouts: CalloutBlock[] = [];
   const candidateMermaids: MermaidBlock[] = [];
@@ -579,7 +585,13 @@ export function buildPreviewIndex(state: EditorState, prevRebuilds = 0): Preview
         if (label) {
           const rawLabel = doc.sliceString(label.from + treeOffset, label.to + treeOffset);
           const norm = normalizeLinkRefLabel(rawLabel);
-          if (norm) linkReferences.add(norm);
+          if (norm) {
+            linkReferences.add(norm);
+            const urlNode = node.node.getChild('URL');
+            if (urlNode) {
+              linkReferenceUrls.set(norm, doc.sliceString(urlNode.from + treeOffset, urlNode.to + treeOffset));
+            }
+          }
         }
         return false;
       }
@@ -648,6 +660,19 @@ export function buildPreviewIndex(state: EditorState, prevRebuilds = 0): Preview
       }
 
       if (name === 'Paragraph') {
+        // Detect GFM footnote definitions (`[^id]: ...`) at start of paragraph lines outside excluded spans.
+        const startLn = doc.lineAt(from).number;
+        const endLn = doc.lineAt(Math.max(from, to - 1)).number;
+        for (let ln = startLn; ln <= endLn; ln += 1) {
+          const lineText = doc.line(ln).text;
+          const fnMatch = /^[ ]{0,3}\[\^([^\s\]]+)\]:[ \t]*/.exec(lineText);
+          if (fnMatch) {
+            const key = fnMatch[1]!.toLowerCase();
+            if (!footnoteDefinitions.has(key)) {
+              footnoteDefinitions.set(key, footnoteDefinitions.size + 1);
+            }
+          }
+        }
         // Standalone wiki-embed paragraph (e.g. `![[image.png|240]]`) outside blockquotes.
         const parent = node.node.parent;
         if (parent && parent.name === 'Document') {
@@ -734,6 +759,8 @@ export function buildPreviewIndex(state: EditorState, prevRebuilds = 0): Preview
     tables,
     excludedRanges,
     linkReferences,
+    linkReferenceUrls,
+    footnoteDefinitions,
     bodyTree,
     bodyTreeOffset: treeOffset,
     rebuilds: prevRebuilds + 1,

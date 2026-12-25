@@ -1,6 +1,11 @@
 import { StateEffect, StateField, type EditorState, type Range } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view';
-import { focusAndSelectStable, renderCalloutCard, resolveWidgetClickOffset } from './livePreviewRenderer';
+import {
+  focusAndSelectStable,
+  renderCalloutCard,
+  renderCodeBlockCard,
+  resolveWidgetClickOffset,
+} from './livePreviewRenderer';
 import {
   findOwnedBlockAt,
   isRangeActive,
@@ -8,6 +13,7 @@ import {
   previewConfigFacet,
   previewIndexField,
   type CalloutBlock,
+  type CodeBlockInfo,
 } from './previewIndex';
 
 /** Tracks active IME composition so preview fields defer rebuilds and preserve composition DOM. */
@@ -162,6 +168,52 @@ export class HorizontalRuleWidget extends WidgetType {
   }
 }
 
+class CodeBlockWidget extends WidgetType {
+  readonly rawSource: string;
+  readonly fenced: boolean;
+  readonly codeStartRel: number;
+
+  constructor(rawSource: string, fenced: boolean, codeStartRel: number) {
+    super();
+    this.rawSource = rawSource;
+    this.fenced = fenced;
+    this.codeStartRel = codeStartRel;
+  }
+
+  override eq(other: CodeBlockWidget): boolean {
+    return this.rawSource === other.rawSource && this.fenced === other.fenced;
+  }
+
+  override toDOM(view: EditorView): HTMLElement {
+    const pre = renderCodeBlockCard(this.rawSource, this.fenced);
+
+    pre.addEventListener('mousedown', (event) => {
+      if (event.button !== 0) return;
+      if (!pre.isConnected || !view.dom.contains(pre)) return;
+      let domPos: number;
+      try {
+        domPos = view.posAtDOM(pre);
+      } catch {
+        return;
+      }
+      const index = view.state.field(previewIndexField, false);
+      const block = index ? findOwnedBlockAt(index.blocks, domPos) : undefined;
+      if (!block || block.kind !== 'codeBlock') return;
+      if (view.state.sliceDoc(block.from, block.to) !== this.rawSource) return;
+
+      event.preventDefault();
+      const targetPos = resolveWidgetClickOffset(pre, event, block.from, block.to, this.codeStartRel);
+      focusAndSelectStable(view, targetPos, { extend: event.shiftKey, anchorElement: pre });
+    });
+
+    return pre;
+  }
+
+  override ignoreEvent(): boolean {
+    return true;
+  }
+}
+
 function buildRichBlockDecorations(state: EditorState): DecorationSet {
   const index = state.field(previewIndexField, false);
   if (!index) return Decoration.none;
@@ -179,6 +231,17 @@ function buildRichBlockDecorations(state: EditorState): DecorationSet {
           widget: new CalloutWidget(rawSource, callout.type, revision, fallbackRel),
           block: true,
         }).range(callout.from, callout.to),
+      );
+    } else if (block.kind === 'codeBlock') {
+      const codeBlock: CodeBlockInfo = block;
+      if (isRangeActive(state, codeBlock.from, codeBlock.to)) continue;
+      const rawSource = state.sliceDoc(codeBlock.from, codeBlock.to);
+      const codeStartRel = Math.max(0, codeBlock.codeFrom - codeBlock.from);
+      marks.push(
+        Decoration.replace({
+          widget: new CodeBlockWidget(rawSource, codeBlock.fenced, codeStartRel),
+          block: true,
+        }).range(codeBlock.from, codeBlock.to),
       );
     }
   }
