@@ -289,3 +289,55 @@
   color: var(--accent);
   vertical-align: super;
 }
+
+/* Reading-mode parity: compact valid YAML properties preview (styles.css:434-461, zero backdrop-filter). */
+.cm-lp-properties {
+  margin: 0 0 var(--space-5, 20px);
+  padding: var(--space-3, 12px) 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-size: 13.5px;
+  cursor: text;
+}
+
+.cm-lp-properties-empty {
+  color: var(--text-faint);
+  font-size: 12px;
+  letter-spacing: var(--track-ui);
+  text-transform: uppercase;
+}
+
+/* Reading-mode parity: standalone vault image embeds & fallbacks (styles.css:639-650). */
+.cm-lp-image-embed {
+  margin: var(--space-4, 16px) 0;
+  cursor: text;
+}
+
+.cm-lp-image-embed img.embed {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0;
+  border-radius: var(--radius);
+}
+
+.cm-lp-embed-loading {
+  display: block;
+  max-width: 100%;
+  margin: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.cm-lp-embed-link {
+  margin: var(--space-2, 8px) 0;
+  cursor: text;
+}
+
+.cm-lp-embed-missing {
+  display: inline-block;
+  margin: var(--space-2, 8px) 0;
+  color: var(--text-muted);
+  font-style: italic;
+  cursor: text;
+}

@@ -819,7 +819,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
     });
   }, [vaultRoot, path, separator, state.kind]);
 
-  const { headingsFor, resolvePreviewLink } = useMemo(
+  const { headingsFor, resolvePreviewLink, resolvePreviewAsset } = useMemo(
     () => createNoteLinkAdapters({ path, vaultRoot, files, headings, texts }),
     [path, vaultRoot, files, headings, texts],
   );
@@ -881,7 +881,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
       {separator ? (
         <Editor editorRef={editorRef} onViewReady={(view) => { cmViewRef.current = view; }} formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
           initial={text} searchLocation={searchLocation} scrollToHeading={scrollToHeading} lineSeparator={separator} onDirty={markDirty}
-          linkTargets={linkTargets} headingsFor={headingsFor} blockSource={blockSource} resolvePreviewLink={resolvePreviewLink} previewRevision={texts ?? headings} />
+          linkTargets={linkTargets} headingsFor={headingsFor} blockSource={blockSource} resolvePreviewLink={resolvePreviewLink} resolvePreviewAsset={resolvePreviewAsset} previewRevision={texts ?? headings} />
       ) : (
         <p className="note-warning" data-testid="mixed-line-endings">
           This note mixes line endings, so Epizen won't edit it: saving would change lines you didn't touch.

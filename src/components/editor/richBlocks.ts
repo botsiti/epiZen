@@ -1,5 +1,8 @@
 import { StateEffect, StateField, type EditorState, type Range } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view';
+import { formatValue, type Properties } from '../../lib/frontmatter';
+import { splitWikilinkAlias } from '../../lib/wikilinkSyntax';
+import { acquireVaultImage } from '../useVaultImage';
 import {
   focusAndSelectStable,
   renderCalloutCard,
@@ -7,6 +10,7 @@ import {
   resolveWidgetClickOffset,
 } from './livePreviewRenderer';
 import {
+  computeActiveBlockKey,
   findOwnedBlockAt,
   isRangeActive,
   livePreviewRefreshEffect,
@@ -14,6 +18,9 @@ import {
   previewIndexField,
   type CalloutBlock,
   type CodeBlockInfo,
+  type FrontmatterBlock,
+  type ImageEmbedBlock,
+  type OwnedBlock,
 } from './previewIndex';
 
 /** Tracks active IME composition so preview fields defer rebuilds and preserve composition DOM. */
@@ -214,14 +221,281 @@ class CodeBlockWidget extends WidgetType {
   }
 }
 
+class FrontmatterPropertiesWidget extends WidgetType {
+  readonly rawSource: string;
+  readonly properties: Properties;
+
+  constructor(rawSource: string, properties: Properties) {
+    super();
+    this.rawSource = rawSource;
+    this.properties = properties;
+  }
+
+  override eq(other: FrontmatterPropertiesWidget): boolean {
+    return this.rawSource === other.rawSource;
+  }
+
+  override toDOM(view: EditorView): HTMLElement {
+    const entries = Object.entries(this.properties);
+    const root: HTMLElement = document.createElement(entries.length > 0 ? 'dl' : 'div');
+    root.className = entries.length > 0 ? 'properties cm-lp-properties' : 'properties cm-lp-properties cm-lp-properties-empty';
+    root.dataset.testid = 'live-properties';
+
+    if (entries.length === 0) {
+      root.textContent = 'Properties';
+      root.dataset.srcRelFrom = '4';
+    } else {
+      // Find each key's relative line offset in rawSource so clicking a property jumps right to that line.
+      const lines = this.rawSource.split('\n');
+      const keyOffsets = new Map<string, number>();
+      let off = 0;
+      for (const line of lines) {
+        const m = /^([^:\s][^:]*):/.exec(line);
+        if (m && !keyOffsets.has(m[1]!.trim())) {
+          keyOffsets.set(m[1]!.trim(), off);
+        }
+        off += line.length + 1;
+      }
+
+      for (const [key, value] of entries) {
+        const row = document.createElement('div');
+        row.className = 'property';
+        const rel = keyOffsets.get(key) ?? 4;
+        row.dataset.srcRelFrom = String(rel);
+        const dt = document.createElement('dt');
+        dt.textContent = key;
+        const dd = document.createElement('dd');
+        const formatted = formatValue(value);
+        if (formatted === '—') dd.className = 'is-empty';
+        dd.textContent = formatted;
+        row.appendChild(dt);
+        row.appendChild(dd);
+        root.appendChild(row);
+      }
+    }
+
+    root.addEventListener('mousedown', (event) => {
+      if (event.button !== 0) return;
+      if (!root.isConnected || !view.dom.contains(root)) return;
+      let domPos: number;
+      try {
+        domPos = view.posAtDOM(root);
+      } catch {
+        return;
+      }
+      const index = view.state.field(previewIndexField, false);
+      const block = index ? findOwnedBlockAt(index.blocks, domPos) : undefined;
+      if (!block || block.kind !== 'frontmatter') return;
+      if (view.state.sliceDoc(block.from, block.to) !== this.rawSource) return;
+
+      event.preventDefault();
+      const targetPos = resolveWidgetClickOffset(root, event, block.from, block.to, 4);
+      focusAndSelectStable(view, targetPos, { extend: event.shiftKey, anchorElement: root });
+    });
+
+    return root;
+  }
+
+  override ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+const WIKI_SIZE_RE = /^(\d+)(?:x(\d+))?$/;
+
+class ImageEmbedWidget extends WidgetType {
+  readonly rawSource: string;
+  readonly syntax: 'wiki' | 'markdown';
+  readonly target: string;
+  readonly alt: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly assetKind: 'image' | 'note' | 'base' | 'missing';
+  readonly assetPath?: string;
+  readonly revision: number;
+
+  constructor(options: {
+    rawSource: string;
+    syntax: 'wiki' | 'markdown';
+    target: string;
+    alt: string;
+    width?: number;
+    height?: number;
+    assetKind: 'image' | 'note' | 'base' | 'missing';
+    assetPath?: string;
+    revision: number;
+  }) {
+    super();
+    this.rawSource = options.rawSource;
+    this.syntax = options.syntax;
+    this.target = options.target;
+    this.alt = options.alt;
+    this.width = options.width;
+    this.height = options.height;
+    this.assetKind = options.assetKind;
+    this.assetPath = options.assetPath;
+    this.revision = options.revision;
+  }
+
+  override eq(other: ImageEmbedWidget): boolean {
+    return (
+      this.rawSource === other.rawSource &&
+      this.assetKind === other.assetKind &&
+      this.assetPath === other.assetPath &&
+      this.revision === other.revision
+    );
+  }
+
+  override toDOM(view: EditorView): HTMLElement {
+    const cleanups: (() => void)[] = [];
+    const wrap = document.createElement('div');
+    wrap.className = 'cm-lp-image-embed';
+
+    if (this.assetKind === 'image' && this.assetPath) {
+      wrap.dataset.testid = 'live-image-embed';
+      const placeholder = document.createElement('span');
+      placeholder.className = 'embed embed-loading cm-lp-embed-loading';
+      if (this.width) placeholder.style.width = `${this.width}px`;
+      if (this.height) placeholder.style.height = `${this.height}px`;
+      else placeholder.style.aspectRatio = '16 / 10';
+      wrap.appendChild(placeholder);
+
+      const imagePath = this.assetPath;
+      const thumbWidth = this.width ? Math.min(2048, this.width * 2) : undefined;
+      let started = false;
+      const startLoad = () => {
+        if (started) return;
+        started = true;
+        const release = acquireVaultImage(imagePath, thumbWidth, ({ url, failed }) => {
+          if (!wrap.isConnected) return;
+          if (failed || !url) {
+            wrap.replaceChildren();
+            const fb = document.createElement('span');
+            fb.className = 'embed-missing cm-lp-embed-missing';
+            fb.dataset.testid = 'live-image-fallback';
+            fb.textContent = this.alt || this.target;
+            wrap.appendChild(fb);
+            view.requestMeasure();
+            return;
+          }
+          const img = document.createElement('img');
+          img.className = 'embed';
+          img.src = url;
+          img.alt = this.alt || this.target;
+          if (this.width) img.width = this.width;
+          if (this.height) img.height = this.height;
+          img.decoding = 'async';
+          img.setAttribute('loading', 'lazy');
+          img.dataset.testid = 'vault-image';
+          img.addEventListener('load', () => { view.requestMeasure(); }, { once: true });
+          img.addEventListener('error', () => {
+            wrap.replaceChildren();
+            const fb = document.createElement('span');
+            fb.className = 'embed-missing cm-lp-embed-missing';
+            fb.dataset.testid = 'live-image-fallback';
+            fb.textContent = this.alt || this.target;
+            wrap.appendChild(fb);
+            view.requestMeasure();
+          }, { once: true });
+          wrap.replaceChildren(img);
+          view.requestMeasure();
+        });
+        cleanups.push(release);
+      };
+
+      if (typeof IntersectionObserver !== 'undefined') {
+        const root = wrap.closest('.main');
+        const observer = new IntersectionObserver(
+          (entries) => {
+            if (entries.some((e) => e.isIntersecting)) {
+              observer.disconnect();
+              startLoad();
+            }
+          },
+          { root, rootMargin: '600px' },
+        );
+        observer.observe(wrap);
+        cleanups.push(() => observer.disconnect());
+      } else {
+        startLoad();
+      }
+    } else if (this.syntax === 'wiki') {
+      // Note embeds (or missing wiki targets) stay links matching Reading mode (no transclusion).
+      wrap.className = 'cm-lp-embed-link';
+      wrap.dataset.testid = 'live-embed-link';
+      const link = document.createElement('span');
+      link.className = this.assetKind === 'note' ? 'cm-note-link' : 'cm-note-link cm-note-link-missing';
+      link.dataset.wikilink = this.target;
+      link.title = `⌘-click to open ${this.target}`;
+      link.textContent = this.target;
+      wrap.appendChild(link);
+    } else {
+      // Remote or unresolved Markdown image falls back to alt text (zero external fetches).
+      wrap.className = 'cm-lp-embed-missing';
+      wrap.dataset.testid = 'live-image-fallback';
+      wrap.textContent = this.alt || this.target;
+    }
+
+    wrap.addEventListener('mousedown', (event) => {
+      if (event.button !== 0) return;
+      if (event.metaKey && event.target instanceof Element && event.target.closest('[data-wikilink]')) {
+        return;
+      }
+      if (!wrap.isConnected || !view.dom.contains(wrap)) return;
+      let domPos: number;
+      try {
+        domPos = view.posAtDOM(wrap);
+      } catch {
+        return;
+      }
+      const index = view.state.field(previewIndexField, false);
+      const block = index ? findOwnedBlockAt(index.blocks, domPos) : undefined;
+      if (!block || block.kind !== 'imageEmbed') return;
+      if (view.state.sliceDoc(block.from, block.to) !== this.rawSource) return;
+
+      event.preventDefault();
+      focusAndSelectStable(view, block.from, { extend: event.shiftKey, anchorElement: wrap });
+    });
+
+    (wrap as HTMLElement & { __epizenCleanup?: () => void }).__epizenCleanup = () => {
+      for (const fn of cleanups) fn();
+    };
+    return wrap;
+  }
+
+  override destroy(dom: HTMLElement): void {
+    (dom as HTMLElement & { __epizenCleanup?: () => void }).__epizenCleanup?.();
+  }
+
+  override ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+const isRichBlockKind = (kind: OwnedBlock['kind']) =>
+  kind === 'callout' || kind === 'codeBlock' || kind === 'frontmatter' || kind === 'imageEmbed';
+
 function buildRichBlockDecorations(state: EditorState): DecorationSet {
   const index = state.field(previewIndexField, false);
   if (!index) return Decoration.none;
+  const config = state.facet(previewConfigFacet);
   const revision = state.field(richBlockRevisionField, false) ?? 0;
   const marks: Range<Decoration>[] = [];
 
   for (const block of index.blocks) {
-    if (block.kind === 'callout') {
+    if (block.kind === 'frontmatter') {
+      const fm: FrontmatterBlock = block;
+      // Only compact-preview valid YAML; invalid/unfinished YAML stays raw.
+      if (fm.status !== 'valid') continue;
+      if (isRangeActive(state, fm.from, fm.to)) continue;
+      const rawSource = state.sliceDoc(fm.from, fm.to);
+      marks.push(
+        Decoration.replace({
+          widget: new FrontmatterPropertiesWidget(rawSource, fm.properties ?? {}),
+          block: true,
+        }).range(fm.from, fm.to),
+      );
+    } else if (block.kind === 'callout') {
       const callout: CalloutBlock = block;
       if (isRangeActive(state, callout.from, callout.to)) continue;
       const rawSource = state.sliceDoc(callout.from, callout.to);
@@ -243,34 +517,96 @@ function buildRichBlockDecorations(state: EditorState): DecorationSet {
           block: true,
         }).range(codeBlock.from, codeBlock.to),
       );
+    } else if (block.kind === 'imageEmbed') {
+      const embed: ImageEmbedBlock = block;
+      if (isRangeActive(state, embed.from, embed.to)) continue;
+      const rawSource = state.sliceDoc(embed.from, embed.to);
+      if (embed.syntax === 'wiki') {
+        const split = splitWikilinkAlias(embed.rawInner);
+        const target = split.rawDestination;
+        const sizeMatch = WIKI_SIZE_RE.exec(split.alias ?? '');
+        const width = sizeMatch?.[1] ? Number(sizeMatch[1]) : undefined;
+        const height = sizeMatch?.[2] ? Number(sizeMatch[2]) : undefined;
+        const resolved = config.resolveAsset?.(target);
+        marks.push(
+          Decoration.replace({
+            widget: new ImageEmbedWidget({
+              rawSource,
+              syntax: 'wiki',
+              target,
+              alt: target,
+              width,
+              height,
+              assetKind: resolved?.kind ?? 'missing',
+              assetPath: resolved?.path,
+              revision,
+            }),
+            block: true,
+          }).range(embed.from, embed.to),
+        );
+      } else {
+        const url = embed.url ?? '';
+        const isRemote = /^(?:https?:|data:|blob:)/i.test(url);
+        const resolved = !isRemote && url ? config.resolveAsset?.(url) : undefined;
+        marks.push(
+          Decoration.replace({
+            widget: new ImageEmbedWidget({
+              rawSource,
+              syntax: 'markdown',
+              target: url,
+              alt: embed.alt ?? '',
+              assetKind: resolved?.kind === 'image' ? 'image' : 'missing',
+              assetPath: resolved?.kind === 'image' ? resolved.path : undefined,
+              revision,
+            }),
+            block: true,
+          }).range(embed.from, embed.to),
+        );
+      }
     }
   }
 
   return Decoration.set(marks, true);
 }
 
+interface RichBlockFieldState {
+  decorations: DecorationSet;
+  activeKey: string;
+}
+
 /**
- * Direct CodeMirror StateField owning block-level Live Preview cards (callouts, and in later commits
- * generic code blocks, standalone vault image embeds, and compact YAML properties).
+ * Direct CodeMirror StateField owning block-level Live Preview cards (valid YAML properties,
+ * callouts, generic code blocks, and standalone vault image embeds).
+ * Uses O(log N) active-block key short-circuiting on selection moves.
  */
-export const richBlockField = StateField.define<DecorationSet>({
+export const richBlockField = StateField.define<RichBlockFieldState>({
   create(state) {
-    return buildRichBlockDecorations(state);
+    const index = state.field(previewIndexField, false);
+    return {
+      decorations: buildRichBlockDecorations(state),
+      activeKey: index ? computeActiveBlockKey(state, index, isRichBlockKind) : '',
+    };
   },
   update(value, tr) {
     // Keep composition DOM intact during IME and map existing ranges through changes.
     if (tr.state.field(imeComposingField, false)) {
-      return value.map(tr.changes);
+      return { decorations: value.decorations.map(tr.changes), activeKey: value.activeKey };
     }
-    const indexChanged = tr.startState.field(previewIndexField, false) !== tr.state.field(previewIndexField, false);
+    const index = tr.state.field(previewIndexField, false);
+    const indexChanged = tr.startState.field(previewIndexField, false) !== index;
     const revChanged = tr.startState.field(richBlockRevisionField, false) !== tr.state.field(richBlockRevisionField, false);
     const imeSettled = tr.startState.field(imeComposingField, false) && !tr.state.field(imeComposingField, false);
-    if (tr.docChanged || tr.selection || indexChanged || revChanged || imeSettled) {
-      return buildRichBlockDecorations(tr.state);
+    const nextActiveKey = index ? computeActiveBlockKey(tr.state, index, isRichBlockKind) : '';
+
+    if (tr.docChanged || indexChanged || revChanged || imeSettled || nextActiveKey !== value.activeKey) {
+      return {
+        decorations: buildRichBlockDecorations(tr.state),
+        activeKey: nextActiveKey,
+      };
     }
     return value;
   },
-  provide: (field) => EditorView.decorations.from(field),
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
 
 /** DOM event handlers installed strictly inside `createLivePreview` for IME safety and link clicks. */

@@ -416,7 +416,7 @@ function ThoughtsEditor({
     [vaultRoot, path, lead, state.kind, flush],
   );
 
-  const { headingsFor, resolvePreviewLink } = useMemo(
+  const { headingsFor, resolvePreviewLink, resolvePreviewAsset } = useMemo(
     () =>
       createNoteLinkAdapters({
         path,
@@ -505,6 +505,7 @@ function ThoughtsEditor({
           headingsFor={headingsFor}
           blockSource={blockSource}
           resolvePreviewLink={resolvePreviewLink}
+          resolvePreviewAsset={resolvePreviewAsset}
           previewRevision={texts ?? headings}
           onOpenWikiLink={(target) => onOpenLink(target, path, true)}
           scrollToHeading={scrollToHeading}

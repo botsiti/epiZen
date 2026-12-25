@@ -26,9 +26,15 @@ export interface PreviewLinkResolution {
   isSameNote: boolean;
 }
 
+export interface PreviewAssetResolution {
+  kind: 'image' | 'note' | 'base' | 'missing';
+  path?: string;
+}
+
 export interface NoteLinkAdapters {
   headingsFor: (noteQuery: string, currentDoc: string) => readonly NoteHeading[];
   resolvePreviewLink: (rawDestination: string, currentDoc: string) => PreviewLinkResolution;
+  resolvePreviewAsset: (target: string) => PreviewAssetResolution;
 }
 
 /**
@@ -48,11 +54,23 @@ export function createNoteLinkAdapters(options: {
   const resolveFile = linkResolver([...files]);
   const fullSelfDoc = (currentDoc: string) => (overlaySelfDoc ? overlaySelfDoc(currentDoc) : currentDoc);
 
+  // Memoize self-note heading extraction per document text so multi-link notes scan headings once per revision.
+  let cachedSelfDoc: string | undefined;
+  let cachedSelfHeadings: readonly NoteHeading[] = [];
+  const getSelfHeadings = (currentDoc: string): readonly NoteHeading[] => {
+    const full = fullSelfDoc(currentDoc);
+    if (full !== cachedSelfDoc) {
+      cachedSelfDoc = full;
+      cachedSelfHeadings = extractHeadings(full);
+    }
+    return cachedSelfHeadings;
+  };
+
   const headingsFor = (noteQuery: string, currentDoc: string): readonly NoteHeading[] => {
-    if (!noteQuery) return extractHeadings(fullSelfDoc(currentDoc));
+    if (!noteQuery) return getSelfHeadings(currentDoc);
     const target = resolveFile(noteQuery, path);
     if (!target || target.kind !== 'note') return [];
-    if (target.path === path) return extractHeadings(fullSelfDoc(currentDoc));
+    if (target.path === path) return getSelfHeadings(currentDoc);
     return headings?.get(target.path) ?? [];
   };
 
@@ -84,7 +102,7 @@ export function createNoteLinkAdapters(options: {
       } else if (resolved.heading) {
         const targetHeadings =
           resolved.file.path === path
-            ? extractHeadings(fullSelfDoc(currentDoc))
+            ? getSelfHeadings(currentDoc)
             : headings?.get(resolved.file.path);
         if (resolved.file.path === path || headings) {
           missingHeading = !findHeadingMatch(targetHeadings, resolved.heading);
@@ -105,7 +123,14 @@ export function createNoteLinkAdapters(options: {
     };
   };
 
-  return { headingsFor, resolvePreviewLink };
+  const resolvePreviewAsset = (target: string): PreviewAssetResolution => {
+    const file = resolveFile(target, path);
+    if (!file) return { kind: 'missing' };
+    const kind = file.kind === 'image' || file.kind === 'base' || file.kind === 'note' ? file.kind : 'note';
+    return { kind, path: file.path };
+  };
+
+  return { headingsFor, resolvePreviewLink, resolvePreviewAsset };
 }
 
 /**

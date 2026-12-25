@@ -2,7 +2,7 @@ import type { SearchLocation } from '../lib/fileSearch';
 import { autocompletion, type CompletionSource } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { findBlockMatch } from '../lib/blockLinks';
-import { createLivePreview, livePreviewRefreshEffect, noteMarkdown, previewConfigFacet, type LivePreviewDocumentMode, type LivePreviewLinkResolver } from './editor/livePreview';
+import { createLivePreview, livePreviewRefreshEffect, noteMarkdown, previewConfigFacet, type LivePreviewAssetResolver, type LivePreviewDocumentMode, type LivePreviewLinkResolver } from './editor/livePreview';
 import { extractHeadings, findHeadingMatch } from '../lib/headingLinks';
 import { findTableAtPos, findTableCellAtPos, serializeGfmTable, updateTableCell } from '../lib/gfmTables';
 import type { HeadingJump } from './NoteMarkdown';
@@ -68,6 +68,8 @@ interface Props {
   blockSource?: CompletionSource;
   /** Optional resolver so live preview renders heading/block links and missing states. */
   resolvePreviewLink?: LivePreviewLinkResolver;
+  /** Optional resolver so live preview renders standalone vault image embeds. */
+  resolvePreviewAsset?: LivePreviewAssetResolver;
   /** Optional opaque revision token to refresh live-preview link decorations when target notes change. */
   previewRevision?: unknown;
   /** Scroll smoothly to a matching heading in the document. */
@@ -229,7 +231,7 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ editorRef, searchLocation, scrollToHeading, formatting, live = false, documentMode = 'note', passive = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, blockSource, resolvePreviewLink, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
+export function Editor({ editorRef, searchLocation, scrollToHeading, formatting, live = false, documentMode = 'note', passive = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, blockSource, resolvePreviewLink, resolvePreviewAsset, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
@@ -246,6 +248,7 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
   const headingsLookup = useRef(headingsFor);
   const blockLookup = useRef(blockSource);
   const previewLinkResolver = useRef(resolvePreviewLink);
+  const previewAssetResolver = useRef(resolvePreviewAsset);
   const livePlugin = useRef<ReturnType<typeof createLivePreview> | null>(null);
   const readyRef = useRef(onViewReady);
   useEffect(() => { readyRef.current = onViewReady; }, [onViewReady]);
@@ -256,7 +259,8 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
     headingsLookup.current = headingsFor;
     blockLookup.current = blockSource;
     previewLinkResolver.current = resolvePreviewLink;
-  }, [onChange, onDirty, linkTargets, headingsFor, blockSource, resolvePreviewLink]);
+    previewAssetResolver.current = resolvePreviewAsset;
+  }, [onChange, onDirty, linkTargets, headingsFor, blockSource, resolvePreviewLink, resolvePreviewAsset]);
 
   // Built once per mount: the parent remounts the editor (with `key`) to show another note.
   const setup = useRef({ initial, lineSeparator, extensions, empty, documentMode, passive });
@@ -264,6 +268,7 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
     const { initial: doc, lineSeparator: separator, extensions: extra = [], empty: hint, documentMode: docMode, passive: isPassive } = setup.current;
     livePlugin.current = createLivePreview({
       resolveLink: (destination, docText) => previewLinkResolver.current?.(destination, docText),
+      resolveAsset: (target) => previewAssetResolver.current?.(target),
       documentMode: docMode,
       passive: isPassive,
       onOpenLink: (target) => openWiki.current?.(target),
