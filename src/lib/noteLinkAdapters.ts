@@ -1,4 +1,7 @@
 import type { VaultFile } from './api';
+import { blockLinkSource, type ResolvedBlockTarget } from './blockCompletion';
+import type { TargetIo } from './blockIdApply';
+import { getLiveEditors } from './editorRegistry';
 import { findBlockMatch, getCachedNoteBlocks } from './blockLinks';
 import {
   extractHeadings,
@@ -103,4 +106,77 @@ export function createNoteLinkAdapters(options: {
   };
 
   return { headingsFor, resolvePreviewLink };
+}
+
+/**
+ * Builds the shared Obsidian-style `[[Note^` / `[[#^` inline block picker completion source for
+ * both full-note `NoteEditor` and inline Library `ThoughtsEditor`.
+ * Loads ONLY the single resolved target note on demand (preferring live open editor snapshot ->
+ * hydrated `texts` -> scoped `readNote`). Never scans the vault or writes while browsing.
+ */
+export function createBlockPickerSource(options: {
+  path: string;
+  vaultRoot?: string;
+  lineSeparator: '\n' | '\r\n';
+  files: readonly VaultFile[];
+  texts?: ReadonlyMap<string, string>;
+  overlaySelfDoc?: (currentDoc: string) => { fullText: string; sliceStartRaw?: number; sliceEndRaw?: number };
+  io?: TargetIo;
+  onNotice?: (message: string) => void;
+  randomBytes?: (n: number) => Uint8Array;
+}) {
+  const { path, vaultRoot, lineSeparator, files, texts, overlaySelfDoc, io, onNotice, randomBytes } = options;
+  const resolveFile = linkResolver([...files]);
+
+  const resolveTarget = async (
+    noteQuery: string,
+    currentRawDoc: string,
+  ): Promise<ResolvedBlockTarget | null> => {
+    const buildSelf = (): ResolvedBlockTarget => {
+      if (overlaySelfDoc) {
+        const overlaid = overlaySelfDoc(currentRawDoc);
+        return {
+          path,
+          snapshot: overlaid.fullText,
+          isSameNote: true,
+          sliceStartRaw: overlaid.sliceStartRaw,
+          sliceEndRaw: overlaid.sliceEndRaw,
+        };
+      }
+      return { path, snapshot: currentRawDoc, isSameNote: true };
+    };
+
+    if (!noteQuery) return buildSelf();
+    const target = resolveFile(noteQuery, path);
+    if (!target || target.kind !== 'note') return null;
+    if (target.path === path) return buildSelf();
+
+    // Prefer live open editor snapshot -> hydrated texts -> scoped readNote fallback.
+    const liveOwner = getLiveEditors(vaultRoot, target.path)[0];
+    if (liveOwner) {
+      return { path: target.path, snapshot: liveOwner.getSnapshot(), isSameNote: false };
+    }
+    const hydrated = texts?.get(target.path);
+    if (hydrated !== undefined) {
+      return { path: target.path, snapshot: hydrated, isSameNote: false };
+    }
+    if (io?.readNote) {
+      try {
+        const diskText = await io.readNote(target.path, vaultRoot);
+        return { path: target.path, snapshot: diskText, isSameNote: false };
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  };
+
+  return blockLinkSource({
+    vaultRoot: () => vaultRoot,
+    lineSeparator,
+    resolveTarget,
+    io: () => io,
+    onNotice,
+    randomBytes,
+  });
 }

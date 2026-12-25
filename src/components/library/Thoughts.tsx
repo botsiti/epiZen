@@ -1,12 +1,14 @@
 import { Prec } from '@codemirror/state';
 import { keymap, type EditorView } from '@codemirror/view';
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import * as vaultApi from '../../lib/api';
 import type { VaultFile } from '../../lib/api';
 import type { LinkTarget } from '../../lib/completion';
 import { extractHeadings, type HeadingIndex, type NoteHeading } from '../../lib/headingLinks';
 import { bodyWithoutCover, type KindSpec } from '../../lib/library';
 import type { WikilinkMatch } from '../../lib/links';
-import { createNoteLinkAdapters } from '../../lib/noteLinkAdapters';
+import { registerLiveEditor } from '../../lib/editorRegistry';
+import { createBlockPickerSource, createNoteLinkAdapters } from '../../lib/noteLinkAdapters';
 import { flushBeforeClose, registerNoteDraft, trackSave } from '../../lib/saving';
 import { lineEnding } from '../../lib/text';
 import { composeThoughtsOverlay, firstThoughtLead, locateJumpInThoughts, splitThoughts } from '../../lib/thoughts';
@@ -34,6 +36,8 @@ interface Props {
   onHeadingSettled?: (path: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => Promise<void> | void;
   /** Quiet in-card affordance to open the right sidebar Relationships / Backlinks / Neighborhood panel. */
   onOpenConnections?: () => void;
+  /** Notifies workspace when a closed target note receives a new ^block-id via CAS write. */
+  onExternalNoteUpdated?: (path: string, text: string) => void;
   linkTargets: LinkTarget[];
   /** Rewrites the end of the note the page owns from `before` to `after` (see `replaceThoughts`); rejects with why it couldn't. */
   onSave: (before: string, after: string) => Promise<void>;
@@ -65,6 +69,7 @@ export function Thoughts({
   onOpenLink,
   onHeadingSettled,
   onOpenConnections,
+  onExternalNoteUpdated,
   linkTargets,
   onSave,
   onUnsaved,
@@ -127,6 +132,7 @@ export function Thoughts({
           onOpenLink={onOpenLink}
           onHeadingSettled={onHeadingSettled}
           onOpenConnections={onOpenConnections}
+          onExternalNoteUpdated={onExternalNoteUpdated}
           onSave={onSave}
           onUnsaved={onUnsaved}
           onFlush={onFlush}
@@ -217,6 +223,7 @@ interface EditorProps {
   onOpenLink: Props['onOpenLink'];
   onHeadingSettled?: Props['onHeadingSettled'];
   onOpenConnections?: Props['onOpenConnections'];
+  onExternalNoteUpdated?: Props['onExternalNoteUpdated'];
   onSave: Props['onSave'];
   onUnsaved: Props['onUnsaved'];
   onFlush: Props['onFlush'];
@@ -248,6 +255,7 @@ function ThoughtsEditor({
   onOpenLink,
   onHeadingSettled,
   onOpenConnections,
+  onExternalNoteUpdated,
   onSave,
   onUnsaved,
   onFlush,
@@ -390,6 +398,24 @@ function ThoughtsEditor({
     return () => element?.removeEventListener(DONE, done);
   }, [done]);
 
+  const [blockNotice, setBlockNotice] = useState<string>();
+
+  // Register ThoughtsEditor as a slice owner so external block-ID mutations never write behind it.
+  useEffect(
+    () =>
+      registerLiveEditor({
+        root: vaultRoot,
+        path,
+        isSlice: true,
+        getSnapshot: () => composeThoughtsOverlay(fullTextRef.current, latest.current, lead),
+        isDirty: () => latest.current !== saved.current,
+        isBusyOrFailed: () => failure.current !== undefined || state.kind === 'saving',
+        applyRawInsert: () => false,
+        flushSave: () => flush(),
+      }),
+    [vaultRoot, path, lead, state.kind, flush],
+  );
+
   const { headingsFor, resolvePreviewLink } = useMemo(
     () =>
       createNoteLinkAdapters({
@@ -401,6 +427,34 @@ function ThoughtsEditor({
         overlaySelfDoc: (sliceDoc) => composeThoughtsOverlay(fullText, sliceDoc, lead),
       }),
     [path, vaultRoot, files, headings, texts, fullText, lead],
+  );
+
+  const blockSource = useMemo(
+    () =>
+      createBlockPickerSource({
+        path,
+        vaultRoot,
+        lineSeparator: separator,
+        files,
+        texts,
+        overlaySelfDoc: (sliceDoc) => {
+          const parts = splitThoughts(fullText);
+          const overlaid = composeThoughtsOverlay(fullText, sliceDoc, lead);
+          const sliceStartRaw = parts.properties.length + parts.links.length + (sliceDoc ? lead.length : 0);
+          return {
+            fullText: overlaid,
+            sliceStartRaw,
+            sliceEndRaw: sliceStartRaw + sliceDoc.length,
+          };
+        },
+        io: {
+          readNote: (p, r) => vaultApi.readNote(p, r),
+          writeNoteScoped: (r, p, t, e) => vaultApi.writeNoteScoped(r, p, t, e),
+          onExternalNoteUpdated,
+        },
+        onNotice: (message) => setBlockNotice(message),
+      }),
+    [path, vaultRoot, separator, files, texts, fullText, lead, onExternalNoteUpdated],
   );
 
   const label = { idle: '', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];
@@ -434,6 +488,12 @@ function ThoughtsEditor({
           Couldn't save: {state.message}. Your text is still here; copy it before you leave this page.
         </p>
       )}
+      {blockNotice && (
+        <p className="note-warning" role="status" data-testid="block-link-notice">
+          {blockNotice}{' '}
+          <button type="button" className="quiet-button" onClick={() => setBlockNotice(undefined)}>Dismiss</button>
+        </p>
+      )}
       <div className="media-thoughts-editor" ref={box}>
         <Editor
           live
@@ -442,6 +502,7 @@ function ThoughtsEditor({
           onChange={change}
           linkTargets={linkTargets}
           headingsFor={headingsFor}
+          blockSource={blockSource}
           resolvePreviewLink={resolvePreviewLink}
           previewRevision={texts ?? headings}
           onOpenWikiLink={(target) => onOpenLink(target, path, true)}

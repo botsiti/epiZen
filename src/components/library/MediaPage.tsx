@@ -73,6 +73,8 @@ interface Props {
   onHeadingSettled?: (path: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => Promise<void> | void;
   /** Opens the right sidebar Relationships / Backlinks / Neighborhood panel. */
   onOpenConnections?: () => void;
+  /** Notifies workspace when a closed target note receives a new ^block-id via CAS write. */
+  onExternalNoteUpdated?: (path: string, text: string) => void;
   /** What `[[` offers while writing. */
   linkTargets: LinkTarget[];
   onEdit: () => void;
@@ -94,7 +96,7 @@ const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.par
  * is written right there.
  */
 export function MediaPage(props: Props) {
-  const { spec, path, vaultRoot, text, files, headings, texts, scrollToHeading, onHeadingSettled, onOpenConnections, onOpenLink, onSetProperty, onSetMetadata, onRenameInline, onLogActivity, onRemoveActivity, onSaveThoughts, onUnsavedThoughts, linkTargets, onEdit, onOpenLibrary, warning, onCoverSaved, onSaveLists } = props;
+  const { spec, path, vaultRoot, text, files, headings, texts, scrollToHeading, onHeadingSettled, onOpenConnections, onExternalNoteUpdated, onOpenLink, onSetProperty, onSetMetadata, onRenameInline, onLogActivity, onRemoveActivity, onSaveThoughts, onUnsavedThoughts, linkTargets, onEdit, onOpenLibrary, warning, onCoverSaved, onSaveLists } = props;
   const resolve = useMemo(() => linkResolver(files), [files]);
   const { properties, body } = useMemo(() => parseNote(text), [text]);
   const entry = useMemo(() => readEntry(path, text, resolve), [path, text, resolve]);
@@ -339,6 +341,7 @@ export function MediaPage(props: Props) {
         onOpenLink={onOpenLink}
         onHeadingSettled={onHeadingSettled}
         onOpenConnections={onOpenConnections}
+        onExternalNoteUpdated={onExternalNoteUpdated}
         linkTargets={linkTargets}
         onSave={onSaveThoughts}
         onUnsaved={onUnsavedThoughts}

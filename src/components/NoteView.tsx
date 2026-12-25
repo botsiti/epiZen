@@ -2,6 +2,7 @@ import type { VaultDelta } from '../lib/vaultDelta';
 import { hasPeriodicDashboard } from '../lib/periodic';
 import { setMediaLists } from '../lib/mediaProperties';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import * as vaultApi from '../lib/api';
 import { readNote, saveExpensePhoto, writeNote, type VaultFile } from '../lib/api';
 import type { LinkTarget } from '../lib/completion';
 import { parseDay, type DayTask } from '../lib/day';
@@ -24,12 +25,15 @@ import {
   type NoteHeading,
 } from '../lib/headingLinks';
 import { noteFolder, noteTitle } from '../lib/links';
-import { createNoteLinkAdapters } from '../lib/noteLinkAdapters';
+import { rawOffsetToCmOffset } from '../lib/blockIdInsert';
+import { registerLiveEditor } from '../lib/editorRegistry';
+import { createBlockPickerSource, createNoteLinkAdapters } from '../lib/noteLinkAdapters';
 import { flushBeforeClose, isDiskConflict, registerNoteDraft, serializeByPath, trackSave, whenSaved } from '../lib/saving';
 import { lineEnding } from '../lib/text';
 import type { EditorPreferences } from '../lib/editorPreferences';
 import { NoteViewToggle } from './editor/NoteViewToggle';
 import type { SearchLocation } from '../lib/fileSearch';
+import type { EditorView } from '@codemirror/view';
 import { Editor, type EditorHandle } from './Editor';
 import { NoteTitle } from './workspace/NoteTitle';
 import { MediaPage } from './library/MediaPage';
@@ -68,6 +72,8 @@ interface NoteProps {
   onOpenLink: (target: string, fromPath: string, newTab?: boolean) => void;
   /** Opens the right sidebar Relationships / Backlinks / Neighborhood panel. */
   onOpenConnections?: () => void;
+  /** Notifies workspace when a closed target note receives a new ^block-id via CAS write. */
+  onExternalNoteUpdated?: (path: string, text: string) => void;
   /** Quiet trigger for Inline Synthesis (⇧⌘K). */
   onOpenSynthesis?: () => void;
   /** Live CodeMirror editor handle for cursor-aware synthesis insertion. */
@@ -443,6 +449,7 @@ export function NoteView(props: ViewProps) {
           onSaved(path, text);
         }}
         onHeadingSettled={props.onHeadingSettled}
+        onExternalNoteUpdated={props.onExternalNoteUpdated}
         onDone={() => onEditingChange(false)}
         onRename={props.onRename}
         onUnsaved={(text, message) => onUnsaved(path, text, message)}
@@ -501,6 +508,7 @@ export function NoteView(props: ViewProps) {
         scrollToHeading={props.scrollToHeading}
         onHeadingSettled={props.onHeadingSettled}
         onOpenConnections={props.onOpenConnections}
+        onExternalNoteUpdated={props.onExternalNoteUpdated}
         linkTargets={linkTargets}
         onEdit={actions.onEdit}
         onRename={props.onRename}
@@ -648,7 +656,7 @@ interface EditorProps extends NoteProps {
  * meanwhile, saving stops and says so; nothing is overwritten, and the text that wasn't saved
  * is never dropped without a word: Done stays put, and leaving hands it to `onUnsaved`.
  */
-function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, texts, onOpenLink, onSaved, onHeadingSettled, onDone, onUnsaved, linkTargets, onRename, onOpenSynthesis, editorRef }: EditorProps) {
+function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, texts, onOpenLink, onSaved, onHeadingSettled, onExternalNoteUpdated, onDone, onUnsaved, linkTargets, onRename, onOpenSynthesis, editorRef }: EditorProps) {
   // Decided once: saves keep the note's line ending, so it can't change under the editor.
   const [separator] = useState(() => lineEnding(text));
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
@@ -779,9 +787,64 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
       }
     });
 
+  const [blockNotice, setBlockNotice] = useState<string>();
+  const cmViewRef = useRef<EditorView | null>(null);
+  const saveForRegistry = useRef(save);
+  useEffect(() => { saveForRegistry.current = save; }, [save]);
+
+  useEffect(() => {
+    if (!separator) return;
+    return registerLiveEditor({
+      root: vaultRoot,
+      path,
+      isSlice: false,
+      getSnapshot: () => {
+        const view = cmViewRef.current;
+        if (!view) return latest.current;
+        const text = view.state.doc.toString();
+        return separator === '\n' ? text : text.replaceAll('\n', separator);
+      },
+      isDirty: () => dirty.current || latest.current !== saved.current,
+      isBusyOrFailed: () => failure.current !== undefined || state.kind === 'saving',
+      applyRawInsert: (rawFrom, rawTo, insert) => {
+        const view = cmViewRef.current;
+        if (!view) return false;
+        const cmDoc = view.state.doc.toString();
+        const rawDoc = separator === '\n' ? cmDoc : cmDoc.replaceAll('\n', separator);
+        const cmFrom = rawOffsetToCmOffset(rawDoc, rawFrom, separator);
+        const cmTo = rawOffsetToCmOffset(rawDoc, rawTo, separator);
+        view.dispatch({ changes: { from: cmFrom, to: cmTo, insert }, userEvent: 'input.blockid' });
+        return true;
+      },
+      flushSave: async () => {
+        await saveForRegistry.current(true);
+        return failure.current === undefined;
+      },
+    });
+  }, [vaultRoot, path, separator, state.kind]);
+
   const { headingsFor, resolvePreviewLink } = useMemo(
     () => createNoteLinkAdapters({ path, vaultRoot, files, headings, texts }),
     [path, vaultRoot, files, headings, texts],
+  );
+  const blockSource = useMemo(
+    () =>
+      separator
+        ? createBlockPickerSource({
+            path,
+            vaultRoot,
+            lineSeparator: separator,
+            files,
+            texts,
+            io: {
+              readNote: (p, r) => vaultApi.readNote(p, r),
+              writeNoteScoped: (r, p, t, e) => vaultApi.writeNoteScoped(r, p, t, e),
+              onExternalNoteUpdated,
+            },
+            onNotice: (message) => setBlockNotice(message),
+          })
+        : undefined,
+    [path, vaultRoot, separator, files, texts, onExternalNoteUpdated],
   );
 
   const folder = noteFolder(path);
@@ -823,10 +886,16 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
           Couldn't save: {state.message}. Your text is still here; copy it before you leave this note.
         </p>
       )}
+      {blockNotice && (
+        <p className="note-warning" role="status" data-testid="block-link-notice">
+          {blockNotice}{' '}
+          <button type="button" className="quiet-button" onClick={() => setBlockNotice(undefined)}>Dismiss</button>
+        </p>
+      )}
       {separator ? (
-        <Editor editorRef={editorRef} formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
+        <Editor editorRef={editorRef} onViewReady={(view) => { cmViewRef.current = view; }} formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
           initial={text} searchLocation={searchLocation} scrollToHeading={scrollToHeading} lineSeparator={separator} onDirty={markDirty}
-          linkTargets={linkTargets} headingsFor={headingsFor} resolvePreviewLink={resolvePreviewLink} previewRevision={texts ?? headings} />
+          linkTargets={linkTargets} headingsFor={headingsFor} blockSource={blockSource} resolvePreviewLink={resolvePreviewLink} previewRevision={texts ?? headings} />
       ) : (
         <p className="note-warning" data-testid="mixed-line-endings">
           This note mixes line endings, so Epizen won't edit it: saving would change lines you didn't touch.
