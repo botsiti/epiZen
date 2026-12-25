@@ -1,7 +1,7 @@
 import { stripTerminalBlockId } from '../../lib/blockLinks';
 import { splitWikilinkAlias } from '../../lib/wikilinkSyntax';
 import { syntaxTree } from '@codemirror/language';
-import { StateEffect, StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
+import { StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from '@codemirror/view';
 import { highlightInk, studyTag } from '../../lib/highlights';
 import {
@@ -12,12 +12,22 @@ import {
   revokeMermaidSvgBlobUrl,
 } from './mermaidLoader';
 import './mermaidBlock.css';
+import './livePreview.css';
 import { tablePreviewField } from './liveTables';
+import { focusAndSelectStable } from './livePreviewRenderer';
+import {
+  HorizontalRuleWidget,
+  imeComposingField,
+  previewEvents,
+  richBlockField,
+  richBlockRefreshEffect,
+} from './richBlocks';
 import {
   initialCaretUntouchedField,
   isPosInSpans,
   isRangeActive,
   isResolvedLinkNode,
+  livePreviewRefreshEffect,
   noteMarkdown,
   overlapsAnySpan,
   previewConfigFacet,
@@ -29,9 +39,10 @@ import {
   type LivePreviewLinkInfo,
   type LivePreviewLinkResolver,
   type MermaidBlock,
+  type Span,
 } from './previewIndex';
 
-export { noteMarkdown, previewIndexField };
+export { livePreviewRefreshEffect, noteMarkdown, previewIndexField };
 export type {
   LivePreviewAssetInfo,
   LivePreviewAssetResolver,
@@ -40,9 +51,6 @@ export type {
   LivePreviewLinkInfo,
   LivePreviewLinkResolver,
 };
-
-/** Dispatched when target notes/headings/texts change so live-preview link decorations refresh immediately. */
-export const livePreviewRefreshEffect = StateEffect.define<void>();
 
 class HeadingSeparatorWidget extends WidgetType {
   toDOM() {
@@ -55,8 +63,6 @@ class HeadingSeparatorWidget extends WidgetType {
 }
 
 const headingSeparator = new HeadingSeparatorWidget();
-
-interface Span { from: number; to: number }
 
 /** A matched wrapper decorates the editable source range. Incomplete tags stay visible. */
 function decorateStudyTags(state: EditorState, tags: Span[], marks: Range<Decoration>[]) {
@@ -105,6 +111,35 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
   const hide = (from: number, to: number) => { if (from < to) marks.push(Decoration.replace({}).range(from, to)); };
   let docText: string | undefined;
   const currentDoc = () => (docText ??= state.doc.toString());
+
+  // Suppress ALL descendant replacements and marker dimming inside active callouts so raw source is editable as a unit.
+  const activeCalloutSpans: Span[] = [];
+  for (const block of index.blocks) {
+    if (block.kind === 'callout' && edited(block.from, block.to)) {
+      activeCalloutSpans.push({ from: block.from, to: block.to });
+    }
+  }
+  const suppressed = (from: number, to: number) =>
+    overlapsAnySpan(from, to, activeCalloutSpans);
+
+  // Replace genuine HorizontalRule nodes visible in the viewport (never Setext headings or YAML).
+  const placedRules = new Set<number>();
+  for (const bounds of view.visibleRanges) {
+    for (const block of index.blocks) {
+      if (block.kind !== 'horizontalRule') continue;
+      if (block.to < bounds.from) continue;
+      if (block.from > bounds.to) break;
+      if (placedRules.has(block.from)) continue;
+      if (edited(block.from, block.to)) continue;
+      placedRules.add(block.from);
+      marks.push(
+        Decoration.replace({
+          widget: new HorizontalRuleWidget(state.sliceDoc(block.from, block.to)),
+        }).range(block.from, block.to),
+      );
+    }
+  }
+
   // Inspect complete phrasing parents so both tags can be paired even at a viewport edge.
   // Only parsed HTMLTag children participate. Code, escapes and raw HTML blocks stay literal.
   const visited = new Set<string>();
@@ -118,6 +153,12 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
       const { name } = node;
       if (overlapsAnySpan(from, to, index.excludedRanges)) {
         if (isPosInSpans(from, index.excludedRanges) && isPosInSpans(Math.max(from, to - 1), index.excludedRanges)) {
+          return false;
+        }
+      }
+      if (suppressed(from, to)) {
+        // Inside an active callout: skip all descendant replacements and dimming.
+        if (isPosInSpans(from, activeCalloutSpans) && isPosInSpans(Math.max(from, to - 1), activeCalloutSpans)) {
           return false;
         }
       }
@@ -250,7 +291,7 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
       const line = state.doc.lineAt(pos);
       if (!seenLines.has(line.number)) {
         seenLines.add(line.number);
-        if (!overlapsAnySpan(line.from, Math.max(line.from + 1, line.to), index.excludedRanges) && !edited(line.from, line.to)) {
+        if (!overlapsAnySpan(line.from, Math.max(line.from + 1, line.to), index.excludedRanges) && !suppressed(line.from, Math.max(line.from + 1, line.to)) && !edited(line.from, line.to)) {
           const text = line.text;
           const standalone = /^[ \t]*(\^[A-Za-z0-9-]+)[ \t]*$/.exec(text);
           if (standalone) {
@@ -332,12 +373,10 @@ class MermaidPreviewWidget extends WidgetType {
       } catch {
         anchor = undefined;
       }
-      view.focus();
       if (anchor !== undefined) {
-        view.dispatch({
-          selection: { anchor },
-          scrollIntoView: true,
-        });
+        focusAndSelectStable(view, anchor, { extend: event.shiftKey, anchorElement: card });
+      } else {
+        view.contentDOM.focus({ preventScroll: true });
       }
     });
 
@@ -424,8 +463,12 @@ const mermaidPreviewField = StateField.define<DecorationSet>({
     return buildMermaidDecorations(state);
   },
   update(value, tr) {
+    if (tr.state.field(imeComposingField, false)) {
+      return value.map(tr.changes);
+    }
     const indexChanged = tr.startState.field(previewIndexField, false) !== tr.state.field(previewIndexField, false);
-    if (tr.docChanged || tr.selection || indexChanged) {
+    const imeSettled = tr.startState.field(imeComposingField, false) && !tr.state.field(imeComposingField, false);
+    if (tr.docChanged || tr.selection || indexChanged || imeSettled) {
       return buildMermaidDecorations(tr.state);
     }
     return value;
@@ -441,9 +484,14 @@ export function createLivePreview(options?: LivePreviewLinkResolver | Partial<Li
     decorations;
     constructor(view: EditorView) { this.decorations = preview(view, resolveLink); }
     update(update: ViewUpdate) {
-      const refreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(livePreviewRefreshEffect)));
+      if (update.view.composing || update.state.field(imeComposingField, false)) {
+        this.decorations = this.decorations.map(update.changes);
+        return;
+      }
+      const refreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(livePreviewRefreshEffect) || e.is(richBlockRefreshEffect)));
       const indexChanged = update.startState.field(previewIndexField, false) !== update.state.field(previewIndexField, false);
-      if (refreshed || indexChanged || update.docChanged || update.selectionSet || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+      const imeSettled = update.startState.field(imeComposingField, false) && !update.state.field(imeComposingField, false);
+      if (refreshed || indexChanged || imeSettled || update.docChanged || update.selectionSet || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
         this.decorations = preview(update.view, resolveLink);
       }
     }
@@ -456,6 +504,8 @@ export function createLivePreview(options?: LivePreviewLinkResolver | Partial<Li
     livePreviewPlugin,
     mermaidPreviewField,
     tablePreviewField,
+    richBlockField,
+    previewEvents,
   ];
 }
 

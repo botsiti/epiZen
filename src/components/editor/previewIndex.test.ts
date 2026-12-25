@@ -112,8 +112,7 @@ describe('previewIndexField ownership, YAML/Thoughts guards, and safe LinkMark h
     const v = mount(doc);
     const text = v.contentDOM.textContent ?? '';
 
-    // Root cause of Image #3: `[!note]` must NEVER turn into `!note`.
-    expect(text).toContain('[!note]');
+    // At rest, unresolved shortcut brackets must NEVER be stripped.
     expect(text).toContain('[word]');
     expect(text).toContain('[^1]');
     expect(text).toContain('![[image.png]]');
@@ -123,6 +122,10 @@ describe('previewIndexField ownership, YAML/Thoughts guards, and safe LinkMark h
     expect(text).toContain('Confirmed inline and ref and labeled and ref.');
     expect(text).not.toContain('(https://example.com)');
     expect(text).not.toContain('[labeled][ref]');
+
+    // When revealing `> [!note]`, brackets stay intact (never `!note`).
+    v.dispatch({ selection: { anchor: doc.indexOf('> [!note]') } });
+    expect(v.contentDOM.textContent ?? '').toContain('> [!note]');
   });
 
   it('handles YAML with BOM, CRLF, malformed headers, unfinished typing, lone opening rule, and fence-like YAML text', () => {
