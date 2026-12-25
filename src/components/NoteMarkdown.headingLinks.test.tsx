@@ -201,3 +201,24 @@ describe('NoteView settled heading-rename timing', () => {
     vi.useRealTimers();
   });
 });
+
+describe('NoteMarkdown GFM table-escaped wikilink aliases', () => {
+  it('keeps table column count intact when rendering [[Note#Heading\\|Label]] inside a GFM table cell', () => {
+    const md = '| Topic | Link |\n| --- | --- |\n| Focus | [[Meditations#Book I\\|Marcus]] |\n';
+    const { container } = render(
+      <NoteMarkdown
+        path="Daily.md"
+        body={md}
+        files={[{ path: 'Meditations.md', kind: 'note' }]}
+        headings={new Map([['Meditations.md', extractHeadings('# Book I\n')]])}
+        onOpenLink={vi.fn()}
+      />,
+    );
+    const cells = container.querySelectorAll('tbody td');
+    expect(cells).toHaveLength(2);
+    const link = cells[1]?.querySelector('a.wikilink');
+    expect(link).not.toBeNull();
+    expect(link?.textContent).toBe('Marcus');
+    expect(link?.getAttribute('data-wikilink')).toBe('Meditations#Book I');
+  });
+});

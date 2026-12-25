@@ -2,30 +2,41 @@ import type { Completion, CompletionSource } from '@codemirror/autocomplete';
 import { extractHeadings, type NoteHeading } from './headingLinks';
 
 export interface LinkTarget {
-  /** What the user sees and types: the note's name. */
   label: string;
-  /** Where it is, or why it's offered ("today"). */
   detail?: string;
-  /** What goes between the brackets, when the name alone would be ambiguous. */
   insert?: string;
-  /** Replace the opening brackets too when autocomplete inserts a Markdown link. */
+  /** When the user prefers Markdown links, inserting the choice replaces the `[[` it started with. */
   markdown?: string;
 }
 
+/**
+ * Resolves headings for a target note query (`''` means the currently edited note).
+ * Receives the live document text so unsaved same-note headings appear immediately.
+ */
 export type HeadingTargetLookup = (noteQuery: string, currentDoc: string) => readonly NoteHeading[];
 
 /**
- * Suggests notes after `[[`, and headings after `[[Note#` or `[[#`, as Obsidian does.
- * Picking one completes the link and closes it with `]]` unless brackets or `|` already follow.
- * `targets` and `headingsFor` are read on every keystroke, so new notes and headings show up
- * without rebuilding the editor.
+ * Offers note names after `[[`, and headings after `[[Note#` or `[[#`.
+ * - Invalidates note suggestions immediately on `#`, `^`, or `|` so incremental typing transitions
+ *   straight into heading/block completion or alias label entry without stale lists.
+ * - Suppresses suggestions inside alias labels (`[[Note|...` or `[[Note\|...`).
+ * - Preserves wikilink syntax when explicit fragment or alias syntax is present, even when
+ *   Markdown link preference is active.
  */
 export function wikilinkSource(
   targets: () => LinkTarget[],
   headingsFor?: HeadingTargetLookup,
 ): CompletionSource {
   return (context) => {
-    const hashBefore = context.matchBefore(/\[\[([^[\]|\n]*)#([^[\]|#\n]*)$/);
+    // Suppress suggestions inside alias labels (`[[...|...` or `[[...\|...`).
+    const aliasBefore = context.matchBefore(/\[\[[^[\]\n]*\|[^[\]\n]*$/);
+    if (aliasBefore) return null;
+
+    // Leave block links (`[[Note^...`, `[[Note#^...`, `[[#^...`) to block completion.
+    const blockBefore = context.matchBefore(/\[\[[^[\]|\n]*\^[^[\]|\n]*$/);
+    if (blockBefore) return null;
+
+    const hashBefore = context.matchBefore(/\[\[([^[\]|\n]*)#([^[\]|#^\n]*)$/);
     if (hashBefore && headingsFor) {
       const inner = hashBefore.text.slice(2);
       const lastHash = inner.lastIndexOf('#');
@@ -38,14 +49,15 @@ export function wikilinkSource(
       const resolvedHeadings = !noteQuery && !headings.length ? extractHeadings(docText) : headings;
       if (resolvedHeadings.length > 0 || !noteQuery) {
         const following = context.state.sliceDoc(context.pos, context.pos + 2);
-        const close = following === ']]' || following.startsWith('|') ? '' : ']]';
+        const hasClosingOrAlias = following === ']]' || following.startsWith('|') || following === '\\|';
+        const close = hasClosingOrAlias ? '' : ']]';
         const from = hashBefore.from + 2 + lastHash + 1;
         const options: Completion[] = resolvedHeadings.map((heading) => ({
           label: heading.text,
           detail: `H${heading.level}`,
           apply: `${heading.text}${close}`,
         }));
-        return { from, options, validFor: /^[^[\]|#\n]*$/ };
+        return { from, options, validFor: /^[^[\]|#^\n]*$/ };
       }
     }
 
@@ -53,17 +65,28 @@ export function wikilinkSource(
     if (!before) return null;
     if (!headingsFor && before.text.includes('#')) return null;
     const following = context.state.sliceDoc(context.pos, context.pos + 2);
-    const close = following === ']]' || following.startsWith('|') ? '' : ']]';
+    const hasAliasFollowing = following.startsWith('|') || following === '\\|';
+    const hasFragmentFollowing = following.startsWith('#') || following.startsWith('^');
+    const hasClosingOrSuffix = following === ']]' || hasAliasFollowing || hasFragmentFollowing;
+    const close = hasClosingOrSuffix ? '' : ']]';
     const options: Completion[] = targets().map((target) => ({
       label: target.label,
       detail: target.detail,
-      apply: target.markdown ? (view, _, from, to) => {
-        const insert = target.markdown!;
-        const start = from - 2;
-        const end = view.state.sliceDoc(to, to + 2) === ']]' ? to + 2 : to;
-        view.dispatch({ changes: { from: start, to: end, insert }, selection: { anchor: start + insert.length }, userEvent: 'input.complete' });
-      } : `${target.insert ?? target.label}${close}`,
+      apply:
+        target.markdown && !hasAliasFollowing && !hasFragmentFollowing
+          ? (view, _, from, to) => {
+              const insert = target.markdown!;
+              const start = from - 2;
+              const end = view.state.sliceDoc(to, to + 2) === ']]' ? to + 2 : to;
+              view.dispatch({
+                changes: { from: start, to: end, insert },
+                selection: { anchor: start + insert.length },
+                userEvent: 'input.complete',
+              });
+            }
+          : `${target.insert ?? target.label}${close}`,
     }));
-    return { from: before.from + 2, options, validFor: headingsFor ? /^[^[\]|\n]*$/ : /^[^[\]|#\n]*$/ };
+    // Invalidate on `#`, `^`, or `|` so typing `[[ADHD` -> `#` or `^` transitions immediately!
+    return { from: before.from + 2, options, validFor: /^[^[\]|#^\n]*$/ };
   };
 }
