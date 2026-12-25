@@ -63,7 +63,7 @@ function renderAgentAccess() {
   );
 }
 
-describe('AgentAccess one-click Codex setup', () => {
+describe('AgentAccess one-click client setup', () => {
   beforeEach(() => {
     setupAgentClientMock.mockReset();
   });
@@ -165,34 +165,90 @@ describe('AgentAccess one-click Codex setup', () => {
     await screen.findByText('Replaced the existing Codex setup with Epizen’s Default plugin (epizen@epizen-local).');
   });
 
-  it('shows errors with retry and keeps non-Codex Copy-only tabs unchanged', async () => {
+  it('supports Claude Desktop and Cursor setup with destination, backup notice, conflict confirm, error retry, and Copy fallback', async () => {
     const user = userEvent.setup();
     setupAgentClientMock
-      .mockRejectedValueOnce(new Error('Install Codex CLI, then try again or use Copy command.'))
       .mockResolvedValueOnce({
-        client: 'codex',
+        client: 'claude-desktop',
         profile: 'compact',
-        outcome: 'already_configured',
-        destination: 'Codex CLI (~/.codex)',
-        summary: 'Codex is already set up for Epizen’s Compact (3-tool) profile.',
+        outcome: 'conflict',
+        destination: '~/Library/Application Support/Claude/claude_desktop_config.json',
+        summary: 'Claude Desktop already has another epizen entry.',
+        conflictDetail: 'Claude Desktop already has a differently configured mcpServers.epizen entry.',
+      } satisfies SetupAgentClientResult)
+      .mockResolvedValueOnce({
+        client: 'claude-desktop',
+        profile: 'compact',
+        outcome: 'replaced',
+        destination: '~/Library/Application Support/Claude/claude_desktop_config.json',
+        summary: 'Replaced mcpServers.epizen in Claude Desktop with Epizen’s Compact (3-tool) profile.',
+        restartHint: 'Restart Claude Desktop to load Epizen.',
+        backupCreated: true,
+      } satisfies SetupAgentClientResult)
+      .mockRejectedValueOnce(new Error('The existing config file is not valid JSON. Fix it manually or use Copy JSON.'))
+      .mockResolvedValueOnce({
+        client: 'cursor',
+        profile: 'default',
+        outcome: 'configured',
+        destination: '~/.cursor/mcp.json',
+        summary: 'Added Epizen’s Default (5-tool) profile to Cursor.',
+        restartHint: 'Restart Cursor (or reload MCP servers) to load Epizen.',
       } satisfies SetupAgentClientResult);
 
     renderAgentAccess();
-    await user.click(screen.getByRole('tab', { name: 'Codex' }));
-    await user.click(screen.getByRole('button', { name: 'Set up in Codex' }));
+    // Claude Desktop is selected by default.
+    expect(screen.getByText('~/Library/Application Support/Claude/claude_desktop_config.json')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy JSON' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Set up in Claude Desktop' }));
+    expect(setupAgentClientMock).toHaveBeenLastCalledWith({
+      client: 'claude-desktop',
+      profile: 'compact',
+      replace: false,
+    });
+    await screen.findByText('Claude Desktop already has a differently configured mcpServers.epizen entry.');
 
+    await user.click(screen.getByRole('button', { name: 'Replace existing setup' }));
+    expect(setupAgentClientMock).toHaveBeenLastCalledWith({
+      client: 'claude-desktop',
+      profile: 'compact',
+      replace: true,
+    });
+    await screen.findByText('Replaced mcpServers.epizen in Claude Desktop with Epizen’s Compact (3-tool) profile.');
+    expect(screen.getByText('A private backup of the previous file was saved alongside it.')).toBeVisible();
+    expect(screen.getByText('Restart Claude Desktop to load Epizen.')).toBeVisible();
+
+    // Switch to Cursor + Default profile -> clears previous Claude Desktop status, handles error + retry.
+    await user.click(screen.getByRole('tab', { name: 'Cursor' }));
+    expect(screen.queryByText('Restart Claude Desktop to load Epizen.')).not.toBeInTheDocument();
+    expect(screen.getByText('~/.cursor/mcp.json')).toBeVisible();
+    await user.selectOptions(screen.getByLabelText('Profile'), 'default');
+
+    await user.click(screen.getByRole('button', { name: 'Set up in Cursor' }));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Install Codex CLI, then try again or use Copy command.');
+    expect(alert).toHaveTextContent('The existing config file is not valid JSON.');
 
     await user.click(screen.getByRole('button', { name: 'Retry' }));
-    await screen.findByText('Codex is already set up for Epizen’s Compact (3-tool) profile.');
+    expect(setupAgentClientMock).toHaveBeenLastCalledWith({
+      client: 'cursor',
+      profile: 'default',
+      replace: false,
+    });
+    await screen.findByText('Added Epizen’s Default (5-tool) profile to Cursor.');
+    expect(screen.getByText('Restart Cursor (or reload MCP servers) to load Epizen.')).toBeVisible();
+  });
+
+  it('keeps Claude Code and Local ChatGPT strictly Copy-only', async () => {
+    const user = userEvent.setup();
+    renderAgentAccess();
 
     await user.click(screen.getByRole('tab', { name: 'Claude Code' }));
     expect(screen.queryByRole('button', { name: /Set up in/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Destination:/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copy command' })).toBeVisible();
 
     await user.click(screen.getByRole('tab', { name: 'Local ChatGPT' }));
     expect(screen.queryByRole('button', { name: /Set up in/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Destination:/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copy command' })).toBeVisible();
   });
 });

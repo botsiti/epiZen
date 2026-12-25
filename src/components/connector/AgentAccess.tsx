@@ -252,10 +252,20 @@ interface ClientSetupInfo {
 }
 
 const CLIENT_SETUP_INFO: Partial<Record<ClientId, ClientSetupInfo>> = {
+  'claude-desktop': {
+    client: 'claude-desktop',
+    buttonLabel: 'Set up in Claude Desktop',
+    destination: '~/Library/Application Support/Claude/claude_desktop_config.json',
+  },
   codex: {
     client: 'codex',
     buttonLabel: 'Set up in Codex',
     destination: 'Codex CLI (~/.codex)',
+  },
+  cursor: {
+    client: 'cursor',
+    buttonLabel: 'Set up in Cursor',
+    destination: '~/.cursor/mcp.json',
   },
 };
 

@@ -8,24 +8,49 @@
 //!   without probing real CLIs or user config files.
 //! - Subprocess execution uses fixed argument vectors with absolute executables, no shell,
 //!   bounded output, bounded timeout, and redacted errors (never leaking stdout/stderr/paths).
+//! - JSON client updates validate interpreter and bundled adapter, reject symlinks, malformed
+//!   JSON, duplicate keys, and wrong shapes, serialize per target, recheck the read digest,
+//!   save a private (`0600`) backup before replacing, preserve unrelated keys and file
+//!   permissions, and commit atomically via a same-directory temp file + rename.
 
 #![cfg_attr(feature = "e2e", allow(dead_code))]
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::{
+    Deserialize, Serialize,
+    de::{self, Deserializer, MapAccess, SeqAccess, Visitor},
+};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use std::{
-    fs,
+    collections::HashMap,
+    fmt,
+    fs::{self, OpenOptions},
     future::Future,
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     pin::Pin,
     process::Stdio,
-    sync::LazyLock,
-    time::Duration,
+    sync::{
+        Arc, LazyLock, Mutex as StdMutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tokio::{io::AsyncReadExt, process::Command, sync::Mutex as AsyncMutex};
 
 const CODEX_DESTINATION: &str = "Codex CLI (~/.codex)";
+const CLAUDE_DESKTOP_DESTINATION: &str =
+    "~/Library/Application Support/Claude/claude_desktop_config.json";
+const CURSOR_DESTINATION: &str = "~/.cursor/mcp.json";
+const CLAUDE_DESKTOP_COMPONENTS: &[&str] = &[
+    "Library",
+    "Application Support",
+    "Claude",
+    "claude_desktop_config.json",
+];
+const CURSOR_COMPONENTS: &[&str] = &[".cursor", "mcp.json"];
+
 const CODEX_SERVER_NAME: &str = "epizen";
 const CODEX_MARKETPLACE_NAME: &str = "epizen-local";
 const CODEX_PLUGIN_ID: &str = "epizen@epizen-local";
@@ -33,6 +58,9 @@ const CODEX_PLUGIN_ID: &str = "epizen@epizen-local";
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
 #[cfg_attr(any(test, feature = "e2e"), allow(dead_code))]
 const MAX_COMMAND_OUTPUT: u64 = 256 * 1024;
+const MAX_JSON_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
+
+static BACKUP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[cfg(not(any(test, feature = "e2e")))]
 static CODEX_SETUP_LOCK: LazyLock<AsyncMutex<()>> = LazyLock::new(|| AsyncMutex::new(()));
@@ -40,10 +68,60 @@ static CODEX_SETUP_LOCK: LazyLock<AsyncMutex<()>> = LazyLock::new(|| AsyncMutex:
 #[allow(dead_code)]
 static CODEX_SETUP_LOCK: LazyLock<AsyncMutex<()>> = LazyLock::new(|| AsyncMutex::new(()));
 
+static JSON_TARGET_LOCKS: LazyLock<StdMutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>> =
+    LazyLock::new(|| StdMutex::new(HashMap::new()));
+
+fn json_target_lock(target: &Path) -> Arc<AsyncMutex<()>> {
+    let mut locks = JSON_TARGET_LOCKS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    Arc::clone(
+        locks
+            .entry(target.to_path_buf())
+            .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
+    )
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum SetupClient {
     Codex,
+    ClaudeDesktop,
+    Cursor,
+}
+
+impl SetupClient {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex",
+            Self::ClaudeDesktop => "Claude Desktop",
+            Self::Cursor => "Cursor",
+        }
+    }
+
+    fn destination(self) -> &'static str {
+        match self {
+            Self::Codex => CODEX_DESTINATION,
+            Self::ClaudeDesktop => CLAUDE_DESKTOP_DESTINATION,
+            Self::Cursor => CURSOR_DESTINATION,
+        }
+    }
+
+    fn json_components(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::Codex => None,
+            Self::ClaudeDesktop => Some(CLAUDE_DESKTOP_COMPONENTS),
+            Self::Cursor => Some(CURSOR_COMPONENTS),
+        }
+    }
+
+    fn restart_hint(self) -> &'static str {
+        match self {
+            Self::Codex => "Restart Codex to load Epizen.",
+            Self::ClaudeDesktop => "Restart Claude Desktop to load Epizen.",
+            Self::Cursor => "Restart Cursor (or reload MCP servers) to load Epizen.",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -51,6 +129,15 @@ pub enum SetupClient {
 pub enum SetupProfile {
     Default,
     Compact,
+}
+
+impl SetupProfile {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Default (5-tool)",
+            Self::Compact => "Compact (3-tool)",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -102,11 +189,17 @@ impl BundledConnector {
         }
     }
 
-    fn validate_for_compact(&self) -> Result<(), String> {
+    fn validate_adapter(&self, copy_hint: &str) -> Result<(), String> {
         if !self.adapter_path.is_absolute() || !self.adapter_path.is_file() {
-            return Err("Couldn’t find Epizen’s bundled MCP adapter in this app package. Reinstall Epizen or use Copy command.".to_owned());
+            return Err(format!(
+                "Couldn’t find Epizen’s bundled MCP adapter in this app package. Reinstall Epizen or use {copy_hint}."
+            ));
         }
         Ok(())
+    }
+
+    fn validate_for_compact(&self) -> Result<(), String> {
+        self.validate_adapter("Copy command")
     }
 
     fn validate_for_default(&self) -> Result<(), String> {
@@ -169,7 +262,7 @@ fn validate_executable(path: &Path, label: &str) -> Result<PathBuf, String> {
         return Err(format!("Couldn’t run {label}: executable path must be absolute."));
     }
     if !is_executable_file(path) {
-        return Err(format!("Couldn’t verify the local {label} executable. Check your installation or use Copy command."));
+        return Err(format!("Couldn’t verify the local {label} executable. Check your installation or copy the snippet manually."));
     }
     Ok(path.to_path_buf())
 }
@@ -192,7 +285,7 @@ fn discover_python() -> Result<PathBuf, String> {
     candidates
         .into_iter()
         .find(|candidate| is_executable_file(candidate))
-        .ok_or_else(|| "Couldn’t find a local python3 executable on this Mac. Install Python 3 or use Copy command.".to_owned())
+        .ok_or_else(|| "Couldn’t find a local python3 executable on this Mac. Install Python 3 or copy the snippet manually.".to_owned())
 }
 
 #[cfg_attr(any(test, feature = "e2e"), allow(dead_code))]
@@ -200,8 +293,17 @@ fn resolve_bundled_connector(app: &AppHandle) -> Result<BundledConnector, String
     let connector_dir = app
         .path()
         .resolve("connector", tauri::path::BaseDirectory::Resource)
-        .map_err(|_| "Couldn’t locate Epizen’s bundled connector resources. Reinstall Epizen or use Copy command.".to_owned())?;
+        .map_err(|_| "Couldn’t locate Epizen’s bundled connector resources. Reinstall Epizen or copy the snippet manually.".to_owned())?;
     Ok(BundledConnector::from_dir(connector_dir))
+}
+
+#[cfg_attr(any(test, feature = "e2e"), allow(dead_code))]
+fn resolve_home_dir() -> Result<PathBuf, String> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute() && path.is_dir())
+        .ok_or_else(|| "Couldn’t locate your home directory on this Mac. Use Copy JSON instead.".to_owned())?;
+    Ok(home)
 }
 
 async fn read_bounded(stream: impl tokio::io::AsyncRead + Unpin, limit: u64) -> Result<Vec<u8>, String> {
@@ -406,7 +508,7 @@ struct CodexMcpTransport {
     #[serde(default)]
     args: Vec<String>,
     #[serde(default)]
-    env: Option<serde_json::Map<String, Value>>,
+    env: Option<Map<String, Value>>,
     #[serde(default)]
     env_vars: Vec<String>,
     #[serde(default)]
@@ -886,6 +988,568 @@ async fn setup_codex(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Shared atomic JSON config transaction (Claude Desktop & Cursor)
+// ---------------------------------------------------------------------------
+
+const DUPLICATE_KEY_SENTINEL: &str = "epizen_duplicate_json_key";
+
+struct StrictJsonValue(Value);
+
+impl<'de> Deserialize<'de> for StrictJsonValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct StrictVisitor;
+
+        impl<'de> Visitor<'de> for StrictVisitor {
+            type Value = StrictJsonValue;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a valid JSON value without duplicate object keys")
+            }
+
+            fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Bool(v)))
+            }
+
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Number(v.into())))
+            }
+
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Number(v.into())))
+            }
+
+            fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                let num = serde_json::Number::from_f64(v)
+                    .ok_or_else(|| de::Error::custom("invalid JSON number"))?;
+                Ok(StrictJsonValue(Value::Number(num)))
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::String(v.to_owned())))
+            }
+
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::String(v)))
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Null))
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Null))
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let mut vec = Vec::new();
+                while let Some(StrictJsonValue(elem)) = seq.next_element()? {
+                    vec.push(elem);
+                }
+                Ok(StrictJsonValue(Value::Array(vec)))
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut obj = Map::new();
+                while let Some((key, StrictJsonValue(val))) = map.next_entry::<String, StrictJsonValue>()? {
+                    if obj.contains_key(&key) {
+                        return Err(de::Error::custom(DUPLICATE_KEY_SENTINEL));
+                    }
+                    obj.insert(key, val);
+                }
+                Ok(StrictJsonValue(Value::Object(obj)))
+            }
+        }
+
+        deserializer.deserialize_any(StrictVisitor)
+    }
+}
+
+fn parse_strict_json(bytes: &[u8]) -> Result<Value, String> {
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    let parsed = StrictJsonValue::deserialize(&mut de).map_err(|err| {
+        if err.to_string().contains(DUPLICATE_KEY_SENTINEL) {
+            "The existing config file contains duplicate JSON keys. Fix it manually or use Copy JSON.".to_owned()
+        } else {
+            "The existing config file is not valid JSON. Fix it manually or use Copy JSON.".to_owned()
+        }
+    })?;
+    de.end().map_err(|_| {
+        "The existing config file is not valid JSON. Fix it manually or use Copy JSON.".to_owned()
+    })?;
+    Ok(parsed.0)
+}
+
+fn expected_json_args(adapter_path: &Path, profile: SetupProfile) -> Result<Vec<String>, String> {
+    let adapter_str = adapter_path
+        .to_str()
+        .ok_or_else(|| "Couldn’t encode Epizen’s bundled adapter path.".to_owned())?;
+    Ok(match profile {
+        SetupProfile::Default => vec!["-I".to_owned(), adapter_str.to_owned()],
+        SetupProfile::Compact => vec![
+            "-I".to_owned(),
+            adapter_str.to_owned(),
+            "--profile".to_owned(),
+            "compact".to_owned(),
+        ],
+    })
+}
+
+fn json_epizen_entry_matches(
+    existing: &Value,
+    python_path: &Path,
+    adapter_path: &Path,
+    profile: SetupProfile,
+) -> bool {
+    let Some(obj) = existing.as_object() else {
+        return false;
+    };
+    if obj.len() != 2 {
+        return false;
+    }
+    let Some(cmd) = obj.get("command").and_then(Value::as_str) else {
+        return false;
+    };
+    if !paths_equivalent(Path::new(cmd), python_path) {
+        return false;
+    }
+    let Some(args) = obj.get("args").and_then(Value::as_array) else {
+        return false;
+    };
+    let str_args: Option<Vec<&str>> = args.iter().map(Value::as_str).collect();
+    let Some(str_args) = str_args else {
+        return false;
+    };
+    match profile {
+        SetupProfile::Default => {
+            str_args.len() == 2
+                && str_args[0] == "-I"
+                && paths_equivalent(Path::new(str_args[1]), adapter_path)
+        }
+        SetupProfile::Compact => {
+            str_args.len() == 4
+                && str_args[0] == "-I"
+                && paths_equivalent(Path::new(str_args[1]), adapter_path)
+                && str_args[2] == "--profile"
+                && str_args[3] == "compact"
+        }
+    }
+}
+
+struct ExistingConfigFile {
+    bytes: Vec<u8>,
+    digest: [u8; 32],
+    permissions: fs::Permissions,
+}
+
+fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher.finalize().into()
+}
+
+fn verify_safe_path(base_root: &Path, components: &[&str]) -> Result<PathBuf, String> {
+    if !base_root.is_absolute() || !base_root.is_dir() {
+        return Err("Couldn’t verify the config base directory. Use Copy JSON instead.".to_owned());
+    }
+    let (file_name, parent_parts) = components
+        .split_last()
+        .ok_or_else(|| "Invalid config target.".to_owned())?;
+    let mut cur = base_root.to_path_buf();
+    for part in parent_parts {
+        cur.push(part);
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err("Refusing to follow a symbolic link in the config directory path. Update it manually or use Copy JSON.".to_owned());
+                }
+                if !meta.is_dir() {
+                    return Err("The config parent path is not a directory. Use Copy JSON instead.".to_owned());
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                // Remaining directories don't exist yet; append them to compute the full path.
+                let idx = parent_parts.iter().position(|p| p == part).unwrap_or(parent_parts.len());
+                for rest in &parent_parts[idx + 1..] {
+                    cur.push(rest);
+                }
+                cur.push(file_name);
+                return Ok(cur);
+            }
+            Err(_) => {
+                return Err("Couldn’t inspect the config directory path. Use Copy JSON instead.".to_owned());
+            }
+        }
+    }
+    cur.push(file_name);
+    match fs::symlink_metadata(&cur) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err("Refusing to modify a symbolic link config file. Update it manually or use Copy JSON.".to_owned());
+            }
+            if !meta.is_file() {
+                return Err("The config target path is not a regular file. Use Copy JSON instead.".to_owned());
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => {
+            return Err("Couldn’t inspect the existing config file. Use Copy JSON instead.".to_owned());
+        }
+    }
+    Ok(cur)
+}
+
+fn read_existing_config_nofollow(path: &Path) -> Result<Option<ExistingConfigFile>, String> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
+        Err(err) if err.raw_os_error() == Some(libc::ELOOP) => {
+            return Err("Refusing to modify a symbolic link config file. Update it manually or use Copy JSON.".to_owned());
+        }
+        Err(_) => {
+            return Err("Couldn’t read the existing config file. Check file permissions or use Copy JSON.".to_owned());
+        }
+    };
+
+    let meta = file
+        .metadata()
+        .map_err(|_| "Couldn’t inspect the existing config file. Use Copy JSON instead.".to_owned())?;
+    if !meta.is_file() {
+        return Err("The config target path is not a regular file. Use Copy JSON instead.".to_owned());
+    }
+    if meta.len() > MAX_JSON_CONFIG_BYTES {
+        return Err("The existing config file is too large for automatic setup. Use Copy JSON instead.".to_owned());
+    }
+    let mut bytes = Vec::new();
+    Read::take(file, MAX_JSON_CONFIG_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Couldn’t read the existing config file. Use Copy JSON instead.".to_owned())?;
+    if bytes.len() as u64 > MAX_JSON_CONFIG_BYTES {
+        return Err("The existing config file is too large for automatic setup. Use Copy JSON instead.".to_owned());
+    }
+    let digest = sha256_bytes(&bytes);
+    Ok(Some(ExistingConfigFile {
+        bytes,
+        digest,
+        permissions: meta.permissions(),
+    }))
+}
+
+fn ensure_safe_parent_dirs(base_root: &Path, parent_parts: &[&str]) -> Result<PathBuf, String> {
+    let mut cur = base_root.to_path_buf();
+    for part in parent_parts {
+        cur.push(part);
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err("Refusing to follow a symbolic link in the config directory path. Update it manually or use Copy JSON.".to_owned());
+                }
+                if !meta.is_dir() {
+                    return Err("The config parent path is not a directory. Use Copy JSON instead.".to_owned());
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir(&cur).map_err(|_| {
+                    "Couldn’t create the client config directory. Check folder permissions or use Copy JSON.".to_owned()
+                })?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&cur, fs::Permissions::from_mode(0o700));
+                }
+            }
+            Err(_) => {
+                return Err("Couldn’t inspect the config directory path. Use Copy JSON instead.".to_owned());
+            }
+        }
+    }
+    Ok(cur)
+}
+
+fn write_private_backup(target: &Path, original_bytes: &[u8]) -> Result<PathBuf, String> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| "Couldn’t determine the config directory for backup.".to_owned())?;
+    let file_name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "Couldn’t determine the config file name for backup.".to_owned())?;
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+
+    for _ in 0..16 {
+        let seq = BACKUP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!("{file_name}.epizen-backup-{millis}-{seq}"));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&candidate) {
+            Ok(mut file) => {
+                file.write_all(original_bytes).map_err(|_| {
+                    let _ = fs::remove_file(&candidate);
+                    "Couldn’t write a private backup of the existing config file. The original file was not changed.".to_owned()
+                })?;
+                file.sync_all().map_err(|_| {
+                    let _ = fs::remove_file(&candidate);
+                    "Couldn’t flush the private backup of the existing config file. The original file was not changed.".to_owned()
+                })?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&candidate, fs::Permissions::from_mode(0o600));
+                }
+                return Ok(candidate);
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(_) => {
+                return Err("Couldn’t create a private backup of the existing config file. The original file was not changed.".to_owned());
+            }
+        }
+    }
+    Err("Couldn’t allocate a private backup file name. The original file was not changed.".to_owned())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JsonWriteHook {
+    None,
+    #[cfg(test)]
+    FailBeforeRename,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn setup_json_client_with_hook(
+    client: SetupClient,
+    base_root: &Path,
+    components: &[&str],
+    python_path: &Path,
+    bundled: &BundledConnector,
+    profile: SetupProfile,
+    replace: bool,
+    hook: JsonWriteHook,
+) -> Result<SetupClientResult, String> {
+    let python_path = validate_executable(python_path, "python3")?;
+    bundled.validate_adapter("Copy JSON")?;
+    let python_str = python_path
+        .to_str()
+        .ok_or_else(|| "Couldn’t encode the local python3 path.".to_owned())?;
+    let expected_args = expected_json_args(&bundled.adapter_path, profile)?;
+
+    let mut lock_key = base_root.to_path_buf();
+    for part in components {
+        lock_key.push(part);
+    }
+    let target_lock = json_target_lock(&lock_key);
+    let _guard = target_lock.lock().await;
+
+    let target_path = verify_safe_path(base_root, components)?;
+    let existing = read_existing_config_nofollow(&target_path)?;
+
+    let mut root_map = match &existing {
+        Some(file) => {
+            let parsed = parse_strict_json(&file.bytes)?;
+            match parsed {
+                Value::Object(map) => map,
+                _ => {
+                    return Err("The existing config file must contain a JSON object at the top level. Fix it manually or use Copy JSON.".to_owned());
+                }
+            }
+        }
+        None => Map::new(),
+    };
+
+    let mut had_epizen = false;
+    if let Some(servers_value) = root_map.get("mcpServers") {
+        let Some(servers_map) = servers_value.as_object() else {
+            return Err("The existing config file’s mcpServers field must be a JSON object. Fix it manually or use Copy JSON.".to_owned());
+        };
+        if let Some(epizen_entry) = servers_map.get(CODEX_SERVER_NAME) {
+            had_epizen = true;
+            if json_epizen_entry_matches(epizen_entry, &python_path, &bundled.adapter_path, profile) {
+                return Ok(SetupClientResult {
+                    client,
+                    profile,
+                    outcome: SetupOutcome::AlreadyConfigured,
+                    destination: client.destination().to_owned(),
+                    summary: format!(
+                        "{} is already set up for Epizen’s {} profile.",
+                        client.label(),
+                        profile.label()
+                    ),
+                    restart_hint: Some(client.restart_hint().to_owned()),
+                    conflict_detail: None,
+                    backup_created: None,
+                });
+            }
+            if !replace {
+                return Ok(SetupClientResult {
+                    client,
+                    profile,
+                    outcome: SetupOutcome::Conflict,
+                    destination: client.destination().to_owned(),
+                    summary: format!("{} already has another epizen entry.", client.label()),
+                    restart_hint: None,
+                    conflict_detail: Some(format!(
+                        "{} already has a differently configured mcpServers.epizen entry. Replacing will back up the current file privately and update only mcpServers.epizen.",
+                        client.label()
+                    )),
+                    backup_created: None,
+                });
+            }
+        }
+    }
+
+    let servers_entry = root_map
+        .entry("mcpServers".to_owned())
+        .or_insert_with(|| Value::Object(Map::new()));
+    let Some(servers_map) = servers_entry.as_object_mut() else {
+        return Err("The existing config file’s mcpServers field must be a JSON object. Fix it manually or use Copy JSON.".to_owned());
+    };
+    servers_map.insert(
+        CODEX_SERVER_NAME.to_owned(),
+        json!({
+            "command": python_str,
+            "args": expected_args,
+        }),
+    );
+
+    let mut serialized = serde_json::to_vec_pretty(&Value::Object(root_map))
+        .map_err(|_| "Couldn’t format the updated MCP JSON configuration.".to_owned())?;
+    serialized.push(b'\n');
+
+    // Recheck read version & symlink safety immediately before creating directories/backup/write.
+    let rechecked_path = verify_safe_path(base_root, components)?;
+    let rechecked_existing = read_existing_config_nofollow(&rechecked_path)?;
+    match (&existing, &rechecked_existing) {
+        (Some(before), Some(now)) if before.digest == now.digest => {}
+        (None, None) => {}
+        _ => {
+            return Err("The config file changed while Epizen was updating it. Try again.".to_owned());
+        }
+    }
+
+    let (_, parent_parts) = components
+        .split_last()
+        .ok_or_else(|| "Invalid config target.".to_owned())?;
+    let parent_dir = ensure_safe_parent_dirs(base_root, parent_parts)?;
+
+    let backup_created = if let Some(before) = &existing {
+        write_private_backup(&rechecked_path, &before.bytes)?;
+        Some(true)
+    } else {
+        None
+    };
+
+    let mut temp = tempfile::Builder::new()
+        .prefix(".epizen-mcp-tmp-")
+        .tempfile_in(&parent_dir)
+        .map_err(|_| "Couldn’t stage the updated config file. The original file was not changed.".to_owned())?;
+    temp.write_all(&serialized)
+        .map_err(|_| "Couldn’t write the updated config file. The original file was not changed.".to_owned())?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|_| "Couldn’t flush the updated config file. The original file was not changed.".to_owned())?;
+
+    if let Some(before) = &existing {
+        fs::set_permissions(temp.path(), before.permissions.clone())
+            .map_err(|_| "Couldn’t preserve permissions on the updated config file. The original file was not changed.".to_owned())?;
+    } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o600))
+                .map_err(|_| "Couldn’t set permissions on the new config file.".to_owned())?;
+        }
+    }
+
+    #[cfg(test)]
+    if hook == JsonWriteHook::FailBeforeRename {
+        return Err("Simulated failure before atomic rename.".to_owned());
+    }
+    #[cfg(not(test))]
+    let _ = hook;
+
+    temp.persist(&rechecked_path)
+        .map_err(|_| "Couldn’t atomically replace the config file. The original file was left intact.".to_owned())?;
+
+    let outcome = if had_epizen {
+        SetupOutcome::Replaced
+    } else {
+        SetupOutcome::Configured
+    };
+    let summary = if had_epizen {
+        format!(
+            "Replaced mcpServers.epizen in {} with Epizen’s {} profile.",
+            client.label(),
+            profile.label()
+        )
+    } else {
+        format!(
+            "Added Epizen’s {} profile to {}.",
+            profile.label(),
+            client.label()
+        )
+    };
+
+    Ok(SetupClientResult {
+        client,
+        profile,
+        outcome,
+        destination: client.destination().to_owned(),
+        summary,
+        restart_hint: Some(client.restart_hint().to_owned()),
+        conflict_detail: None,
+        backup_created,
+    })
+}
+
+async fn setup_json_client(
+    client: SetupClient,
+    base_root: &Path,
+    components: &[&str],
+    python_path: &Path,
+    bundled: &BundledConnector,
+    profile: SetupProfile,
+    replace: bool,
+) -> Result<SetupClientResult, String> {
+    setup_json_client_with_hook(
+        client,
+        base_root,
+        components,
+        python_path,
+        bundled,
+        profile,
+        replace,
+        JsonWriteHook::None,
+    )
+    .await
+}
+
 #[cfg(any(test, feature = "e2e"))]
 fn stub_setup_result(request: SetupClientRequest) -> SetupClientResult {
     let outcome = if request.replace {
@@ -893,17 +1557,24 @@ fn stub_setup_result(request: SetupClientRequest) -> SetupClientResult {
     } else {
         SetupOutcome::Configured
     };
-    let summary = match request.profile {
-        SetupProfile::Compact => "Set up Epizen’s Compact (3-tool) profile in Codex.",
-        SetupProfile::Default => "Installed Epizen’s Default plugin (epizen@epizen-local) in Codex.",
+    let summary = match request.client {
+        SetupClient::Codex => match request.profile {
+            SetupProfile::Compact => "Set up Epizen’s Compact (3-tool) profile in Codex.".to_owned(),
+            SetupProfile::Default => "Installed Epizen’s Default plugin (epizen@epizen-local) in Codex.".to_owned(),
+        },
+        SetupClient::ClaudeDesktop | SetupClient::Cursor => format!(
+            "Added Epizen’s {} profile to {}.",
+            request.profile.label(),
+            request.client.label()
+        ),
     };
     SetupClientResult {
         client: request.client,
         profile: request.profile,
         outcome,
-        destination: CODEX_DESTINATION.to_owned(),
-        summary: summary.to_owned(),
-        restart_hint: Some("Restart Codex to load Epizen.".to_owned()),
+        destination: request.client.destination().to_owned(),
+        summary,
+        restart_hint: Some(request.client.restart_hint().to_owned()),
         conflict_detail: None,
         backup_created: None,
     }
@@ -920,14 +1591,14 @@ pub async fn setup_client(
     }
     #[cfg(not(any(test, feature = "e2e")))]
     {
-        let _guard = CODEX_SETUP_LOCK.lock().await;
         let bundled = resolve_bundled_connector(window.app_handle())?;
-        let codex_bin = crate::assistant::codex::discover_executable().ok_or_else(|| {
-            "Install Codex CLI, then try again or use Copy command.".to_owned()
-        })?;
         let python_path = discover_python()?;
         match request.client {
             SetupClient::Codex => {
+                let _guard = CODEX_SETUP_LOCK.lock().await;
+                let codex_bin = crate::assistant::codex::discover_executable().ok_or_else(|| {
+                    "Install Codex CLI, then try again or use Copy command.".to_owned()
+                })?;
                 setup_codex(
                     &SystemCodexRunner,
                     &codex_bin,
@@ -939,6 +1610,23 @@ pub async fn setup_client(
                 )
                 .await
             }
+            SetupClient::ClaudeDesktop | SetupClient::Cursor => {
+                let home = resolve_home_dir()?;
+                let components = request
+                    .client
+                    .json_components()
+                    .ok_or_else(|| "Unsupported JSON client.".to_owned())?;
+                setup_json_client(
+                    request.client,
+                    &home,
+                    components,
+                    &python_path,
+                    &bundled,
+                    request.profile,
+                    request.replace,
+                )
+                .await
+            }
         }
     }
 }
@@ -946,23 +1634,19 @@ pub async fn setup_client(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-    use std::{
-        collections::VecDeque,
-        sync::Mutex,
-    };
+    use std::collections::VecDeque;
     use tempfile::TempDir;
 
     struct FakeCodexRunner {
-        calls: Mutex<Vec<(PathBuf, Vec<String>)>>,
-        responses: Mutex<VecDeque<Result<CommandOutput, String>>>,
+        calls: StdMutex<Vec<(PathBuf, Vec<String>)>>,
+        responses: StdMutex<VecDeque<Result<CommandOutput, String>>>,
     }
 
     impl FakeCodexRunner {
         fn new(responses: Vec<Result<CommandOutput, String>>) -> Self {
             Self {
-                calls: Mutex::new(Vec::new()),
-                responses: Mutex::new(VecDeque::from(responses)),
+                calls: StdMutex::new(Vec::new()),
+                responses: StdMutex::new(VecDeque::from(responses)),
             }
         }
 
@@ -1136,7 +1820,6 @@ mod tests {
             ]
         );
 
-        // Second call sees identical Compact registration -> idempotent success, no mutations.
         let idempotent_runner = FakeCodexRunner::new(vec![
             ok_json(json!({
                 "name": "epizen",
@@ -1210,8 +1893,6 @@ mod tests {
         );
         assert_eq!(calls[4].1, vec!["plugin", "add", "epizen@epizen-local", "--json"]);
 
-        // Idempotence: when epizen@epizen-local is installed, `codex mcp get epizen --json`
-        // also reports the plugin-provided MCP entry with PLUGIN_ROOT in env.
         let idempotent_runner = FakeCodexRunner::new(vec![
             ok_json(json!({
                 "name": "epizen",
@@ -1267,7 +1948,6 @@ mod tests {
         let python = make_executable(tmp.path(), "python3", "#!/bin/sh\n");
         let codex = make_executable(tmp.path(), "codex", "#!/bin/sh\n");
 
-        // 1. Default plugin installed -> requesting Compact returns Conflict without mutations.
         let plugin_mcp = json!({
             "name": "epizen",
             "enabled": true,
@@ -1315,7 +1995,6 @@ mod tests {
         assert!(conflict.conflict_detail.unwrap().contains("epizen@epizen-local"));
         assert_eq!(conflict_runner.calls().len(), 3);
 
-        // 2. Explicit replace removes plugin + marketplace, then adds Compact.
         let replace_runner = FakeCodexRunner::new(vec![
             ok_json(plugin_mcp),
             ok_json(plugin_list),
@@ -1341,7 +2020,6 @@ mod tests {
         assert_eq!(calls[4].1, vec!["plugin", "marketplace", "remove", "epizen-local", "--json"]);
         assert_eq!(calls[5].1[0..4], ["mcp", "add", "epizen", "--"]);
 
-        // 3. Compact installed -> requesting Default returns Conflict, then replace switches cleanly.
         let compact_mcp = json!({
             "name": "epizen",
             "enabled": true,
@@ -1406,7 +2084,6 @@ mod tests {
         let python = make_executable(tmp.path(), "python3", "#!/bin/sh\n");
         let codex = make_executable(tmp.path(), "codex", "#!/bin/sh\n");
 
-        // Attempt 1: marketplace add succeeds, plugin add fails.
         let first_runner = FakeCodexRunner::new(vec![
             err_text("Error: No MCP server named 'epizen' found."),
             ok_json(json!({ "installed": [] })),
@@ -1428,7 +2105,6 @@ mod tests {
         assert!(err.contains("Retry"));
         assert!(!err.contains("secret-token-should-not-leak"));
 
-        // Attempt 2 (retry with replace = false): detects matching marketplace and completes step 2 only.
         let retry_runner = FakeCodexRunner::new(vec![
             err_text("Error: No MCP server named 'epizen' found."),
             ok_json(json!({ "installed": [] })),
@@ -1494,15 +2170,28 @@ mod tests {
         );
         assert!(bad.is_err());
 
-        let req = SetupClientRequest {
-            client: SetupClient::Codex,
-            profile: SetupProfile::Compact,
-            replace: false,
-        };
-        let stub = stub_setup_result(req);
-        assert_eq!(stub.outcome, SetupOutcome::Configured);
-        assert_eq!(stub.destination, CODEX_DESTINATION);
-        assert!(!stub.summary.contains("/Users/"));
+        // Unsupported clients (claude-code, chatgpt-local) are rejected at IPC deserialization.
+        assert!(serde_json::from_str::<SetupClientRequest>(
+            r#"{"client":"claude-code","profile":"compact"}"#
+        ).is_err());
+        assert!(serde_json::from_str::<SetupClientRequest>(
+            r#"{"client":"chatgpt-local","profile":"compact"}"#
+        ).is_err());
+
+        for (client, expected_dest) in [
+            (SetupClient::Codex, CODEX_DESTINATION),
+            (SetupClient::ClaudeDesktop, CLAUDE_DESKTOP_DESTINATION),
+            (SetupClient::Cursor, CURSOR_DESTINATION),
+        ] {
+            let stub = stub_setup_result(SetupClientRequest {
+                client,
+                profile: SetupProfile::Compact,
+                replace: false,
+            });
+            assert_eq!(stub.outcome, SetupOutcome::Configured);
+            assert_eq!(stub.destination, expected_dest);
+            assert!(!stub.summary.contains("/Users/"));
+        }
     }
 
     #[tokio::test]
@@ -1512,7 +2201,6 @@ mod tests {
         let python = make_executable(tmp.path(), "python3", "#!/bin/sh\n");
         let codex = make_executable(tmp.path(), "codex", "#!/bin/sh\n");
 
-        // Differently managed direct entry (remote URL transport) -> conflict, then replace.
         let custom_mcp = json!({
             "name": "epizen",
             "enabled": true,
@@ -1560,7 +2248,6 @@ mod tests {
         .unwrap();
         assert_eq!(replaced.outcome, SetupOutcome::Replaced);
 
-        // Foreign marketplace plugin named `epizen` -> rejected without passing untrusted name to CLI.
         let foreign_runner = FakeCodexRunner::new(vec![
             err_text("Error: No MCP server named 'epizen' found."),
             ok_json(json!({
@@ -1588,5 +2275,399 @@ mod tests {
         assert!(err.contains("different marketplace"));
         assert!(!err.contains("third-party"));
         assert_eq!(foreign_runner.calls().len(), 3);
+    }
+
+    // -----------------------------------------------------------------------
+    // Claude Desktop & Cursor atomic JSON tests
+    // -----------------------------------------------------------------------
+
+    fn backup_files_in(dir: &Path, prefix: &str) -> Vec<PathBuf> {
+        fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|name| name.starts_with(prefix))
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn json_creates_missing_parent_dirs_and_file_and_is_idempotent() {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir(&home).unwrap();
+        let bundled = make_bundled_connector(tmp.path());
+        let python = make_executable(tmp.path(), "python3", "#!/bin/sh\n");
+
+        // Claude Desktop: creates nested missing parent directories and file.
+        let res = setup_json_client(
+            SetupClient::ClaudeDesktop,
+            &home,
+            SetupClient::ClaudeDesktop.json_components().unwrap(),
+            &python,
+            &bundled,
+            SetupProfile::Compact,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(res.outcome, SetupOutcome::Configured);
+        assert_eq!(res.destination, CLAUDE_DESKTOP_DESTINATION);
+        assert_eq!(res.backup_created, None);
+
+        let claude_path = home.join("Library/Application Support/Claude/claude_desktop_config.json");
+        let parsed: Value = serde_json::from_slice(&fs::read(&claude_path).unwrap()).unwrap();
+        assert_eq!(parsed["mcpServers"]["epizen"]["command"], python.to_str().unwrap());
+        assert_eq!(
+            parsed["mcpServers"]["epizen"]["args"],
+            json!(["-I", bundled.adapter_path.to_str().unwrap(), "--profile", "compact"])
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&claude_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        // Second identical call is idempotent and writes no backup.
+        let second = setup_json_client(
+            SetupClient::ClaudeDesktop,
+            &home,
+            CLAUDE_DESKTOP_COMPONENTS,
+            &python,
+            &bundled,
+            SetupProfile::Compact,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(second.outcome, SetupOutcome::AlreadyConfigured);
+        assert_eq!(second.backup_created, None);
+        assert!(backup_files_in(claude_path.parent().unwrap(), "claude_desktop_config.json.epizen-backup-").is_empty());
+
+        // Cursor: existing parent dir, missing mcp.json, Default profile (no --profile compact).
+        fs::create_dir(home.join(".cursor")).unwrap();
+        assert_eq!(SetupClient::Codex.json_components(), None);
+        assert_eq!(SetupClient::Cursor.json_components(), Some(CURSOR_COMPONENTS));
+
+        let cursor_res = setup_json_client(
+            SetupClient::Cursor,
+            &home,
+            SetupClient::Cursor.json_components().unwrap(),
+            &python,
+            &bundled,
+            SetupProfile::Default,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(cursor_res.outcome, SetupOutcome::Configured);
+        assert_eq!(cursor_res.destination, CURSOR_DESTINATION);
+        let cursor_path = home.join(".cursor/mcp.json");
+        let cursor_json: Value = serde_json::from_slice(&fs::read(&cursor_path).unwrap()).unwrap();
+        assert_eq!(
+            cursor_json["mcpServers"]["epizen"]["args"],
+            json!(["-I", bundled.adapter_path.to_str().unwrap()])
+        );
+
+        // Missing interpreter / adapter rejects before creating directories or files.
+        let clean_home = tmp.path().join("clean-home");
+        fs::create_dir(&clean_home).unwrap();
+        let err = setup_json_client(
+            SetupClient::Cursor,
+            &clean_home,
+            CURSOR_COMPONENTS,
+            Path::new("python3"),
+            &bundled,
+            SetupProfile::Compact,
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("absolute"));
+        assert!(!clean_home.join(".cursor").exists());
+
+        let missing_bundle = BundledConnector::from_dir(tmp.path().join("no-connector"));
+        let err = setup_json_client(
+            SetupClient::ClaudeDesktop,
+            &clean_home,
+            CLAUDE_DESKTOP_COMPONENTS,
+            &python,
+            &missing_bundle,
+            SetupProfile::Compact,
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("bundled"));
+        assert!(!clean_home.join("Library").exists());
+    }
+
+    #[tokio::test]
+    async fn json_preserves_unrelated_keys_permissions_and_creates_private_backup_on_update_and_replace() {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(home.join(".cursor")).unwrap();
+        let bundled = make_bundled_connector(tmp.path());
+        let python = make_executable(tmp.path(), "python3", "#!/bin/sh\n");
+
+        let cursor_path = home.join(".cursor/mcp.json");
+        let initial = r#"{
+  "theme": "dark",
+  "mcpServers": {
+    "other": { "command": "/usr/local/bin/other", "args": ["--flag"] }
+  }
+}
+"#;
+        fs::write(&cursor_path, initial).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&cursor_path, fs::Permissions::from_mode(0o640)).unwrap();
+        }
+
+        // Adding epizen to existing file preserves unrelated keys, permissions, and backs up privately.
+        let added = setup_json_client(
+            SetupClient::Cursor,
+            &home,
+            CURSOR_COMPONENTS,
+            &python,
+            &bundled,
+            SetupProfile::Default,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(added.outcome, SetupOutcome::Configured);
+        assert_eq!(added.backup_created, Some(true));
+
+        let after_add: Value = serde_json::from_slice(&fs::read(&cursor_path).unwrap()).unwrap();
+        assert_eq!(after_add["theme"], "dark");
+        assert_eq!(after_add["mcpServers"]["other"]["command"], "/usr/local/bin/other");
+        assert_eq!(after_add["mcpServers"]["epizen"]["args"].as_array().unwrap().len(), 2);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&cursor_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o640);
+        }
+
+        let backups = backup_files_in(cursor_path.parent().unwrap(), "mcp.json.epizen-backup-");
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read_to_string(&backups[0]).unwrap(), initial);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let bmode = fs::metadata(&backups[0]).unwrap().permissions().mode() & 0o777;
+            assert_eq!(bmode, 0o600);
+        }
+
+        // Switching to Compact without replace returns Conflict and leaves file & backup count untouched.
+        let bytes_before_conflict = fs::read(&cursor_path).unwrap();
+        let conflict = setup_json_client(
+            SetupClient::Cursor,
+            &home,
+            CURSOR_COMPONENTS,
+            &python,
+            &bundled,
+            SetupProfile::Compact,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(conflict.outcome, SetupOutcome::Conflict);
+        assert!(conflict.conflict_detail.is_some());
+        assert_eq!(fs::read(&cursor_path).unwrap(), bytes_before_conflict);
+        assert_eq!(backup_files_in(cursor_path.parent().unwrap(), "mcp.json.epizen-backup-").len(), 1);
+
+        // Explicit replace updates only mcpServers.epizen and saves a second private backup.
+        let replaced = setup_json_client(
+            SetupClient::Cursor,
+            &home,
+            CURSOR_COMPONENTS,
+            &python,
+            &bundled,
+            SetupProfile::Compact,
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(replaced.outcome, SetupOutcome::Replaced);
+        assert_eq!(replaced.backup_created, Some(true));
+        let after_replace: Value = serde_json::from_slice(&fs::read(&cursor_path).unwrap()).unwrap();
+        assert_eq!(after_replace["theme"], "dark");
+        assert_eq!(after_replace["mcpServers"]["other"]["command"], "/usr/local/bin/other");
+        assert_eq!(after_replace["mcpServers"]["epizen"]["args"][3], "compact");
+        assert_eq!(backup_files_in(cursor_path.parent().unwrap(), "mcp.json.epizen-backup-").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn json_rejects_malformed_duplicate_keys_and_wrong_shapes_without_overwriting() {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(home.join(".cursor")).unwrap();
+        let bundled = make_bundled_connector(tmp.path());
+        let python = make_executable(tmp.path(), "python3", "#!/bin/sh\n");
+        let cursor_path = home.join(".cursor/mcp.json");
+
+        let bad_cases = [
+            ("{ \"secret\": \"DO_NOT_LEAK\", ", "not valid JSON"),
+            ("", "not valid JSON"),
+            ("{\"a\":1}{\"b\":2}", "not valid JSON"),
+            ("{\"mcpServers\":{},\"mcpServers\":{}}", "duplicate JSON keys"),
+            ("{\"mcpServers\":{\"epizen\":{},\"epizen\":{}}}", "duplicate JSON keys"),
+            ("[\"not-an-object\"]", "JSON object at the top level"),
+            ("{\"mcpServers\":[\"wrong-shape\"]}", "mcpServers field must be a JSON object"),
+            ("{\"mcpServers\":null}", "mcpServers field must be a JSON object"),
+        ];
+
+        for (content, expected_msg) in bad_cases {
+            fs::write(&cursor_path, content).unwrap();
+            let err = setup_json_client(
+                SetupClient::Cursor,
+                &home,
+                CURSOR_COMPONENTS,
+                &python,
+                &bundled,
+                SetupProfile::Compact,
+                true,
+            )
+            .await
+            .unwrap_err();
+            assert!(err.contains(expected_msg), "expected {expected_msg:?} in {err:?}");
+            assert!(!err.contains("DO_NOT_LEAK"));
+            assert_eq!(fs::read_to_string(&cursor_path).unwrap(), content);
+            assert!(backup_files_in(cursor_path.parent().unwrap(), "mcp.json.epizen-backup-").is_empty());
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn json_rejects_target_and_parent_symlinks_without_modifying_target() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(home.join(".cursor")).unwrap();
+        let bundled = make_bundled_connector(tmp.path());
+        let python = make_executable(tmp.path(), "python3", "#!/bin/sh\n");
+
+        // 1. Target file is a symlink.
+        let outside = tmp.path().join("outside.json");
+        fs::write(&outside, "{\"untouched\":true}\n").unwrap();
+        let cursor_path = home.join(".cursor/mcp.json");
+        symlink(&outside, &cursor_path).unwrap();
+
+        let err = setup_json_client(
+            SetupClient::Cursor,
+            &home,
+            CURSOR_COMPONENTS,
+            &python,
+            &bundled,
+            SetupProfile::Compact,
+            true,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("symbolic link"));
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "{\"untouched\":true}\n");
+
+        // 2. Parent directory is a symlink.
+        let outside_dir = tmp.path().join("outside-claude-dir");
+        fs::create_dir(&outside_dir).unwrap();
+        fs::create_dir_all(home.join("Library/Application Support")).unwrap();
+        symlink(&outside_dir, home.join("Library/Application Support/Claude")).unwrap();
+
+        let err = setup_json_client(
+            SetupClient::ClaudeDesktop,
+            &home,
+            CLAUDE_DESKTOP_COMPONENTS,
+            &python,
+            &bundled,
+            SetupProfile::Compact,
+            true,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("symbolic link"));
+        assert!(!outside_dir.join("claude_desktop_config.json").exists());
+    }
+
+    #[tokio::test]
+    async fn json_rolls_back_cleanly_on_failed_write_and_serializes_concurrent_calls() {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(home.join(".cursor")).unwrap();
+        let bundled = make_bundled_connector(tmp.path());
+        let python = make_executable(tmp.path(), "python3", "#!/bin/sh\n");
+
+        let cursor_path = home.join(".cursor/mcp.json");
+        let original = "{\n  \"keep\": 42\n}\n";
+        fs::write(&cursor_path, original).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&cursor_path, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+
+        // Simulated write failure before atomic rename leaves original intact and no temp files.
+        let err = setup_json_client_with_hook(
+            SetupClient::Cursor,
+            &home,
+            CURSOR_COMPONENTS,
+            &python,
+            &bundled,
+            SetupProfile::Compact,
+            false,
+            JsonWriteHook::FailBeforeRename,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("Simulated failure"));
+        assert_eq!(fs::read_to_string(&cursor_path).unwrap(), original);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&cursor_path).unwrap().permissions().mode() & 0o777, 0o644);
+        }
+        assert!(backup_files_in(cursor_path.parent().unwrap(), ".epizen-mcp-tmp-").is_empty());
+
+        // Concurrent calls on the same target serialize cleanly without corruption.
+        let tasks = (0..6).map(|_| {
+            let home = home.clone();
+            let python = python.clone();
+            let bundled = bundled.clone();
+            tokio::spawn(async move {
+                setup_json_client(
+                    SetupClient::Cursor,
+                    &home,
+                    CURSOR_COMPONENTS,
+                    &python,
+                    &bundled,
+                    SetupProfile::Compact,
+                    false,
+                )
+                .await
+            })
+        });
+
+        let mut configured = 0usize;
+        let mut already = 0usize;
+        for task in tasks {
+            let res = task.await.unwrap().unwrap();
+            match res.outcome {
+                SetupOutcome::Configured => configured += 1,
+                SetupOutcome::AlreadyConfigured => already += 1,
+                other => panic!("unexpected concurrent outcome: {other:?}"),
+            }
+        }
+        assert_eq!(configured, 1);
+        assert_eq!(already, 5);
+        let final_json: Value = serde_json::from_slice(&fs::read(&cursor_path).unwrap()).unwrap();
+        assert_eq!(final_json["keep"], 42);
+        assert_eq!(final_json["mcpServers"]["epizen"]["args"][3], "compact");
     }
 }

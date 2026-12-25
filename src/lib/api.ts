@@ -502,7 +502,7 @@ export const removeWallpaper = (id: string) => invoke<void>('remove_wallpaper', 
 export const startAgentAccess = (root: string, scope: string) => invoke<void>('connector_start', { root, scope });
 export const stopAgentAccess = (scope: string) => invoke<void>('connector_stop', { scope });
 export const replyToAgent = (scope: string, serial: number, result: Record<string, unknown>) => invoke<void>('connector_reply', { scope, serial, result });
-export type SetupAgentClientId = 'codex';
+export type SetupAgentClientId = 'codex' | 'claude-desktop' | 'cursor';
 export type SetupAgentProfile = 'default' | 'compact';
 export type SetupAgentOutcome = 'configured' | 'already_configured' | 'replaced' | 'conflict';
 export interface SetupAgentClientRequest {
