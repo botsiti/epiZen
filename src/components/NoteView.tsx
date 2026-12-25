@@ -17,7 +17,7 @@ import { addSubtask, confirmedTaskLine, confirmedStepLine, deleteBlock, deleteSu
 import type { FocusHow } from './calendar/FocusMenu';
 import type { DeleteDailyTask, TaskChange, TaskChoice } from './calendar/types';
 import { formatValue, parseNote, type ParsedNote, type Properties } from '../lib/frontmatter';
-import { isMediaNote, logMediaActivity, type KindSpec } from '../lib/library';
+import { isMediaNote, logMediaActivity, setMediaMetadataField, type KindSpec } from '../lib/library';
 import {
   extractHeadings,
   findHeadingMatch,
@@ -76,6 +76,7 @@ interface ViewProps extends NoteProps {
   editing: boolean;
   onEditingChange: (editing: boolean) => void;
   onRename: () => void;
+  onRenameInline?: (name: string) => Promise<void>;
   /** A save reached the note. */
   onSaved: (path: string, text: string) => void;
   /** Called once when the editor settles on exit/leave so single heading rewrites can propagate safely. */
@@ -459,6 +460,17 @@ export function NoteView(props: ViewProps) {
         onOpenLink={onOpenLink}
         onSaveLists={(edits) => new Promise<void>((resolve, reject) => change((text) => setMediaLists(text, edits), undefined, undefined, (problem) => problem ? reject(new Error(problem)) : resolve()))}
         onSetProperty={(key, value) => { void actions.onSetProperty(key, value); }}
+        onSetMetadata={(fieldKind, value, expectedCurrent) =>
+          new Promise<void>((resolve, reject) =>
+            change(
+              (text) => setMediaMetadataField(text, media.spec, fieldKind, value, expectedCurrent),
+              undefined,
+              undefined,
+              (problem) => (problem ? reject(new Error(problem)) : resolve()),
+            ),
+          )
+        }
+        onRenameInline={props.onRenameInline}
         onLogActivity={(input) =>
           new Promise<void>((resolve, reject) =>
             change((text) => logMediaActivity(text, media.spec, input).text, undefined, undefined, (problem) => (problem ? reject(new Error(problem)) : resolve())),

@@ -33,7 +33,11 @@ import {
   libraryTemplateForPath,
   libraryTemplateHint,
   libraryTemplateText,
+  inlineTitleProblem,
+  normalizeMakerInput,
+  normalizeYearInput,
   resolveNewNotePath,
+  setMediaMetadataField,
   kindSpec,
   libraryStats,
   logMediaActivity,
@@ -524,5 +528,48 @@ describe('New Note Library folder templates', () => {
     }
     expect(libraryTemplateText('Inbox/Plain.md', vaultFiles, now)).toEqual({ text: '' });
     expect(libraryTemplateText('Rating/music/Family.md', vaultFiles, now, { enabled: false })).toEqual({ text: '' });
+  });
+});
+
+describe('inline card title, creator, and year helpers', () => {
+  it('validates inline titles including NFC Unicode, reserved overviews, control chars, and length', () => {
+    expect(inlineTitleProblem('ファンファーレ'.normalize('NFD'))).toBeUndefined();
+    expect(inlineTitleProblem('Album.md')).toBeUndefined();
+    expect(inlineTitleProblem('00. Music 2026 MOC')).toMatch(/reserved/i);
+    expect(inlineTitleProblem('Line 1\nLine 2')).toMatch(/single line/i);
+    expect(inlineTitleProblem('a'.repeat(201))).toMatch(/200/);
+    expect(inlineTitleProblem('.hidden')).toMatch(/dot/i);
+    expect(inlineTitleProblem('   ')).toMatch(/name/i);
+  });
+
+  it('normalizes full-width Japanese digits for Year and allows clearing', () => {
+    expect(normalizeYearInput('１９９９')).toEqual({ value: '1999' });
+    expect(normalizeYearInput('   ')).toEqual({ value: '' });
+    expect(normalizeYearInput('99')).toEqual({ value: '99' });
+    expect(normalizeYearInput('19999').error).toMatch(/1–4 digits/);
+    expect(normalizeYearInput('abcd').error).toMatch(/1–4 digits/);
+    expect(normalizeMakerInput('advantage Lucy')).toEqual({ value: 'advantage Lucy' });
+    expect(normalizeMakerInput('Line\nBreak').error).toMatch(/single line/i);
+  });
+
+  it('updates creator and year conditionally while preserving YAML spelling and rejecting duplicates/conflicts', () => {
+    const album = '---\nartist: Old Band\nYear: 1998\nrating: 71\n---\n[[00. Music 2026 MOC|music 2026]]\n';
+    const updatedMaker = setMediaMetadataField(album, kindSpec('album'), 'maker', 'advantage Lucy', 'Old Band');
+    expect(updatedMaker).toContain('artist: advantage Lucy');
+    expect(updatedMaker).toContain('rating: 71');
+
+    const clearedYear = setMediaMetadataField(album, kindSpec('album'), 'year', '', '1998');
+    expect(clearedYear).toContain('Year:\n');
+
+    // Rejects concurrent modification of the same field.
+    expect(() => setMediaMetadataField(album, kindSpec('album'), 'maker', 'Other', 'Stale Band')).toThrow(/changed elsewhere/i);
+
+    // Rejects conflicting duplicate case variants instead of clobbering.
+    const dup = '---\nArtist: A\nartist: B\nrating: 70\n---\n';
+    expect(() => setMediaMetadataField(dup, kindSpec('album'), 'maker', 'C')).toThrow(/multiple/i);
+
+    // Works for podcast Author (show).
+    const podcast = '---\nAuthor: Old Show\nRating: 80\n---\n';
+    expect(setMediaMetadataField(podcast, kindSpec('podcast'), 'maker', 'New Show', 'Old Show')).toContain('Author: New Show');
   });
 });

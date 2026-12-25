@@ -77,4 +77,20 @@ describe('renaming note links', () => {
       ),
     ).toBe('Read [[CSharp Notes]], [[CSharp Notes|CS]], and [[CSharp Notes#Generics|Gen]].');
   });
+
+  it('updates backlinks for Japanese Unicode media note titles such as ファンファーレ', () => {
+    const musicFiles: VaultFile[] = [
+      { path: 'Rating/music/ファンファーレ.md', kind: 'note' },
+      { path: 'Rating/music/00. Music 2026 MOC.md', kind: 'note' },
+    ];
+    expect(
+      renameLinks(
+        'Loved [[ファンファーレ]] and [[Rating/music/ファンファーレ|Fanfare]].',
+        'Rating/music/00. Music 2026 MOC.md',
+        'Rating/music/ファンファーレ.md',
+        'Rating/music/Fanfare.md',
+        musicFiles,
+      ),
+    ).toBe('Loved [[Fanfare]] and [[Rating/music/Fanfare|Fanfare]].');
+  });
 });

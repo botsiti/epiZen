@@ -1353,7 +1353,7 @@ export function App() {
         return;
       }
       const folder = action === 'move' ? name : noteFolder(path);
-      const base = name.replace(/\.md$/i, '').trim();
+      const base = name.normalize('NFC').replace(/\.md$/i, '').trim();
       if (action !== 'move' && (!base || base.startsWith('.'))) throw new Error('Give the note a valid name.');
       const filename = action === 'move' ? path.slice(path.lastIndexOf('/') + 1) : `${base}.md`;
       const destination = folder ? `${folder}/${filename}` : filename;
@@ -2629,6 +2629,7 @@ export function App() {
                 scrollToHeading={headingJump?.root === status.root && headingJump.path === view.path ? { heading: headingJump.heading, token: headingJump.token } : undefined}
                 onEditingChange={(editing) => setEditing(tab.id, editing)}
                 onRename={() => chooseNoteAction(view.path, 'rename')}
+                onRenameInline={(name) => runNoteAction('rename', view.path, name)}
                 onSaved={noteSaved}
                 onHeadingSettled={handleHeadingSettled}
                 onLanguageSaved={indexSavedNote}

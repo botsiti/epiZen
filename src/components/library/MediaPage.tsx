@@ -5,7 +5,17 @@ import type { VaultFile } from '../../lib/api';
 import type { VaultDelta } from '../../lib/vaultDelta';
 import type { LinkTarget } from '../../lib/completion';
 import { parseNote } from '../../lib/frontmatter';
-import { coverEmbed, field, keyIn, readEntry, type KindSpec, type LogMediaActivityInput } from '../../lib/library';
+import {
+  coverEmbed,
+  field,
+  inlineTitleProblem,
+  keyIn,
+  normalizeMakerInput,
+  normalizeYearInput,
+  readEntry,
+  type KindSpec,
+  type LogMediaActivityInput,
+} from '../../lib/library';
 import { parseIsoTimestamp } from '../../lib/dailyActivity';
 import { systemCalendarZone } from '../../lib/calendarZone';
 import { DateField } from '../DateField';
@@ -20,7 +30,7 @@ import { readableTrackTitle } from '../../lib/albumTracks';
 import { AlbumTracks } from './AlbumTracks';
 import { propertyList, type ListChange } from '../../lib/mediaProperties';
 import { Thoughts } from './Thoughts';
-import { NoteTitle } from '../workspace/NoteTitle';
+import { InlineMediaField } from './InlineMediaField';
 import '../periodic/periodic.css';
 import './library.css';
 
@@ -34,6 +44,10 @@ interface Props {
   onOpenLink: (target: string, fromPath: string, newTab?: boolean) => void;
   /** Writes one property of this note, over the note as it is on disk now. */
   onSetProperty: (key: string, value: string) => void;
+  /** Awaitable conditional metadata writer for inline creator/year editing. */
+  onSetMetadata?: (fieldKind: 'maker' | 'year', value: string, expectedCurrent?: string) => Promise<void>;
+  /** Inline filename rename (reuses runNoteAction without opening the Rename modal). */
+  onRenameInline?: (name: string) => Promise<void>;
   /** Appends an explicit timed or date-only consumption log under `### Activity`. */
   onLogActivity?: (input: LogMediaActivityInput) => Promise<void>;
   onSaveLists?: (changes: ListChange[]) => Promise<void>;
@@ -62,7 +76,7 @@ const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.par
  * is written right there.
  */
 export function MediaPage(props: Props) {
-  const { spec, path, text, files, onOpenLink, onSetProperty, onLogActivity, onSaveThoughts, onUnsavedThoughts, linkTargets, onEdit, onOpenLibrary, warning, onCoverSaved, onSaveLists } = props;
+  const { spec, path, text, files, onOpenLink, onSetProperty, onSetMetadata, onRenameInline, onLogActivity, onSaveThoughts, onUnsavedThoughts, linkTargets, onEdit, onOpenLibrary, warning, onCoverSaved, onSaveLists } = props;
   const resolve = useMemo(() => linkResolver(files), [files]);
   const { properties, body } = useMemo(() => parseNote(text), [text]);
   const entry = useMemo(() => readEntry(path, text, resolve), [path, text, resolve]);
@@ -104,7 +118,20 @@ export function MediaPage(props: Props) {
   // A value is written under the key the note already uses (`rating` or `Rating`), or the vault's usual one.
   const key = (name: string) => keyIn(properties, name) ?? name;
   const { keys } = spec;
-  const facts = [entry.maker, entry.year].filter(Boolean);
+  const commitTitle = async (nextTitle: string) => {
+    if (!onRenameInline) return;
+    const saved = await (flushThoughts.current?.() ?? Promise.resolve(true));
+    if (!saved) throw new Error('Finish saving your thoughts before renaming this note.');
+    await onRenameInline(nextTitle);
+  };
+  const commitMetadata = async (fieldKind: 'maker' | 'year', nextValue: string, expectedCurrent?: string) => {
+    if (onSetMetadata) {
+      await onSetMetadata(fieldKind, nextValue, expectedCurrent);
+      return;
+    }
+    const targetKey = fieldKind === 'maker' ? key(keys.maker) : keys.year ? key(keys.year) : undefined;
+    if (targetKey) onSetProperty(targetKey, nextValue);
+  };
   const took = entry.started && entry.date ? days(entry.started, entry.date) : undefined;
 
   return (
@@ -151,14 +178,48 @@ export function MediaPage(props: Props) {
           )}
 
         <div className="media-main">
-          <NoteTitle className="hero-title media-title" title={entry.title} onRename={props.onRename} />
-          {facts.length > 0 && (
-            <p className="media-byline">
-              {entry.maker && <span className="media-maker">{entry.maker}</span>}
-              {entry.maker && entry.year && <span className="faint"> · </span>}
-              {entry.year && <span className="media-year">{entry.year}</span>}
-            </p>
-          )}
+          <InlineMediaField
+            asHeading
+            className="hero-title media-title"
+            value={entry.title}
+            placeholder="Untitled"
+            label="Title"
+            testId="media-title"
+            readOnly={!onRenameInline}
+            validate={(draft) => {
+              const problem = inlineTitleProblem(draft);
+              if (problem) return { value: draft, error: problem };
+              return { value: draft.normalize('NFC').trim().replace(/\.md$/i, '').trim() };
+            }}
+            onCommit={commitTitle}
+          />
+          <p className="media-byline">
+            <InlineMediaField
+              className="media-maker"
+              value={entry.maker ?? ''}
+              placeholder={`Add ${spec.makerLabel.toLowerCase()}`}
+              label={spec.makerLabel}
+              testId="media-maker"
+              validate={normalizeMakerInput}
+              onCommit={(nextValue) => commitMetadata('maker', nextValue, entry.maker ?? '')}
+            />
+            {keys.year && (
+              <>
+                <span className="faint" aria-hidden="true"> · </span>
+                <InlineMediaField
+                  className="media-year"
+                  inputClassName="is-year"
+                  inputMode="numeric"
+                  value={entry.year ?? ''}
+                  placeholder="Add year"
+                  label="Year"
+                  testId="media-year"
+                  validate={normalizeYearInput}
+                  onCommit={(nextValue) => commitMetadata('year', nextValue, entry.year ?? '')}
+                />
+              </>
+            )}
+          </p>
           {onSaveLists ? <>
             {keys.genre && <MediaLabels suggestions={props.genreSuggestions} label="Genres" property={key(keys.genre)} values={propertyList(field(properties, keys.genre))} onSave={onSaveLists} />}
             <MediaLabels label="Tags" property={key('tags')} values={propertyList(field(properties, 'tags'))} onSave={onSaveLists} />
