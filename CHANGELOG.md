@@ -3,6 +3,24 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.36.0 — 2026-12-25
+
+Brings full Live Preview editing parity with Reading mode across callout cards, horizontal
+rules, ATX/Setext headings, nested blockquote rails, list hanging indents, clickable undoable
+task checkboxes, fenced code surfaces, inline code pills, links, footnotes, YAML properties,
+and standalone vault image embeds with incremental large-note optimization.
+
+Upgrades Settings and daily workflow ergonomics with a collapsible Logged sessions dropdown
+in Edit Task, a shared custom `<Select>` popover across the app paired with a minimalist
+Settings rail, offline Codex CLI model discovery with Settings and panel-only inline Synthesis
+model pickers, and a press-to-filter Hotkeys capture chip with native Global Quick Entry
+suppression.
+
+Adds 1-click MCP setup in `Settings -> Agent access` for Codex, Claude Desktop, and Cursor
+alongside Copy fallback, with Compact and Default profile support, conflict confirmation,
+private `0600` config backups, and atomic JSON writes.
+[Release notes](releases/0.36.0.md).
+
 ## 0.35.0 — 2026-12-25
 
 Upgrades the Library experience with multi-source album search (iTunes, MusicBrainz, and
