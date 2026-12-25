@@ -3,6 +3,24 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.35.0 — 2026-12-25
+
+Upgrades the Library experience with multi-source album search (iTunes, MusicBrainz, and
+Wikipedia), automatic Library folder templates on New Note, inline hero title/creator/year
+editing, Activity row deletion with frontmatter date reconciliation, and a compact relogging
+popover.
+
+Adds automatic today-only Daily Note creation at launch and local midnight, serialized
+expected-absent Git pulls, full linked-notes parity inside Library Thoughts, a unified
+wikilink parser with table pipe escaping, `^block-id` extraction/rendering/backlinks/jumps,
+and an Obsidian-style `[[Note^` inline block picker with safe block-ID insertion.
+
+Extracts Synthesis into a modular Core Plugin with dedicated settings and a minimalist
+corner bulb trigger across all note types (including Daily Notes), and replaces the
+reading-mode Add table modal with a right-click `Insert -> Table` menu and Obsidian-style
+live-preview GFM table editor.
+[Release notes](releases/0.35.0.md).
+
 ## 0.34.0 — 2026-12-21
 
 Introduces the Wisdom Layer across Markdown, graph navigation, and AI synthesis: managed
