@@ -182,3 +182,86 @@ describe('Thoughts', () => {
     expect(screen.queryByTestId('editor')).toBeNull();
   });
 });
+
+import { extractHeadings, type NoteHeading } from '../../lib/headingLinks';
+import { isNotePathBusy, noteDraftState } from '../../lib/saving';
+
+describe('Thoughts linked-notes parity, draft registration, and heading settlement', () => {
+  it('supports cross-note heading links, live-preview validation, ⌘-click navigation, draft lifetime, and settled heading renames', async () => {
+    const onSave = vi.fn<(before: string, after: string) => Promise<void>>(() => Promise.resolve());
+    const onOpenLink = vi.fn();
+    const onHeadingSettled = vi.fn<(path: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => void>();
+    const onOpenConnections = vi.fn();
+    const adhdPath = 'Notes/ADHD.md';
+    const allFiles: VaultFile[] = [...files, { path: adhdPath, kind: 'note' }];
+    const headings = new Map([
+      [adhdPath, extractHeadings('#### ADHD refocused after trip\nBody text.\n')],
+    ]);
+    const noteWithHeading = ALBUM.replace(
+      'Sounds like the weather outside today.',
+      '## First Impression\nSounds like [[ADHD#ADHD refocused after trip]] and [[ADHD#Missing Section]].',
+    );
+    const cover = coverEmbed(parseNote(noteWithHeading).body, PATH, linkResolver(allFiles))?.link;
+
+    const { unmount } = render(
+      <Thoughts
+        spec={kindSpec('album')}
+        path={PATH}
+        text={noteWithHeading}
+        files={allFiles}
+        headings={headings}
+        cover={cover}
+        onOpenLink={onOpenLink}
+        onHeadingSettled={onHeadingSettled}
+        onOpenConnections={onOpenConnections}
+        linkTargets={[{ label: 'ADHD' }]}
+        onSave={onSave}
+        onUnsaved={vi.fn()}
+      />,
+    );
+
+    // Reading mode validates cross-note heading links using `headings`
+    const validLink = screen.getByText('ADHD › ADHD refocused after trip').closest('a');
+    expect(validLink).not.toHaveClass('is-missing-heading');
+    const missingLink = screen.getByText('ADHD › Missing Section').closest('a');
+    expect(missingLink).toHaveClass('is-missing-heading');
+
+    // Quiet in-card affordance opens right sidebar connections
+    fireEvent.click(screen.getByTestId('media-open-connections'));
+    expect(onOpenConnections).toHaveBeenCalledTimes(1);
+
+    // Open inline Thoughts editor -> registers draft lifetime immediately
+    expect(isNotePathBusy(PATH)).toBe(false);
+    fireEvent.click(screen.getByTestId('thoughts-write'));
+    expect(isNotePathBusy(PATH)).toBe(true);
+    expect(noteDraftState(PATH)).toBe('editing');
+
+    // ⌘-click on a live-preview wikilink inside ThoughtsEditor calls onOpenLink
+    const view = editor();
+    // Move selection away from the first line so live-preview decorates links
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    await waitFor(() => {
+      const liveLink = view.dom.querySelector('.cm-note-link');
+      expect(liveLink).not.toBeNull();
+    });
+    const liveLink = view.dom.querySelector('.cm-note-link')!;
+    fireEvent.mouseDown(liveLink, { metaKey: true, button: 0 });
+    expect(onOpenLink).toHaveBeenCalledWith('ADHD#ADHD refocused after trip', PATH, true);
+
+    // Rename heading inside Thoughts -> dirty state -> Done -> onHeadingSettled fires with before & after
+    const currentText = view.state.doc.toString();
+    const renamed = currentText.replace('## First Impression', '## Deep Listening');
+    act(() => view.dispatch({ changes: { from: 0, to: currentText.length, insert: renamed }, userEvent: 'input' }));
+    expect(noteDraftState(PATH)).toBe('dirty');
+
+    fireEvent.click(screen.getByTestId('thoughts-done'));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onHeadingSettled).toHaveBeenCalledTimes(1));
+    const [settledPath, beforeHeadings, afterHeadings] = onHeadingSettled.mock.calls[0]!;
+    expect(settledPath).toBe(PATH);
+    expect(beforeHeadings.map((h) => h.text)).toContain('First Impression');
+    expect(afterHeadings.map((h) => h.text)).toContain('Deep Listening');
+    expect(isNotePathBusy(PATH)).toBe(false);
+    unmount();
+  });
+});

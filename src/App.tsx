@@ -2823,6 +2823,7 @@ export function App() {
                 files={files}
                 headings={headings}
                 onOpenLink={openLink}
+                onOpenConnections={() => changeRight({ ...right, open: true, closed: right.closed.filter((id) => id !== 'relationships' && id !== 'backlinks') })}
                 onOpenSynthesis={openInlineSynthesis}
                 editorRef={noteEditorRef}
                 editing={editingNote}

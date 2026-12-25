@@ -1,3 +1,5 @@
+import { extractHeadings, findHeadingMatch } from './headingLinks';
+import type { WikilinkMatch } from './links';
 import { parseNote } from './frontmatter';
 import { lineEnding } from './text';
 
@@ -130,4 +132,59 @@ export function replaceThoughts(text: string, before: string, after: string): st
     tail = `${sep}${tail}`;
   }
   return head + after + tail;
+}
+
+/**
+ * Composes the full note with a live Thoughts slice overlaid (preserving properties, leading
+ * links, and trailing `### Activity`), used for self-heading lookup and settled heading diffs.
+ */
+export function composeThoughtsOverlay(fullText: string, sliceText: string, lead = ''): string {
+  const parts = splitThoughts(fullText);
+  const owned = sliceText ? lead + sliceText : '';
+  let tail = parts.activity ?? '';
+  if (tail && owned && !owned.endsWith('\n') && !tail.startsWith('\n') && !tail.startsWith('\r\n')) {
+    const sep = lineEnding(fullText) ?? '\n';
+    tail = `${sep}${sep}${tail}`;
+  } else if (tail && owned && !owned.endsWith('\n') && (tail.startsWith('\n') || tail.startsWith('\r\n'))) {
+    const sep = lineEnding(fullText) ?? '\n';
+    tail = `${sep}${tail}`;
+  }
+  return parts.properties + parts.links + owned + tail;
+}
+
+export type ThoughtsJumpRegion = 'links' | 'thoughts' | 'hidden' | 'missing';
+
+/**
+ * Determines which region of a Library media note holds a target heading so incoming jumps can
+ * reveal the rendered fragment (`links` or `thoughts`) or flush and switch to full Markdown for
+ * hidden content (`properties`, stripped cover, or trailing `### Activity`).
+ */
+export function locateHeadingInThoughts(
+  fullText: string,
+  heading: string,
+  cover?: WikilinkMatch,
+): ThoughtsJumpRegion {
+  const headings = extractHeadings(fullText);
+  const match = findHeadingMatch(headings, heading);
+  if (!match) return 'missing';
+  let offset = 0;
+  let line = 1;
+  while (line < match.line && offset < fullText.length) {
+    const nl = fullText.indexOf('\n', offset);
+    if (nl === -1) { offset = fullText.length; break; }
+    offset = nl + 1;
+    line += 1;
+  }
+  const parts = splitThoughts(fullText);
+  const linksStart = parts.properties.length;
+  const thoughtsStart = linksStart + parts.links.length;
+  const activityStart = thoughtsStart + parts.thoughts.length;
+  if (offset < linksStart || offset >= activityStart) return 'hidden';
+  if (cover) {
+    const coverStart = linksStart + cover.index;
+    const coverEnd = coverStart + cover.length;
+    if (offset >= coverStart && offset < coverEnd) return 'hidden';
+  }
+  if (offset < thoughtsStart) return 'links';
+  return 'thoughts';
 }
