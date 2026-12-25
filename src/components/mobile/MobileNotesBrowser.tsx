@@ -267,6 +267,7 @@ export function MobileNotesBrowser({
             initial={currentText}
             lineSeparator={currentText.includes('\r\n') ? '\r\n' : '\n'}
             live={!editing}
+            passive={!editing}
             linkTargets={linkTargets}
             onOpenWikiLink={onOpenWikiLink}
             onViewReady={setEditorView}

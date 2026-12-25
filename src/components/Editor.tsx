@@ -2,7 +2,7 @@ import type { SearchLocation } from '../lib/fileSearch';
 import { autocompletion, type CompletionSource } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { findBlockMatch } from '../lib/blockLinks';
-import { createLivePreview, livePreviewRefreshEffect, noteMarkdown, type LivePreviewDocumentMode, type LivePreviewLinkResolver } from './editor/livePreview';
+import { createLivePreview, livePreviewRefreshEffect, noteMarkdown, previewConfigFacet, type LivePreviewDocumentMode, type LivePreviewLinkResolver } from './editor/livePreview';
 import { extractHeadings, findHeadingMatch } from '../lib/headingLinks';
 import { findTableAtPos, findTableCellAtPos, serializeGfmTable, updateTableCell } from '../lib/gfmTables';
 import type { HeadingJump } from './NoteMarkdown';
@@ -331,7 +331,13 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
     return () => { readyRef.current?.(null); menu.current?.close(); menu.current = undefined; editor.current = null; view.destroy(); };
   }, []);
 
-  useEffect(() => { editor.current?.dispatch({ effects: mode.current.reconfigure(live && livePlugin.current ? livePlugin.current : []) }); }, [live]);
+  useEffect(() => {
+    editor.current?.dispatch({
+      effects: mode.current.reconfigure(
+        live && livePlugin.current ? [livePlugin.current, previewConfigFacet.of({ passive })] : [],
+      ),
+    });
+  }, [live, passive]);
   // Refresh live-preview link decorations when target notes / headings / texts change externally.
   useEffect(() => {
     if (previewRevision === undefined) return;

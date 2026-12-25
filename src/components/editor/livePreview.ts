@@ -42,7 +42,7 @@ import {
   type Span,
 } from './previewIndex';
 
-export { livePreviewRefreshEffect, noteMarkdown, previewIndexField };
+export { livePreviewRefreshEffect, noteMarkdown, previewConfigFacet, previewIndexField };
 export type {
   LivePreviewAssetInfo,
   LivePreviewAssetResolver,
@@ -93,6 +93,120 @@ class OrderedMarkerWidget extends WidgetType {
   }
   override eq(other: OrderedMarkerWidget) { return this.label === other.label; }
   override ignoreEvent() { return false; }
+}
+
+function isTaskToggleAllowed(state: EditorState): boolean {
+  if (state.readOnly || !state.facet(EditorView.editable)) return false;
+  if (state.facet(previewConfigFacet).passive) return false;
+  return true;
+}
+
+/**
+ * Validate the current `TaskMarker` at event time and toggle ONLY its middle character
+ * (` ` <-> `x`, `X` -> ` `) in one isolated undoable CodeMirror transaction.
+ */
+function toggleTaskCheckboxAtDom(view: EditorView, checkbox: HTMLInputElement): boolean {
+  if (!isTaskToggleAllowed(view.state)) return false;
+  if (!checkbox.isConnected || !view.dom.contains(checkbox)) return false;
+
+  let domPos: number;
+  try {
+    domPos = view.posAtDOM(checkbox);
+  } catch {
+    return false;
+  }
+
+  const state = view.state;
+  const line = state.doc.lineAt(Math.max(0, Math.min(domPos, state.doc.length)));
+  // Locate the TaskMarker node on this line in the live syntax tree.
+  const index = state.field(previewIndexField, false);
+  const tree = index?.bodyTree ?? syntaxTree(state);
+  const treeOffset = index?.bodyTree ? index.bodyTreeOffset : 0;
+
+  let markerFrom = -1;
+  let markerTo = -1;
+  const iterFrom = Math.max(0, line.from - treeOffset);
+  const iterTo = Math.min(tree.length, Math.max(0, line.to - treeOffset));
+  if (iterTo > iterFrom) {
+    tree.iterate({
+      from: iterFrom,
+      to: iterTo,
+      enter(node) {
+        if (node.name === 'TaskMarker') {
+          markerFrom = node.from + treeOffset;
+          markerTo = node.to + treeOffset;
+          return false;
+        }
+      },
+    });
+  }
+
+  if (markerFrom < 0 || markerTo - markerFrom !== 3) return false;
+  const raw = state.sliceDoc(markerFrom, markerTo);
+  if (raw !== '[ ]' && raw !== '[x]' && raw !== '[X]') return false;
+
+  const nextChar = raw[1] === ' ' ? 'x' : ' ';
+  view.dispatch({
+    changes: { from: markerFrom + 1, to: markerFrom + 2, insert: nextChar },
+    userEvent: 'input.task',
+  });
+  return true;
+}
+
+class TaskCheckboxWidget extends WidgetType {
+  readonly checked: boolean;
+  readonly disabled: boolean;
+
+  constructor(checked: boolean, disabled: boolean) {
+    super();
+    this.checked = checked;
+    this.disabled = disabled;
+  }
+
+  override eq(other: TaskCheckboxWidget): boolean {
+    return this.checked === other.checked && this.disabled === other.disabled;
+  }
+
+  override toDOM(view: EditorView): HTMLElement {
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.className = 'cm-lp-task-checkbox';
+    input.dataset.testid = 'live-task-checkbox';
+    input.checked = this.checked;
+    input.disabled = this.disabled;
+    input.setAttribute('aria-label', this.checked ? 'Mark task incomplete' : 'Mark task complete');
+
+    // Prevent CodeMirror from moving the caret onto the task line on mousedown.
+    input.addEventListener('mousedown', (event) => {
+      if (this.disabled || !isTaskToggleAllowed(view.state)) {
+        event.preventDefault();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    });
+
+    input.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (this.disabled) return;
+      toggleTaskCheckboxAtDom(view, input);
+    });
+
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== ' ') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (this.disabled) return;
+      toggleTaskCheckboxAtDom(view, input);
+    });
+
+    return input;
+  }
+
+  override ignoreEvent(): boolean {
+    return true;
+  }
 }
 
 /** A matched wrapper decorates the editable source range. Incomplete tags stay visible. */
@@ -283,16 +397,23 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
         }
         const clampedDepth = Math.max(1, Math.min(6, depth || 1));
         const isOrdered = node.node.parent?.name === 'OrderedList';
-        const hasTask = Boolean(node.node.getChild('Task'));
+        const taskNode = node.node.getChild('Task');
+        const taskMarker = taskNode?.getChild('TaskMarker') ?? null;
+        const hasTask = Boolean(taskMarker);
         const listMark = node.node.getChild('ListMark');
         const firstLine = state.doc.lineAt(from);
 
         if (!decoratedListLines.has(firstLine.number)) {
           decoratedListLines.add(firstLine.number);
+          const taskRaw = taskMarker
+            ? state.sliceDoc(taskMarker.from + treeOffset, taskMarker.to + treeOffset)
+            : '';
+          const taskChecked = taskRaw === '[x]' || taskRaw === '[X]';
           const itemClasses = [
             'cm-lp-list-item',
             isOrdered ? 'cm-lp-ordered-item' : 'cm-lp-bullet-item',
             ...(hasTask ? ['cm-lp-task-item'] : []),
+            ...(hasTask && taskChecked ? ['cm-lp-task-checked'] : []),
           ].join(' ');
           marks.push(
             Decoration.line({
@@ -317,13 +438,24 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
                 hide(firstLine.from, markFrom);
               }
             }
-            if (!hasTask) {
-              if (isOrdered) {
-                const label = state.sliceDoc(markFrom, markTo);
-                marks.push(Decoration.replace({ widget: new OrderedMarkerWidget(label) }).range(markFrom, afterSpace));
-              } else {
-                marks.push(Decoration.replace({ widget: bulletMarkerWidget }).range(markFrom, afterSpace));
-              }
+            if (hasTask && taskMarker) {
+              const tmFrom = taskMarker.from + treeOffset;
+              const tmTo = taskMarker.to + treeOffset;
+              const afterTaskSpace = state.sliceDoc(tmTo, tmTo + 1) === ' ' || state.sliceDoc(tmTo, tmTo + 1) === '\t'
+                ? tmTo + 1
+                : tmTo;
+              // Hide `- ` list prefix and replace `[ ]`/`[x]` + trailing space with a live checkbox widget.
+              hide(markFrom, tmFrom);
+              marks.push(
+                Decoration.replace({
+                  widget: new TaskCheckboxWidget(taskChecked, !isTaskToggleAllowed(state)),
+                }).range(tmFrom, afterTaskSpace),
+              );
+            } else if (isOrdered) {
+              const label = state.sliceDoc(markFrom, markTo);
+              marks.push(Decoration.replace({ widget: new OrderedMarkerWidget(label) }).range(markFrom, afterSpace));
+            } else {
+              marks.push(Decoration.replace({ widget: bulletMarkerWidget }).range(markFrom, afterSpace));
             }
           }
         }
@@ -678,7 +810,8 @@ export function createLivePreview(options?: LivePreviewLinkResolver | Partial<Li
       const refreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(livePreviewRefreshEffect) || e.is(richBlockRefreshEffect)));
       const indexChanged = update.startState.field(previewIndexField, false) !== update.state.field(previewIndexField, false);
       const imeSettled = update.startState.field(imeComposingField, false) && !update.state.field(imeComposingField, false);
-      if (refreshed || indexChanged || imeSettled || update.docChanged || update.selectionSet || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+      const editableChanged = isTaskToggleAllowed(update.startState) !== isTaskToggleAllowed(update.state);
+      if (refreshed || indexChanged || imeSettled || editableChanged || update.docChanged || update.selectionSet || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
         this.decorations = preview(update.view, resolveLink);
       }
     }

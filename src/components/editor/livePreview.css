@@ -209,3 +209,24 @@
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
+
+/* Reading-mode parity: clickable live task checkboxes (styles.css:531-540). */
+.cm-line.cm-lp-task-item {
+  padding-left: calc(var(--lp-list-depth, 1) * 20px);
+  text-indent: -22px;
+}
+
+.cm-lp-task-checkbox {
+  margin: 0 var(--space-3, 8px) 0 0;
+  vertical-align: -1px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.cm-lp-task-checkbox:disabled {
+  cursor: default;
+}
+
+.cm-line.cm-lp-task-checked {
+  color: var(--text-muted);
+}

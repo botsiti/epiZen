@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { history, undo } from '@codemirror/commands';
+import { history, redo, undo } from '@codemirror/commands';
 import { forceParsing } from '@codemirror/language';
 import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -494,5 +494,98 @@ describe('livePreview headings, quote rails, and list layout parity', () => {
     v.dispatch({ selection: { anchor: doc.indexOf('Dash item') } });
     expect(v.contentDOM.textContent).toContain('- Dash item');
     expect(v.contentDOM.querySelectorAll('.cm-lp-bullet')).toHaveLength(2);
+  });
+});
+
+describe('livePreview clickable live task checkboxes with undoable edits', () => {
+  let host: HTMLDivElement | undefined;
+  let view: EditorView | undefined;
+
+  afterEach(() => {
+    view?.destroy();
+    view = undefined;
+    host?.remove();
+    host = undefined;
+  });
+
+  function mountTasks(doc: string, options?: { readOnly?: boolean; nonEditable?: boolean; passive?: boolean }) {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [
+          history(),
+          noteMarkdown,
+          createLivePreview({ passive: options?.passive ?? false }),
+          ...(options?.readOnly ? [EditorState.readOnly.of(true)] : []),
+          ...(options?.nonEditable ? [EditorView.editable.of(false)] : []),
+        ],
+      }),
+    });
+    forceParsing(view, view.state.doc.length);
+    return view;
+  }
+
+  it('toggles only the middle task character on click and Space, supports nested tasks, uppercase [X], and Cmd+Z/redo', () => {
+    const doc = [
+      'Intro',
+      '',
+      '- [ ] First task',
+      '  * [X] Nested uppercase done',
+      '    + [x] Deep lowercase done',
+      '',
+    ].join('\n');
+
+    const v = mountTasks(doc);
+    // Move selection to end of Intro so we verify selection stays mapped and does not jump into the list.
+    v.dispatch({ selection: { anchor: 3 } });
+
+    const boxes = [...v.dom.querySelectorAll<HTMLInputElement>('[data-testid="live-task-checkbox"]')];
+    expect(boxes).toHaveLength(3);
+    expect(boxes.map((b) => b.checked)).toEqual([false, true, true]);
+    expect(boxes.every((b) => !b.disabled)).toBe(true);
+
+    // Click first checkbox: `[ ]` -> `[x]`, preserving `- `, spacing, and selection!
+    boxes[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(v.state.doc.toString()).toBe(doc.replace('- [ ] First task', '- [x] First task'));
+    expect(v.state.selection.main.head).toBe(3);
+
+    // Space key on nested uppercase `[X]` toggles ONLY middle char `X` -> ` `, preserving `  * `.
+    const boxesAfterClick = [...v.dom.querySelectorAll<HTMLInputElement>('[data-testid="live-task-checkbox"]')];
+    boxesAfterClick[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    expect(v.state.doc.toString()).toBe(
+      doc.replace('- [ ] First task', '- [x] First task').replace('  * [X] Nested uppercase done', '  * [ ] Nested uppercase done'),
+    );
+
+    // Undo restores uppercase `[X]` cleanly, then undo again restores `[ ]`, then redo reapplies `[x]`.
+    undo(v);
+    expect(v.state.doc.toString()).toBe(doc.replace('- [ ] First task', '- [x] First task'));
+    undo(v);
+    expect(v.state.doc.toString()).toBe(doc);
+    redo(v);
+    expect(v.state.doc.toString()).toBe(doc.replace('- [ ] First task', '- [x] First task'));
+
+    // Cursor entry onto a task line reveals raw `- [x] First task` cleanly.
+    v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf('First task') } });
+    expect(v.contentDOM.textContent).toContain('- [x] First task');
+    expect(v.dom.querySelectorAll('[data-testid="live-task-checkbox"]')).toHaveLength(2);
+  });
+
+  it('disables task checkboxes and blocks mutations in read-only, non-editable, and passive hosts', () => {
+    const doc = 'Intro\n\n- [ ] Locked task\n';
+
+    for (const opts of [{ readOnly: true }, { nonEditable: true }, { passive: true }]) {
+      const v = mountTasks(doc, opts);
+      const cb = v.dom.querySelector<HTMLInputElement>('[data-testid="live-task-checkbox"]');
+      expect(cb).not.toBeNull();
+      expect(cb?.disabled).toBe(true);
+      cb!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      cb!.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+      expect(v.state.doc.toString()).toBe(doc);
+      v.destroy();
+    }
   });
 });
