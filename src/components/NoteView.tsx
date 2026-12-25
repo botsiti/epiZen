@@ -17,7 +17,7 @@ import { addSubtask, confirmedTaskLine, confirmedStepLine, deleteBlock, deleteSu
 import type { FocusHow } from './calendar/FocusMenu';
 import type { DeleteDailyTask, TaskChange, TaskChoice } from './calendar/types';
 import { formatValue, parseNote, type ParsedNote, type Properties } from '../lib/frontmatter';
-import { isMediaNote, logMediaActivity, setMediaMetadataField, type KindSpec } from '../lib/library';
+import { isMediaNote, logMediaActivity, removeMediaActivity, setMediaMetadataField, type KindSpec } from '../lib/library';
 import {
   extractHeadings,
   findHeadingMatch,
@@ -474,6 +474,11 @@ export function NoteView(props: ViewProps) {
         onLogActivity={(input) =>
           new Promise<void>((resolve, reject) =>
             change((text) => logMediaActivity(text, media.spec, input).text, undefined, undefined, (problem) => (problem ? reject(new Error(problem)) : resolve())),
+          )
+        }
+        onRemoveActivity={(target) =>
+          new Promise<void>((resolve, reject) =>
+            change((text) => removeMediaActivity(text, media.spec, target), undefined, undefined, (problem) => (problem ? reject(new Error(problem)) : resolve())),
           )
         }
         onSaveThoughts={(before, after) =>

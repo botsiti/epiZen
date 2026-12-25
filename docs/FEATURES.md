@@ -129,7 +129,7 @@ sources (defaulting albums to Auto: iTunes with storefront fallback, MusicBrainz
 Wikipedia fallback), album storefront and podcast artwork are selectable. Failed lookups offer
 quick retry, one-click source switching and manual entry. Creating a new note inside a Library
 folder (`Rating/music`, `Rating/kino`, `Rating/books`, `Rating/podcasts`) automatically applies
-its template and opens directly in card view. Titles, creators (artist, director, author) and release years edit inline on media cards without opening a separate rename modal.
+its template and opens directly in card view. Titles, creators (artist, director, author) and release years edit inline on media cards without opening a separate rename modal. Activity rows (including legacy date-only entries) can be removed directly from a media card while keeping `Added` provenance intact and reconciling frontmatter dates atomically.
 
 Bases preserve their YAML and unknown options. Edit views, nested filters, sort priorities, grouping,
 properties, labels, formulas, summaries, table widths and card covers. Declarative legacy Dataview

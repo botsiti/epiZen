@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { kindSpec, removeMediaActivity } from './library';
 import type { VaultFile } from './api';
 import {
   filterDailyActivity,
@@ -246,5 +247,59 @@ date: 2026-12-17
     ];
     expect(hiddenActivitySummary(mixed, 6)).toBe('Show 2 more · 2 Library');
     expect(filterDailyActivity(mixed, { category: 'library', libraryAction: 'added' })).toHaveLength(1);
+  });
+
+  it('never resurrects deleted Activity dates from frontmatter and avoids duplicate rows across timezone shifts', () => {
+    const albumPath = 'Rating/music/Fanfare.md';
+    const albumText = `---
+Artist: advantage Lucy
+Year: 1999
+listened: 2026-12-26
+rating: 71
+---
+[[00. Music 2026 MOC|music 2026]]
+
+### Activity
+
+- Listened [at:: 2026-12-26T04:30:00Z] ^log-tz
+`;
+    const vaultFiles: VaultFile[] = [{ path: albumPath, kind: 'note' }];
+
+    const dec25 = new Date(2026, 11, 25);
+    const dec26 = new Date(2026, 11, 26);
+    // In America/New_York (-05:00), 2026-12-26T04:30:00Z is 2026-12-25 23:30.
+    // 2026-12-26 must NOT emit a duplicate scalar-only row for the same log.
+    const dec25Ny = projectDailyActivity({
+      date: dec25,
+      dayPath: 'Calendar/2026-12-25.md',
+      dayText: '',
+      files: vaultFiles,
+      texts: new Map([[albumPath, albumText]]),
+      timeZone: 'America/New_York',
+    });
+    expect(dec25Ny.items.filter((item) => item.path === albumPath)).toHaveLength(1);
+
+    const dec26Ny = projectDailyActivity({
+      date: dec26,
+      dayPath: 'Calendar/2026-12-26.md',
+      dayText: '',
+      files: vaultFiles,
+      texts: new Map([[albumPath, albumText]]),
+      timeZone: 'America/New_York',
+    });
+    expect(dec26Ny.items.filter((item) => item.path === albumPath)).toHaveLength(0);
+
+    const reconciled = removeMediaActivity(albumText, kindSpec('album'), { source: 'log', verb: 'Listened', date: '2026-12-26', blockId: 'log-tz' }, { timeZone: 'America/New_York' });
+    for (const [day, dayIso] of [[dec25, '2026-12-25'], [dec26, '2026-12-26']] as const) {
+      const result = projectDailyActivity({
+        date: day,
+        dayPath: `Calendar/${dayIso}.md`,
+        dayText: '',
+        files: vaultFiles,
+        texts: new Map([[albumPath, reconciled]]),
+        timeZone: 'America/New_York',
+      });
+      expect(result.items.filter((item) => item.path === albumPath)).toHaveLength(0);
+    }
   });
 });

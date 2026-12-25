@@ -3,7 +3,7 @@ import { calendarDayStart, calendarMoment, systemCalendarZone } from './calendar
 import { dailySections } from './dailySections';
 import { addDays, formatDate } from './dates';
 import { frontmatterHeader, parseNote } from './frontmatter';
-import { allLibraryEntries, collectLibrary, kindSpec, type LibraryActivityVerb, type MediaEntry, type MediaKind } from './library';
+import { allLibraryEntries, collectLibrary, isScalarMirroredByLogs, kindSpec, type LibraryActivityVerb, type MediaEntry, type MediaKind } from './library';
 import { findWikilinks, linkResolver, noteFolder, noteTitle } from './links';
 import { readCaptureFields, type CaptureFields, type CaptureRef } from './captureEdits';
 import { validateExternalUrl } from './externalUrl';
@@ -813,7 +813,7 @@ export function projectDailyActivity(input: DailyActivityInput): DailyActivityPr
 
       // Scalar consumption date (Listened / Watched / Finished) — suppress only if mirrored by explicit log on same day
       const primaryVerb = libraryDateVerb(entry.kind);
-      if (entry.date === dateIso && !loggedVerbsOnDay.has(primaryVerb)) {
+      if (entry.date === dateIso && !loggedVerbsOnDay.has(primaryVerb) && !isScalarMirroredByLogs(entry.activity, primaryVerb, entry.date, zone)) {
         const ts = entry.dateAt ? parseIsoTimestamp(entry.dateAt, zone) : undefined;
         const details: ActivityDetail[] = [
           { label: 'Source', value: ts ? `Library ${primaryVerb.toLowerCase()} timestamp` : 'Logged date (time not recorded)' },
@@ -844,7 +844,7 @@ export function projectDailyActivity(input: DailyActivityInput): DailyActivityPr
       }
 
       // Book `Started` date
-      if (entry.kind === 'book' && entry.started === dateIso && !loggedVerbsOnDay.has('Started')) {
+      if (entry.kind === 'book' && entry.started === dateIso && !loggedVerbsOnDay.has('Started') && !isScalarMirroredByLogs(entry.activity, 'Started', entry.started, zone)) {
         const ts = entry.startedAt ? parseIsoTimestamp(entry.startedAt, zone) : undefined;
         const details: ActivityDetail[] = [
           { label: 'Source', value: ts ? 'Book started timestamp' : 'Started date (time not recorded)' },

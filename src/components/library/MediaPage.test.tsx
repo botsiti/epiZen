@@ -359,3 +359,94 @@ Year: 2024
     await waitFor(() => expect(onSetMetadata).toHaveBeenCalledWith('year', '', '2024'));
   });
 });
+
+describe('MediaPage Activity deletion', () => {
+  it('deletes explicit and legacy scalar-only rows, confirms rows with notes, and protects Added', async () => {
+    const onRemoveActivity = vi.fn(() => Promise.resolve());
+    const albumWithLogs = `---
+Artist: advantage Lucy
+Year: 1999
+rating: 71
+listened: 2026-12-25
+addedAt: 2026-12-20T09:00:00+00:00
+---
+[[00. Music 2026 MOC|music 2026]]
+
+### Activity
+
+- Listened [at:: 2026-12-06] ^log-old
+- Listened late night spin [at:: 2026-12-25T02:41:00+00:00] ^log-note
+`;
+    render(
+      <MediaPage
+        spec={kindSpec('album')}
+        path="Rating/music/ファンファーレ.md"
+        text={albumWithLogs}
+        files={files}
+        onOpenLink={vi.fn()}
+        onSetProperty={vi.fn()}
+        onRemoveActivity={onRemoveActivity}
+        onSaveThoughts={vi.fn(() => Promise.resolve())}
+        onUnsavedThoughts={vi.fn()}
+        linkTargets={[]}
+        onEdit={vi.fn()}
+        onOpenLibrary={vi.fn()}
+      />,
+    );
+
+    // Added row has NO delete control.
+    const addedRow = screen.getByTestId('media-activity-added');
+    expect(addedRow.querySelector('[data-testid="media-activity-delete"]')).toBeNull();
+
+    const deletes = screen.getAllByTestId('media-activity-delete');
+    expect(deletes).toHaveLength(2);
+
+    // First rendered row (newest) has a note -> asks for inline confirmation.
+    fireEvent.click(deletes[0]!);
+    expect(onRemoveActivity).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('media-activity-confirm-delete'));
+    await waitFor(() => expect(onRemoveActivity).toHaveBeenCalledTimes(1));
+    expect(onRemoveActivity).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'log', blockId: 'log-note' }));
+
+    // Plain log without a note removes directly on click.
+    fireEvent.click(screen.getAllByTestId('media-activity-delete')[1]!);
+    await waitFor(() => expect(onRemoveActivity).toHaveBeenCalledTimes(2));
+    expect(onRemoveActivity).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'log', blockId: 'log-old' }));
+  });
+
+  it('surfaces a legacy scalar-only date row in Activity and allows removing it', async () => {
+    const onRemoveActivity = vi.fn(() => Promise.resolve());
+    const legacyFilm = `---
+Director: Alexander Payne
+Year: 1999
+Watched: 2026-12-17
+rating: 58
+---
+[[00. Kino 2026]]
+`;
+    render(
+      <MediaPage
+        spec={kindSpec('film')}
+        path="Rating/kino/Election.md"
+        text={legacyFilm}
+        files={files}
+        onOpenLink={vi.fn()}
+        onSetProperty={vi.fn()}
+        onRemoveActivity={onRemoveActivity}
+        onSaveThoughts={vi.fn(() => Promise.resolve())}
+        onUnsavedThoughts={vi.fn()}
+        linkTargets={[]}
+        onEdit={vi.fn()}
+        onOpenLibrary={vi.fn()}
+      />,
+    );
+
+    const row = screen.getByTestId('media-activity-row');
+    expect(row).toHaveAttribute('data-source', 'scalar');
+    expect(row).toHaveTextContent('Watched');
+    expect(row).toHaveTextContent('2026-12-17');
+
+    fireEvent.click(screen.getByTestId('media-activity-delete'));
+    await waitFor(() => expect(onRemoveActivity).toHaveBeenCalledWith({ source: 'scalar', verb: 'Watched', date: '2026-12-17' }));
+  });
+});

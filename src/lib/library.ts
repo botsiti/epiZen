@@ -255,6 +255,8 @@ export interface LibraryActivityEntry {
   note?: string;
   /** Optional Obsidian block ID (`log-...`). */
   blockId?: string;
+  /** Exact source line (without line ending) for verifying non-ID legacy bullets. */
+  rawLine?: string;
   line: number;
 }
 
@@ -371,7 +373,7 @@ export function parseLibraryActivity(body: string): LibraryActivityEntry[] {
     }
     if (!date) continue;
     const noteText = rest.replace(/^[-—·:\s]+/, '').trim() || undefined;
-    entries.push({ verb, date, ...(at ? { at } : {}), ...(noteText ? { note: noteText } : {}), ...(blockId ? { blockId } : {}), line: i });
+    entries.push({ verb, date, ...(at ? { at } : {}), ...(noteText ? { note: noteText } : {}), ...(blockId ? { blockId } : {}), rawLine: raw, line: i });
   }
   return entries;
 }
@@ -1064,12 +1066,12 @@ export function logMediaActivity(
   if (trailingNewline && lines.length && lines[lines.length - 1] === '') lines.pop();
 
   const newBullets: string[] = [];
-  // Retain an earlier distinct scalar date as honest date-only history when creating ### Activity.
+  // Retain an earlier distinct scalar date as honest date-only history if no same-verb log covers it.
   if (
-    existingLogs.length === 0 &&
     previousScalarDate &&
     previousScalarDate !== dayIso &&
-    verb !== 'Started'
+    dayIso > previousScalarDate &&
+    !isScalarMirroredByLogs(existingLogs, verb, previousScalarDate, input.timeZone)
   ) {
     newBullets.push(`- ${verb} [at:: ${previousScalarDate}]`);
   }
@@ -1222,4 +1224,307 @@ export function setMediaMetadataField(
   }
   if (currentValue === parsed.value) return undefined;
   return setProperty(text, effectiveKey, parsed.value);
+}
+
+
+// ---------------------------------------------------------------- Activity rows, mirror matching & deletion
+
+/**
+ * Resolves the civil YYYY-MM-DD day of a Library activity entry in `zone` when timed, or its
+ * recorded civil date when date-only.
+ */
+export function activityCivilDate(entry: Pick<LibraryActivityEntry, 'date' | 'at'>, zone = systemCalendarZone()): string {
+  if (entry.at && entry.at.endsWith('Z')) {
+    const ms = Date.parse(entry.at);
+    if (Number.isFinite(ms)) {
+      return formatLibraryOffsetIso(ms, zone).dayIso;
+    }
+  }
+  return entry.date;
+}
+
+/**
+ * Shared mirror rule for MediaPage and DailyActivity: true when an explicit same-verb log already
+ * mirrors `scalarDate` (either on its recorded local day or in the active display `zone`),
+ * preventing duplicate rows after timezone changes.
+ */
+export function isScalarMirroredByLogs(
+  logs: readonly LibraryActivityEntry[] | undefined,
+  verb: LibraryActivityVerb,
+  scalarDate: string,
+  zone = systemCalendarZone(),
+): boolean {
+  if (!logs?.length) return false;
+  return logs.some((log) => log.verb === verb && (log.date === scalarDate || activityCivilDate(log, zone) === scalarDate));
+}
+
+export type MediaActivityRow =
+  | {
+      id: string;
+      source: 'log';
+      verb: LibraryActivityVerb;
+      date: string;
+      at?: string;
+      note?: string;
+      blockId?: string;
+      rawLine?: string;
+      line: number;
+    }
+  | {
+      id: string;
+      source: 'scalar';
+      verb: LibraryActivityVerb;
+      date: string;
+      at?: string;
+    };
+
+/**
+ * Builds the editable Activity rows shown on a media card: explicit `### Activity` bullets
+ * (newest insertion first) plus any legacy scalar-only frontmatter date not mirrored by a bullet.
+ */
+export function mediaActivityRows(
+  entry: MediaEntry,
+  spec: KindSpec,
+  zone = systemCalendarZone(),
+): MediaActivityRow[] {
+  const logs = entry.activity ?? [];
+  const rows: MediaActivityRow[] = logs
+    .slice()
+    .reverse()
+    .map((item, idx) => ({
+      id: item.blockId ? `log:${item.blockId}` : `log:${item.line}:${item.date}:${idx}`,
+      source: 'log' as const,
+      verb: item.verb,
+      date: item.date,
+      ...(item.at ? { at: item.at } : {}),
+      ...(item.note ? { note: item.note } : {}),
+      ...(item.blockId ? { blockId: item.blockId } : {}),
+      ...(item.rawLine !== undefined ? { rawLine: item.rawLine } : {}),
+      line: item.line,
+    }));
+
+  const primaryVerb = spec.dateLabel as LibraryActivityVerb;
+  if (entry.date && !isScalarMirroredByLogs(logs, primaryVerb, entry.date, zone)) {
+    rows.push({
+      id: `scalar:${primaryVerb.toLowerCase()}:${entry.date}`,
+      source: 'scalar',
+      verb: primaryVerb,
+      date: entry.date,
+      ...(entry.dateAt ? { at: entry.dateAt } : {}),
+    });
+  }
+  if (spec.kind === 'book' && entry.started && !isScalarMirroredByLogs(logs, 'Started', entry.started, zone)) {
+    rows.push({
+      id: `scalar:started:${entry.started}`,
+      source: 'scalar',
+      verb: 'Started',
+      date: entry.started,
+      ...(entry.startedAt ? { at: entry.startedAt } : {}),
+    });
+  }
+  return rows;
+}
+
+export type RemoveMediaActivityTarget =
+  | {
+      source: 'log';
+      verb: LibraryActivityVerb;
+      date: string;
+      blockId?: string;
+      rawLine?: string;
+      line?: number;
+    }
+  | {
+      source: 'scalar';
+      verb: LibraryActivityVerb;
+      date: string;
+    };
+
+function resolveScalarKeysForVerb(
+  properties: Properties,
+  spec: KindSpec,
+  verb: LibraryActivityVerb,
+): { keys: string[]; currentDate?: string } {
+  if (verb === 'Started') {
+    const canonical = spec.keys.started;
+    if (!canonical) return { keys: [] };
+    const matches = Object.keys(properties).filter((name) => name.toLowerCase() === canonical.toLowerCase());
+    if (matches.length > 1) {
+      throw new Error(`This note defines multiple ${canonical} keys. Edit it in Markdown to resolve.`);
+    }
+    const effective = matches[0];
+    return {
+      keys: effective ? [effective] : [],
+      currentDate: effective ? dateOf(properties[effective]) : undefined,
+    };
+  }
+  const canonical = spec.keys.date;
+  const primaryMatches = Object.keys(properties).filter((name) => name.toLowerCase() === canonical.toLowerCase());
+  const aliasMatches =
+    spec.kind === 'book' && canonical.toLowerCase() === 'finshed'
+      ? Object.keys(properties).filter((name) => name.toLowerCase() === 'finished')
+      : [];
+  if (primaryMatches.length > 1 || aliasMatches.length > 1) {
+    throw new Error(`This note defines multiple ${spec.dateLabel} keys. Edit it in Markdown to resolve.`);
+  }
+  const primaryKey = primaryMatches[0];
+  const aliasKey = aliasMatches[0];
+  const primaryDate = primaryKey ? dateOf(properties[primaryKey]) : undefined;
+  const aliasDate = aliasKey ? dateOf(properties[aliasKey]) : undefined;
+  if (primaryKey && aliasKey && primaryDate && aliasDate && primaryDate !== aliasDate) {
+    throw new Error(`This book has conflicting ${primaryKey} (${primaryDate}) and ${aliasKey} (${aliasDate}) dates. Resolve them in Markdown first.`);
+  }
+  const keys = [primaryKey, aliasKey].filter((k): k is string => Boolean(k));
+  return { keys, currentDate: primaryDate ?? aliasDate };
+}
+
+function newestSurvivingDate(logs: readonly LibraryActivityEntry[], verb: LibraryActivityVerb, zone: string): string | undefined {
+  let newest: string | undefined;
+  for (const log of logs) {
+    if (log.verb !== verb) continue;
+    const day = activityCivilDate(log, zone);
+    if (!newest || day > newest) newest = day;
+  }
+  return newest;
+}
+
+/**
+ * Removes an explicit `### Activity` bullet (or surfaced legacy scalar-only row) and reconciles the
+ * associated frontmatter scalar in ONE atomic note transformation so Daily Activity and Library
+ * sorting stay consistent and never resurrect deleted dates.
+ */
+export function removeMediaActivity(
+  noteText: string,
+  spec: KindSpec,
+  target: RemoveMediaActivityTarget,
+  options?: { timeZone?: string },
+): string {
+  const zone = options?.timeZone ?? systemCalendarZone();
+  const { properties, body } = parseNote(noteText);
+  const { keys: scalarKeys, currentDate } = resolveScalarKeysForVerb(properties, spec, target.verb);
+
+  if (target.source === 'scalar') {
+    const logs = parseLibraryActivity(body);
+    if (!scalarKeys.length || currentDate !== target.date) {
+      throw new Error('That activity date was already changed or removed.');
+    }
+    if (isScalarMirroredByLogs(logs, target.verb, target.date, zone)) {
+      throw new Error('That activity entry changed in the note.');
+    }
+    const replacement = newestSurvivingDate(logs, target.verb, zone) ?? '';
+    let next = noteText;
+    for (const scalarKey of scalarKeys) {
+      next = setProperty(next, scalarKey, replacement);
+    }
+    return next;
+  }
+
+  // Locate the exact bullet inside `### Activity` while preserving BOM, EOL, fences, and comments.
+  const eol = noteText.includes('\r\n') ? '\r\n' : '\n';
+  const trailingNewline = noteText.endsWith(eol);
+  const lines = noteText ? noteText.split(eol) : [];
+  if (trailingNewline && lines.length && lines[lines.length - 1] === '') lines.pop();
+
+  let frontmatterEnd = 0;
+  if (/^\uFEFF?---[ \t]*$/.test(lines[0] ?? '')) {
+    for (let i = 1; i < lines.length; i++) {
+      if (/^---[ \t]*$/.test(lines[i] ?? '')) {
+        frontmatterEnd = i + 1;
+        break;
+      }
+    }
+  }
+
+  const bodyLines = lines.slice(frontmatterEnd);
+  const parsedBodyLogs = parseLibraryActivity(bodyLines.join('\n'));
+  const matches = target.blockId
+    ? parsedBodyLogs.filter((item) => item.blockId === target.blockId)
+    : target.rawLine !== undefined
+      ? parsedBodyLogs.filter((item) => !item.blockId && item.rawLine === target.rawLine && item.verb === target.verb && item.date === target.date)
+      : [];
+
+  let chosen: LibraryActivityEntry | undefined;
+  if (target.blockId) {
+    if (matches.length === 0) throw new Error('That activity entry was already changed or removed.');
+    if (matches.length > 1) throw new Error('Multiple activity entries share the same block ID; edit this note in Markdown.');
+    chosen = matches[0]!;
+    if (target.rawLine !== undefined && chosen.rawLine !== target.rawLine) {
+      throw new Error('That activity entry changed in the note.');
+    }
+  } else {
+    if (matches.length === 0) throw new Error('That activity entry was already changed or removed.');
+    if (matches.length === 1) {
+      chosen = matches[0]!;
+    } else if (target.line !== undefined) {
+      const exact = matches.filter((item) => item.line === target.line);
+      if (exact.length !== 1) throw new Error('Multiple identical activity entries exist; edit this note in Markdown.');
+      chosen = exact[0]!;
+    } else {
+      throw new Error('Multiple identical activity entries exist; edit this note in Markdown.');
+    }
+  }
+
+  const removeAbsoluteIndex = frontmatterEnd + chosen.line;
+  lines.splice(removeAbsoluteIndex, 1);
+
+  // If the Activity heading section is now completely empty (no remaining bullets, text, or comments),
+  // remove the empty heading and its immediately preceding blank separator line.
+  let headingIdx = -1;
+  let headingLevel = 0;
+  let sectionEnd = lines.length;
+  let fence: { char: string; length: number } | undefined;
+  for (let i = frontmatterEnd; i < lines.length; i++) {
+    const raw = lines[i] ?? '';
+    const trimmed = raw.trim();
+    const fenceMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    if (fence) {
+      if (fenceMatch && fenceMatch[1]![0] === fence.char && fenceMatch[1]!.length >= fence.length && !fenceMatch[2]!.trim()) fence = undefined;
+      continue;
+    }
+    if (fenceMatch) {
+      fence = { char: fenceMatch[1]![0]!, length: fenceMatch[1]!.length };
+      continue;
+    }
+    const heading = /^(#{1,6})[ \t]+(.+?)[ \t]*#*$/.exec(raw);
+    if (heading) {
+      const level = heading[1]!.length;
+      const title = heading[2]!.trim();
+      if (headingIdx >= 0 && level <= headingLevel) {
+        sectionEnd = i;
+        break;
+      }
+      if (headingIdx < 0 && /^activity$/i.test(title) && i < removeAbsoluteIndex) {
+        headingIdx = i;
+        headingLevel = level;
+      }
+    }
+  }
+  if (headingIdx >= 0) {
+    const hasContent = lines.slice(headingIdx + 1, sectionEnd).some((line) => line.trim().length > 0);
+    if (!hasContent) {
+      let startCut = headingIdx;
+      while (startCut > frontmatterEnd && !(lines[startCut - 1] ?? '').trim()) startCut -= 1;
+      lines.splice(startCut, sectionEnd - startCut);
+    }
+  }
+
+  let next = lines.join(eol) + (trailingNewline ? eol : '');
+
+  // Reconcile the associated frontmatter scalar in the same write.
+  if (scalarKeys.length && currentDate) {
+    const removedDayLocal = activityCivilDate(chosen, zone);
+    const mirroredScalar = currentDate === chosen.date || currentDate === removedDayLocal;
+    if (mirroredScalar) {
+      const surviving = parseLibraryActivity(parseNote(next).body);
+      const stillCovered = isScalarMirroredByLogs(surviving, chosen.verb, currentDate, zone);
+      if (!stillCovered) {
+        const replacement = newestSurvivingDate(surviving, chosen.verb, zone) ?? '';
+        for (const scalarKey of scalarKeys) {
+          next = setProperty(next, scalarKey, replacement);
+        }
+      }
+    }
+  }
+
+  return next;
 }
