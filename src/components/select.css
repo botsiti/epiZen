@@ -83,8 +83,10 @@
 .epizen-select-menu {
   box-sizing: border-box;
   z-index: 80;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  animation: popover-in var(--dur-fast) var(--ease-popover);
   padding: 4px;
   border: 1px solid var(--hairline-strong);
   border-radius: 10px;
@@ -152,12 +154,18 @@
   .epizen-select-option {
     transition: none;
   }
+  .epizen-select-menu {
+    animation: none;
+  }
 }
 
 :root[data-motion='off'] .epizen-select-trigger,
 :root[data-motion='off'] .epizen-select-chevron,
 :root[data-motion='off'] .epizen-select-option {
   transition: none;
+}
+:root[data-motion='off'] .epizen-select-menu {
+  animation: none;
 }
 
 @media (prefers-reduced-transparency: reduce) {

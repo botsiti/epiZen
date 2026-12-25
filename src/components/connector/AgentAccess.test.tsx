@@ -145,7 +145,8 @@ describe('AgentAccess one-click client setup', () => {
 
     renderAgentAccess();
     await user.click(screen.getByRole('tab', { name: 'Codex' }));
-    await user.selectOptions(screen.getByLabelText('Profile'), 'default');
+    await user.click(screen.getByRole('combobox', { name: 'Profile' }));
+    await user.click(screen.getByRole('option', { name: 'Default (5 tools · v1)' }));
 
     await user.click(screen.getByRole('button', { name: 'Set up in Codex' }));
     await screen.findByText('Codex already has Epizen’s Compact (3-tool) MCP server registered.');
@@ -221,7 +222,8 @@ describe('AgentAccess one-click client setup', () => {
     await user.click(screen.getByRole('tab', { name: 'Cursor' }));
     expect(screen.queryByText('Restart Claude Desktop to load Epizen.')).not.toBeInTheDocument();
     expect(screen.getByText('~/.cursor/mcp.json')).toBeVisible();
-    await user.selectOptions(screen.getByLabelText('Profile'), 'default');
+    await user.click(screen.getByRole('combobox', { name: 'Profile' }));
+    await user.click(screen.getByRole('option', { name: 'Default (5 tools · v1)' }));
 
     await user.click(screen.getByRole('button', { name: 'Set up in Cursor' }));
     const alert = await screen.findByRole('alert');
