@@ -142,6 +142,7 @@ fn main() {
         "connector_start",
         "connector_stop",
         "connector_reply",
+        "connector_setup_client",
         "prepare_timer_notifications",
         "open_notification_settings",
         "timer_notify",

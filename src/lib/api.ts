@@ -502,6 +502,26 @@ export const removeWallpaper = (id: string) => invoke<void>('remove_wallpaper', 
 export const startAgentAccess = (root: string, scope: string) => invoke<void>('connector_start', { root, scope });
 export const stopAgentAccess = (scope: string) => invoke<void>('connector_stop', { scope });
 export const replyToAgent = (scope: string, serial: number, result: Record<string, unknown>) => invoke<void>('connector_reply', { scope, serial, result });
+export type SetupAgentClientId = 'codex';
+export type SetupAgentProfile = 'default' | 'compact';
+export type SetupAgentOutcome = 'configured' | 'already_configured' | 'replaced' | 'conflict';
+export interface SetupAgentClientRequest {
+  client: SetupAgentClientId;
+  profile: SetupAgentProfile;
+  replace?: boolean;
+}
+export interface SetupAgentClientResult {
+  client: SetupAgentClientId;
+  profile: SetupAgentProfile;
+  outcome: SetupAgentOutcome;
+  destination: string;
+  summary: string;
+  restartHint?: string;
+  conflictDetail?: string;
+  backupCreated?: boolean;
+}
+export const setupAgentClient = (request: SetupAgentClientRequest) =>
+  invoke<SetupAgentClientResult>('connector_setup_client', { request });
 export interface AgentRequest { scope: string; serial: number; tool: string; arguments: Record<string, unknown> }
 export const onAgentRequest = (fn: (request: AgentRequest) => void) =>
   listen<AgentRequest>('epizen://agent-request', ({ payload }) => fn(payload));

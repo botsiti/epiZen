@@ -199,11 +199,38 @@ pub fn cached_models() -> AssistantModelsCatalog {
 }
 
 use super::process::run;
-fn executable() -> Result<PathBuf, String> {
-    let mut folders: Vec<PathBuf> = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
+pub(crate) fn discover_executable() -> Option<PathBuf> {
+    let mut folders: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).filter(|folder| folder.is_absolute()).collect())
+        .unwrap_or_default();
     folders.extend([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]);
-    if let Some(home) = std::env::var_os("HOME") { folders.push(PathBuf::from(home).join(".local/bin")); }
-    folders.into_iter().map(|folder| folder.join("codex")).find(|path| path.is_file()).ok_or_else(|| "Install Codex CLI, run codex login, then check the connection again.".to_owned())
+    if let Some(home) = std::env::var_os("HOME") {
+        let home_path = PathBuf::from(home);
+        if home_path.is_absolute() {
+            folders.push(home_path.join(".local/bin"));
+        }
+    }
+    folders.into_iter().map(|folder| folder.join("codex")).find(|path| {
+        if !path.is_absolute() {
+            return false;
+        }
+        let Ok(meta) = std::fs::metadata(path) else { return false };
+        if !meta.is_file() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            meta.permissions().mode() & 0o111 != 0
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    })
+}
+fn executable() -> Result<PathBuf, String> {
+    discover_executable().ok_or_else(|| "Install Codex CLI, run codex login, then check the connection again.".to_owned())
 }
 fn command(path: &Path) -> Command {
     let mut command = Command::new(path);

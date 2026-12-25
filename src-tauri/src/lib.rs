@@ -1313,7 +1313,7 @@ pub fn run() {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             let platform_dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             control::control_start, control::control_reply, control::control_stop,
-            connector::connector_start, connector::connector_stop, connector::connector_reply,
+            connector::connector_start, connector::connector_stop, connector::connector_reply, connector::connector_setup_client,
             tray::tray_publish,
             tray::tray_state,
             tray::tray_recording,
@@ -1336,7 +1336,7 @@ pub fn run() {
             #[cfg(any(target_os = "android", target_os = "ios"))]
             let platform_dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             mobile::stubs::control_start, mobile::stubs::control_reply, mobile::stubs::control_stop,
-            mobile::stubs::connector_start, mobile::stubs::connector_stop, mobile::stubs::connector_reply,
+            mobile::stubs::connector_start, mobile::stubs::connector_stop, mobile::stubs::connector_reply, mobile::stubs::connector_setup_client,
             mobile::stubs::tray_publish,
             mobile::stubs::tray_state,
             mobile::stubs::tray_recording,
@@ -1376,7 +1376,7 @@ pub fn run() {
                 if matches!(
                     invoke.message.command(),
                     "control_start" | "control_reply" | "control_stop"
-                    | "connector_start" | "connector_stop" | "connector_reply"
+                    | "connector_start" | "connector_stop" | "connector_reply" | "connector_setup_client"
                     | "tray_publish" | "tray_state" | "tray_recording" | "tray_command"
                     | "tray_open_main" | "tray_hide" | "tray_quit"
                     | "quick_entry_show" | "quick_entry_hide" | "quick_entry_state"
@@ -1578,6 +1578,7 @@ mod raw_ipc_tests {
             "clip_read_clipboard",
             "clip_commit_note",
             "update_settings",
+            "connector_setup_client",
         ] {
             assert!(is_command_allowed_for_window(tray::MAIN, privileged));
             assert!(!is_command_allowed_for_window(quick_entry::WINDOW, privileged), "capture must not allow {privileged}");

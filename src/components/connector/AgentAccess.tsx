@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createNote, onAgentRequest, readNote, replyToAgent, startAgentAccess, stopAgentAccess, writeNote } from '../../lib/api';
+import { createNote, onAgentRequest, readNote, replyToAgent, setupAgentClient, startAgentAccess, stopAgentAccess, writeNote, type SetupAgentClientId, type SetupAgentClientResult } from '../../lib/api';
 import { isNotePathBusy, noteDraftState, serializeByPath } from '../../lib/saving';
 import { AGENT_INSTRUCTIONS_PATH, canWriteDefaultAgentsMd, classifyAgentInstructions, defaultVaultAgentsMd, type AgentInstructionsStatus } from '../../lib/connector/agentInstructions';
 import { buildClientSnippet, CLIENT_IDS, type ClientId, type ConnectorProfile } from '../../lib/connector/clientSnippets';
@@ -245,12 +245,33 @@ function ConnectedStatus({ controls }: { controls: Controls }) {
   </>;
 }
 
+interface ClientSetupInfo {
+  client: SetupAgentClientId;
+  buttonLabel: string;
+  destination: string;
+}
+
+const CLIENT_SETUP_INFO: Partial<Record<ClientId, ClientSetupInfo>> = {
+  codex: {
+    client: 'codex',
+    buttonLabel: 'Set up in Codex',
+    destination: 'Codex CLI (~/.codex)',
+  },
+};
+
+type ClientSetupState =
+  | { key: string; phase: 'running'; replace: boolean }
+  | { key: string; phase: 'done'; result: SetupAgentClientResult }
+  | { key: string; phase: 'error'; message: string; replace: boolean };
+
 export function AgentAccess() {
   const controls = useContext(AccessContext);
   const [selectedClient, setSelectedClient] = useState<ClientId>('claude-desktop');
   const [profile, setProfile] = useState<ConnectorProfile>('compact');
   const [copied, setCopied] = useState(false);
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+  const [setupState, setSetupState] = useState<ClientSetupState | null>(null);
+  const setupSeq = useRef(0);
 
   if (!controls) return <p>Open a vault to connect a local agent.</p>;
   const { name, enabled, mode, liveControl, includeAgentInstructions, busy, error, proposal, resolve, checkResult, agentsMdStatus, agentsMdBusy, agentsMdNote } = controls;
@@ -267,6 +288,30 @@ export function AgentAccess() {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     }).catch(() => undefined);
+  };
+
+  const setupInfo = CLIENT_SETUP_INFO[selectedClient];
+  const setupKey = `${selectedClient}:${profile}`;
+  const activeSetup = setupState?.key === setupKey ? setupState : null;
+  const setupRunning = activeSetup?.phase === 'running';
+
+  const runClientSetup = async (replace = false) => {
+    if (!setupInfo) return;
+    const seq = ++setupSeq.current;
+    const key = setupKey;
+    setSetupState({ key, phase: 'running', replace });
+    try {
+      const result = await setupAgentClient({
+        client: setupInfo.client,
+        profile,
+        replace,
+      });
+      if (setupSeq.current !== seq) return;
+      setSetupState({ key, phase: 'done', result });
+    } catch (err) {
+      if (setupSeq.current !== seq) return;
+      setSetupState({ key, phase: 'error', message: reason(err), replace });
+    }
   };
 
   return <section className="agent-access" aria-label="Local agent connection">
@@ -408,10 +453,55 @@ export function AgentAccess() {
       <p className="agent-client-note">{snippet.note}</p>
       <pre className="agent-client-code"><code>{snippet.code}</code></pre>
       <div className="agent-client-actions">
-        <button type="button" className="quiet-button" onClick={copySnippet}>
-          {copied ? 'Copied' : snippet.format === 'json' ? 'Copy JSON' : 'Copy command'}
-        </button>
+        {setupInfo && <span className="agent-client-destination">Destination: <code>{setupInfo.destination}</code></span>}
+        <div className="agent-client-buttons">
+          <button type="button" className="quiet-button" onClick={copySnippet}>
+            {copied ? 'Copied' : snippet.format === 'json' ? 'Copy JSON' : 'Copy command'}
+          </button>
+          {setupInfo && (
+            <button
+              type="button"
+              className="primary-button"
+              disabled={setupRunning}
+              onClick={() => { void runClientSetup(false); }}
+            >
+              {setupRunning ? 'Setting up…' : setupInfo.buttonLabel}
+            </button>
+          )}
+        </div>
       </div>
+      {activeSetup?.phase === 'done' && activeSetup.result.outcome !== 'conflict' && (
+        <div role="status" className="agent-client-feedback">
+          <p className="agent-client-feedback-summary">{activeSetup.result.summary}</p>
+          {activeSetup.result.backupCreated && (
+            <p className="agent-client-feedback-detail">A private backup of the previous file was saved alongside it.</p>
+          )}
+          {activeSetup.result.restartHint && (
+            <p className="agent-client-feedback-detail">{activeSetup.result.restartHint}</p>
+          )}
+        </div>
+      )}
+      {activeSetup?.phase === 'done' && activeSetup.result.outcome === 'conflict' && (
+        <div role="status" className="agent-client-conflict">
+          <p className="agent-client-feedback-summary">{activeSetup.result.conflictDetail ?? activeSetup.result.summary}</p>
+          <div className="agent-client-conflict-actions">
+            <button type="button" className="quiet-button" disabled={setupRunning} onClick={() => setSetupState(null)}>
+              Cancel
+            </button>
+            <button type="button" className="primary-button" disabled={setupRunning} onClick={() => { void runClientSetup(true); }}>
+              Replace existing setup
+            </button>
+          </div>
+        </div>
+      )}
+      {activeSetup?.phase === 'error' && (
+        <div role="alert" className="agent-client-error">
+          <p className="agent-client-feedback-summary">{activeSetup.message}</p>
+          <button type="button" className="quiet-button" disabled={setupRunning} onClick={() => { void runClientSetup(activeSetup.replace); }}>
+            Retry
+          </button>
+        </div>
+      )}
     </div>
   </section>;
 }

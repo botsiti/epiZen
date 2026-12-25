@@ -90,6 +90,7 @@
     "allow-connector-start",
     "allow-connector-stop",
     "allow-connector-reply",
+    "allow-connector-setup-client",
     "allow-prepare-timer-notifications",
     "allow-open-notification-settings",
     "allow-timer-notify",
