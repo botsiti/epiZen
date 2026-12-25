@@ -15,6 +15,7 @@ import './mobile.css';
 
 export interface MobileShellProps {
   vaultName: string;
+  vaultRoot?: string;
   isNativeMobile: boolean;
   files: VaultFile[];
   texts: ReadonlyMap<string, string>;
@@ -26,8 +27,8 @@ export interface MobileShellProps {
   onCreateNote: (title: string) => Promise<string | undefined> | void;
   onToggleHabit?: (habitId: string) => void;
   onOpenModuleView: (module: Exclude<MobileModuleId, 'sync'>) => void;
-  onVaultChanged?: (status: VaultStatus) => void;
-  onSynced?: () => void;
+  onVaultChanged?: (status: VaultStatus) => Promise<void> | void;
+  onSynced?: () => Promise<void> | void;
   activeModuleTitle?: string;
   featureContent?: ReactNode;
 }
@@ -47,6 +48,7 @@ function formatMobileQuickCapture(todayText: string, kind: QuickCaptureKind, tex
 
 export function MobileShell({
   vaultName,
+  vaultRoot,
   isNativeMobile,
   files,
   texts,
@@ -229,6 +231,7 @@ export function MobileShell({
         <VaultSyncSheet
           open={syncOpen}
           vaultName={vaultName}
+          vaultRoot={vaultRoot}
           isMobile={isNativeMobile}
           onClose={() => setSyncOpen(false)}
           onVaultChanged={onVaultChanged}

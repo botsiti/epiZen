@@ -897,6 +897,76 @@ fn write_confined_file(vault_root: &Path, rel: &str, bytes: &[u8]) -> Result<(),
 /// Applies a pulled file with CAS verification against pre-pull disk bytes.
 /// If the local file changed concurrently during sync, preserves local edits and writes
 /// the incoming remote bytes to a unique conflict copy instead of overwriting.
+/// Publishes a confined file exclusively (without ever replacing an existing entry).
+/// Returns `Ok(true)` if newly published, or `Ok(false)` if an entry already existed at `rel`.
+fn write_confined_file_exclusive(
+    vault_root: &Path,
+    rel: &str,
+    bytes: &[u8],
+) -> Result<bool, String> {
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let target = resolve_confined_path(vault_root, rel)?;
+    let parent = ensure_confined_parent_dirs(vault_root, &target)?;
+    if fs::symlink_metadata(&target).is_ok() {
+        return Ok(false);
+    }
+    let file_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("synced");
+    let pid = std::process::id();
+
+    let (tmp_path, mut tmp_file) = loop {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(hidden_sync_temp_name(file_name, pid, seq));
+        match open_new_nofollow_file(&candidate, None) {
+            Ok(file) => break (candidate, file),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists && seq < 1_000_000 => continue,
+            Err(err) => return Err(format!("Couldn’t create temp sync file: {err}")),
+        }
+    };
+
+    if let Err(err) = tmp_file.write_all(bytes).and_then(|()| tmp_file.sync_data()) {
+        drop(tmp_file);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Couldn’t write synced file: {err}"));
+    }
+    drop(tmp_file);
+
+    if let Ok(meta) = fs::symlink_metadata(&target)
+        && meta.file_type().is_symlink()
+    {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Refusing symlink inside vault at '{rel}'."));
+    }
+
+    match crate::vault::link_exclusive_temp(&tmp_path, &target, rel) {
+        Ok(()) => {
+            fsync_dir(&parent);
+            Ok(true)
+        }
+        Err(err) if err.is_exists() => Ok(false),
+        Err(err) => Err(format!("Couldn’t publish synced file '{rel}': {err}")),
+    }
+}
+
+/// Writes `remote_bytes` to a unique conflict copy using exclusive publication so concurrent
+/// conflict writers never overwrite one another.
+fn write_conflict_copy_exclusive(
+    vault_root: &Path,
+    rel: &str,
+    remote_bytes: &[u8],
+    conflict_stamp: &str,
+) -> Result<String, String> {
+    for _ in 0..1000 {
+        let copy_rel = unique_conflict_path(vault_root, rel, conflict_stamp)?;
+        if write_confined_file_exclusive(vault_root, &copy_rel, remote_bytes)? {
+            return Ok(copy_rel);
+        }
+    }
+    Err(format!("Couldn’t allocate a unique conflict copy for '{rel}'."))
+}
+
 fn apply_pulled_file_cas(
     vault_root: &Path,
     rel: &str,
@@ -908,34 +978,97 @@ fn apply_pulled_file_cas(
     let target_rel = disk_rel.unwrap_or(rel);
     if let Some(expected_hash) = pre_pull_sha256 {
         let target = resolve_confined_path(vault_root, target_rel)?;
-        if let Ok(current_bytes) = fs::read(&target) {
-            if sha256_hex(&current_bytes) != expected_hash {
-                let copy_rel = unique_conflict_path(vault_root, rel, conflict_stamp)?;
-                write_confined_file(vault_root, &copy_rel, remote_bytes)?;
+        let current_bytes = match fs::read(&target) {
+            Ok(bytes) => bytes,
+            // Expected file vanished or became unreadable after scan -> never overwrite/recreate blindly.
+            Err(_) => {
+                let copy_rel =
+                    write_conflict_copy_exclusive(vault_root, rel, remote_bytes, conflict_stamp)?;
                 return Ok(Some(copy_rel));
             }
-            // Route existing UTF-8 Markdown notes through Vault::write_note for atomic swap + CAS.
-            if target_rel.to_ascii_lowercase().ends_with(".md")
-                && let (Ok(expected_text), Ok(remote_text)) = (
-                    std::str::from_utf8(&current_bytes),
-                    std::str::from_utf8(remote_bytes),
-                )
-                && let Ok(vault) = Vault::open(vault_root)
-            {
-                match vault.write_note(target_rel, remote_text, expected_text) {
-                    Ok(()) => return Ok(None),
-                    Err(VaultError::Changed(_)) => {
-                        let copy_rel = unique_conflict_path(vault_root, rel, conflict_stamp)?;
-                        write_confined_file(vault_root, &copy_rel, remote_bytes)?;
-                        return Ok(Some(copy_rel));
-                    }
-                    Err(err) => return Err(format!("Couldn’t save synced note '{rel}': {err}")),
+        };
+        if sha256_hex(&current_bytes) != expected_hash {
+            let copy_rel =
+                write_conflict_copy_exclusive(vault_root, rel, remote_bytes, conflict_stamp)?;
+            return Ok(Some(copy_rel));
+        }
+        // Route existing UTF-8 Markdown notes through Vault::write_note for atomic swap + CAS
+        // under the shared per-root path lock table.
+        if target_rel.to_ascii_lowercase().ends_with(".md")
+            && let (Ok(expected_text), Ok(remote_text)) = (
+                std::str::from_utf8(&current_bytes),
+                std::str::from_utf8(remote_bytes),
+            )
+            && let Ok(vault) = Vault::open(vault_root)
+        {
+            match vault.write_note(target_rel, remote_text, expected_text) {
+                Ok(()) => return Ok(None),
+                Err(VaultError::Changed(_) | VaultError::NotFound(_)) => {
+                    let copy_rel = write_conflict_copy_exclusive(
+                        vault_root,
+                        rel,
+                        remote_bytes,
+                        conflict_stamp,
+                    )?;
+                    return Ok(Some(copy_rel));
                 }
+                Err(err) => return Err(format!("Couldn’t save synced note '{rel}': {err}")),
+            }
+        }
+        // Non-.md (or non-UTF-8) existing file: re-verify under shared path lock before replacing.
+        let lock_arcs = Vault::open(vault_root)
+            .ok()
+            .map(|vault| vault.lock_paths(&[target_rel.to_owned()]))
+            .unwrap_or_default();
+        let _guards: Vec<_> = lock_arcs
+            .iter()
+            .map(|m| m.lock().unwrap_or_else(|p| p.into_inner()))
+            .collect();
+        match fs::read(&target) {
+            Ok(rechecked) if sha256_hex(&rechecked) == expected_hash => {
+                write_confined_file(vault_root, target_rel, remote_bytes)?;
+                return Ok(None);
+            }
+            _ => {
+                let copy_rel =
+                    write_conflict_copy_exclusive(vault_root, rel, remote_bytes, conflict_stamp)?;
+                return Ok(Some(copy_rel));
             }
         }
     }
-    write_confined_file(vault_root, target_rel, remote_bytes)?;
-    Ok(None)
+
+    // Expected-absent pull: publish exclusively so a local file created after scan (e.g., an
+    // auto-created Daily Note) is never overwritten. Preserve remote bytes as a conflict copy.
+    if target_rel.to_ascii_lowercase().ends_with(".md")
+        && let Ok(remote_text) = std::str::from_utf8(remote_bytes)
+        && let Ok(vault) = Vault::open(vault_root)
+    {
+        match vault.create_note_if_absent(target_rel, remote_text) {
+            Ok(true) => return Ok(None),
+            Ok(false) => {
+                let copy_rel =
+                    write_conflict_copy_exclusive(vault_root, rel, remote_bytes, conflict_stamp)?;
+                return Ok(Some(copy_rel));
+            }
+            Err(err) => return Err(format!("Couldn’t save synced note '{rel}': {err}")),
+        }
+    }
+
+    let lock_arcs = Vault::open(vault_root)
+        .ok()
+        .map(|vault| vault.lock_paths(&[target_rel.to_owned()]))
+        .unwrap_or_default();
+    let _guards: Vec<_> = lock_arcs
+        .iter()
+        .map(|m| m.lock().unwrap_or_else(|p| p.into_inner()))
+        .collect();
+    if write_confined_file_exclusive(vault_root, target_rel, remote_bytes)? {
+        Ok(None)
+    } else {
+        let copy_rel =
+            write_conflict_copy_exclusive(vault_root, rel, remote_bytes, conflict_stamp)?;
+        Ok(Some(copy_rel))
+    }
 }
 
 /// Moves a remotely deleted file into recoverable `.trash/` (never permanent `fs::remove_file`),
@@ -2391,9 +2524,7 @@ async fn run_pull_with_client(
         let bytes_c = remote_bytes.clone();
         let stamp_c = conflict_stamp.clone();
         let copy_rel = run_blocking_result(move || {
-            let copy_rel = unique_conflict_path(&root_buf, &rel_c, &stamp_c)?;
-            write_confined_file(&root_buf, &copy_rel, &bytes_c)?;
-            Ok(copy_rel)
+            write_conflict_copy_exclusive(&root_buf, &rel_c, &bytes_c, &stamp_c)
         })
         .await?;
         record_conflict_base_advance(&mut config.base_entries, rel, blob_sha);
@@ -2414,9 +2545,7 @@ async fn run_pull_with_client(
         let bytes_c = remote_bytes.clone();
         let stamp_c = conflict_stamp.clone();
         let copy_rel = run_blocking_result(move || {
-            let copy_rel = unique_conflict_path(&root_buf, &rel_c, &stamp_c)?;
-            write_confined_file(&root_buf, &copy_rel, &bytes_c)?;
-            Ok(copy_rel)
+            write_conflict_copy_exclusive(&root_buf, &rel_c, &bytes_c, &stamp_c)
         })
         .await?;
         conflicts.push(copy_rel);
@@ -3537,6 +3666,122 @@ mod tests {
         assert!(trash_synced_file_cas(&vault, "Old.md", Some("Old.md"), &clean_hash).unwrap());
         assert!(!clean.exists());
         assert!(vault.join(".trash").is_dir());
+    }
+
+    #[test]
+    fn expected_absent_pull_preserves_local_file_appeared_after_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().to_path_buf();
+
+        // Markdown note created locally after pre-pull scan (pre_pull_sha256 == None):
+        let daily_dir = vault.join("Daily");
+        fs::create_dir_all(&daily_dir).unwrap();
+        let local_daily = daily_dir.join("2026-12-25.md");
+        fs::write(&local_daily, "# Local auto daily\n").unwrap();
+
+        let conflict = apply_pulled_file_cas(
+            &vault,
+            "Daily/2026-12-25.md",
+            None,
+            None,
+            b"# Remote daily\n",
+            "2026-12-25-0900",
+        )
+        .unwrap();
+        let copy_rel = conflict.expect("local file created after scan must yield conflict copy");
+        assert_eq!(fs::read_to_string(&local_daily).unwrap(), "# Local auto daily\n");
+        assert_eq!(fs::read_to_string(vault.join(&copy_rel)).unwrap(), "# Remote daily\n");
+
+        // Non-Markdown binary file created locally after scan also never gets overwritten:
+        let asset = vault.join("cover.png");
+        fs::write(&asset, b"local-png-bytes").unwrap();
+        let asset_conflict = apply_pulled_file_cas(
+            &vault,
+            "cover.png",
+            None,
+            None,
+            b"remote-png-bytes",
+            "2026-12-25-0900",
+        )
+        .unwrap();
+        let asset_copy = asset_conflict.expect("non-md expected-absent collision must yield conflict");
+        assert_eq!(fs::read(&asset).unwrap(), b"local-png-bytes");
+        assert_eq!(fs::read(vault.join(&asset_copy)).unwrap(), b"remote-png-bytes");
+
+        // Genuine absent pull succeeds cleanly with no conflict copy:
+        let clean = apply_pulled_file_cas(
+            &vault,
+            "Daily/2026-12-26.md",
+            None,
+            None,
+            b"# Fresh remote note\n",
+            "2026-12-25-0900",
+        )
+        .unwrap();
+        assert!(clean.is_none());
+        assert_eq!(fs::read_to_string(daily_dir.join("2026-12-26.md")).unwrap(), "# Fresh remote note\n");
+    }
+
+    #[test]
+    fn vanished_expected_file_is_treated_as_conflict_instead_of_silently_recreating() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().to_path_buf();
+        let note = vault.join("Gone.md");
+        fs::write(&note, "before-delete").unwrap();
+        let pre_hash = sha256_hex(b"before-delete");
+        // Simulate local delete/move before pull apply runs:
+        fs::remove_file(&note).unwrap();
+
+        let conflict = apply_pulled_file_cas(
+            &vault,
+            "Gone.md",
+            Some("Gone.md"),
+            Some(&pre_hash),
+            b"remote-update",
+            "2026-12-25-0915",
+        )
+        .unwrap();
+        let copy_rel = conflict.expect("vanished expected file must become conflict copy");
+        assert!(!note.exists(), "deleted original path must not be silently recreated");
+        assert_eq!(fs::read_to_string(vault.join(&copy_rel)).unwrap(), "remote-update");
+    }
+
+    #[test]
+    fn concurrent_create_note_and_expected_absent_pull_never_lose_either_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let vault_handle = Arc::new(Vault::open(&root).unwrap());
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+
+        let v1 = Arc::clone(&vault_handle);
+        let b1 = Arc::clone(&barrier);
+        let t_local = std::thread::spawn(move || {
+            b1.wait();
+            v1.create_note("Race.md", "local-body")
+        });
+
+        let r2 = root.clone();
+        let b2 = Arc::clone(&barrier);
+        let t_pull = std::thread::spawn(move || {
+            b2.wait();
+            apply_pulled_file_cas(&r2, "Race.md", None, None, b"remote-body", "2026-12-25-0930")
+        });
+
+        let local_res = t_local.join().unwrap();
+        let pull_res = t_pull.join().unwrap().unwrap();
+        let primary = fs::read_to_string(root.join("Race.md")).unwrap();
+
+        match (local_res, pull_res) {
+            (Ok(()), Some(copy_rel)) => {
+                assert_eq!(primary, "local-body");
+                assert_eq!(fs::read_to_string(root.join(copy_rel)).unwrap(), "remote-body");
+            }
+            (Err(err), None) => {
+                assert!(err.is_exists(), "losing creator must get typed Exists, got {err}");
+                assert_eq!(primary, "remote-body");
+            }
+            other => panic!("unexpected race outcome: {other:?}"),
+        }
     }
 
     #[test]

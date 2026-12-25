@@ -8,7 +8,7 @@
 //! it to a unique hidden trash folder, with the same expected-content check.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -25,9 +25,27 @@ const IMAGE_EXTENSIONS: &[&str] = &["svg", "png", "jpg", "jpeg", "gif", "webp"];
 pub struct Vault {
     /// Canonical path, so symlinks can't hide where a file really lives.
     root: PathBuf,
-    /// Per-path write locks so multi-file renames/deletes serialize overlapping writes without
+    /// Per-path write locks shared by canonical vault root so independent `Vault::open`
+    /// handles (main state, Git sync, background tasks) serialize overlapping writes without
     /// acquiring the global `VaultState` writer lock or blocking concurrent readers.
-    path_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    path_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+}
+
+type PathLockTable = Mutex<HashMap<String, Arc<Mutex<()>>>>;
+
+fn shared_path_locks(root: &Path) -> Arc<PathLockTable> {
+    static TABLES: OnceLock<Mutex<HashMap<PathBuf, Weak<PathLockTable>>>> = OnceLock::new();
+    let mut map = TABLES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    map.retain(|_, weak| weak.strong_count() > 0);
+    if let Some(existing) = map.get(root).and_then(Weak::upgrade) {
+        return existing;
+    }
+    let fresh = Arc::new(Mutex::new(HashMap::new()));
+    map.insert(root.to_path_buf(), Arc::downgrade(&fresh));
+    fresh
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +132,12 @@ impl fmt::Display for VaultError {
     }
 }
 
+impl VaultError {
+    pub fn is_exists(&self) -> bool {
+        matches!(self, Self::Exists(_))
+    }
+}
+
 impl std::error::Error for VaultError {}
 
 impl From<io::Error> for VaultError {
@@ -140,7 +164,8 @@ impl Vault {
         if !root.is_dir() {
             return Err(not_a_folder());
         }
-        Ok(Self { root, path_locks: Mutex::new(HashMap::new()) })
+        let path_locks = shared_path_locks(&root);
+        Ok(Self { root, path_locks })
     }
 
     pub(crate) fn create_in(parent: &Path, name: &str) -> Result<Self, VaultError> {
@@ -438,6 +463,16 @@ impl Vault {
         self.create(path, FileKind::Note, text.as_bytes())
     }
 
+    /// Creates a note exclusively, returning `Ok(true)` if created or `Ok(false)` if a file
+    /// already existed at `path` (typed `VaultError::Exists`). Never replaces an existing file.
+    pub fn create_note_if_absent(&self, path: &str, text: &str) -> Result<bool, VaultError> {
+        match self.create(path, FileKind::Note, text.as_bytes()) {
+            Ok(()) => Ok(true),
+            Err(err) if err.is_exists() => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Resolve a visible, existing folder without following aliases.
     pub(crate) fn folder_path(&self, path: &str) -> Result<PathBuf, VaultError> {
         self.existing_folder(visible_folder_path(path)?)
@@ -686,7 +721,7 @@ impl Vault {
         })
     }
 
-    fn lock_paths(&self, paths: &[String]) -> Vec<Arc<Mutex<()>>> {
+    pub(crate) fn lock_paths(&self, paths: &[String]) -> Vec<Arc<Mutex<()>>> {
         let mut keys: Vec<String> = paths.iter().map(|p| normalize_lock_key(p)).collect();
         keys.sort();
         keys.dedup();
@@ -1780,7 +1815,7 @@ pub(crate) fn sync_parent_dir(path: &Path) {
 }
 
 /// Atomically publishes a synced temp file at `target` without ever replacing an existing entry.
-fn link_exclusive_temp(temp: &Path, target: &Path, display_path: &str) -> Result<(), VaultError> {
+pub(crate) fn link_exclusive_temp(temp: &Path, target: &Path, display_path: &str) -> Result<(), VaultError> {
     match fs::hard_link(temp, target) {
         Ok(()) => {
             let _ = fs::remove_file(temp);
@@ -3066,5 +3101,43 @@ mod tests {
         rename_exclusive_fallback(&src, &fresh).unwrap();
         assert!(!src.exists());
         assert_eq!(fs::read_to_string(&fresh).unwrap(), "from-src");
+    }
+
+    #[test]
+    fn simultaneous_creators_produce_one_winner_and_typed_exists() {
+        let (dir, vault) = vault_with(&[]);
+        let vault_a = Arc::new(vault);
+        let vault_b = Arc::new(Vault::open(dir.path()).unwrap());
+        assert!(Arc::ptr_eq(&vault_a.path_locks, &vault_b.path_locks));
+
+        let barrier = Arc::new(std::sync::Barrier::new(4));
+        let handles: Vec<_> = (0..4)
+            .map(|idx| {
+                let v = if idx % 2 == 0 { Arc::clone(&vault_a) } else { Arc::clone(&vault_b) };
+                let b = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    b.wait();
+                    let body = format!("# Day creator {idx}\n");
+                    match v.create_note_if_absent("Daily/2026-12-25.md", &body) {
+                        Ok(created) => (created, body),
+                        Err(err) => panic!("unexpected create_note_if_absent error: {err}"),
+                    }
+                })
+            })
+            .collect();
+
+        let results: Vec<(bool, String)> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let winners: Vec<&String> = results.iter().filter(|(ok, _)| *ok).map(|(_, b)| b).collect();
+        assert_eq!(winners.len(), 1, "exactly one creator must win");
+        assert_eq!(vault_a.read_note("Daily/2026-12-25.md").unwrap(), *winners[0]);
+        // Typed Exists error on direct create_note too.
+        let dup = vault_b.create_note("Daily/2026-12-25.md", "other");
+        assert!(dup.as_ref().is_err_and(VaultError::is_exists));
+        // Zero orphan temp files left in Daily/.
+        let names: Vec<String> = fs::read_dir(dir.path().join("Daily"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["2026-12-25.md"]);
     }
 }

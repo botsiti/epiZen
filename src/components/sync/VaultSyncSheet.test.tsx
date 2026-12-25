@@ -121,3 +121,66 @@ describe('VaultSyncSheet', () => {
     });
   });
 });
+
+import { isVaultOperationActive, runBackgroundWrite } from '../../lib/saving';
+
+describe('VaultSyncSheet operation gate and awaited refresh', () => {
+  it('awaits onSynced inside the root-scoped gate and blocks background writes until refresh finishes', async () => {
+    mocks.gitSyncStatus.mockResolvedValue({
+      connected: true,
+      owner: 'bats',
+      repo: 'notes',
+      branch: 'main',
+      hasToken: true,
+      conflicts: [],
+    });
+    mocks.mobileVaultLocations.mockResolvedValue([]);
+    mocks.gitSyncNow.mockResolvedValue({
+      pulled: 1,
+      pushed: 0,
+      deletedLocal: 0,
+      conflicts: [],
+      skipped: [],
+      warnings: [],
+    });
+
+    let finishRefresh!: () => void;
+    let gateHeldDuringRefresh = false;
+    let bgSkippedDuringRefresh = false;
+    const onSynced = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          gateHeldDuringRefresh = isVaultOperationActive('/vault-sync-test');
+          void runBackgroundWrite('/vault-sync-test', () => Promise.resolve('nope')).then((res) => {
+            bgSkippedDuringRefresh = res.status === 'skipped';
+          });
+          finishRefresh = resolve;
+        }),
+    );
+
+    render(
+      <VaultSyncSheet
+        open
+        vaultName="Notes"
+        vaultRoot="/vault-sync-test"
+        onClose={() => {}}
+        onSynced={onSynced}
+      />,
+    );
+
+    const syncBtn = await screen.findByTestId('git-sync-now');
+    fireEvent.click(syncBtn);
+
+    await waitFor(() => expect(onSynced).toHaveBeenCalledTimes(1));
+    expect(gateHeldDuringRefresh).toBe(true);
+    // Sync button stays busy and feedback is not finalized until onSynced resolves.
+    expect(syncBtn).toBeDisabled();
+
+    finishRefresh();
+    await waitFor(() =>
+      expect(screen.getByTestId('vault-sync-feedback').textContent).toContain('Pulled 1'),
+    );
+    expect(bgSkippedDuringRefresh).toBe(true);
+    expect(isVaultOperationActive('/vault-sync-test')).toBe(false);
+  });
+});

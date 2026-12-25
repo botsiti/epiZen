@@ -93,3 +93,74 @@ describe('per-path draft and save tracking', () => {
     expect(noteDraftState('Plan.md')).toBeUndefined();
   });
 });
+
+import {
+  isAlreadyExistsError,
+  isVaultOperationActive,
+  runBackgroundWrite,
+  runExclusiveVaultOperation,
+  serializeByPath,
+} from './saving';
+
+describe('root-scoped vault operation gate', () => {
+  it('drains in-flight background writes and path queues before running exclusive work and blocks new writes until done', async () => {
+    const events: string[] = [];
+    let finishBg!: () => void;
+    const bgPromise = runBackgroundWrite('/vault-a', async () => {
+      events.push('bg:start');
+      await new Promise<void>((resolve) => { finishBg = resolve; });
+      await serializeByPath('/vault-a', 'Daily/today.md', () => {
+        events.push('bg:path-write');
+        return Promise.resolve();
+      });
+      events.push('bg:end');
+      return 'ok';
+    });
+
+    await Promise.resolve();
+    expect(events).toEqual(['bg:start']);
+
+    const exclusivePromise = runExclusiveVaultOperation('/vault-a', async () => {
+      events.push('exclusive:start');
+      expect(isVaultOperationActive('/vault-a')).toBe(true);
+      const skipped = await runBackgroundWrite('/vault-a', () => {
+        events.push('bg:should-not-run');
+        return Promise.resolve();
+      });
+      expect(skipped).toEqual({ status: 'skipped' });
+      const otherRoot = await runBackgroundWrite('/vault-b', () => Promise.resolve('other'));
+      expect(otherRoot).toEqual({ status: 'done', value: 'other' });
+      events.push('exclusive:end');
+      return 42;
+    });
+
+    expect(isVaultOperationActive('/vault-a')).toBe(true);
+    const blockedDuringDrain = await runBackgroundWrite('/vault-a', () => Promise.resolve('nope'));
+    expect(blockedDuringDrain).toEqual({ status: 'skipped' });
+
+    await expect(runExclusiveVaultOperation('/vault-a', () => Promise.resolve('dup'))).rejects.toThrow(/vault operation/i);
+
+    finishBg();
+    expect(await bgPromise).toEqual({ status: 'done', value: 'ok' });
+    expect(await exclusivePromise).toBe(42);
+    expect(isVaultOperationActive('/vault-a')).toBe(false);
+    expect(events).toEqual(['bg:start', 'bg:path-write', 'bg:end', 'exclusive:start', 'exclusive:end']);
+
+    const resumed = await runBackgroundWrite('/vault-a', () => Promise.resolve('resumed'));
+    expect(resumed).toEqual({ status: 'done', value: 'resumed' });
+  });
+
+  it('supports global exclusive operations (vault switch) blocking all roots and detects Exists errors', async () => {
+    const res = await runExclusiveVaultOperation(undefined, async () => {
+      expect(isVaultOperationActive('/any-vault')).toBe(true);
+      const skipped = await runBackgroundWrite('/any-vault', () => Promise.resolve('no'));
+      expect(skipped).toEqual({ status: 'skipped' });
+      return 'switched';
+    });
+    expect(res).toBe('switched');
+    expect(isVaultOperationActive('/any-vault')).toBe(false);
+    expect(isAlreadyExistsError({ code: 'Exists' })).toBe(true);
+    expect(isAlreadyExistsError(new Error('a file with this name already exists: Daily/2026.md'))).toBe(true);
+    expect(isAlreadyExistsError(new Error('disk full'))).toBe(false);
+  });
+});

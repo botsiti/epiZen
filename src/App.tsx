@@ -227,7 +227,7 @@ import {
 } from './lib/periodic';
 import { artPaths, changeQuest, setQuestProgress, toggleQuest, type Quest, type QuestChange } from './lib/quests';
 import type { DayEntry } from './lib/rollup';
-import { flushAll, isNotePathBusy, serializeByPath, trackSave, whenPathQueuesIdle, whenSaved } from './lib/saving';
+import { flushAll, isAlreadyExistsError, isNotePathBusy, runExclusiveVaultOperation, serializeByPath, trackSave, whenPathQueuesIdle, whenSaved } from './lib/saving';
 import {
   activate,
   activeTab,
@@ -336,6 +336,7 @@ export function App() {
   };
 
   const timerBusy = useRef(false);
+  const snapshotGenRef = useRef(0);
   // Every note's text, for links, backlinks and the graph. Saves and new notes keep it current.
   const [texts, setTexts] = useState<ReadonlyMap<string, string>>(new Map());
   const [month, setMonth] = useState(() => startOfMonth(today()));
@@ -348,6 +349,7 @@ export function App() {
 
   useEffect(() => {
     let cancelled = false;
+    const loadGen = ++snapshotGenRef.current;
     const load = async () => {
       performance.mark?.('epizen:boot');
       const bootstrapped = await bootstrapWorkspace().catch(() => undefined);
@@ -375,12 +377,12 @@ export function App() {
         read = snapshot.notes;
         saved = loadedSettings;
       }
-      if (cancelled) return;
+      if (cancelled || snapshotGenRef.current !== loadGen) return;
       let stored = saved;
       if (next.state === 'open' && stored.periodic && !stored.legacyPeriodicVault && periodicCatalog(found, periodicSettings(stored)).byPath.size > 0) {
         stored = await updateSettings({ legacyPeriodicVault: next.root });
       }
-      if (cancelled) return;
+      if (cancelled || snapshotGenRef.current !== loadGen) return;
       setFiles(found);
       setFileMeta(new Map());
       setFolders(directories);
@@ -402,7 +404,7 @@ export function App() {
         const alreadyLoaded = read.map((note) => note.path);
         void readVaultNotesBinary(root, alreadyLoaded)
           .then((remaining) => {
-            if (cancelled || !remaining.length) return;
+            if (cancelled || snapshotGenRef.current !== loadGen || !remaining.length) return;
             startTransition(() => {
               setTexts((prev) => {
                 let changed = false;
@@ -702,11 +704,12 @@ export function App() {
     })) : []), [notes, currentNote, preferences.fileDefaults, periodic, now, plugins.periodic]);
   // Reads the vault's files and texts again only for explicit full refreshes or conflict recovery.
   // `readVaultSnapshot` validates the active vault atomically in Rust; `vaultRef` guards stale renders.
-  const refresh = useCallback(async () => {
-    if (status?.state !== 'open') return;
-    const root = status.root;
+  const refresh = useCallback(async (overrideRoot?: string) => {
+    const root = overrideRoot ?? (status?.state === 'open' ? status.root : undefined);
+    if (!root) return;
+    const gen = ++snapshotGenRef.current;
     const { files: found, notes: read, folders: directories } = await readVaultSnapshot(root);
-    if (vaultRef.current !== root) return;
+    if (vaultRef.current !== root || snapshotGenRef.current !== gen) return;
     setFolders(directories);
     setFiles(found);
     setFileMeta(new Map());
@@ -897,31 +900,38 @@ export function App() {
 
     fileOperation.current = true;
     try {
-      const unsaved = await flushAll();
-      if (unsaved.length) throw new Error('Save or recover your unsaved changes before switching vaults.');
-      await whenPathQueuesIdle();
-      let changed: boolean;
-      if (relocating) changed = await relocateVault(operation.root, operation.kind === 'rename' ? operation.name : undefined);
-      else if (operation.kind === 'recent') changed = (await openRecentVault(operation.root)).state === 'open';
-      else changed = Boolean(await (operation.kind === 'create' ? createVault(operation.name) : pickVault()));
-      if (!changed) return false;
-      if (relocating && operation.root !== vault) return true;
-      flushSync(() => {
-        setSetup(operation.kind === 'create' ? 'create' : undefined);
-        setStatus(undefined);
-        showVaultManager(undefined);
-        reset();
-        resetExplorer();
-        setRevealedPath(undefined);
-        setFinder(undefined);
-        setCommandsOpen(false);
-        setSearchJump(undefined);
-        setAgentCbt(undefined);
-        setAgentLanguage(undefined);
-        setRequestedSettingsSection(undefined);
-        setLoads((count) => count + 1);
-      });
-      return true;
+      return await runExclusiveVaultOperation(
+        undefined,
+        async () => {
+          const unsaved = await flushAll();
+          if (unsaved.length) throw new Error('Save or recover your unsaved changes before switching vaults.');
+          await whenPathQueuesIdle();
+          let changed: boolean;
+          if (relocating) changed = await relocateVault(operation.root, operation.kind === 'rename' ? operation.name : undefined);
+          else if (operation.kind === 'recent') changed = (await openRecentVault(operation.root)).state === 'open';
+          else changed = Boolean(await (operation.kind === 'create' ? createVault(operation.name) : pickVault()));
+          if (!changed) return false;
+          if (relocating && operation.root !== vault) return true;
+          snapshotGenRef.current += 1;
+          flushSync(() => {
+            setSetup(operation.kind === 'create' ? 'create' : undefined);
+            setStatus(undefined);
+            showVaultManager(undefined);
+            reset();
+            resetExplorer();
+            setRevealedPath(undefined);
+            setFinder(undefined);
+            setCommandsOpen(false);
+            setSearchJump(undefined);
+            setAgentCbt(undefined);
+            setAgentLanguage(undefined);
+            setRequestedSettingsSection(undefined);
+            setLoads((count) => count + 1);
+          });
+          return true;
+        },
+        'Wait for the current file action to finish.',
+      );
     } finally {
       fileOperation.current = false;
     }
@@ -967,7 +977,7 @@ export function App() {
         createdText = await createPeriodFile(period, date, path);
       } catch (err) {
         // A concurrent creation is safe to reuse only if it is this period's note.
-        if (!String(err).includes('already exists')) throw err;
+        if (!isAlreadyExistsError(err)) throw err;
         createdText = await readNote(path, vault);
         assertPeriodicNote(path, createdText, period, date, periodic, recognition);
       }
@@ -1204,7 +1214,7 @@ export function App() {
         text = await createPeriodFile('day', date, path, edit);
       } catch (err) {
         // Validate the text inside the conditional write, including explicit calendar exclusions.
-        if (!String(err).includes('already exists')) throw err;
+        if (!isAlreadyExistsError(err)) throw err;
         const updated = await changeNote(path, (current) => {
           assertPeriodicNote(path, current, 'day', date, periodic, recognition);
           return edit(current);
@@ -1335,6 +1345,7 @@ export function App() {
     setFileBusy(true);
     const resumeTimerWrites = await timer.holdWrites();
     try {
+      await runExclusiveVaultOperation(vault, async () => {
       const unsaved = await flushAll();
       if (unsaved.length) throw new Error('Save or recover the unsaved notes before changing files.');
       await whenPathQueuesIdle();
@@ -1418,6 +1429,7 @@ export function App() {
       // Editors were flushed above. Reload their rewritten links before accepting new edits.
       setNoteVersion((version) => version + 1);
       if (action === 'move') revealExplorerFolder(folder);
+      }, 'Wait for the current file action to finish.');
     } finally {
       // Pending blocks, including midnight splits, must see the updated note and date indexes.
       fileOperation.current = false;
@@ -2868,11 +2880,14 @@ export function App() {
             onCreateNote={handleMobileCreateNote}
             onToggleHabit={handleMobileToggleHabit}
             onOpenModuleView={handleMobileOpenModule}
-            onVaultChanged={(next) => {
+            vaultRoot={vault}
+            onVaultChanged={async (next) => {
+              snapshotGenRef.current += 1;
+              if (next.state === 'open') vaultRef.current = next.root;
               setStatus(next);
-              void refresh();
+              await refresh(next.state === 'open' ? next.root : undefined);
             }}
-            onSynced={() => void refresh()}
+            onSynced={() => refresh()}
             activeModuleTitle={view.kind === 'home' ? undefined : `${view.kind[0]?.toUpperCase() ?? ''}${view.kind.slice(1)}`}
             featureContent={<AutosaveRecovery value={onAutosaveRecover}>{workspaceMainContent}</AutosaveRecovery>}
           />
@@ -2891,13 +2906,16 @@ export function App() {
             <VaultSyncSheet
               open={vaultSyncOpen}
               vaultName={status.name}
+              vaultRoot={vault}
               isMobile={false}
               onClose={() => setVaultSyncOpen(false)}
-              onVaultChanged={(next) => {
+              onVaultChanged={async (next) => {
+                snapshotGenRef.current += 1;
+                if (next.state === 'open') vaultRef.current = next.root;
                 setStatus(next);
-                void refresh();
+                await refresh(next.state === 'open' ? next.root : undefined);
               }}
-              onSynced={() => void refresh()}
+              onSynced={() => refresh()}
               onOpenNote={(path) => openNote(path)}
             />
           </Suspense>
