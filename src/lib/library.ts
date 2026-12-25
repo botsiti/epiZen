@@ -1528,3 +1528,29 @@ export function removeMediaActivity(
 
   return next;
 }
+
+
+// ---------------------------------------------------------------- Compact relogging labels & validation
+
+/** Label for the single relogging trigger button on MediaPage. */
+export function mediaRelogLabel(kind: MediaKind, hasDate: boolean): string {
+  switch (kind) {
+    case 'album':
+    case 'podcast':
+      return hasDate ? 'Listen again' : 'Log listen';
+    case 'film':
+    case 'video':
+      return hasDate ? 'Watch again' : 'Log watch';
+    case 'book':
+      return hasDate ? 'Read again' : 'Log read';
+  }
+}
+
+/** Validates a civil YYYY-MM-DD date entered in the relog popover (must be a real date <= today). */
+export function validatePastLogDate(raw: string, todayIso?: string): { value?: string; error?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { error: 'Choose a date (YYYY-MM-DD).' };
+  if (!isDate(trimmed)) return { error: 'Enter a valid date (YYYY-MM-DD).' };
+  if (todayIso && trimmed > todayIso) return { error: 'Choose today or an earlier date.' };
+  return { value: trimmed };
+}

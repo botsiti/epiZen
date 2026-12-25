@@ -189,9 +189,14 @@ addedAt: 2026-12-17T13:02:00-05:00
     expect(screen.getByTestId('media-activity')).toHaveTextContent('19:41');
     expect(screen.getByTestId('media-activity-added')).toHaveTextContent('13:02');
 
-    fireEvent.click(screen.getByTestId('media-log-now'));
+    expect(screen.getByTestId('media-date-summary')).toHaveTextContent('2026-12-17');
+    expect(screen.getByTestId('media-relog-trigger')).toHaveTextContent('Watch again');
+    fireEvent.click(screen.getByTestId('media-relog-trigger'));
+    expect(screen.getByTestId('media-relog-popover')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('media-log-today'));
     await waitFor(() => expect(onLogActivity).toHaveBeenCalledTimes(1));
     expect(typeof onLogActivity.mock.calls[0]?.[0]?.at).toBe('number');
+    await waitFor(() => expect(screen.queryByTestId('media-relog-popover')).toBeNull());
   });
 });
 
@@ -448,5 +453,104 @@ rating: 58
 
     fireEvent.click(screen.getByTestId('media-activity-delete'));
     await waitFor(() => expect(onRemoveActivity).toHaveBeenCalledWith({ source: 'scalar', verb: 'Watched', date: '2026-12-17' }));
+  });
+});
+
+describe('MediaPage compact relogging popover', () => {
+  it('shows Log listen when unset, Listen again when set, supports past date logging, Escape/outside close, and inline errors', async () => {
+    const onLogActivity = vi
+      .fn<(input: { at?: number; date?: string }) => Promise<void>>()
+      .mockRejectedValueOnce(new Error('Disk conflict'))
+      .mockResolvedValueOnce(undefined);
+
+    const unsetAlbum = `---
+Artist: Polaris
+Year: 2004
+listened:
+rating: 88
+---
+[[00. Music 2026 MOC|music 2026]]
+`;
+    const { rerender } = render(
+      <MediaPage
+        spec={kindSpec('album')}
+        path="Rating/music/Family.md"
+        text={unsetAlbum}
+        files={files}
+        onOpenLink={vi.fn()}
+        onSetProperty={vi.fn()}
+        onLogActivity={onLogActivity}
+        onSaveThoughts={vi.fn(() => Promise.resolve())}
+        onUnsavedThoughts={vi.fn()}
+        linkTargets={[]}
+        onEdit={vi.fn()}
+        onOpenLibrary={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('media-date-summary')).toHaveTextContent('Not yet');
+    expect(screen.getByTestId('media-relog-trigger')).toHaveTextContent('Log listen');
+
+    // Open popover, enter invalid date -> shows inline error inside popover without calling onLogActivity.
+    fireEvent.click(screen.getByTestId('media-relog-trigger'));
+    const dateInput = screen.getByTestId('media-log-past-date');
+    fireEvent.change(dateInput, { target: { value: '2026-02-30' } });
+    fireEvent.click(screen.getByTestId('media-log-past-submit'));
+    expect(screen.getByTestId('media-log-error')).toHaveTextContent(/valid date/i);
+    expect(onLogActivity).not.toHaveBeenCalled();
+
+    // Enter valid past date -> first write fails -> popover stays open with inline error.
+    fireEvent.change(dateInput, { target: { value: '2026-10-05' } });
+    fireEvent.click(screen.getByTestId('media-log-past-submit'));
+    await waitFor(() => expect(screen.getByTestId('media-log-error')).toHaveTextContent('Disk conflict'));
+    expect(screen.getByTestId('media-relog-popover')).toBeInTheDocument();
+
+    // Retry succeeds -> commits civil date only (no `at`) and closes popover.
+    fireEvent.click(screen.getByTestId('media-log-past-submit'));
+    await waitFor(() => expect(onLogActivity).toHaveBeenCalledTimes(2));
+    expect(onLogActivity).toHaveBeenLastCalledWith({ date: '2026-10-05' });
+    await waitFor(() => expect(screen.queryByTestId('media-relog-popover')).toBeNull());
+
+    // Escape closes popover when open.
+    fireEvent.click(screen.getByTestId('media-relog-trigger'));
+    expect(screen.getByTestId('media-relog-popover')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('media-relog-popover')).toBeNull();
+
+    // Outside click closes popover when open.
+    fireEvent.click(screen.getByTestId('media-relog-trigger'));
+    expect(screen.getByTestId('media-relog-popover')).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByTestId('media-relog-popover')).toBeNull();
+
+    // Book keeps Started separate and uses Read again when Finished date exists.
+    const bookText = `---
+Author: Susanna Clarke
+Year: 2020
+Rating: 92
+Finshed: 2026-11-10
+Started: 2026-11-01
+---
+[[00. Books]]
+`;
+    rerender(
+      <MediaPage
+        spec={kindSpec('book')}
+        path="Rating/books/Piranesi.md"
+        text={bookText}
+        files={files}
+        onOpenLink={vi.fn()}
+        onSetProperty={vi.fn()}
+        onLogActivity={onLogActivity}
+        onSaveThoughts={vi.fn(() => Promise.resolve())}
+        onUnsavedThoughts={vi.fn()}
+        linkTargets={[]}
+        onEdit={vi.fn()}
+        onOpenLibrary={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('media-date-summary')).toHaveTextContent('2026-11-10');
+    expect(screen.getByTestId('media-relog-trigger')).toHaveTextContent('Read again');
+    expect(screen.getByTestId('media-started')).toHaveValue('2026-11-01');
   });
 });

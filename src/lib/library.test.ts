@@ -38,10 +38,12 @@ import {
   normalizeYearInput,
   resolveNewNotePath,
   setMediaMetadataField,
+  validatePastLogDate,
   kindSpec,
   libraryStats,
   logMediaActivity,
   mediaActivityRows,
+  mediaRelogLabel,
   mediaNoteText,
   removeMediaActivity,
   readEntry,
@@ -651,5 +653,26 @@ addedAt: 2026-12-01T10:00:00+00:00
     expect(after).toContain('### Activity');
     expect(after).toContain('<!-- note -->');
     expect(after).toContain('listened:\n');
+  });
+});
+
+describe('compact relogging labels and date validation', () => {
+  it('chooses concise Log/Again labels per kind and whether a date exists', () => {
+    expect(mediaRelogLabel('album', false)).toBe('Log listen');
+    expect(mediaRelogLabel('album', true)).toBe('Listen again');
+    expect(mediaRelogLabel('podcast', false)).toBe('Log listen');
+    expect(mediaRelogLabel('podcast', true)).toBe('Listen again');
+    expect(mediaRelogLabel('film', false)).toBe('Log watch');
+    expect(mediaRelogLabel('film', true)).toBe('Watch again');
+    expect(mediaRelogLabel('book', false)).toBe('Log read');
+    expect(mediaRelogLabel('book', true)).toBe('Read again');
+  });
+
+  it('validates past civil dates and rejects invalid calendar dates or future dates', () => {
+    expect(validatePastLogDate('2026-12-06', '2026-12-25')).toEqual({ value: '2026-12-06' });
+    expect(validatePastLogDate('2026-12-25', '2026-12-25')).toEqual({ value: '2026-12-25' });
+    expect(validatePastLogDate('2026-12-26', '2026-12-25').error).toMatch(/today or an earlier/i);
+    expect(validatePastLogDate('2026-02-30', '2026-12-25').error).toMatch(/valid date/i);
+    expect(validatePastLogDate('', '2026-12-25').error).toMatch(/choose a date/i);
   });
 });
