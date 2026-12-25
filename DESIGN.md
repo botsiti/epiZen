@@ -127,7 +127,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   A small accent dot under a day or week that has its note; today in accent; the open note's day
   gets the soft accent background. Days of other months are faint.
 - **Editor**: ordinary Markdown notes open in a single editable reading column. Live preview
-  renders Obsidian highlights, ink colours, underline and superscript in place. The pencil/book control and ⌘E switch between writing and reading. Settings → Editor controls the initial view and the editing mode (Live Preview by default, or Source).
+  renders Obsidian highlights, ink colours, underline, superscript and editable GFM Markdown tables (with hairline cell borders, direct click-to-edit, Tab/Enter/Arrow navigation, and hover row/column handles) in place. Right-clicking in the editor opens a calm dark context menu with Insert ▸ Table (alongside Callout, Horizontal rule, Code block, and clipboard actions) plus contextual row, column, alignment, and delete actions inside active tables. The pencil/book control and ⌘E switch between writing and reading. Settings → Editor controls the initial view and the editing mode (Live Preview by default, or Source).
   Hover along the top of the note pane or keyboard-focus the Editing toolbar for formatting and colour palettes. A selection’s native context menu offers the same formatting commands and a display math block. Both use the editor’s undo history. Note
   edits save after a short pause. A failed write keeps the draft available for recovery.
 - **Tabs and the right sidebar**: see "Tabs and the right sidebar" below. Backlinks live there now,

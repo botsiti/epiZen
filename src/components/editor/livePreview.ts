@@ -14,6 +14,7 @@ import {
   revokeMermaidSvgBlobUrl,
 } from './mermaidLoader';
 import './mermaidBlock.css';
+import { tablePreviewField } from './liveTables';
 
 export interface LivePreviewLinkInfo {
   /** Resolved note exists in the vault. */
@@ -450,7 +451,7 @@ export function createLivePreview(resolveLink?: LivePreviewLinkResolver): Extens
     }
   }, { decorations: plugin => plugin.decorations });
 
-  return [livePreviewPlugin, mermaidPreviewField];
+  return [livePreviewPlugin, mermaidPreviewField, tablePreviewField];
 }
 
 export const livePreview: Extension = createLivePreview();
