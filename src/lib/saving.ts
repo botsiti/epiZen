@@ -89,9 +89,18 @@ export async function whenSaved(): Promise<void> {
   await Promise.allSettled([...inflight.keys(), ...pathQueues.values()]);
 }
 
-/** Resolves once all per-path serialized note writes currently queued have settled. */
-export async function whenPathQueuesIdle(): Promise<void> {
-  await Promise.allSettled([...pathQueues.values()]);
+/** Resolves once per-path serialized note writes currently queued (for `root` or all) have settled. */
+export async function whenPathQueuesIdle(root?: string): Promise<void> {
+  if (root === undefined) {
+    await Promise.allSettled([...pathQueues.values()]);
+    return;
+  }
+  const prefix = `${root}\0`;
+  const pending: Promise<unknown>[] = [];
+  for (const [key, promise] of pathQueues) {
+    if (key.startsWith(prefix)) pending.push(promise);
+  }
+  if (pending.length) await Promise.allSettled(pending);
 }
 
 /**
@@ -115,4 +124,108 @@ export function serializeByPath<T>(root: string | undefined, path: string, work:
 export function isDiskConflict(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /changed (?:on disk|outside epizen)/i.test(message);
+}
+
+/**
+ * Root-scoped vault operation gate shared across Git sync, vault switch/move, file management,
+ * and background writes (auto daily note creation, closed-target block IDs).
+ *
+ * Exclusive operations stop admission of new background writes immediately, wait for active
+ * background writes and queued path writes for the root to drain, run their work (including
+ * post-sync refresh), and then resume admission.
+ */
+const GLOBAL_VAULT_SCOPE = '*';
+const exclusiveOperations = new Map<string, number>();
+const activeBackgroundWrites = new Map<string, Set<Promise<void>>>();
+
+function scopeKey(root?: string): string {
+  return root && root.length > 0 ? root : GLOBAL_VAULT_SCOPE;
+}
+
+/** True when an exclusive vault operation (sync, switch/move, rename/delete) holds `root` or all vaults. */
+export function isVaultOperationActive(root?: string): boolean {
+  if ((exclusiveOperations.get(GLOBAL_VAULT_SCOPE) ?? 0) > 0) return true;
+  if (root === undefined) {
+    for (const count of exclusiveOperations.values()) if (count > 0) return true;
+    return false;
+  }
+  return (exclusiveOperations.get(root) ?? 0) > 0;
+}
+
+/**
+ * Waits until all currently running background writes for `root` (or all vaults if omitted) settle.
+ */
+export async function whenBackgroundWritesIdle(root?: string): Promise<void> {
+  const pending: Promise<void>[] = [];
+  if (root === undefined) {
+    for (const set of activeBackgroundWrites.values()) pending.push(...set);
+  } else {
+    const set = activeBackgroundWrites.get(root);
+    if (set) pending.push(...set);
+  }
+  if (pending.length) await Promise.allSettled(pending);
+}
+
+/**
+ * Runs a background write for `root` unless an exclusive vault operation is active.
+ * While running, any incoming exclusive operation waits for this write to finish before mutating disk.
+ */
+export async function runBackgroundWrite<T>(
+  root: string,
+  work: () => Promise<T>,
+): Promise<{ status: 'done'; value: T } | { status: 'skipped' }> {
+  if (!root || isVaultOperationActive(root)) return { status: 'skipped' };
+  let releaseDone!: () => void;
+  const done = new Promise<void>((resolve) => {
+    releaseDone = resolve;
+  });
+  let set = activeBackgroundWrites.get(root);
+  if (!set) {
+    set = new Set();
+    activeBackgroundWrites.set(root, set);
+  }
+  set.add(done);
+  try {
+    const value = await work();
+    return { status: 'done', value };
+  } finally {
+    set.delete(done);
+    if (set.size === 0) activeBackgroundWrites.delete(root);
+    releaseDone();
+  }
+}
+
+/**
+ * Acquires the exclusive vault operation gate for `root` (or globally when `root` is undefined),
+ * stops new background write admission, drains in-flight background writes and path queues,
+ * runs `work`, and releases the gate in `finally`.
+ */
+export async function runExclusiveVaultOperation<T>(
+  root: string | undefined,
+  work: () => Promise<T>,
+  busyMessage = 'Wait for the current vault operation to finish.',
+): Promise<T> {
+  const key = scopeKey(root);
+  const blocked =
+    key === GLOBAL_VAULT_SCOPE ? isVaultOperationActive(undefined) : isVaultOperationActive(key);
+  if (blocked) throw new Error(busyMessage);
+  exclusiveOperations.set(key, (exclusiveOperations.get(key) ?? 0) + 1);
+  try {
+    await whenBackgroundWritesIdle(key === GLOBAL_VAULT_SCOPE ? undefined : key);
+    await whenPathQueuesIdle(key === GLOBAL_VAULT_SCOPE ? undefined : key);
+    return await work();
+  } finally {
+    const next = (exclusiveOperations.get(key) ?? 1) - 1;
+    if (next <= 0) exclusiveOperations.delete(key);
+    else exclusiveOperations.set(key, next);
+  }
+}
+
+/** True when a vault create call failed because a file already exists at the destination. */
+export function isAlreadyExistsError(error: unknown): boolean {
+  if (typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === 'Exists') {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return /already exists/i.test(message);
 }

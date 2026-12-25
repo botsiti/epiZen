@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { flushAll } from '../../lib/saving';
+import { flushAll, runExclusiveVaultOperation, whenPathQueuesIdle } from '../../lib/saving';
 import {
   formatSyncTimestamp,
   gitSyncConnect,
@@ -24,16 +24,18 @@ import './vaultSync.css';
 export interface VaultSyncSheetProps {
   open: boolean;
   vaultName?: string;
+  vaultRoot?: string;
   isMobile?: boolean;
   onClose: () => void;
-  onVaultChanged?: (status: VaultStatus) => void;
-  onSynced?: () => void;
+  onVaultChanged?: (status: VaultStatus) => Promise<void> | void;
+  onSynced?: () => Promise<void> | void;
   onOpenNote?: (path: string) => void;
 }
 
 export function VaultSyncSheet({
   open,
   vaultName,
+  vaultRoot,
   isMobile = false,
   onClose,
   onVaultChanged,
@@ -157,23 +159,30 @@ export function VaultSyncSheet({
     setBusy(true);
     setFeedback(null);
     try {
-      const failedFlushes = await flushAll('note');
-      if (failedFlushes.length > 0) {
-        setFeedback({
-          tone: 'error',
-          text: `Save pending edits before syncing (${failedFlushes.join(', ')}).`,
-        });
-        return;
-      }
-      const result =
-        kind === 'pull'
-          ? await gitSyncPull()
-          : kind === 'push'
-            ? await gitSyncPush()
-            : await gitSyncNow();
-      setFeedback({ tone: 'ok', text: summarizeSyncResult(result) });
-      await refresh();
-      onSynced?.();
+      await runExclusiveVaultOperation(
+        vaultRoot,
+        async () => {
+          const failedFlushes = await flushAll('note');
+          if (failedFlushes.length > 0) {
+            setFeedback({
+              tone: 'error',
+              text: `Save pending edits before syncing (${failedFlushes.join(', ')}).`,
+            });
+            return;
+          }
+          await whenPathQueuesIdle(vaultRoot);
+          const result =
+            kind === 'pull'
+              ? await gitSyncPull()
+              : kind === 'push'
+                ? await gitSyncPush()
+                : await gitSyncNow();
+          await onSynced?.();
+          await refresh();
+          setFeedback({ tone: 'ok', text: summarizeSyncResult(result) });
+        },
+        'Wait for the current vault operation to finish before syncing.',
+      );
     } catch (error) {
       setFeedback({ tone: 'error', text: error instanceof Error ? error.message : String(error) });
     } finally {
@@ -185,10 +194,25 @@ export function VaultSyncSheet({
     setBusy(true);
     setFeedback(null);
     try {
-      const next = await openMobileVault(location.path);
-      onVaultChanged?.(next);
-      await refresh();
-      setFeedback({ tone: 'ok', text: `Opened ${location.label}.` });
+      await runExclusiveVaultOperation(
+        undefined,
+        async () => {
+          const failedFlushes = await flushAll();
+          if (failedFlushes.length > 0) {
+            setFeedback({
+              tone: 'error',
+              text: `Save pending edits before switching vaults (${failedFlushes.join(', ')}).`,
+            });
+            return;
+          }
+          await whenPathQueuesIdle();
+          const next = await openMobileVault(location.path);
+          await onVaultChanged?.(next);
+          await refresh();
+          setFeedback({ tone: 'ok', text: `Opened ${location.label}.` });
+        },
+        'Wait for the current vault operation to finish before switching vaults.',
+      );
     } catch (error) {
       setFeedback({ tone: 'error', text: error instanceof Error ? error.message : String(error) });
     } finally {
@@ -200,11 +224,26 @@ export function VaultSyncSheet({
     setBusy(true);
     setFeedback(null);
     try {
-      const picked = await pickVault();
-      if (picked) {
-        onVaultChanged?.(picked);
-        await refresh();
-      }
+      await runExclusiveVaultOperation(
+        undefined,
+        async () => {
+          const failedFlushes = await flushAll();
+          if (failedFlushes.length > 0) {
+            setFeedback({
+              tone: 'error',
+              text: `Save pending edits before switching vaults (${failedFlushes.join(', ')}).`,
+            });
+            return;
+          }
+          await whenPathQueuesIdle();
+          const picked = await pickVault();
+          if (picked) {
+            await onVaultChanged?.(picked);
+            await refresh();
+          }
+        },
+        'Wait for the current vault operation to finish before switching vaults.',
+      );
     } catch (error) {
       setFeedback({ tone: 'error', text: error instanceof Error ? error.message : String(error) });
     } finally {
