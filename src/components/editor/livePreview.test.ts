@@ -24,7 +24,7 @@ describe('createLivePreview combined integration', () => {
     host = undefined;
   });
 
-  it('renders both heading wikilink decorations and Mermaid preview cards in the same document', () => {
+  it('renders heading wikilink decorations, Mermaid preview cards, and interactive GFM tables in the same document', () => {
     host = document.createElement('div');
     document.body.appendChild(host);
 
@@ -39,6 +39,10 @@ describe('createLivePreview combined integration', () => {
       'Cursor line outside decorations',
       '',
       'See [[A#Intro]] for context.',
+      '',
+      '| Feature | State |',
+      '| --- | :---: |',
+      '| **Tables** | `live` |',
       '',
       '```mermaid',
       'graph TD',
@@ -59,6 +63,12 @@ describe('createLivePreview combined integration', () => {
     const headingSep = view.dom.querySelector('.cm-note-link-sep');
     expect(headingSep).not.toBeNull();
     expect(headingSep?.textContent).toContain('›');
+
+    const tableWrap = view.dom.querySelector('[data-testid="live-table"]');
+    expect(tableWrap).not.toBeNull();
+    expect(tableWrap?.querySelector('thead th')?.textContent).toBe('Feature');
+    expect(tableWrap?.querySelector('tbody strong')?.textContent).toBe('Tables');
+    expect(tableWrap?.querySelector('tbody code')?.textContent).toBe('live');
 
     const mermaidCard = view.dom.querySelector('.mermaid-card');
     expect(mermaidCard).not.toBeNull();

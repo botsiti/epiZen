@@ -4,6 +4,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { findBlockMatch } from '../lib/blockLinks';
 import { createLivePreview, livePreviewRefreshEffect, noteMarkdown, type LivePreviewLinkResolver } from './editor/livePreview';
 import { extractHeadings, findHeadingMatch } from '../lib/headingLinks';
+import { findTableAtPos, findTableCellAtPos, serializeGfmTable, updateTableCell } from '../lib/gfmTables';
 import type { HeadingJump } from './NoteMarkdown';
 import { usePluginDisplay } from './workspace/PluginDisplay';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
@@ -12,6 +13,21 @@ import { Decoration, type DecorationSet, EditorView, keymap, placeholder } from 
 import { tags } from '@lezer/highlight';
 import { createPortal } from 'react-dom';
 import { selectionMenu } from './editor/formatMenu';
+import {
+  EditorContextMenu,
+  type EditorClipboardAction,
+  type EditorInsertKind,
+  type EditorTableMenuInfo,
+} from './editor/EditorContextMenu';
+import {
+  applyTableAction,
+  focusTableCell,
+  getTableTargetFromElement,
+  insertTableAt,
+  inspectTableAt,
+  type TableAction,
+  type TableContextTarget,
+} from './editor/liveTables';
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { wikilinkSource, type HeadingTargetLookup, type LinkTarget } from '../lib/completion';
 import { MARKDOWN_KEYS } from './workspace/markdownKeys';
@@ -82,6 +98,40 @@ const jumpHighlightField = StateField.define<DecorationSet>({
   },
   provide: (field) => EditorView.decorations.from(field),
 });
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  pos: number;
+  hasSelection: boolean;
+  selectedText: string;
+  cellSelection: { start: number; end: number } | null;
+  wasEditingCell: boolean;
+  readOnly: boolean;
+  tableTarget: TableContextTarget | null;
+  tableInfo: EditorTableMenuInfo | null;
+  returnTarget: HTMLElement | null;
+}
+
+function insertBlockSnippet(view: EditorView, pos: number, block: string, cursorOffsetInBlock: number): void {
+  const docText = view.state.doc.toString();
+  const fmMatch = /^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(docText);
+  const minPos = fmMatch ? fmMatch[0].length : (docText.startsWith('\uFEFF') ? 1 : 0);
+  const at = Math.max(minPos, Math.min(view.state.doc.length, pos));
+  const before = view.state.sliceDoc(Math.max(0, at - 2), at);
+  const after = view.state.sliceDoc(at, Math.min(view.state.doc.length, at + 2));
+  const atStart = at === 0 || (docText.startsWith('\uFEFF') && at === 1);
+  const lead = atStart || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+  const trail = at === view.state.doc.length ? '\n' : after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+  const insert = `${lead}${block}${trail}`;
+  const anchor = at + lead.length + cursorOffsetInBlock;
+  view.dispatch({
+    changes: { from: at, to: at, insert },
+    selection: { anchor },
+    userEvent: 'input.insert',
+  });
+  view.focus();
+}
 
 // The source looks like the note it makes: headings sized, emphasis set, Markdown's own marks faint.
 const highlight = HighlightStyle.define([
@@ -165,6 +215,7 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
   const editor = useRef<EditorView | null>(null);
   const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
   const [menuError, setMenuError] = useState<string>();
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const menu = useRef<ReturnType<typeof selectionMenu> | undefined>(undefined);
   const mode = useRef(new Compartment());
   const density = usePluginDisplay('editingToolbar').density;
@@ -369,20 +420,223 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
       if (editor.current === current) setMenuError('Couldn’t open the formatting menu. ' + String(error));
     });
   };
+  const openEditorContextMenu = (x: number, y: number, eventTarget: EventTarget | null) => {
+    const view = editor.current;
+    if (!view) return;
+    const liveTableTarget = getTableTargetFromElement(eventTarget);
+    const coordsPos = liveTableTarget ? liveTableTarget.tableFrom : view.posAtCoords({ x, y });
+    const pos = coordsPos ?? view.state.selection.main.head;
+    const sourceTable = liveTableTarget
+      ? null
+      : findTableCellAtPos(view.state.doc.toString(), pos);
+    const tableTarget: TableContextTarget | null = liveTableTarget
+      ?? (sourceTable ? { tableFrom: sourceTable.table.from, row: sourceTable.row, col: sourceTable.col } : null);
+    const tableInfo = tableTarget ? inspectTableAt(view.state, tableTarget) : null;
+    const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const activeTextarea = activeEl instanceof HTMLTextAreaElement && activeEl.dataset.tableInput === 'true'
+      ? activeEl
+      : null;
+    const cellSelection = activeTextarea
+      ? { start: activeTextarea.selectionStart ?? 0, end: activeTextarea.selectionEnd ?? 0 }
+      : null;
+    const { from, to } = view.state.selection.main;
+    const selectedText = activeTextarea && cellSelection
+      ? activeTextarea.value.slice(cellSelection.start, cellSelection.end)
+      : view.state.sliceDoc(from, to);
+    const hasSelection = selectedText.length > 0;
+    const readOnly = view.state.readOnly || !view.state.facet(EditorView.editable);
+    setContextMenu({
+      x,
+      y,
+      pos,
+      hasSelection,
+      selectedText,
+      cellSelection,
+      wasEditingCell: activeTextarea !== null && liveTableTarget !== null,
+      readOnly,
+      tableTarget,
+      tableInfo,
+      returnTarget: activeEl,
+    });
+  };
+  const closeContextMenu = useCallback((restoreFocus: boolean) => {
+    setContextMenu((prev) => {
+      if (restoreFocus && prev) {
+        queueMicrotask(() => {
+          const view = editor.current;
+          if (prev.wasEditingCell && prev.tableTarget && view) {
+            view.dispatch({
+              effects: focusTableCell.of({
+                from: prev.tableTarget.tableFrom,
+                row: prev.tableTarget.row,
+                col: prev.tableTarget.col,
+              }),
+            });
+          } else if (prev.returnTarget && prev.returnTarget.isConnected) {
+            prev.returnTarget.focus({ preventScroll: true });
+          } else {
+            view?.focus();
+          }
+        });
+      }
+      return null;
+    });
+  }, []);
+  const handleInsert = useCallback((kind: EditorInsertKind) => {
+    const view = editor.current;
+    if (!view || !contextMenu || contextMenu.readOnly) return;
+    switch (kind) {
+      case 'table':
+        insertTableAt(view, contextMenu.pos);
+        break;
+      case 'callout':
+        insertBlockSnippet(view, contextMenu.pos, '> [!note]\n> ', '> [!note]\n> '.length);
+        break;
+      case 'hr':
+        insertBlockSnippet(view, contextMenu.pos, '---', '---'.length);
+        break;
+      case 'codeBlock':
+        insertBlockSnippet(view, contextMenu.pos, '```\n\n```', '```\n'.length);
+        break;
+    }
+  }, [contextMenu]);
+  const handleTableAction = useCallback((action: TableAction) => {
+    const view = editor.current;
+    if (!view || !contextMenu?.tableTarget || contextMenu.readOnly) return;
+    applyTableAction(view, contextMenu.tableTarget, action);
+  }, [contextMenu]);
+  const handleClipboard = useCallback((action: EditorClipboardAction) => {
+    const view = editor.current;
+    if (!view || !contextMenu) return;
+
+    if (contextMenu.wasEditingCell && contextMenu.tableTarget) {
+      const target = contextMenu.tableTarget;
+      const table = findTableAtPos(view.state.doc.toString(), target.tableFrom);
+      const cellValue = table
+        ? (target.row === 0 ? (table.headers[target.col] ?? '') : (table.rows[target.row - 1]?.[target.col] ?? ''))
+        : '';
+
+      if (action === 'copy' && contextMenu.selectedText) {
+        void navigator.clipboard?.writeText(contextMenu.selectedText).catch(() => undefined);
+        view.dispatch({ effects: focusTableCell.of({ from: target.tableFrom, row: target.row, col: target.col }) });
+        return;
+      }
+      if (action === 'cut' && table && contextMenu.cellSelection && contextMenu.selectedText && !contextMenu.readOnly) {
+        void navigator.clipboard?.writeText(contextMenu.selectedText).catch(() => undefined);
+        const { start, end } = contextMenu.cellSelection;
+        const nextVal = cellValue.slice(0, start) + cellValue.slice(end);
+        const nextTable = updateTableCell(table, target.row, target.col, nextVal);
+        view.dispatch({
+          changes: { from: table.from, to: table.to, insert: serializeGfmTable(nextTable, '\n') },
+          effects: focusTableCell.of({ from: table.from, row: target.row, col: target.col }),
+          userEvent: 'delete.cut',
+        });
+        return;
+      }
+      if (action === 'paste' && table && !contextMenu.readOnly) {
+        void navigator.clipboard?.readText().then((clip) => {
+          if (!clip || editor.current !== view) return;
+          const fresh = findTableAtPos(view.state.doc.toString(), target.tableFrom);
+          if (!fresh) return;
+          const current = target.row === 0 ? (fresh.headers[target.col] ?? '') : (fresh.rows[target.row - 1]?.[target.col] ?? '');
+          const start = contextMenu.cellSelection?.start ?? current.length;
+          const end = contextMenu.cellSelection?.end ?? current.length;
+          const nextVal = current.slice(0, start) + clip + current.slice(end);
+          const nextTable = updateTableCell(fresh, target.row, target.col, nextVal);
+          view.dispatch({
+            changes: { from: fresh.from, to: fresh.to, insert: serializeGfmTable(nextTable, '\n') },
+            effects: focusTableCell.of({ from: fresh.from, row: target.row, col: target.col }),
+            userEvent: 'input.paste',
+          });
+        }).catch(() => undefined);
+        return;
+      }
+      if (action === 'selectAll') {
+        view.dispatch({ effects: focusTableCell.of({ from: target.tableFrom, row: target.row, col: target.col }) });
+        queueMicrotask(() => {
+          const input = document.activeElement;
+          if (input instanceof HTMLTextAreaElement && input.dataset.tableInput === 'true') {
+            input.select();
+          }
+        });
+        return;
+      }
+      return;
+    }
+
+    const { from, to } = view.state.selection.main;
+    if (action === 'selectAll') {
+      view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+      view.focus();
+      return;
+    }
+    if (action === 'copy' && from !== to) {
+      void navigator.clipboard?.writeText(view.state.sliceDoc(from, to)).catch(() => undefined);
+      view.focus();
+      return;
+    }
+    if (action === 'cut' && from !== to && !contextMenu.readOnly) {
+      void navigator.clipboard?.writeText(view.state.sliceDoc(from, to)).catch(() => undefined);
+      view.dispatch({ changes: { from, to, insert: '' }, selection: { anchor: from }, userEvent: 'delete.cut' });
+      view.focus();
+      return;
+    }
+    if (action === 'paste' && !contextMenu.readOnly) {
+      void navigator.clipboard?.readText().then((clip) => {
+        if (!clip || editor.current !== view) return;
+        const { from: s, to: e } = view.state.selection.main;
+        view.dispatch({
+          changes: { from: s, to: e, insert: clip },
+          selection: { anchor: s + clip.length },
+          userEvent: 'input.paste',
+        });
+        view.focus();
+      }).catch(() => undefined);
+    }
+  }, [contextMenu]);
   return <div className="note-writing-surface">
     {workspace && controls ? createPortal(controls, workspace) : controls}
     {menuError && <p className="note-warning" role="status">{menuError}</p>}
     <div className="editor" ref={host} data-testid="editor" onContextMenu={(event) => {
       const view = editor.current;
-      if (!formatting || !view || view.state.selection.main.empty || !view.contentDOM.contains(event.target as Node)) return;
+      if (!view || !view.dom.contains(event.target as Node)) return;
+      const insideTable = getTableTargetFromElement(event.target) !== null;
+      if (formatting && !insideTable && !view.state.selection.main.empty && view.contentDOM.contains(event.target as Node)) {
+        event.preventDefault();
+        openMenu(event.clientX, event.clientY);
+        return;
+      }
       event.preventDefault();
-      openMenu(event.clientX, event.clientY);
+      openEditorContextMenu(event.clientX, event.clientY, event.target);
     }} onKeyDown={(event) => {
       const view = editor.current;
-      if (!formatting || !view || view.state.selection.main.empty || !(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return;
+      if (!view || !(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return;
+      const insideTable = getTableTargetFromElement(event.target) !== null;
+      if (formatting && !insideTable && !view.state.selection.main.empty) {
+        event.preventDefault();
+        const at = view.coordsAtPos(view.state.selection.main.head) ?? view.dom.getBoundingClientRect();
+        openMenu(at.left, at.bottom);
+        return;
+      }
       event.preventDefault();
-      const at = view.coordsAtPos(view.state.selection.main.head) ?? view.dom.getBoundingClientRect();
-      openMenu(at.left, at.bottom);
+      const targetRect = event.target instanceof HTMLElement ? event.target.getBoundingClientRect() : null;
+      const at = insideTable && targetRect
+        ? targetRect
+        : (view.coordsAtPos(view.state.selection.main.head) ?? view.dom.getBoundingClientRect());
+      openEditorContextMenu(at.left, at.bottom, event.target);
     }} />
+    {contextMenu && (
+      <EditorContextMenu
+        x={contextMenu.x}
+        y={contextMenu.y}
+        hasSelection={contextMenu.hasSelection}
+        readOnly={contextMenu.readOnly}
+        tableContext={contextMenu.tableInfo}
+        onInsert={handleInsert}
+        onTableAction={contextMenu.tableTarget ? handleTableAction : undefined}
+        onClipboard={handleClipboard}
+        onClose={closeContextMenu}
+      />
+    )}
   </div>;
 }
