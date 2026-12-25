@@ -24,7 +24,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
   min-height: 28px;
 }
 
@@ -32,6 +33,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  flex: 1 1 140px;
   min-width: 0;
 }
 
@@ -54,13 +56,17 @@
 .inline-synthesis-head-end {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  flex: none;
+  gap: 6px;
+  flex: 0 1 auto;
+  margin-left: auto;
   min-width: 0;
+  max-width: 100%;
 }
 
 .inline-synthesis-model-select {
-  max-width: 176px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(176px, 46vw);
   color: var(--text-muted);
 }
 
@@ -73,8 +79,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--hairline-subtle);
   background: var(--surface-recessed);
   color: var(--text-muted);

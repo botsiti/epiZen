@@ -101,7 +101,8 @@ function computeMenuGeometry(
   const rect = trigger.getBoundingClientRect();
   const vw = window.innerWidth || 1024;
   const vh = window.innerHeight || 768;
-  const maxWidth = Math.max(120, vw - VIEWPORT_GUTTER * 2);
+  const viewportMax = Math.max(120, vw - VIEWPORT_GUTTER * 2);
+  const maxWidth = Math.min(viewportMax, Math.max(rect.width, 320));
   const minWidth = Math.min(Math.max(rect.width, 148), maxWidth);
 
   const measuredWidth = menu ? Math.min(Math.max(menu.offsetWidth, minWidth), maxWidth) : minWidth;
@@ -425,6 +426,7 @@ export function Select<T extends string = string>({
         position: 'fixed',
         top: -9999,
         left: -9999,
+        visibility: 'hidden',
       };
 
   return (
