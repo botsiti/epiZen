@@ -20,12 +20,11 @@ import { formatValue, parseNote, type ParsedNote, type Properties } from '../lib
 import { isMediaNote, logMediaActivity, removeMediaActivity, setMediaMetadataField, type KindSpec } from '../lib/library';
 import {
   extractHeadings,
-  findHeadingMatch,
-  resolveHeadingWikilink,
   type HeadingIndex,
   type NoteHeading,
 } from '../lib/headingLinks';
-import { linkResolver, noteFolder, noteTitle } from '../lib/links';
+import { noteFolder, noteTitle } from '../lib/links';
+import { createNoteLinkAdapters } from '../lib/noteLinkAdapters';
 import { flushBeforeClose, isDiskConflict, registerNoteDraft, serializeByPath, trackSave, whenSaved } from '../lib/saving';
 import { lineEnding } from '../lib/text';
 import type { EditorPreferences } from '../lib/editorPreferences';
@@ -65,6 +64,8 @@ interface NoteProps {
   scrollToHeading?: HeadingJump;
   /** A [[link]] was clicked; `newTab` for a ⌘-click or a middle click. */
   onOpenLink: (target: string, fromPath: string, newTab?: boolean) => void;
+  /** Opens the right sidebar Relationships / Backlinks / Neighborhood panel. */
+  onOpenConnections?: () => void;
   /** Quiet trigger for Inline Synthesis (⇧⌘K). */
   onOpenSynthesis?: () => void;
   /** Live CodeMirror editor handle for cursor-aware synthesis insertion. */
@@ -492,6 +493,10 @@ export function NoteView(props: ViewProps) {
           const { properties, links, activity } = splitThoughts(latest.current ?? note.text ?? '');
           onUnsaved(path, properties + links + thoughts + (activity ?? ''), message);
         }}
+        headings={props.headings}
+        scrollToHeading={props.scrollToHeading}
+        onHeadingSettled={props.onHeadingSettled}
+        onOpenConnections={props.onOpenConnections}
         linkTargets={linkTargets}
         onEdit={actions.onEdit}
         onRename={props.onRename}
@@ -769,32 +774,10 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
       }
     });
 
-  const resolveFile = useMemo(() => linkResolver(files), [files]);
-  const headingsFor = useCallback((noteQuery: string, currentDoc: string): readonly NoteHeading[] => {
-    if (!noteQuery) return extractHeadings(currentDoc);
-    const target = resolveFile(noteQuery, path);
-    if (!target || target.kind !== 'note') return [];
-    if (target.path === path) return extractHeadings(currentDoc);
-    return headings?.get(target.path) ?? [];
-  }, [resolveFile, path, headings]);
-  const resolvePreviewLink = useCallback((rawDestination: string, currentDoc: string) => {
-    const resolved = resolveHeadingWikilink(rawDestination, resolveFile, path);
-    const noteExists = Boolean(resolved.file);
-    let missingHeading = false;
-    if (resolved.file && resolved.file.kind === 'note' && resolved.heading) {
-      const targetHeadings = resolved.file.path === path ? extractHeadings(currentDoc) : headings?.get(resolved.file.path);
-      if (resolved.file.path === path || headings) {
-        missingHeading = !findHeadingMatch(targetHeadings, resolved.heading);
-      }
-    }
-    return {
-      noteExists,
-      heading: resolved.heading,
-      missingHeading,
-      target: resolved.target,
-      isSameNote: resolved.isSameNote,
-    };
-  }, [resolveFile, path, headings]);
+  const { headingsFor, resolvePreviewLink } = useMemo(
+    () => createNoteLinkAdapters({ path, files, headings }),
+    [path, files, headings],
+  );
 
   const folder = noteFolder(path);
   const label = { idle: '', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];

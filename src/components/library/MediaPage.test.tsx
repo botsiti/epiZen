@@ -554,3 +554,114 @@ Started: 2026-11-01
     expect(screen.getByTestId('media-started')).toHaveValue('2026-11-01');
   });
 });
+
+describe('MediaPage incoming jumps and connections affordance', () => {
+  it('reveals a Thoughts heading jump in place without leaving the media page', async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const onEdit = vi.fn();
+    const onOpenConnections = vi.fn();
+    const noteWithHeading = FILM + '\n## Casting Notes\nGreat ensemble.\n';
+    render(
+      <MediaPage
+        spec={kindSpec('film')}
+        path="Rating/kino/Election.md"
+        text={noteWithHeading}
+        files={files}
+        scrollToHeading={{ heading: 'Casting Notes', token: 1 }}
+        onOpenLink={vi.fn()}
+        onOpenConnections={onOpenConnections}
+        onSetProperty={vi.fn()}
+        onSaveThoughts={vi.fn(() => Promise.resolve())}
+        onUnsavedThoughts={vi.fn()}
+        linkTargets={[]}
+        onEdit={onEdit}
+        onOpenLibrary={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    expect(onEdit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('media-open-connections'));
+    expect(onOpenConnections).toHaveBeenCalledTimes(1);
+  });
+
+  it('flushes Thoughts before switching to full Markdown on a hidden Activity heading jump, and never discards a failed draft', async () => {
+    const noteWithActivity = FILM + '\n### Activity\n- 2026-09-09 Watched\n';
+    const onEditClean = vi.fn();
+    const { rerender } = render(
+      <MediaPage
+        spec={kindSpec('film')}
+        path="Rating/kino/Election.md"
+        text={noteWithActivity}
+        files={files}
+        onOpenLink={vi.fn()}
+        onSetProperty={vi.fn()}
+        onSaveThoughts={vi.fn(() => Promise.resolve())}
+        onUnsavedThoughts={vi.fn()}
+        linkTargets={[]}
+        onEdit={onEditClean}
+        onOpenLibrary={vi.fn()}
+      />,
+    );
+    rerender(
+      <MediaPage
+        spec={kindSpec('film')}
+        path="Rating/kino/Election.md"
+        text={noteWithActivity}
+        files={files}
+        scrollToHeading={{ heading: 'Activity', token: 7 }}
+        onOpenLink={vi.fn()}
+        onSetProperty={vi.fn()}
+        onSaveThoughts={vi.fn(() => Promise.resolve())}
+        onUnsavedThoughts={vi.fn()}
+        linkTargets={[]}
+        onEdit={onEditClean}
+        onOpenLibrary={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(onEditClean).toHaveBeenCalledTimes(1));
+
+    // When Thoughts has an unsaved edit whose save fails, switching must be aborted so the draft is never discarded.
+    const onEditDirty = vi.fn();
+    const failingSave = vi.fn(() => Promise.reject(new Error('disk conflict')));
+    const dirtyRender = render(
+      <MediaPage
+        spec={kindSpec('film')}
+        path="Rating/kino/Election.md"
+        text={noteWithActivity}
+        files={files}
+        onOpenLink={vi.fn()}
+        onSetProperty={vi.fn()}
+        onSaveThoughts={failingSave}
+        onUnsavedThoughts={vi.fn()}
+        linkTargets={[]}
+        onEdit={onEditDirty}
+        onOpenLibrary={vi.fn()}
+      />,
+    );
+    fireEvent.click(dirtyRender.getAllByTestId('thoughts-write').at(-1)!);
+    const editors = dirtyRender.container.querySelectorAll<HTMLElement>('.cm-editor');
+    const view = EditorView.findFromDOM(editors[editors.length - 1]!)!;
+    act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: ' unsaved thought' }, userEvent: 'input' }));
+
+    dirtyRender.rerender(
+      <MediaPage
+        spec={kindSpec('film')}
+        path="Rating/kino/Election.md"
+        text={noteWithActivity}
+        files={files}
+        scrollToHeading={{ heading: 'Activity', token: 8 }}
+        onOpenLink={vi.fn()}
+        onSetProperty={vi.fn()}
+        onSaveThoughts={failingSave}
+        onUnsavedThoughts={vi.fn()}
+        linkTargets={[]}
+        onEdit={onEditDirty}
+        onOpenLibrary={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(failingSave).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(onEditDirty).not.toHaveBeenCalled();
+  });
+});

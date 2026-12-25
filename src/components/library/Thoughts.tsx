@@ -3,13 +3,15 @@ import { keymap, type EditorView } from '@codemirror/view';
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { VaultFile } from '../../lib/api';
 import type { LinkTarget } from '../../lib/completion';
+import { extractHeadings, type HeadingIndex, type NoteHeading } from '../../lib/headingLinks';
 import { bodyWithoutCover, type KindSpec } from '../../lib/library';
 import type { WikilinkMatch } from '../../lib/links';
-import { flushBeforeClose, trackSave } from '../../lib/saving';
+import { createNoteLinkAdapters } from '../../lib/noteLinkAdapters';
+import { flushBeforeClose, registerNoteDraft, trackSave } from '../../lib/saving';
 import { lineEnding } from '../../lib/text';
-import { firstThoughtLead, splitThoughts } from '../../lib/thoughts';
+import { composeThoughtsOverlay, firstThoughtLead, locateHeadingInThoughts, splitThoughts } from '../../lib/thoughts';
 import { Editor } from '../Editor';
-import { NoteMarkdown } from '../NoteMarkdown';
+import { NoteMarkdown, type HeadingJump } from '../NoteMarkdown';
 import { order } from '../periodic/effects';
 
 interface Props {
@@ -18,9 +20,17 @@ interface Props {
   /** The note as it is now. */
   text: string;
   files: VaultFile[];
+  /** Per-note heading index for cross-note heading links, autocomplete, and validation. */
+  headings?: HeadingIndex;
+  /** Incoming heading jump targeting this media note. */
+  scrollToHeading?: HeadingJump;
   /** The cover's embed in the note's body: the hero shows it, so the text doesn't again. */
   cover?: WikilinkMatch;
   onOpenLink: (target: string, fromPath: string, newTab?: boolean) => void;
+  /** Called once saved edits settle so heading renames propagate across incoming links. */
+  onHeadingSettled?: (path: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => Promise<void> | void;
+  /** Quiet in-card affordance to open the right sidebar Relationships / Backlinks / Neighborhood panel. */
+  onOpenConnections?: () => void;
   linkTargets: LinkTarget[];
   /** Rewrites the end of the note the page owns from `before` to `after` (see `replaceThoughts`); rejects with why it couldn't. */
   onSave: (before: string, after: string) => Promise<void>;
@@ -39,7 +49,22 @@ interface Props {
  * writing; it saves on its own after a short pause, and Done, Escape or ⌘↵ closes it once saved.
  * The lines above the text are never touched.
  */
-export function Thoughts({ spec, path, text, files, cover, onOpenLink, linkTargets, onSave, onUnsaved, onFlush }: Props) {
+export function Thoughts({
+  spec,
+  path,
+  text,
+  files,
+  headings,
+  scrollToHeading,
+  cover,
+  onOpenLink,
+  onHeadingSettled,
+  onOpenConnections,
+  linkTargets,
+  onSave,
+  onUnsaved,
+  onFlush,
+}: Props) {
   const [editing, setEditing] = useState(false);
   const parts = useMemo(() => splitThoughts(text), [text]);
   // The hero shows the cover: it is left out of whichever part holds it.
@@ -48,6 +73,12 @@ export function Thoughts({ spec, path, text, files, cover, onOpenLink, linkTarge
   const shown = bodyWithoutCover(parts.thoughts, cover && !inLinks ? { ...cover, index: cover.index - parts.links.length } : undefined).trim();
   // A note with mixed line endings is only shown: saving would change lines that weren't touched.
   const separator = lineEnding(text);
+  const jumpRegion = useMemo(
+    () => (scrollToHeading ? locateHeadingInThoughts(text, scrollToHeading.heading, cover) : undefined),
+    [scrollToHeading, text, cover],
+  );
+  const linksJump = jumpRegion === 'links' ? scrollToHeading : undefined;
+  const thoughtsJump = jumpRegion === 'thoughts' ? scrollToHeading : undefined;
 
   const open = (event: MouseEvent) => {
     if (!separator || (event.target as Element).closest('a, button')) return;
@@ -58,7 +89,14 @@ export function Thoughts({ spec, path, text, files, cover, onOpenLink, linkTarge
 
   const above = links && (
     <div className="media-thoughts-links">
-      <NoteMarkdown path={path} body={links} files={files} onOpenLink={onOpenLink} />
+      <NoteMarkdown
+        path={path}
+        body={links}
+        files={files}
+        headings={headings}
+        scrollToHeading={linksJump}
+        onOpenLink={onOpenLink}
+      />
     </div>
   );
 
@@ -67,12 +105,19 @@ export function Thoughts({ spec, path, text, files, cover, onOpenLink, linkTarge
       {editing && separator ? (
         <ThoughtsEditor
           path={path}
+          fullText={text}
+          files={files}
+          headings={headings}
+          scrollToHeading={thoughtsJump}
           initial={parts.thoughts}
           lead={parts.thoughts ? '' : firstThoughtLead(text)}
           separator={separator}
           hint={`What did you think of this ${spec.one}?`}
           linkTargets={linkTargets}
           above={above}
+          onOpenLink={onOpenLink}
+          onHeadingSettled={onHeadingSettled}
+          onOpenConnections={onOpenConnections}
           onSave={onSave}
           onUnsaved={onUnsaved}
           onFlush={onFlush}
@@ -82,16 +127,36 @@ export function Thoughts({ spec, path, text, files, cover, onOpenLink, linkTarge
         <>
           <div className="card-head">
             <p className="tile-label">Thoughts</p>
-            {separator && shown && (
-              <button type="button" className="nav-chip" onClick={() => setEditing(true)} data-testid="thoughts-write">
-                Write
-              </button>
-            )}
+            <span className="media-thoughts-actions">
+              {onOpenConnections && (
+                <button
+                  type="button"
+                  className="nav-chip"
+                  onClick={onOpenConnections}
+                  title="Open Relationships, Backlinks and Neighborhood"
+                  data-testid="media-open-connections"
+                >
+                  Links
+                </button>
+              )}
+              {separator && shown && (
+                <button type="button" className="nav-chip" onClick={() => setEditing(true)} data-testid="thoughts-write">
+                  Write
+                </button>
+              )}
+            </span>
           </div>
           {above}
           {shown ? (
             <div className={separator ? 'media-thoughts-text is-writable' : 'media-thoughts-text'} onClick={open} data-testid="thoughts-text">
-              <NoteMarkdown path={path} body={shown} files={files} onOpenLink={onOpenLink} />
+              <NoteMarkdown
+                path={path}
+                body={shown}
+                files={files}
+                headings={headings}
+                scrollToHeading={thoughtsJump}
+                onOpenLink={onOpenLink}
+              />
             </div>
           ) : (
             separator && (
@@ -127,6 +192,10 @@ const DONE_KEYS = [
 
 interface EditorProps {
   path: string;
+  fullText: string;
+  files: VaultFile[];
+  headings?: HeadingIndex;
+  scrollToHeading?: HeadingJump;
   initial: string;
   /** What a first thought is written after (`firstThoughtLead`); `''` when the note has text. */
   lead: string;
@@ -134,6 +203,9 @@ interface EditorProps {
   hint: string;
   linkTargets: LinkTarget[];
   above: ReactNode;
+  onOpenLink: Props['onOpenLink'];
+  onHeadingSettled?: Props['onHeadingSettled'];
+  onOpenConnections?: Props['onOpenConnections'];
   onSave: Props['onSave'];
   onUnsaved: Props['onUnsaved'];
   onFlush: Props['onFlush'];
@@ -148,19 +220,43 @@ interface EditorProps {
  * What it writes is the end of the note it owns: the text, after the lead a first thought needs.
  * Erased, the text takes its lead with it, and the note is as it was.
  */
-function ThoughtsEditor({ path, initial, lead, separator, hint, linkTargets, above, onSave, onUnsaved, onFlush, onDone }: EditorProps) {
+function ThoughtsEditor({
+  path,
+  fullText,
+  files,
+  headings,
+  scrollToHeading,
+  initial,
+  lead,
+  separator,
+  hint,
+  linkTargets,
+  above,
+  onOpenLink,
+  onHeadingSettled,
+  onOpenConnections,
+  onSave,
+  onUnsaved,
+  onFlush,
+  onDone,
+}: EditorProps) {
   const [owned] = useState(() => (text: string) => (text ? lead + text : ''));
   const [draft, setDraft] = useState(initial);
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
   const saved = useRef(initial);
   const latest = useRef(initial);
+  const fullTextRef = useRef(fullText);
+  const initialHeadings = useRef<readonly NoteHeading[]>(extractHeadings(fullText));
   const queue = useRef(Promise.resolve());
   const failure = useRef<string | undefined>(undefined);
   const mounted = useRef(true);
-  const report = useRef({ onSave, onUnsaved, onDone });
+  const report = useRef({ onSave, onUnsaved, onDone, onHeadingSettled });
   useEffect(() => {
-    report.current = { onSave, onUnsaved, onDone };
-  }, [onSave, onUnsaved, onDone]);
+    fullTextRef.current = fullText;
+  }, [fullText]);
+  useEffect(() => {
+    report.current = { onSave, onUnsaved, onDone, onHeadingSettled };
+  }, [onSave, onUnsaved, onDone, onHeadingSettled]);
   useEffect(() => {
     // Set here too: StrictMode runs this cleanup once before the editor is really gone.
     mounted.current = true;
@@ -168,6 +264,44 @@ function ThoughtsEditor({ path, initial, lead, separator, hint, linkTargets, abo
       mounted.current = false;
     };
   }, []);
+
+  // Register the entire Thoughts draft lifetime so background/agent/rename jobs never collide.
+  const draftHandle = useRef<ReturnType<typeof registerNoteDraft> | undefined>(undefined);
+  useEffect(() => {
+    const handle = registerNoteDraft(path, 'editing');
+    draftHandle.current = handle;
+    return () => {
+      handle.release();
+      if (draftHandle.current === handle) draftHandle.current = undefined;
+    };
+  }, [path]);
+  useEffect(() => {
+    const nextState =
+      state.kind === 'failed'
+        ? 'unsaved'
+        : state.kind === 'saving'
+          ? 'saving'
+          : draft !== saved.current
+            ? 'dirty'
+            : 'editing';
+    draftHandle.current?.update(nextState);
+  }, [state.kind, draft]);
+
+  const settleHeadings = useCallback((): Promise<void> => {
+    if (failure.current !== undefined) return Promise.resolve();
+    const before = initialHeadings.current;
+    const savedFull = composeThoughtsOverlay(fullTextRef.current, saved.current, lead);
+    const after = extractHeadings(savedFull);
+    initialHeadings.current = after;
+    if (
+      before.length === after.length &&
+      before.every((h, i) => h.text === after[i]!.text && h.level === after[i]!.level && h.line === after[i]!.line)
+    ) {
+      return Promise.resolve();
+    }
+    const result = report.current.onHeadingSettled?.(path, before, after);
+    return result ? Promise.resolve(result) : Promise.resolve();
+  }, [path, lead]);
 
   const save = useCallback(() => {
     queue.current = queue.current.then(async () => {
@@ -189,31 +323,50 @@ function ThoughtsEditor({ path, initial, lead, separator, hint, linkTargets, abo
     });
     return queue.current;
   }, [owned]);
-  const unsaved = useCallback(() => (failure.current === undefined ? undefined : path), [path]);
 
+  // Every keystroke reschedules the save, and resets what went wrong only when the user edits again?
+  // No: once a write failed, the file on disk moved and later keystrokes still hold the user's text.
   useEffect(() => {
-    if (draft === saved.current) return;
+    if (draft === saved.current || failure.current !== undefined) return;
     const timer = setTimeout(() => void save(), 600);
     return () => clearTimeout(timer);
   }, [draft, save]);
-  // Leaving the page saves what is left, and a quit right after waits for it.
-  useEffect(() => () => void trackSave(save().then(unsaved)), [save, unsaved]);
-  useEffect(() => flushBeforeClose(() => save().then(unsaved)), [save, unsaved]);
 
-  const change = useCallback((next: string) => {
-    latest.current = next;
-    setDraft(next);
+  const change = useCallback((value: string) => {
+    latest.current = value;
+    setDraft(value);
   }, []);
-  // Done (and "Edit note") go on only once everything written is in the note.
-  const flush = useCallback(() => save().then(() => failure.current === undefined), [save]);
+
+  const flush = useCallback(async () => {
+    await save();
+    if (failure.current === undefined) {
+      await settleHeadings();
+      return true;
+    }
+    return false;
+  }, [save, settleHeadings]);
+
+  // Leaving the page or quitting flushes what is left (or hands it to recovery) and settles headings.
+  useEffect(
+    () => () => {
+      void trackSave(
+        flush().then((ok) => (ok ? undefined : path)),
+        'note',
+        path,
+      );
+    },
+    [flush, path],
+  );
+  useEffect(() => flushBeforeClose(() => flush().then((ok) => (ok ? undefined : path))), [flush, path]);
   useEffect(() => {
     onFlush?.(flush);
     return () => onFlush?.(undefined);
   }, [onFlush, flush]);
+
   const done = useCallback(
     () =>
-      void flush().then((saved) => {
-        if (saved) report.current.onDone();
+      void flush().then((isSaved) => {
+        if (isSaved) report.current.onDone();
       }),
     [flush],
   );
@@ -224,6 +377,17 @@ function ThoughtsEditor({ path, initial, lead, separator, hint, linkTargets, abo
     return () => element?.removeEventListener(DONE, done);
   }, [done]);
 
+  const { headingsFor, resolvePreviewLink } = useMemo(
+    () =>
+      createNoteLinkAdapters({
+        path,
+        files,
+        headings,
+        overlaySelfDoc: (sliceDoc) => composeThoughtsOverlay(fullText, sliceDoc, lead),
+      }),
+    [path, files, headings, fullText, lead],
+  );
+
   const label = { idle: '', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];
   return (
     <>
@@ -233,6 +397,17 @@ function ThoughtsEditor({ path, initial, lead, separator, hint, linkTargets, abo
           <span className="save-state" data-testid="thoughts-state">
             {label}
           </span>
+          {onOpenConnections && (
+            <button
+              type="button"
+              className="nav-chip"
+              onClick={onOpenConnections}
+              title="Open Relationships, Backlinks and Neighborhood"
+              data-testid="media-open-connections"
+            >
+              Links
+            </button>
+          )}
           <button type="button" className="nav-chip is-action" onClick={done} data-testid="thoughts-done">
             Done
           </button>
@@ -245,7 +420,19 @@ function ThoughtsEditor({ path, initial, lead, separator, hint, linkTargets, abo
         </p>
       )}
       <div className="media-thoughts-editor" ref={box}>
-        <Editor live initial={initial} lineSeparator={separator} onChange={change} linkTargets={linkTargets} extensions={DONE_KEYS} placeholder={hint} />
+        <Editor
+          live
+          initial={initial}
+          lineSeparator={separator}
+          onChange={change}
+          linkTargets={linkTargets}
+          headingsFor={headingsFor}
+          resolvePreviewLink={resolvePreviewLink}
+          onOpenWikiLink={(target) => onOpenLink(target, path, true)}
+          scrollToHeading={scrollToHeading}
+          extensions={DONE_KEYS}
+          placeholder={hint}
+        />
       </div>
     </>
   );
