@@ -1,4 +1,5 @@
 import { NoteViewToggle } from '../editor/NoteViewToggle';
+import { SynthesisTrigger } from '../editor/SynthesisIcon';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import type { VaultFile } from '../../lib/api';
@@ -78,6 +79,8 @@ interface Props {
   /** What `[[` offers while writing. */
   linkTargets: LinkTarget[];
   onEdit: () => void;
+  onOpenSynthesis?: () => void;
+  synthesisActive?: boolean;
   onRename?: () => void;
   onOpenLibrary: () => void;
   /** Why the last change didn't reach the note, if it didn't. */
@@ -96,7 +99,7 @@ const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.par
  * is written right there.
  */
 export function MediaPage(props: Props) {
-  const { spec, path, vaultRoot, text, files, headings, texts, scrollToHeading, onHeadingSettled, onOpenConnections, onExternalNoteUpdated, onOpenLink, onSetProperty, onSetMetadata, onRenameInline, onLogActivity, onRemoveActivity, onSaveThoughts, onUnsavedThoughts, linkTargets, onEdit, onOpenLibrary, warning, onCoverSaved, onSaveLists } = props;
+  const { spec, path, vaultRoot, text, files, headings, texts, scrollToHeading, onHeadingSettled, onOpenConnections, onExternalNoteUpdated, onOpenLink, onSetProperty, onSetMetadata, onRenameInline, onLogActivity, onRemoveActivity, onSaveThoughts, onUnsavedThoughts, linkTargets, onEdit, onOpenSynthesis, synthesisActive, onOpenLibrary, warning, onCoverSaved, onSaveLists } = props;
   const resolve = useMemo(() => linkResolver(files), [files]);
   const { properties, body } = useMemo(() => parseNote(text), [text]);
   const entry = useMemo(() => readEntry(path, text, resolve), [path, text, resolve]);
@@ -322,6 +325,7 @@ export function MediaPage(props: Props) {
           <span className="media-path" title="The note">
             {path}
           </span>
+          {onOpenSynthesis && <SynthesisTrigger onClick={onOpenSynthesis} active={synthesisActive} />}
           <NoteViewToggle editing={false} onClick={edit} />
         </nav>
       </header>

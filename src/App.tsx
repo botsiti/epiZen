@@ -2431,6 +2431,10 @@ export function App() {
   );
   const openInlineSynthesis = useCallback(() => {
     if (!plugins.synthesis || !frontNote || !/\.md$/i.test(frontNote)) return;
+    if (synthesisTarget?.path === frontNote && synthesisTarget.editing === editingNote && (texts.get(frontNote) ?? '') === synthesisTarget.anchorText) {
+      setSynthesisTarget(undefined);
+      return;
+    }
     const liveSel = editingNote ? noteEditorRef.current?.getSelection() : undefined;
     const domSel = !editingNote ? window.getSelection()?.toString().trim() : undefined;
     setSynthesisTarget({
@@ -2441,7 +2445,7 @@ export function App() {
       editing: editingNote,
       anchorText: texts.get(frontNote) ?? '',
     });
-  }, [plugins.synthesis, frontNote, editingNote, texts]);
+  }, [plugins.synthesis, frontNote, editingNote, texts, synthesisTarget]);
 
   // Derive active synthesis target so toggling edit mode or external disk changes immediately invalidate stale offsets.
   const activeSynthesisTarget =
@@ -2836,6 +2840,7 @@ export function App() {
                 onOpenLink={openLink}
                 onOpenConnections={() => changeRight({ ...right, open: true, closed: right.closed.filter((id) => id !== 'relationships' && id !== 'backlinks') })}
                 onOpenSynthesis={plugins.synthesis && synthesisSettings.showCornerIcon ? openInlineSynthesis : undefined}
+                synthesisActive={plugins.synthesis && activeSynthesisTarget?.path === view.path}
                 editorRef={noteEditorRef}
                 editing={editingNote}
                 searchLocation={searchJump?.root === status.root && searchJump.path === view.path ? searchJump.location : undefined}

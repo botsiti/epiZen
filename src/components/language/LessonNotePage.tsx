@@ -16,6 +16,7 @@ import {
 import { generateStudyNoteAi, type LanguageAiConfig } from '../../lib/language/ai';
 import { findWikilinks, noteFolder, noteTitle } from '../../lib/links';
 import { NoteViewToggle } from '../editor/NoteViewToggle';
+import { SynthesisTrigger } from '../editor/SynthesisIcon';
 import { NoteTitle } from '../workspace/NoteTitle';
 import { FeedbackRail, HighlightedProse } from './FeedbackRail';
 import { InlineEmphasis } from './inlineText';
@@ -37,6 +38,8 @@ export interface LessonNotePageProps {
   onNoteSaved?: (path: string, text: string) => void;
   onRefreshVault?: () => Promise<void>;
   onEdit: () => void;
+  onOpenSynthesis?: () => void;
+  synthesisActive?: boolean;
   onRename?: () => void;
 }
 
@@ -57,6 +60,8 @@ export function LessonNotePage({
   onOpenNote,
   onNoteSaved,
   onEdit,
+  onOpenSynthesis,
+  synthesisActive,
   onRename,
 }: LessonNotePageProps): JSX.Element | null {
   const folder = cleanLanguageFolder(settings?.folders.english ?? '') || 'English';
@@ -211,7 +216,10 @@ export function LessonNotePage({
               </button>
             )}
           </div>
-          <NoteViewToggle editing={false} onClick={onEdit} />
+          <div className="sn-header-actions">
+            {onOpenSynthesis && <SynthesisTrigger onClick={onOpenSynthesis} active={synthesisActive} />}
+            <NoteViewToggle editing={false} onClick={onEdit} />
+          </div>
         </div>
 
         <div className="sn-title-row">

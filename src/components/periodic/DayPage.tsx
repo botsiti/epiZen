@@ -1,4 +1,5 @@
 import { NoteViewToggle } from '../editor/NoteViewToggle';
+import { SynthesisTrigger } from '../editor/SynthesisIcon';
 import { useAutosave } from '../useAutosave';
 import { PluginAppearance, PluginSurface, usePluginDisplay } from '../workspace/PluginDisplay';
 import { lazy, Suspense, memo, useCallback, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
@@ -147,6 +148,7 @@ export function DayPage({ spec, path, text, actions }: Props) {
             {thoughtRecords && <button type="button" className="nav-chip" onClick={() => setWizard({})} data-testid="hero-record">
               Thought record
             </button>}
+            {actions.onOpenSynthesis && <SynthesisTrigger onClick={actions.onOpenSynthesis} active={actions.synthesisActive} />}
             <NoteViewToggle editing={false} onClick={actions.onEdit} />
           </>
         }

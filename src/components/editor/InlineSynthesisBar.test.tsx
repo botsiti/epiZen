@@ -6,7 +6,7 @@ import { PROPOSE_NOTE_SYNTHESIS_TOOL, type SynthesisPort } from '../../lib/assis
 import { createLinkIndex } from '../../lib/linkIndex';
 import { linkResolver } from '../../lib/links';
 import { createRelationshipIndex } from '../../lib/relationships';
-import { INLINE_SYNTHESIS_SHORTCUT_LABEL, InlineSynthesisBar } from './InlineSynthesisBar';
+import { InlineSynthesisBar } from './InlineSynthesisBar';
 
 const files: VaultFile[] = [
   { path: 'Notes/Core.md', kind: 'note' },
@@ -55,7 +55,7 @@ function makeSuccessPort(): SynthesisPort {
 }
 
 describe('InlineSynthesisBar component', () => {
-  it('shows context metadata, shortcut badge, all 4 wisdom presets, and a calm setup hint when AI is unconfigured', async () => {
+  it('omits eyebrow clutter, uses one expandable context chip, shows all 4 compact modes, and links directly to Synthesis settings when unconfigured', async () => {
     const onOpenSettings = vi.fn();
     const onClose = vi.fn();
     const port: SynthesisPort = {
@@ -76,29 +76,105 @@ describe('InlineSynthesisBar component', () => {
       />,
     );
 
-    expect(screen.getByText(INLINE_SYNTHESIS_SHORTCUT_LABEL)).toBeInTheDocument();
-    expect(screen.getByTestId('synthesis-context-meta')).toHaveTextContent('1 linked note');
-    expect(screen.getByTestId('synthesis-context-meta')).toHaveTextContent('Selection included');
-    expect(screen.getByTestId('synthesis-preset-neighborhood')).toBeInTheDocument();
-    expect(screen.getByTestId('synthesis-preset-distill')).toBeInTheDocument();
-    expect(screen.getByTestId('synthesis-preset-tensions')).toBeInTheDocument();
-    expect(screen.getByTestId('synthesis-preset-evergreen')).toBeInTheDocument();
+    // No noisy eyebrow label; context details start collapsed behind one quiet chip.
+    expect(screen.queryByText(/INLINE SYNTHESIS/i)).toBeNull();
+    expect(screen.queryByTestId('synthesis-context-details')).toBeNull();
+    const chip = screen.getByTestId('synthesis-context-toggle');
+    expect(chip).toHaveAttribute('aria-expanded', 'false');
+    expect(chip).toHaveTextContent('1 linked note');
+
+    // Expanding the chip reveals included sources, selection, and token budget.
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute('aria-expanded', 'true');
+    const details = screen.getByTestId('synthesis-context-details');
+    expect(details).toHaveTextContent(/tokens/i);
+    expect(details).toHaveTextContent('Selection included');
+    expect(details).toHaveTextContent('Systems Thinking');
+
+    expect(screen.getByTestId('synthesis-preset-neighborhood')).toHaveTextContent('Linked notes');
+    expect(screen.getByTestId('synthesis-preset-distill')).toHaveTextContent('Distill');
+    expect(screen.getByTestId('synthesis-preset-tensions')).toHaveTextContent('Tensions');
+    expect(screen.getByTestId('synthesis-preset-evergreen')).toHaveTextContent('Evergreen');
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('synthesis-preset-neighborhood'));
       await flush();
     });
 
-    expect(screen.getByTestId('synthesis-setup-hint')).toHaveTextContent(/Settings/i);
+    expect(screen.getByTestId('synthesis-setup-hint')).toHaveTextContent(/Settings → Synthesis/i);
     expect(screen.queryByTestId('synthesis-preview')).not.toBeInTheDocument();
     expect(port.respond).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByTestId('synthesis-open-settings-btn'));
+    const settingsBtn = screen.getByTestId('synthesis-open-settings-btn');
+    expect(settingsBtn).toHaveTextContent('Open Synthesis settings');
+    fireEvent.click(settingsBtn);
     expect(onClose).toHaveBeenCalled();
     expect(onOpenSettings).toHaveBeenCalled();
   });
 
-  it('shows preview first without silent overwrites and supports Insert, Append, Create Evergreen, Copy, and Discard (Esc)', async () => {
+  it('orders Distill day first on Daily notes and supports serene loading with Cancel', async () => {
+    let rejectPending: ((reason?: unknown) => void) | undefined;
+    const port: SynthesisPort = {
+      connection: vi.fn(() => Promise.resolve({ configured: true })),
+      respond: vi.fn(
+        (_req: unknown, signal?: AbortSignal) =>
+          new Promise((_resolve, reject) => {
+            rejectPending = reject;
+            signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+          }),
+      ),
+    };
+
+    const dailyFiles: VaultFile[] = [{ path: 'Daily/2026-12-25.md', kind: 'note' }];
+    const dailyText = '> [!tldr]\n> Shipped synthesis plugin.\n\n### Captures\n- 10:00 Quiet bulb icon feels calm [captured:: 2026-12-25T10:00:00Z] ^cap-111111111111';
+    const dailyTexts = new Map<string, string>([['Daily/2026-12-25.md', dailyText]]);
+    const dailyResolve = linkResolver(dailyFiles);
+
+    render(
+      <InlineSynthesisBar
+        contextInput={{
+          notePath: 'Daily/2026-12-25.md',
+          noteText: dailyText,
+          files: dailyFiles,
+          texts: dailyTexts,
+          links: createLinkIndex()(dailyTexts, dailyFiles, false, dailyResolve),
+          relationships: createRelationshipIndex()(dailyTexts, dailyFiles, dailyResolve),
+          activePeriod: { period: 'day', date: new Date(2026, 11, 25) },
+          todayIso: '2026-12-25',
+        }}
+        settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'default' }}
+        port={port}
+        canInsertAtCursor={false}
+        onInsertAtCursor={vi.fn()}
+        onAppendSection={vi.fn()}
+        onCreateEvergreen={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const presetButtons = screen.getByRole('group', { name: 'Synthesis modes' }).querySelectorAll('button');
+    expect(presetButtons[0]).toHaveTextContent('Distill day');
+    expect(presetButtons[0]).toHaveAttribute('aria-pressed', 'true');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('synthesis-run-btn'));
+      await flush();
+    });
+
+    expect(screen.getByTestId('synthesis-loading')).toHaveTextContent('Synthesizing…');
+    expect(screen.getByTestId('synthesis-cancel-btn')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('synthesis-cancel-btn'));
+      await flush();
+    });
+
+    expect(screen.queryByTestId('synthesis-loading')).toBeNull();
+    expect(screen.queryByTestId('synthesis-error')).toBeNull();
+    void rejectPending;
+  });
+
+  it('shows preview first without silent overwrites and supports Insert, Append, New note, Copy, and Discard (Esc)', async () => {
     const port = makeSuccessPort();
     const onInsertAtCursor = vi.fn(() => Promise.resolve());
     const onAppendSection = vi.fn(() => Promise.resolve());
@@ -244,11 +320,9 @@ describe('InlineSynthesisBar modal isolation, shortcut suppression & Reading mod
     }
 
     const { rerender } = render(<ShortcutHarness modalOpen={true} />);
-    // Pressing Escape while a top modal is open must NOT close InlineSynthesisBar.
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
 
-    // Closing the modal lets Escape dismiss InlineSynthesisBar; ⌘E stays suppressed while bar is open.
     rerender(<ShortcutHarness modalOpen={false} />);
     fireEvent.keyDown(window, { key: 'e', metaKey: true });
     expect(onEditNote).not.toHaveBeenCalled();
@@ -257,7 +331,7 @@ describe('InlineSynthesisBar modal isolation, shortcut suppression & Reading mod
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('hides Insert at cursor in Reading mode (canInsertAtCursor=false) while keeping Append and Create Evergreen', async () => {
+  it('hides Insert in Reading mode (canInsertAtCursor=false) while keeping Append and New note', async () => {
     const port: SynthesisPort = {
       connection: vi.fn().mockResolvedValue({ configured: true }),
       respond: vi.fn().mockResolvedValue({

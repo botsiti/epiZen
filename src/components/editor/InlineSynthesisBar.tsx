@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   buildSynthesisContext,
   runInlineSynthesis,
@@ -10,6 +10,7 @@ import {
 } from '../../lib/assistant/synthesis';
 import type { AssistantSettings } from '../../lib/assistant/types';
 import { resolveSynthesisPreset, type SynthesisDefaultPreset } from '../../lib/synthesisSettings';
+import { SynthesisIcon } from './SynthesisIcon';
 import './inlineSynthesis.css';
 
 export const INLINE_SYNTHESIS_SHORTCUT_LABEL = '⇧⌘K';
@@ -20,7 +21,7 @@ export interface InlineSynthesisBarProps {
   defaultPreset?: SynthesisDefaultPreset;
   /** Optional custom port for deterministic testing. */
   port?: SynthesisPort;
-  /** True only in active edit mode; in Reading mode "Insert at cursor" is hidden to protect frontmatter. */
+  /** True only in active edit mode; in Reading mode "Insert" is hidden to protect frontmatter. */
   canInsertAtCursor?: boolean;
   onInsertAtCursor: (markdown: string) => Promise<void> | void;
   onAppendSection: (title: string, markdown: string) => Promise<void> | void;
@@ -30,9 +31,9 @@ export interface InlineSynthesisBarProps {
 }
 
 /**
- * Floating dark Liquid Glass Inline Synthesis bar (`⇧⌘K`):
- * preview-first synthesis over the active note's linked neighborhood and periodic reflections
- * with explicit Insert, Append, Create Evergreen note, Copy, and Discard actions.
+ * Floating dark Synthesis panel (`⇧⌘K`):
+ * quiet, preview-first synthesis over the active note, Daily captures/reflections,
+ * and linked neighborhood with explicit Insert, Append, New note, Copy, and Discard actions.
  */
 export const InlineSynthesisBar = memo(function InlineSynthesisBar({
   contextInput,
@@ -46,9 +47,12 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
   onOpenSettings,
   onClose,
 }: InlineSynthesisBarProps) {
+  const isDaily = contextInput.activePeriod?.period === 'day';
+  const contextDetailsId = useId();
   const [selectedPreset, setSelectedPreset] = useState<SynthesisPresetId | undefined>(
     () => resolveSynthesisPreset(defaultPreset, Boolean(contextInput.activePeriod)),
   );
+  const [contextOpen, setContextOpen] = useState(false);
   const [customPrompt, setCustomPrompt] = useState('');
   const [running, setRunning] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -59,10 +63,33 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
   const abortRef = useRef<AbortController | undefined>(undefined);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const orderedPresets = useMemo(() => {
+    if (!isDaily) return SYNTHESIS_PRESETS;
+    const distill = SYNTHESIS_PRESETS.find((item) => item.id === 'distill');
+    const rest = SYNTHESIS_PRESETS.filter((item) => item.id !== 'distill');
+    return distill ? [distill, ...rest] : SYNTHESIS_PRESETS;
+  }, [isDaily]);
+
   const context = useMemo(
     () => buildSynthesisContext({ ...contextInput, preset: selectedPreset }),
     [contextInput, selectedPreset],
   );
+
+  const contextChipLabel = useMemo(() => {
+    const extraCount = Math.max(0, context.includedSources.length - 1);
+    if (extraCount > 0) {
+      if (context.periodicSnippets.length > 0 && context.neighbors.length === 0) {
+        return `${context.periodicSnippets.length} daily ${context.periodicSnippets.length === 1 ? 'note' : 'notes'}`;
+      }
+      if (context.neighbors.length > 0 && context.periodicSnippets.length === 0) {
+        return `${context.neighbors.length} linked ${context.neighbors.length === 1 ? 'note' : 'notes'}`;
+      }
+      return `${context.includedSources.length} sources`;
+    }
+    if (context.selection) return 'Selection';
+    if (isDaily) return 'Today’s note';
+    return 'This note';
+  }, [context.includedSources.length, context.neighbors.length, context.periodicSnippets.length, context.selection, isDaily]);
 
   const cancelInFlight = useCallback(() => {
     abortRef.current?.abort();
@@ -138,16 +165,16 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
   };
 
   const handleRunSubmit = () => {
-    if (running) return;
-    void executeSynthesis(selectedPreset, customPrompt);
+    const presetToRun = selectedPreset ?? (customPrompt.trim() ? undefined : resolveSynthesisPreset(defaultPreset, Boolean(contextInput.activePeriod)));
+    void executeSynthesis(presetToRun, customPrompt);
   };
 
-  const runAction = async (fn: () => Promise<void> | void) => {
+  const runAction = async (action: () => Promise<void> | void) => {
     if (applying) return;
     setApplying(true);
     setError(undefined);
     try {
-      await fn();
+      await action();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -162,63 +189,77 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
       await navigator.clipboard.writeText(preview.markdown);
       setCopied(true);
     } catch {
-      setError('Clipboard access is unavailable.');
+      setError('Couldn’t copy to clipboard.');
     }
   };
 
   return (
-    <div className="inline-synthesis-host" data-testid="inline-synthesis-bar" data-synthesis-bar="true">
-      <section className="inline-synthesis-bar" role="region" aria-label="Inline Synthesis">
+    <div className="inline-synthesis-host" data-synthesis-bar="true" data-testid="inline-synthesis-bar">
+      <section className="inline-synthesis-bar" aria-label="Synthesis">
         <div className="inline-synthesis-head">
           <div className="inline-synthesis-title-group">
-            <span className="inline-synthesis-label">Inline Synthesis</span>
-            <span className="inline-synthesis-note-name" title={context.centerPath}>
-              {context.centerTitle}
+            <span className="inline-synthesis-icon" aria-hidden="true">
+              <SynthesisIcon size={16} />
             </span>
-            <kbd className="inline-synthesis-kbd">{INLINE_SYNTHESIS_SHORTCUT_LABEL}</kbd>
+            <span className="inline-synthesis-note-name">{context.centerTitle}</span>
           </div>
-          <button
-            type="button"
-            className="inline-synthesis-close"
-            aria-label="Discard inline synthesis"
-            onClick={handleDiscard}
-          >
-            ×
-          </button>
-        </div>
-
-        <div className="inline-synthesis-context-meta" data-testid="synthesis-context-meta">
-          <span className="inline-synthesis-badge">
-            {context.neighbors.length} {context.neighbors.length === 1 ? 'linked note' : 'linked notes'}
-          </span>
-          {context.periodicSnippets.length > 0 && (
-            <span className="inline-synthesis-badge">
-              {context.periodicSnippets.length} {context.periodicSnippets.length === 1 ? 'daily reflection' : 'daily reflections'}
-            </span>
-          )}
-          {context.selection && <span className="inline-synthesis-badge">Selection included</span>}
-          <span className="inline-synthesis-badge">
-            ~{context.estimatedTokens} / {context.maxTokens} tokens
-          </span>
-          {context.truncated && <span className="inline-synthesis-badge is-warn">Budget trimmed</span>}
-        </div>
-
-        <div className="inline-synthesis-presets" role="group" aria-label="Synthesis presets">
-          {SYNTHESIS_PRESETS.map((preset) => (
+          <div className="inline-synthesis-head-end">
             <button
-              key={preset.id}
               type="button"
-              className={selectedPreset === preset.id ? 'inline-synthesis-preset is-active' : 'inline-synthesis-preset'}
-              aria-pressed={selectedPreset === preset.id}
-              disabled={running}
-              title={preset.description}
-              onClick={() => handlePresetClick(preset.id)}
-              data-testid={`synthesis-preset-${preset.id}`}
+              className={context.truncated ? 'inline-synthesis-context-chip is-warn' : 'inline-synthesis-context-chip'}
+              aria-expanded={contextOpen}
+              aria-controls={contextDetailsId}
+              onClick={() => setContextOpen((open) => !open)}
+              data-testid="synthesis-context-toggle"
             >
-              {preset.label}
+              <span>{contextChipLabel}</span>
+              <svg
+                className={contextOpen ? 'inline-synthesis-chevron is-open' : 'inline-synthesis-chevron'}
+                aria-hidden="true"
+                width="12"
+                height="12"
+                viewBox="0 0 12 12"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="m3 4.5 3 3 3-3" />
+              </svg>
             </button>
-          ))}
+            <button
+              type="button"
+              className="inline-synthesis-close"
+              aria-label="Close synthesis"
+              title="Close (Esc)"
+              onClick={handleDiscard}
+              data-testid="synthesis-close-btn"
+            >
+              ×
+            </button>
+          </div>
         </div>
+
+        {contextOpen && (
+          <div id={contextDetailsId} className="inline-synthesis-context-drawer" data-testid="synthesis-context-details">
+            <div className="inline-synthesis-context-summary">
+              <span>~{context.estimatedTokens.toLocaleString()} / {context.maxTokens.toLocaleString()} tokens</span>
+              {context.selection && <span>Selection included</span>}
+              {context.truncated && <span className="is-warn">Budget trimmed</span>}
+            </div>
+            <ul className="inline-synthesis-source-list">
+              {context.includedSources.map((source) => (
+                <li key={`${source.path}:${source.relation}`} className="inline-synthesis-source-row">
+                  <span className="inline-synthesis-source-title">{source.title}</span>
+                  <span className="inline-synthesis-source-meta">
+                    {source.relation} · ~{source.tokens}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <div className="inline-synthesis-prompt-row">
           <input
@@ -226,8 +267,8 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
             type="text"
             autoFocus
             className="inline-synthesis-input"
-            aria-label="Custom synthesis prompt"
-            placeholder="Ask a question or guide the synthesis (optional)…"
+            aria-label="Synthesis prompt"
+            placeholder={isDaily ? 'Ask about today’s captures, summary, or links…' : 'Ask a question or guide synthesis…'}
             value={customPrompt}
             onChange={(event) => setCustomPrompt(event.target.value)}
             onKeyDown={(event) => {
@@ -262,10 +303,30 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
           )}
         </div>
 
+        <div className="inline-synthesis-presets" role="group" aria-label="Synthesis modes">
+          {orderedPresets.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              className={selectedPreset === preset.id ? 'inline-synthesis-preset is-active' : 'inline-synthesis-preset'}
+              aria-pressed={selectedPreset === preset.id}
+              disabled={running}
+              title={preset.description}
+              onClick={() => handlePresetClick(preset.id)}
+              data-testid={`synthesis-preset-${preset.id}`}
+            >
+              {isDaily && preset.dailyLabel ? preset.dailyLabel : preset.shortLabel}
+            </button>
+          ))}
+        </div>
+
         {running && (
-          <p className="inline-synthesis-context-meta" role="status" data-testid="synthesis-loading">
-            Synthesizing context…
-          </p>
+          <div className="inline-synthesis-loading" role="status" aria-live="polite" data-testid="synthesis-loading">
+            <div className="inline-synthesis-progress" aria-hidden="true">
+              <span className="inline-synthesis-progress-bar" />
+            </div>
+            <span>Synthesizing…</span>
+          </div>
         )}
 
         {setupHint && (
@@ -281,7 +342,7 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
                 }}
                 data-testid="synthesis-open-settings-btn"
               >
-                Open Settings
+                Open Synthesis settings
               </button>
             )}
           </div>
@@ -311,7 +372,7 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
                   onClick={() => void runAction(() => onInsertAtCursor(preview.markdown))}
                   data-testid="synthesis-action-insert"
                 >
-                  Insert at cursor
+                  Insert
                 </button>
               )}
               <button
@@ -321,7 +382,7 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
                 onClick={() => void runAction(() => onAppendSection(preview.title, preview.markdown))}
                 data-testid="synthesis-action-append"
               >
-                Append section
+                Append
               </button>
               <button
                 type="button"
@@ -330,7 +391,7 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
                 onClick={() => void runAction(() => onCreateEvergreen(preview.title, preview.markdown))}
                 data-testid="synthesis-action-create-evergreen"
               >
-                Create Evergreen note
+                New note
               </button>
               <button
                 type="button"
@@ -343,7 +404,7 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
               </button>
               <button
                 type="button"
-                className="inline-synthesis-btn is-quiet"
+                className="inline-synthesis-btn is-quiet is-trailing"
                 disabled={applying}
                 onClick={handleDiscard}
                 data-testid="synthesis-action-discard"

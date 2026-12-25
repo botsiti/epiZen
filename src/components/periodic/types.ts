@@ -74,6 +74,9 @@ export interface PeriodicActions {
   onOpenPeriod: (period: Period, date: Date) => void;
   onOpenNote: (path: string) => void;
   onEdit: () => void;
+  /** Quiet trigger for Synthesis (⇧⌘K), undefined when plugin or corner icon is off. */
+  onOpenSynthesis?: () => void;
+  synthesisActive?: boolean;
   /** Ticks or unticks the task or habit on that line, if it is still as it was shown. */
   onToggle: (task: DayTask) => void;
   onMeasureHabit?: (date: Date, habit: Habit, expected: number | undefined, value: number) => Promise<void>;

@@ -11,6 +11,7 @@ import {
   type StudyNoteQuickCheck,
 } from '../../lib/language';
 import { NoteViewToggle } from '../editor/NoteViewToggle';
+import { SynthesisTrigger } from '../editor/SynthesisIcon';
 import { NoteMarkdown } from '../NoteMarkdown';
 import { NoteTitle } from '../workspace/NoteTitle';
 import { InlineEmphasis } from './inlineText';
@@ -339,6 +340,8 @@ export interface StudyNotePageProps {
   files: VaultFile[];
   onOpenLink: (target: string, fromPath: string, newTab?: boolean) => void;
   onEdit: () => void;
+  onOpenSynthesis?: () => void;
+  synthesisActive?: boolean;
   onRename?: () => void;
 }
 
@@ -353,6 +356,8 @@ export function StudyNotePage({
   files,
   onOpenLink,
   onEdit,
+  onOpenSynthesis,
+  synthesisActive,
   onRename,
 }: StudyNotePageProps): JSX.Element | null {
   const doc = useMemo(() => parseStudyNoteDocument(text, path), [text, path]);
@@ -376,7 +381,10 @@ export function StudyNotePage({
               <span className="sn-date faint">Updated {doc.lastReviewed}</span>
             )}
           </div>
-          <NoteViewToggle editing={false} onClick={onEdit} />
+          <div className="sn-header-actions">
+            {onOpenSynthesis && <SynthesisTrigger onClick={onOpenSynthesis} active={synthesisActive} />}
+            <NoteViewToggle editing={false} onClick={onEdit} />
+          </div>
         </div>
 
         <div className="sn-title-row">
