@@ -17,6 +17,7 @@ import {
   type GfmTableData,
   type TableAlignment,
 } from '../../lib/gfmTables';
+import { previewIndexField } from './previewIndex';
 import './liveTables.css';
 
 export interface TableCellFocus {
@@ -697,8 +698,8 @@ class TableWidget extends WidgetType {
 }
 
 function buildTableDecorations(state: EditorState, focus: SequencedFocus | null): DecorationSet {
-  const doc = state.doc.toString();
-  const tables = findGfmTables(doc);
+  const index = state.field(previewIndexField, false);
+  const tables = index ? index.tables : findGfmTables(state.doc.toString());
   if (tables.length === 0) return Decoration.none;
 
   const readOnly = isEditorReadOnly(state);
@@ -729,6 +730,10 @@ export const tablePreviewField = StateField.define<TableFieldState>({
     let seq = value.seq;
     let focusChanged = false;
 
+    if (focus && tr.docChanged) {
+      focus = { ...focus, from: tr.changes.mapPos(focus.from, 1) };
+    }
+
     for (const effect of tr.effects) {
       if (effect.is(focusTableCell)) {
         seq += 1;
@@ -738,7 +743,8 @@ export const tablePreviewField = StateField.define<TableFieldState>({
     }
 
     const readOnlyChanged = isEditorReadOnly(tr.startState) !== isEditorReadOnly(tr.state);
-    if (tr.docChanged || focusChanged || readOnlyChanged) {
+    const indexChanged = tr.startState.field(previewIndexField, false) !== tr.state.field(previewIndexField, false);
+    if (tr.docChanged || focusChanged || readOnlyChanged || indexChanged) {
       return {
         decorations: buildTableDecorations(tr.state, focus),
         focus,
