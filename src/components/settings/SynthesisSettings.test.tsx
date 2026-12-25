@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { assistantConnection, setAssistantKey } from '../../lib/api';
+import { assistantConnection, assistantModels, setAssistantKey } from '../../lib/api';
 import { DEFAULT_ASSISTANT, reviewPreferencesPatch, vaultReviewSettings, type AssistantSettings } from '../../lib/assistant/types';
 import { DEFAULT_PERIODIC, DEFAULT_PERIODIC_FEATURES } from '../../lib/periodic';
 import { ALL_PLUGINS, DEFAULT_SYNTHESIS_SETTINGS } from '../../lib/plugins';
@@ -13,6 +13,7 @@ vi.mock('../../lib/api', async (importOriginal) => {
   return {
     ...actual,
     assistantConnection: vi.fn(),
+    assistantModels: vi.fn(),
     setAssistantKey: vi.fn(),
   };
 });
@@ -21,6 +22,16 @@ describe('Settings → Synthesis Core Plugin', () => {
   it('configures AI provider in sync with vaultReviewSettings and autosaves per-vault synthesis preferences', async () => {
     const user = userEvent.setup();
     vi.mocked(assistantConnection).mockResolvedValue({ configured: true });
+    vi.mocked(assistantModels).mockResolvedValue({
+      provider: 'openai',
+      source: 'curated',
+      models: [
+        { id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' },
+        { id: 'gpt-6.2-sol', label: 'gpt-6.2-sol' },
+        { id: 'gpt-6.3-astra', label: 'gpt-6.3-astra' },
+      ],
+      stale: false,
+    });
     vi.mocked(setAssistantKey).mockResolvedValue({ configured: true });
 
     let persistedSettings = { vaults: { demo: { complete: true } } };
@@ -50,9 +61,8 @@ describe('Settings → Synthesis Core Plugin', () => {
     // Configure OpenAI provider, model, reasoning effort, and API key.
     await user.click(screen.getByTestId('synthesis-provider-select'));
     await user.click(screen.getByRole('option', { name: 'OpenAI API' }));
-    const modelInput = screen.getByTestId('synthesis-model-input');
-    await user.clear(modelInput);
-    await user.type(modelInput, 'gpt-6.1-sol');
+    await user.click(screen.getByTestId('synthesis-model-select'));
+    await user.click(screen.getByRole('option', { name: 'gpt-6.2-sol' }));
     await user.click(screen.getByTestId('synthesis-effort-select'));
     await user.click(screen.getByRole('option', { name: 'High' }));
     await user.type(screen.getByTestId('synthesis-api-key-input'), 'sk-test-secret');
@@ -63,14 +73,14 @@ describe('Settings → Synthesis Core Plugin', () => {
     expect(onSaveAssistant).toHaveBeenCalledWith(expect.objectContaining({
       enabled: true,
       provider: 'openai',
-      model: 'gpt-6.1-sol',
+      model: 'gpt-6.2-sol',
       effort: 'high',
     }));
     // Underlying vaultReviewSettings stays cleanly in sync (shared with Language review).
     expect(vaultReviewSettings(persistedSettings, 'demo')).toMatchObject({
       enabled: true,
       provider: 'openai',
-      model: 'gpt-6.1-sol',
+      model: 'gpt-6.2-sol',
       effort: 'high',
     });
     expect(screen.getByText('AI provider settings saved.')).toBeVisible();
@@ -122,5 +132,85 @@ describe('Settings → Synthesis Core Plugin', () => {
       await flushAll();
     });
     expect(onSave.mock.lastCall?.[0]?.plugins?.synthesis).toBe(true);
+  });
+
+  it('preserves saved legacy models, supports Custom model entry, marks stale Codex cache, and ignores stale provider responses', async () => {
+    const user = userEvent.setup();
+    vi.mocked(assistantConnection).mockResolvedValue({ configured: true });
+
+    let resolveCodex!: (value: Awaited<ReturnType<typeof assistantModels>>) => void;
+    const codexPromise = new Promise<Awaited<ReturnType<typeof assistantModels>>>((resolve) => {
+      resolveCodex = resolve;
+    });
+    vi.mocked(assistantModels).mockImplementation((provider) => {
+      if (provider === 'codex') return codexPromise;
+      return Promise.resolve({
+        provider: 'openai',
+        source: 'curated',
+        models: [{ id: 'gpt-6.3-astra', label: 'gpt-6.3-astra' }],
+        stale: false,
+      });
+    });
+
+    const onSaveAssistant = vi.fn().mockResolvedValue(undefined);
+    render(
+      <SettingsScreen
+        initialSection="synthesis"
+        plugins={ALL_PLUGINS}
+        synthesis={DEFAULT_SYNTHESIS_SETTINGS}
+        synthesisAssistant={{
+          value: { ...DEFAULT_ASSISTANT, enabled: true, provider: 'codex', model: 'legacy-saved-model' },
+          onSave: onSaveAssistant,
+        }}
+        periodic={DEFAULT_PERIODIC}
+        features={DEFAULT_PERIODIC_FEATURES}
+        birthDate=""
+        podcasts={{ artwork: 'show' }}
+        folders={[]}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    // Saved unknown/legacy model stays selected without overwriting
+    const modelSelect = screen.getByTestId('synthesis-model-select');
+    expect(modelSelect).toHaveAttribute('data-value', 'legacy-saved-model');
+
+    // Switch quickly to OpenAI before Codex IPC resolves; stale Codex response must not overwrite OpenAI options
+    await user.click(screen.getByTestId('synthesis-provider-select'));
+    await user.click(screen.getByRole('option', { name: 'OpenAI API' }));
+    await act(async () => {
+      resolveCodex({
+        provider: 'codex',
+        source: 'codex-cache',
+        models: [{ id: 'codex-only-model', label: 'Codex Only' }],
+        cacheAgeSeconds: 900_000,
+        stale: true,
+      });
+      await Promise.resolve();
+    });
+
+    await user.click(modelSelect);
+    expect(screen.queryByRole('option', { name: 'Codex Only' })).toBeNull();
+    expect(screen.getByRole('option', { name: 'gpt-6.3-astra' })).toBeVisible();
+
+    // Pick Custom model and enter a custom slug
+    await user.click(screen.getByRole('option', { name: 'Custom model…' }));
+    const customInput = screen.getByTestId('synthesis-model-input');
+    await user.clear(customInput);
+    await user.type(customInput, 'gpt-custom-9');
+    await user.click(screen.getByTestId('synthesis-save-provider'));
+    expect(onSaveAssistant).toHaveBeenCalledWith(expect.objectContaining({ provider: 'openai', model: 'gpt-custom-9' }));
+
+    // Switch back to Codex: stale cache displays subtle note
+    vi.mocked(assistantModels).mockResolvedValueOnce({
+      provider: 'codex',
+      source: 'codex-cache',
+      models: [{ id: 'codex-cached-1', label: 'Codex Cached 1' }],
+      cacheAgeSeconds: 900_000,
+      stale: true,
+    });
+    await user.click(screen.getByTestId('synthesis-provider-select'));
+    await user.click(screen.getByRole('option', { name: 'ChatGPT via Codex CLI' }));
+    expect(await screen.findByTestId('assistant-model-cache-note')).toHaveTextContent('From Codex’s local cache');
   });
 });

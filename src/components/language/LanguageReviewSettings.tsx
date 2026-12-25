@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { assistantConnection, setAssistantKey } from '../../lib/api';
+import { isValidModelId } from '../../lib/assistant/models';
 import type { AssistantSettings } from '../../lib/assistant/types';
 import { Select } from '../Select';
+import { AssistantModelPicker } from '../settings/AssistantModelPicker';
 import { VoicePreferences } from './VoicePreferences';
 
 interface Props {
@@ -28,7 +30,7 @@ export function LanguageReviewSettings({ value, onSave }: Props) {
     try {
       if (provider === 'offline') await onSave({ ...value, enabled: false });
       else {
-        if (!/^[\w.-]{1,128}$/.test(model.trim())) throw new Error('Enter a valid model name.');
+        if (!isValidModelId(model)) throw new Error('Enter a valid model name.');
         if (provider === 'openai' && key.trim()) { await setAssistantKey(key.trim()); setKey(''); }
         const connection = await assistantConnection(provider === 'openai' ? 'openai' : 'codex');
         if (!connection.configured) throw new Error(provider === 'openai' ? 'Enter an OpenAI API key.' : 'Sign in using codex login on this Mac.');
@@ -55,7 +57,14 @@ export function LanguageReviewSettings({ value, onSave }: Props) {
       /></label>
       {provider !== 'offline' && <>
         <p>Requested evaluations send the exercise, submission and relevant study context to the selected provider.</p>
-        <label>Model<input value={model} onChange={event => { setModel(event.target.value); setStatus(''); }} /></label>
+        <AssistantModelPicker
+          provider={provider === 'openai' ? 'openai' : 'codex'}
+          value={model}
+          ariaLabel="Review model"
+          selectTestId="language-review-model-select"
+          inputTestId="language-review-model-input"
+          onChange={(next) => { setModel(next); setStatus(''); setError(''); }}
+        />
       </>}
       {provider === 'openai' && <label>OpenAI API key · billed separately
         <input type="password" autoComplete="off" placeholder="Use the saved key or paste a replacement"

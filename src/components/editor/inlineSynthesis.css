@@ -56,6 +56,17 @@
   align-items: center;
   gap: var(--space-1);
   flex: none;
+  min-width: 0;
+}
+
+.inline-synthesis-model-select {
+  max-width: 176px;
+  color: var(--text-muted);
+}
+
+.inline-synthesis-model-select:hover:not(:disabled),
+.inline-synthesis-model-select[aria-expanded='true'] {
+  color: var(--text);
 }
 
 .inline-synthesis-context-chip {

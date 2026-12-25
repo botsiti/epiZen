@@ -10,6 +10,8 @@ import {
 } from '../../lib/assistant/synthesis';
 import type { AssistantSettings } from '../../lib/assistant/types';
 import { resolveSynthesisPreset, type SynthesisDefaultPreset } from '../../lib/synthesisSettings';
+import { Select, type SelectOption } from '../Select';
+import { useAssistantModels } from '../useAssistantModels';
 import { SynthesisIcon } from './SynthesisIcon';
 import './inlineSynthesis.css';
 
@@ -62,6 +64,26 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
   const [preview, setPreview] = useState<SynthesisOutput | undefined>();
   const abortRef = useRef<AbortController | undefined>(undefined);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // Panel-only model override: resets automatically on close (unmount), note/vault change, or provider/default change.
+  const overrideScope = `${settings.provider}\0${contextInput.notePath}\0${settings.model}`;
+  const [overrideState, setOverrideState] = useState<{ scope: string; model: string }>({
+    scope: overrideScope,
+    model: '',
+  });
+  const modelOverride = overrideState.scope === overrideScope ? overrideState.model : '';
+  const effectiveModel = modelOverride || settings.model;
+
+  const modelCatalog = useAssistantModels(settings.enabled ? settings.provider : 'offline');
+  const modelOptions = useMemo<SelectOption[]>(() => {
+    const items: SelectOption[] = [{ value: '', label: `${settings.model} (default)` }];
+    for (const entry of modelCatalog?.models ?? []) {
+      if (entry.id !== settings.model) {
+        items.push({ value: entry.id, label: entry.label });
+      }
+    }
+    return items;
+  }, [modelCatalog, settings.model]);
 
   const orderedPresets = useMemo(() => {
     if (!isDaily) return SYNTHESIS_PRESETS;
@@ -128,13 +150,14 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
       setCopied(false);
 
       const activeContext = preset === selectedPreset ? context : buildSynthesisContext({ ...contextInput, preset });
+      const effectiveSettings = effectiveModel === settings.model ? settings : { ...settings, model: effectiveModel };
       try {
         const result = await runInlineSynthesis(
           {
             context: activeContext,
             preset,
             customPrompt: promptText,
-            settings,
+            settings: effectiveSettings,
             signal: controller.signal,
           },
           port,
@@ -156,7 +179,7 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
         }
       }
     },
-    [cancelInFlight, context, contextInput, port, selectedPreset, settings],
+    [cancelInFlight, context, contextInput, effectiveModel, port, selectedPreset, settings],
   );
 
   const handlePresetClick = (presetId: SynthesisPresetId) => {
@@ -204,6 +227,19 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
             <span className="inline-synthesis-note-name">{context.centerTitle}</span>
           </div>
           <div className="inline-synthesis-head-end">
+            {settings.enabled && (
+              <Select
+                compact
+                align="end"
+                className="inline-synthesis-model-select"
+                aria-label="Model for this Synthesis panel"
+                data-testid="synthesis-inline-model-select"
+                disabled={running || applying}
+                value={modelOverride}
+                options={modelOptions}
+                onChange={(next) => setOverrideState({ scope: overrideScope, model: next })}
+              />
+            )}
             <button
               type="button"
               className={context.truncated ? 'inline-synthesis-context-chip is-warn' : 'inline-synthesis-context-chip'}
