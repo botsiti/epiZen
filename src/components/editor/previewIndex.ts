@@ -1,6 +1,6 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
-import { Facet, StateEffect, StateField, type EditorState, type Text } from '@codemirror/state';
+import { Facet, StateEffect, StateField, type ChangeDesc, type EditorState, type Text, type Transaction } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 import { frontmatterHeader, parseNote, type Properties } from '../../lib/frontmatter';
 import { findGfmTables, type GfmTable } from '../../lib/gfmTables';
@@ -187,7 +187,10 @@ export interface ImageEmbedBlock {
   kind: 'imageEmbed';
   from: number;
   to: number;
+  syntax: 'wiki' | 'markdown';
   rawInner: string;
+  alt?: string;
+  url?: string;
 }
 
 export type OwnedBlock =
@@ -220,6 +223,8 @@ export interface PreviewIndex {
   bodyTreeOffset: number;
   /** Diagnostic counter incremented each time a full index rebuild runs. */
   rebuilds: number;
+  /** Diagnostic counter incremented each time a localized incremental window update runs. */
+  incrementalUpdates: number;
 }
 
 // Bounded LRU cache for validated YAML frontmatter headers so body edits never re-parse YAML.
@@ -455,6 +460,78 @@ export function findOwnedBlockAt(blocks: readonly OwnedBlock[], pos: number): Ow
   return undefined;
 }
 
+/**
+ * Find indices `[start, end)` of owned blocks overlapping `[from, to]` (inclusive of boundaries)
+ * in O(log N) time via binary search.
+ */
+export function findOverlappingBlockRange(
+  blocks: readonly OwnedBlock[],
+  from: number,
+  to: number,
+): { start: number; end: number } {
+  const n = blocks.length;
+  if (n === 0) return { start: 0, end: 0 };
+
+  // Find first block with `block.to >= from`.
+  let lo = 0;
+  let hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (blocks[mid]!.to < from) lo = mid + 1;
+    else hi = mid;
+  }
+  const start = lo;
+
+  // Find first block with `block.from > to`.
+  lo = start;
+  hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (blocks[mid]!.from <= to) lo = mid + 1;
+    else hi = mid;
+  }
+  return { start, end: lo };
+}
+
+/**
+ * Compute a canonical key of active owned-block indices matching `kindFilter` in O(log N)
+ * so selection-only moves outside rich blocks skip full DecorationSet rebuilds completely.
+ */
+export function computeActiveBlockKey(
+  state: EditorState,
+  index: PreviewIndex,
+  kindFilter: (kind: OwnedBlock['kind']) => boolean,
+): string {
+  const untouched = state.field(initialCaretUntouchedField, false) ?? false;
+  if (
+    untouched &&
+    state.selection.ranges.length === 1 &&
+    state.selection.main.empty &&
+    state.selection.main.head === 0
+  ) {
+    return '';
+  }
+
+  let key = '';
+  const seen = new Set<number>();
+  for (const range of state.selection.ranges) {
+    const { start, end } = findOverlappingBlockRange(index.blocks, range.from, range.to);
+    for (let i = start; i < end; i += 1) {
+      if (seen.has(i)) continue;
+      const block = index.blocks[i]!;
+      if (!kindFilter(block.kind)) continue;
+      if (range.empty) {
+        if (range.head < block.from || range.head > block.to) continue;
+      } else {
+        if (!(range.from < block.to && range.to > block.from)) continue;
+      }
+      seen.add(i);
+      key += key ? `,${i}` : `${i}`;
+    }
+  }
+  return key;
+}
+
 function hasDerailedFrontmatterTree(tree: Tree, bodyStart: number): boolean {
   let derailed = false;
   tree.iterate({
@@ -516,7 +593,7 @@ export function getCachedGfmTables(doc: Text, allowFrontmatter: boolean): GfmTab
 // Weak cache of body re-parses when YAML contains fence-like text.
 const bodyTreeCache = new WeakMap<Text, { bodyStart: number; tree: Tree }>();
 
-export function buildPreviewIndex(state: EditorState, prevRebuilds = 0): PreviewIndex {
+export function buildPreviewIndex(state: EditorState, prevRebuilds = 0, prevIncremental = 0): PreviewIndex {
   const config = state.facet(previewConfigFacet);
   const allowFrontmatter = config.documentMode === 'note';
   const doc = state.doc;
@@ -673,7 +750,7 @@ export function buildPreviewIndex(state: EditorState, prevRebuilds = 0): Preview
             }
           }
         }
-        // Standalone wiki-embed paragraph (e.g. `![[image.png|240]]`) outside blockquotes.
+        // Standalone wiki-embed (`![[image.png|240]]`) or Markdown image (`![alt](url)`) paragraph outside blockquotes.
         const parent = node.node.parent;
         if (parent && parent.name === 'Document') {
           const first = node.node.firstChild;
@@ -687,7 +764,31 @@ export function buildPreviewIndex(state: EditorState, prevRebuilds = 0): Preview
                 kind: 'imageEmbed',
                 from,
                 to,
+                syntax: 'wiki',
                 rawInner: doc.sliceString(embedFrom + 3, embedTo - 2),
+              });
+            }
+          } else if (first && first.name === 'Image' && !first.nextSibling) {
+            const imgFrom = first.from + treeOffset;
+            const imgTo = first.to + treeOffset;
+            const paraText = doc.sliceString(from, to).trim();
+            const imgText = doc.sliceString(imgFrom, imgTo);
+            if (paraText === imgText) {
+              const urlNode = first.getChild('URL');
+              const url = urlNode ? doc.sliceString(urlNode.from + treeOffset, urlNode.to + treeOffset) : '';
+              const marks = first.getChildren('LinkMark');
+              const closeBracket = marks[1];
+              const alt = closeBracket
+                ? doc.sliceString(imgFrom + 2, closeBracket.from + treeOffset)
+                : '';
+              candidateImageEmbeds.push({
+                kind: 'imageEmbed',
+                from,
+                to,
+                syntax: 'markdown',
+                rawInner: imgText,
+                alt,
+                url,
               });
             }
           }
@@ -764,6 +865,328 @@ export function buildPreviewIndex(state: EditorState, prevRebuilds = 0): Preview
     bodyTree,
     bodyTreeOffset: treeOffset,
     rebuilds: prevRebuilds + 1,
+    incrementalUpdates: prevIncremental,
+  };
+}
+
+const STRUCTURAL_CHANGE_RE = /(?:```|~~~|<!--|-->|%%|\]:|^---[ \t]*$)/m;
+
+function mapOwnedBlock(block: OwnedBlock, changes: ChangeDesc, doc: Text): OwnedBlock {
+  const from = changes.mapPos(block.from, 1);
+  const to = changes.mapPos(block.to, -1);
+  switch (block.kind) {
+    case 'frontmatter':
+      return {
+        ...block,
+        from,
+        to,
+        bodyStart: changes.mapPos(block.bodyStart, 1),
+      };
+    case 'callout':
+      return {
+        ...block,
+        from,
+        to,
+        markerFrom: changes.mapPos(block.markerFrom, 1),
+        markerTo: changes.mapPos(block.markerTo, -1),
+        titleFrom: changes.mapPos(block.titleFrom, 1),
+        titleTo: changes.mapPos(block.titleTo, -1),
+      };
+    case 'mermaid':
+      return {
+        ...block,
+        from,
+        to,
+        codeFrom: changes.mapPos(block.codeFrom, 1),
+        codeTo: changes.mapPos(block.codeTo, -1),
+      };
+    case 'codeBlock':
+      return {
+        ...block,
+        from,
+        to,
+        codeFrom: changes.mapPos(block.codeFrom, 1),
+        codeTo: changes.mapPos(block.codeTo, -1),
+      };
+    case 'table': {
+      const startLine = doc.lineAt(Math.min(from, doc.length)).number - 1;
+      const endLine = doc.lineAt(Math.min(to, doc.length)).number - 1;
+      return {
+        kind: 'table',
+        from,
+        to,
+        table: { ...block.table, from, to, startLine, endLine },
+      };
+    }
+    case 'horizontalRule':
+      return { kind: 'horizontalRule', from, to };
+    case 'imageEmbed':
+      return { ...block, from, to };
+  }
+}
+
+/**
+ * Attempt an O(touched window + log N) incremental index update on localized edits in large notes.
+ * Maps untouched prefix/suffix blocks through `tr.changes` and re-classifies only the stabilized
+ * dirty container window. Falls back to full `buildPreviewIndex` for structural/frontmatter edits.
+ */
+function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex | null {
+  const state = tr.state;
+  const doc = state.doc;
+  // For small documents, a full rebuild is already sub-millisecond.
+  if (doc.lines < 80 || prev.bodyTree) return null;
+
+  const fmEnd = prev.frontmatter ? prev.frontmatter.bodyStart : (tr.startState.doc.line(1).to + 1);
+  let dirtyFrom = doc.length;
+  let dirtyTo = 0;
+  let structural = false;
+
+  tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
+    if (structural) return;
+    if (fromA < fmEnd || fromB < fmEnd) {
+      structural = true;
+      return;
+    }
+    const oldSlice = tr.startState.doc.sliceString(fromA, toA);
+    const newSlice = inserted.toString();
+    if (STRUCTURAL_CHANGE_RE.test(oldSlice) || STRUCTURAL_CHANGE_RE.test(newSlice)) {
+      structural = true;
+      return;
+    }
+    if (fromB < dirtyFrom) dirtyFrom = fromB;
+    if (toB > dirtyTo) dirtyTo = toB;
+  });
+
+  if (structural || dirtyFrom > dirtyTo) return null;
+
+  // Expand window outward to blank-line container boundaries around the edit.
+  const bodyStart = prev.frontmatter ? prev.frontmatter.bodyStart : 0;
+  let startLine = Math.max(1, doc.lineAt(Math.max(bodyStart, dirtyFrom)).number - 1);
+  let endLine = Math.min(doc.lines, doc.lineAt(Math.min(doc.length, dirtyTo)).number + 1);
+  while (startLine > 1 && doc.line(startLine).from > bodyStart && doc.line(startLine).text.trim().length > 0) {
+    startLine -= 1;
+  }
+  while (endLine < doc.lines && doc.line(endLine).text.trim().length > 0) {
+    endLine += 1;
+  }
+
+  let winFrom = Math.max(bodyStart, doc.line(startLine).from);
+  let winTo = doc.line(endLine).to;
+
+  // Expand window until no mapped previous block or excluded range straddles `[winFrom, winTo]`.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const b of prev.blocks) {
+      if (b.kind === 'frontmatter') continue;
+      const mFrom = tr.changes.mapPos(b.from, 1);
+      const mTo = tr.changes.mapPos(b.to, -1);
+      if (mTo >= winFrom && mFrom <= winTo) {
+        if (mFrom < winFrom) {
+          winFrom = Math.max(bodyStart, mFrom);
+          changed = true;
+        }
+        if (mTo > winTo) {
+          winTo = Math.min(doc.length, mTo);
+          changed = true;
+        }
+      }
+    }
+    for (const ex of prev.excludedRanges) {
+      if (prev.frontmatter && ex.to <= prev.frontmatter.to) continue;
+      const mFrom = tr.changes.mapPos(ex.from, 1);
+      const mTo = tr.changes.mapPos(ex.to, -1);
+      if (mTo >= winFrom && mFrom <= winTo) {
+        if (mFrom < winFrom) {
+          winFrom = Math.max(bodyStart, mFrom);
+          changed = true;
+        }
+        if (mTo > winTo) {
+          winTo = Math.min(doc.length, mTo);
+          changed = true;
+        }
+      }
+    }
+  }
+
+  // Align stabilized window to full line boundaries.
+  winFrom = Math.max(bodyStart, doc.lineAt(winFrom).from);
+  winTo = doc.lineAt(Math.min(doc.length, winTo)).to;
+
+  // Check if any structural token exists on the boundary lines (safety net).
+  const tree = syntaxTree(state);
+  if (tree.length < winTo) return null;
+
+  // Re-classify ONLY `[winFrom, winTo]` using CM's incremental syntaxTree.
+  const winExcluded: Span[] = [];
+  const winCallouts: CalloutBlock[] = [];
+  const winMermaids: MermaidBlock[] = [];
+  const winCodeBlocks: CodeBlockInfo[] = [];
+  const winRules: HorizontalRuleBlock[] = [];
+  const winEmbeds: ImageEmbedBlock[] = [];
+  const winCommentOnly: Span[] = [];
+
+  tree.iterate({
+    from: winFrom,
+    to: winTo,
+    enter(node) {
+      if (node.name === 'Document') return;
+      if (node.from < winFrom || node.to > winTo) {
+        // Container straddling window unexpectedly -> let caller fall back cleanly if needed.
+        if (node.name === 'Blockquote' || node.name === 'FencedCode' || node.name === 'CodeBlock' || node.name === 'CommentBlock') {
+          return false;
+        }
+        return;
+      }
+      const { from, to, name } = node;
+      if (name === 'CommentBlock' || name === 'Comment') {
+        winExcluded.push({ from, to });
+        winCommentOnly.push({ from, to });
+        return false;
+      }
+      if (name === 'Blockquote') {
+        const callout = detectCallout(doc, node.node, 0);
+        if (callout) {
+          winCallouts.push(callout);
+          return false;
+        }
+        return;
+      }
+      if (name === 'FencedCode') {
+        winExcluded.push({ from, to });
+        const info = node.node.getChild('CodeInfo');
+        const lang = info ? doc.sliceString(info.from, info.to).trim() : '';
+        const textNode = node.node.getChild('CodeText');
+        const codeFrom = textNode ? textNode.from : from;
+        const codeTo = textNode ? textNode.to : from;
+        if (lang && isMermaidLanguage(lang)) {
+          winMermaids.push({
+            kind: 'mermaid',
+            from,
+            to,
+            codeFrom,
+            codeTo,
+            source: textNode ? doc.sliceString(codeFrom, codeTo) : '',
+          });
+        } else {
+          winCodeBlocks.push({ kind: 'codeBlock', from, to, fenced: true, language: lang, codeFrom, codeTo });
+        }
+        return false;
+      }
+      if (name === 'CodeBlock') {
+        winExcluded.push({ from, to });
+        winCodeBlocks.push({ kind: 'codeBlock', from, to, fenced: false, language: '', codeFrom: from, codeTo: to });
+        return false;
+      }
+      if (name === 'HorizontalRule') {
+        winRules.push({ kind: 'horizontalRule', from, to });
+        return false;
+      }
+      if (name === 'Paragraph' && node.node.parent?.name === 'Document') {
+        const first = node.node.firstChild;
+        if (first && first.name === 'WikiEmbed' && !first.nextSibling) {
+          const paraText = doc.sliceString(from, to).trim();
+          const embedText = doc.sliceString(first.from, first.to);
+          if (paraText === embedText) {
+            winEmbeds.push({ kind: 'imageEmbed', from, to, syntax: 'wiki', rawInner: doc.sliceString(first.from + 3, first.to - 2) });
+          }
+        } else if (first && first.name === 'Image' && !first.nextSibling) {
+          const paraText = doc.sliceString(from, to).trim();
+          const imgText = doc.sliceString(first.from, first.to);
+          if (paraText === imgText) {
+            const urlNode = first.getChild('URL');
+            const url = urlNode ? doc.sliceString(urlNode.from, urlNode.to) : '';
+            const closeBracket = first.getChildren('LinkMark')[1];
+            const alt = closeBracket ? doc.sliceString(first.from + 2, closeBracket.from) : '';
+            winEmbeds.push({ kind: 'imageEmbed', from, to, syntax: 'markdown', rawInner: imgText, alt, url });
+          }
+        }
+      }
+    },
+  });
+
+  const winOwned: OwnedBlock[] = [];
+  const winClaimed: Span[] = [];
+  const claimWin = (block: OwnedBlock): boolean => {
+    if (block.from >= block.to) return false;
+    if (overlapsAnySpan(block.from, block.to, winCommentOnly)) return false;
+    if (overlapsAnySpan(block.from, block.to, winClaimed)) return false;
+    winOwned.push(block);
+    let idx = winClaimed.length;
+    while (idx > 0 && winClaimed[idx - 1]!.from > block.from) idx -= 1;
+    winClaimed.splice(idx, 0, { from: block.from, to: block.to });
+    return true;
+  };
+
+  for (const c of winCallouts) claimWin(c);
+  for (const m of winMermaids) claimWin(m);
+  for (const c of winCodeBlocks) claimWin(c);
+
+  const winLineOffset = doc.lineAt(winFrom).number - 1;
+  const winTablesRaw = findGfmTables(doc.sliceString(winFrom, winTo), { allowFrontmatter: false });
+  const winTables: GfmTable[] = [];
+  for (const t of winTablesRaw) {
+    const shifted: GfmTable = {
+      ...t,
+      from: t.from + winFrom,
+      to: t.to + winFrom,
+      startLine: t.startLine + winLineOffset,
+      endLine: t.endLine + winLineOffset,
+    };
+    if (claimWin({ kind: 'table', from: shifted.from, to: shifted.to, table: shifted })) {
+      winTables.push(shifted);
+    }
+  }
+  for (const hr of winRules) claimWin(hr);
+  for (const img of winEmbeds) claimWin(img);
+  winOwned.sort((a, b) => a.from - b.from || a.to - b.to);
+
+  // Splice mapped prefix + window + mapped suffix.
+  const nextBlocks: OwnedBlock[] = [];
+  const nextTables: GfmTable[] = [];
+  let winInserted = false;
+  for (const b of prev.blocks) {
+    const mapped = mapOwnedBlock(b, tr.changes, doc);
+    if (mapped.kind !== 'frontmatter' && mapped.to >= winFrom && mapped.from <= winTo) {
+      if (!winInserted) {
+        nextBlocks.push(...winOwned);
+        nextTables.push(...winTables);
+        winInserted = true;
+      }
+      continue;
+    }
+    if (!winInserted && mapped.from > winTo) {
+      nextBlocks.push(...winOwned);
+      nextTables.push(...winTables);
+      winInserted = true;
+    }
+    nextBlocks.push(mapped);
+    if (mapped.kind === 'table') nextTables.push(mapped.table);
+  }
+  if (!winInserted) {
+    nextBlocks.push(...winOwned);
+    nextTables.push(...winTables);
+  }
+
+  const nextExcluded: Span[] = [];
+  for (const ex of prev.excludedRanges) {
+    const mFrom = tr.changes.mapPos(ex.from, 1);
+    const mTo = tr.changes.mapPos(ex.to, -1);
+    if (prev.frontmatter && ex.to <= prev.frontmatter.to) {
+      nextExcluded.push({ from: mFrom, to: mTo });
+      continue;
+    }
+    if (mTo >= winFrom && mFrom <= winTo) continue;
+    nextExcluded.push({ from: mFrom, to: mTo });
+  }
+  nextExcluded.push(...winExcluded);
+
+  return {
+    ...prev,
+    blocks: nextBlocks,
+    tables: nextTables,
+    excludedRanges: mergeSpans(nextExcluded),
+    incrementalUpdates: prev.incrementalUpdates + 1,
   };
 }
 
@@ -784,16 +1207,21 @@ export const initialCaretUntouchedField = StateField.define<boolean>({
 
 /**
  * Unified Live Preview ownership index field. Installed ONLY via `createLivePreview`.
- * Rebuilds on document or syntax-tree changes; never rescans on selection-only updates!
+ * Uses localized incremental window updates on large-note edits and never rescans on selection moves.
  */
 export const previewIndexField = StateField.define<PreviewIndex>({
   create(state) {
-    return buildPreviewIndex(state, 0);
+    return buildPreviewIndex(state, 0, 0);
   },
   update(value, tr) {
     const modeChanged = tr.startState.facet(previewConfigFacet).documentMode !== tr.state.facet(previewConfigFacet).documentMode;
-    if (tr.docChanged || modeChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
-      return buildPreviewIndex(tr.state, value.rebuilds);
+    if (!modeChanged && tr.docChanged) {
+      const incremental = tryIncrementalUpdate(value, tr);
+      if (incremental) return incremental;
+      return buildPreviewIndex(tr.state, value.rebuilds, value.incrementalUpdates);
+    }
+    if (modeChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
+      return buildPreviewIndex(tr.state, value.rebuilds, value.incrementalUpdates);
     }
     return value;
   },

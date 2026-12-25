@@ -23,6 +23,7 @@ import {
   richBlockRefreshEffect,
 } from './richBlocks';
 import {
+  computeActiveBlockKey,
   initialCaretUntouchedField,
   isPosInSpans,
   isRangeActive,
@@ -40,6 +41,7 @@ import {
   type LivePreviewLinkInfo,
   type LivePreviewLinkResolver,
   type MermaidBlock,
+  type OwnedBlock,
   type Span,
 } from './previewIndex';
 
@@ -850,22 +852,38 @@ function buildMermaidDecorations(state: EditorState): DecorationSet {
   return Decoration.set(marks, true);
 }
 
-const mermaidPreviewField = StateField.define<DecorationSet>({
+const isMermaidKind = (kind: OwnedBlock['kind']) => kind === 'mermaid';
+
+interface MermaidFieldState {
+  decorations: DecorationSet;
+  activeKey: string;
+}
+
+const mermaidPreviewField = StateField.define<MermaidFieldState>({
   create(state) {
-    return buildMermaidDecorations(state);
+    const index = state.field(previewIndexField, false);
+    return {
+      decorations: buildMermaidDecorations(state),
+      activeKey: index ? computeActiveBlockKey(state, index, isMermaidKind) : '',
+    };
   },
   update(value, tr) {
     if (tr.state.field(imeComposingField, false)) {
-      return value.map(tr.changes);
+      return { decorations: value.decorations.map(tr.changes), activeKey: value.activeKey };
     }
-    const indexChanged = tr.startState.field(previewIndexField, false) !== tr.state.field(previewIndexField, false);
+    const index = tr.state.field(previewIndexField, false);
+    const indexChanged = tr.startState.field(previewIndexField, false) !== index;
     const imeSettled = tr.startState.field(imeComposingField, false) && !tr.state.field(imeComposingField, false);
-    if (tr.docChanged || tr.selection || indexChanged || imeSettled) {
-      return buildMermaidDecorations(tr.state);
+    const nextActiveKey = index ? computeActiveBlockKey(tr.state, index, isMermaidKind) : '';
+    if (tr.docChanged || indexChanged || imeSettled || nextActiveKey !== value.activeKey) {
+      return {
+        decorations: buildMermaidDecorations(tr.state),
+        activeKey: nextActiveKey,
+      };
     }
     return value;
   },
-  provide: (field) => EditorView.decorations.from(field),
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
 
 export function createLivePreview(options?: LivePreviewLinkResolver | Partial<LivePreviewConfig>): Extension {
