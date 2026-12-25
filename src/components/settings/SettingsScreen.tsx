@@ -53,6 +53,7 @@ export interface SettingsDraft {
   language?: LanguageSettings;
   recognition?: PeriodicRecognition;
   periodic: PeriodicSettings;
+  autoCreateDaily?: boolean;
   birthDate: string;
   lifetimeYears: number;
   podcasts: PodcastSettings;
@@ -86,6 +87,7 @@ interface Props {
   homeSections?: HomeSections;
   language?: LanguageSettings;
   periodic: PeriodicSettings;
+  autoCreateDaily?: boolean;
   birthDate: string;
   lifetimeYears?: number;
   podcasts: PodcastSettings;
@@ -100,7 +102,7 @@ interface Props {
   onSave: (settings: SettingsDraft) => Promise<void>;
 }
 
-export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, periodic, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, sources = DEFAULT_SOURCES, albumStorefront = DEFAULT_STOREFRONT, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
+export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, periodic, autoCreateDaily = true, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, sources = DEFAULT_SOURCES, albumStorefront = DEFAULT_STOREFRONT, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
   const id = useId();
   const heading = useRef<HTMLElement>(null);
   const [section, setSection] = useState<Section>(initialSection ?? (plugins ? 'plugins' : 'periodic'));
@@ -110,6 +112,7 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
   const [selectedPeriod, setSelectedPeriod] = useState<Period>('day');
   const [query, setQuery] = useState('');
   const [draft, setDraft] = useState(periodic);
+  const [autoDailyDraft, setAutoDailyDraft] = useState(autoCreateDaily);
   const [recognitionDraft, setRecognitionDraft] = useState(recognition ?? DEFAULT_RECOGNITION);
   const [captureDraft, setCaptureDraft] = useState<CapturePreferences>();
   const captureValue = captureDraft ?? capture ?? capturePreferences();
@@ -171,7 +174,7 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
     try {
       const nextFeatures = plugins ? { ...featureDraft, habits: pluginDraft.enabled.habits, thoughtRecords: pluginDraft.enabled.cbt, checkIns: { ...pluginDraft.checks, enabled: pluginDraft.enabled.checkins } } : featureDraft;
       const nextLanguage = normalizeLanguageSettings(pluginDraft.language);
-      await onSave({ ...(captureDraft ? { capture: captureDraft } : {}), ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage } : language ? { language: nextLanguage } : {}), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
+      await onSave({ ...(captureDraft ? { capture: captureDraft } : {}), ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage } : language ? { language: nextLanguage } : {}), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, autoCreateDaily: autoDailyDraft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
       if (rewards) deferredRewardsRef.current = false;
       if (revisionRef.current === startedRevision) {
         if (!keepBlankCategory) setRulesDraft(undefined);
@@ -181,7 +184,7 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
     finally { setSaving(false); }
     return undefined;
   };
-  const describe = () => JSON.stringify({ periodic: draft, birth, years, plugins: pluginDraft, recognition: recognitionDraft, sources: sourceDraft, albumStorefront: storefrontDraft, podcasts: podcastDraft, files: fileDraft, rewards: rulesDraft, features: featureDraft, zone: zoneDraft, calendarImport: importsDraft, capture: captureDraft, editor: editorDraft }, null, 2);
+  const describe = () => JSON.stringify({ periodic: draft, autoCreateDaily: autoDailyDraft, birth, years, plugins: pluginDraft, recognition: recognitionDraft, sources: sourceDraft, albumStorefront: storefrontDraft, podcasts: podcastDraft, files: fileDraft, rewards: rulesDraft, features: featureDraft, zone: zoneDraft, calendarImport: importsDraft, capture: captureDraft, editor: editorDraft }, null, 2);
   const recoveryText = useRef(describe);
   const saveLatest = useRef(save);
   useLayoutEffect(() => { saveLatest.current = save; recoveryText.current = describe; });
@@ -281,6 +284,29 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
             {period === 'day' && taskCategories && <DailyTaskVisibility {...taskVisibility} />}
             {period === 'day' && (rules ? <DailyTaskCategories draft={rules} onChange={changeRules} /> : rewardDate && rulesStatus)}
             <PeriodicFolders value={draft} periods={[period]} folders={folders} onChange={(next) => { setDraft(next); changed(); }} />
+            {period === 'day' && (
+              <section className="preferences-section" data-testid="settings-auto-daily-section">
+                <div className="preferences-card">
+                  <SettingRow
+                    title="Create today’s note automatically"
+                    description="Creates only today’s daily note at launch and local midnight when missing. Never creates missed past or future days."
+                  >
+                    <input
+                      className="preference-switch"
+                      type="checkbox"
+                      role="switch"
+                      aria-label="Create today’s note automatically"
+                      data-testid="settings-auto-daily"
+                      checked={autoDailyDraft}
+                      onChange={(event) => {
+                        setAutoDailyDraft(event.target.checked);
+                        changed();
+                      }}
+                    />
+                  </SettingRow>
+                </div>
+              </section>
+            )}
             {period === 'day' && recognition && <DailyImport folders={folders} files={files} texts={texts} periodic={draft} value={recognitionDraft} onChange={setReading} />}
             {recognition && <details className="preferences-disclosure"><summary><span><strong>Review existing notes</strong><small>Resolve duplicate dates or link a note with an unusual name.</small></span></summary><div className="preferences-disclosure-body"><PeriodicRecognitionFields periodFilter={period} periodic={draft} value={recognitionDraft} files={files} texts={texts} onChange={setReading} key={period} /></div></details>}
             {period === 'day' && !plugins && <section className="preferences-section" data-testid="settings-features"><h3>On your daily dashboard</h3><div className="preferences-card">{([

@@ -153,6 +153,7 @@ import {
   createVault,
   relocateVault,
   onMenu,
+  onSystemWake,
   readAllNotes,
   readNotesBatch,
   readNote,
@@ -227,7 +228,7 @@ import {
 } from './lib/periodic';
 import { artPaths, changeQuest, setQuestProgress, toggleQuest, type Quest, type QuestChange } from './lib/quests';
 import type { DayEntry } from './lib/rollup';
-import { flushAll, isAlreadyExistsError, isNotePathBusy, runExclusiveVaultOperation, serializeByPath, trackSave, whenPathQueuesIdle, whenSaved } from './lib/saving';
+import { flushAll, hasActiveNoteDraft, isAlreadyExistsError, isNotePathBusy, isVaultOperationActive, runBackgroundWrite, runExclusiveVaultOperation, serializeByPath, trackSave, whenPathQueuesIdle, whenSaved } from './lib/saving';
 import {
   activate,
   activeTab,
@@ -251,7 +252,8 @@ import {
   type RightSidebar as RightSidebarState,
   type View,
 } from './lib/tabs';
-import { useToday } from './lib/useToday';
+import { checkToday, useToday, useTodayCheckTick } from './lib/useToday';
+import { autoDailyDecision } from './lib/autoDaily';
 import type { TrayDestination } from './lib/tray';
 import { buildTree, countFolders } from './lib/tree';
 
@@ -337,6 +339,9 @@ export function App() {
 
   const timerBusy = useRef(false);
   const snapshotGenRef = useRef(0);
+  const openSessionRef = useRef(0);
+  const [hydratedVault, setHydratedVault] = useState<{ root: string; gen: number } | undefined>(undefined);
+  const [hydrationFailedGen, setHydrationFailedGen] = useState<{ root: string; gen: number } | undefined>(undefined);
   // Every note's text, for links, backlinks and the graph. Saves and new notes keep it current.
   const [texts, setTexts] = useState<ReadonlyMap<string, string>>(new Map());
   const [month, setMonth] = useState(() => startOfMonth(today()));
@@ -345,7 +350,15 @@ export function App() {
   const main = useRef<HTMLElement>(null);
   const calendarTimeZone = useMemo(() => calendarZonePreference(settings.calendarTimeZone), [settings.calendarTimeZone]);
   const now = useToday(calendarTimeZone);
+  const localToday = useToday();
+  const todayCheckTick = useTodayCheckTick();
   const focusToday = now;
+
+  // One cleaned-up native macOS wake / clock / zone listener routing through `checkToday()`.
+  useEffect(() => {
+    const stop = onSystemWake(() => checkToday());
+    return () => { void stop.then((unlisten) => unlisten()).catch(() => undefined); };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -395,6 +408,12 @@ export function App() {
       setNeighborhood(undefined);
       setLeftOpen(stored.leftSidebarOpen !== false);
       setSetup((previous) => previous === 'create' ? 'create' : undefined);
+      if (hydrated && next.state === 'open') {
+        setHydratedVault({ root: next.root, gen: loadGen });
+        setHydrationFailedGen(undefined);
+      } else {
+        setHydratedVault(undefined);
+      }
       setStatus(next);
       performance.mark?.('epizen:first-paint');
 
@@ -404,24 +423,31 @@ export function App() {
         const alreadyLoaded = read.map((note) => note.path);
         void readVaultNotesBinary(root, alreadyLoaded)
           .then((remaining) => {
-            if (cancelled || snapshotGenRef.current !== loadGen || !remaining.length) return;
+            if (cancelled || snapshotGenRef.current !== loadGen) return;
             startTransition(() => {
-              setTexts((prev) => {
-                let changed = false;
-                const merged = new Map(prev);
-                for (const note of remaining) {
-                  // Preserve any local save/edit that landed before background hydration finished.
-                  if (!merged.has(note.path)) {
-                    merged.set(note.path, note.text);
-                    changed = true;
+              if (remaining.length) {
+                setTexts((prev) => {
+                  let changed = false;
+                  const merged = new Map(prev);
+                  for (const note of remaining) {
+                    // Preserve any local save/edit that landed before background hydration finished.
+                    if (!merged.has(note.path)) {
+                      merged.set(note.path, note.text);
+                      changed = true;
+                    }
                   }
-                }
-                return changed ? merged : prev;
-              });
+                  return changed ? merged : prev;
+                });
+              }
+              setHydratedVault({ root, gen: loadGen });
+              setHydrationFailedGen(undefined);
             });
             performance.mark?.('epizen:hydrated');
           })
-          .catch(() => undefined);
+          .catch(() => {
+            if (cancelled || snapshotGenRef.current !== loadGen) return;
+            setHydrationFailedGen({ root, gen: loadGen });
+          });
       }
     };
     load().catch((err: unknown) => {
@@ -431,6 +457,33 @@ export function App() {
       cancelled = true;
     };
   }, [loads, restore]);
+
+  // If Phase B background hydration failed, defer and retry via full snapshot on wake/focus.
+  useEffect(() => {
+    if (!hydrationFailedGen || status?.state !== 'open') return;
+    if (hydrationFailedGen.root !== status.root || hydrationFailedGen.gen !== snapshotGenRef.current) return;
+    let cancelled = false;
+    const { root, gen } = hydrationFailedGen;
+    void readVaultSnapshot(root)
+      .then((snapshot) => {
+        if (cancelled || vaultRef.current !== root || snapshotGenRef.current !== gen) return;
+        startTransition(() => {
+          setFiles(snapshot.files);
+          setFolders(snapshot.folders);
+          setTexts((prev) => {
+            const merged = new Map(prev);
+            for (const note of snapshot.notes) {
+              if (!merged.has(note.path)) merged.set(note.path, note.text);
+            }
+            return merged;
+          });
+          setHydratedVault({ root, gen });
+          setHydrationFailedGen(undefined);
+        });
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [hydrationFailedGen, status, todayCheckTick]);
 
   // A new screen starts at the top; switching a note between reading and editing doesn't. Each
   // tab comes back to where it was scrolled.
@@ -714,6 +767,8 @@ export function App() {
     setFiles(found);
     setFileMeta(new Map());
     setTexts(new Map(read.map((note) => [note.path, note.text])));
+    setHydratedVault({ root, gen });
+    setHydrationFailedGen(undefined);
   }, [status]);
   const upsertVaultFolder = useCallback((folder: string) => {
     setFolders((prev) => upsertFolderList(prev, folder));
@@ -913,7 +968,10 @@ export function App() {
           if (!changed) return false;
           if (relocating && operation.root !== vault) return true;
           snapshotGenRef.current += 1;
+          openSessionRef.current += 1;
           flushSync(() => {
+            setHydratedVault(undefined);
+            setHydrationFailedGen(undefined);
             setSetup(operation.kind === 'create' ? 'create' : undefined);
             setStatus(undefined);
             showVaultManager(undefined);
@@ -966,23 +1024,36 @@ export function App() {
   const { create: createPeriodFile, newDayText, pending: missedImport, retry: retryImport, dismiss: dismissImport, retrying: retryingImport } =
     useDailyCalendarImport(vault, plugins.periodic && plugins.calendar, importRules, categories, calendarTimeZone, changeNote, periodic, recognition, occurrenceNotes);
   const ensurePeriodic = useCallback(
-    async (period: Period, date: Date): Promise<string> => {
+    async (
+      period: Period,
+      date: Date,
+      guards?: { beforeCreate?: () => boolean | Promise<boolean>; isCurrent?: () => boolean },
+    ): Promise<string | undefined> => {
       if (!vault || !plugins.periodic) throw new Error('Enable Periodic notes in Settings → Core Plugins first.');
+      const root = vault;
       const existing = periodicNotes.get(periodKey(period, date));
       if (existing) return existing;
       if (catalog.matches.has(periodKey(period, date))) throw new Error('More than one note has this date. Choose its calendar note in Settings → Existing notes.');
       const path = periodicPath(period, date, periodic);
-      let createdText: string;
-      try {
-        createdText = await createPeriodFile(period, date, path);
-      } catch (err) {
-        // A concurrent creation is safe to reuse only if it is this period's note.
-        if (!isAlreadyExistsError(err)) throw err;
-        createdText = await readNote(path, vault);
-        assertPeriodicNote(path, createdText, period, date, periodic, recognition);
-      }
-      upsertVaultFile({ path, kind: 'note' }, createdText);
-      return path;
+      const work = serializeByPath(root, path, async (): Promise<string | undefined> => {
+        if (guards?.isCurrent && !guards.isCurrent()) return undefined;
+        let createdText: string | undefined;
+        try {
+          createdText = await createPeriodFile(period, date, path, undefined, guards?.beforeCreate);
+        } catch (err) {
+          // A concurrent creation is safe to reuse only if it is this period's note.
+          if (!isAlreadyExistsError(err)) throw err;
+          createdText = await readNote(path, root);
+          assertPeriodicNote(path, createdText, period, date, periodic, recognition);
+        }
+        if (createdText === undefined) return undefined;
+        if (!guards?.isCurrent || guards.isCurrent()) {
+          upsertVaultFile({ path, kind: 'note' }, createdText);
+        }
+        return path;
+      });
+      void trackSave(work.then(() => undefined, () => path), 'note', path);
+      return work;
     },
     [vault, periodic, periodicNotes, catalog, recognition, upsertVaultFile, plugins.periodic, createPeriodFile],
   );
@@ -990,7 +1061,8 @@ export function App() {
   const openPeriodic = useCallback(
     async (period: Period, date: Date, newTab?: boolean) => {
       if (!periodicNotes.has(periodKey(period, date)) && catalog.matches.has(periodKey(period, date))) { go({ kind: 'settings', section: 'periodic' }, newTab); return; }
-      go({ kind: 'note', path: await ensurePeriodic(period, date) }, newTab);
+      const ensured = await ensurePeriodic(period, date);
+      if (ensured) go({ kind: 'note', path: ensured }, newTab);
     },
     [ensurePeriodic, go, periodicNotes, catalog],
   );
@@ -1001,6 +1073,112 @@ export function App() {
       ),
     [go, openPeriodic],
   );
+
+  // Refs for latest catalog/files inside async auto-daily creation without re-triggering on every note edit.
+  const catalogRef = useRef(catalog);
+  const filesRef = useRef(files);
+  const autoDailyHandledRef = useRef(new Set<string>());
+  const autoDailyInflightRef = useRef(new Set<string>());
+  const prevAutoDailyEnabledRef = useRef(preferences.autoCreateDaily);
+  useEffect(() => {
+    catalogRef.current = catalog;
+    filesRef.current = files;
+  }, [catalog, files]);
+
+  // Re-enabling the setting clears today's session-handled marker so an immediate creation can run.
+  useEffect(() => {
+    const prev = prevAutoDailyEnabledRef.current;
+    prevAutoDailyEnabledRef.current = preferences.autoCreateDaily;
+    if (!prev && preferences.autoCreateDaily && vault) {
+      const key = `${vault}\0${openSessionRef.current}\0${periodKey('day', localToday)}`;
+      autoDailyHandledRef.current.delete(key);
+    }
+  }, [preferences.autoCreateDaily, vault, localToday]);
+
+  // One main-window effect: creates today's Daily Note ONLY (never past/future) at launch,
+  // local midnight, visibility return, and macOS wake, without stealing focus or active tabs.
+  useEffect(() => {
+    if (!vault || status?.state !== 'open') return;
+    const currentGen = snapshotGenRef.current;
+    const sessionId = openSessionRef.current;
+    const hydratedReady = hydratedVault?.root === vault && hydratedVault.gen === currentGen;
+    const liveLocalDay = calendarDay(Date.now(), systemCalendarZone());
+    const dayKey = periodKey('day', liveLocalDay);
+    const handledKey = `${vault}\0${sessionId}\0${dayKey}`;
+
+    const decision = autoDailyDecision({
+      vault,
+      periodicEnabled: plugins.periodic,
+      autoCreateEnabled: preferences.autoCreateDaily,
+      setupActive: setup !== undefined,
+      hydratedReady,
+      operationActive: fileOperation.current || isVaultOperationActive(vault),
+      date: liveLocalDay,
+      periodic,
+      catalog,
+      files,
+      isExcluded: isExcludedPath,
+      isBusy: isNotePathBusy,
+      alreadyHandled: autoDailyHandledRef.current.has(handledKey),
+    });
+
+    if (decision.action === 'already-exists') {
+      autoDailyHandledRef.current.add(handledKey);
+      return;
+    }
+    if (decision.action !== 'create') return;
+    if (autoDailyInflightRef.current.has(handledKey)) return;
+
+    autoDailyInflightRef.current.add(handledKey);
+    const targetRoot = vault;
+    const targetPath = decision.path;
+    const expectedDayKey = decision.dayKey;
+
+    void runBackgroundWrite(targetRoot, async () => {
+      try {
+        const preCreateGuard = () => {
+          if (vaultRef.current !== targetRoot || snapshotGenRef.current !== currentGen) return false;
+          if (fileOperation.current || isVaultOperationActive(targetRoot)) return false;
+          const nowDay = calendarDay(Date.now(), systemCalendarZone());
+          if (periodKey('day', nowDay) !== expectedDayKey) return false;
+          const latestCatalog = catalogRef.current;
+          if (latestCatalog.index.has(expectedDayKey)) {
+            autoDailyHandledRef.current.add(handledKey);
+            return false;
+          }
+          if (latestCatalog.matches.has(expectedDayKey)) return false;
+          if (hasActiveNoteDraft(targetPath)) return false;
+          const lower = targetPath.normalize('NFC').toLowerCase();
+          if (filesRef.current.some((f) => f.path.normalize('NFC').toLowerCase() === lower)) return false;
+          return true;
+        };
+        if (!preCreateGuard()) return;
+        const created = await ensurePeriodic('day', liveLocalDay, {
+          beforeCreate: preCreateGuard,
+          isCurrent: () => vaultRef.current === targetRoot && snapshotGenRef.current === currentGen,
+        });
+        if (created) autoDailyHandledRef.current.add(handledKey);
+      } catch {
+        // Transient failures are intentionally NOT marked handled so the next wake/focus/visibility signal retries.
+      }
+    }).finally(() => {
+      autoDailyInflightRef.current.delete(handledKey);
+    });
+  }, [
+    vault,
+    status?.state,
+    plugins.periodic,
+    preferences.autoCreateDaily,
+    setup,
+    hydratedVault,
+    localToday,
+    todayCheckTick,
+    periodic,
+    catalog,
+    files,
+    isExcludedPath,
+    ensurePeriodic,
+  ]);
   useShortcuts({
     newTab,
     closeTab: () => update(closeActive),
@@ -1155,7 +1333,7 @@ export function App() {
       if (next.plugins && plugins.timer && !effectivePlugins(next.plugins).timer && timerBusy.current) throw new Error('Stop the focus timer and resolve its pending saves before disabling this plugin.');
       if (next.rewards) await saveRewards(next.rewards.revision, next.rewards.value);
       const latest = await getSettings();
-      const patch = vaultPreferencesPatch(latest, status.root, changedPeriodicLocations(vaultPreferences(latest, status.root).periodic, periodic, next.periodic), next.recognition ?? recognition, next.fileDefaults);
+      const patch = vaultPreferencesPatch(latest, status.root, changedPeriodicLocations(vaultPreferences(latest, status.root).periodic, periodic, next.periodic), next.recognition ?? recognition, next.fileDefaults, next.autoCreateDaily);
       const pluginPatch = next.plugins
         ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, next.plugins, next.homeSections ?? homeSections, next.features.checkIns, next.pluginDisplay, next.calendarImport, next.language ?? languageSettings)
         : next.language
@@ -1211,7 +1389,9 @@ export function App() {
       const path = periodicPath('day', date, periodic);
       let text: string;
       try {
-        text = await createPeriodFile('day', date, path, edit);
+        const created = await createPeriodFile('day', date, path, edit);
+        if (created === undefined) throw new Error('Daily note creation was cancelled.');
+        text = created;
       } catch (err) {
         // Validate the text inside the conditional write, including explicit calendar exclusions.
         if (!isAlreadyExistsError(err)) throw err;
@@ -2365,8 +2545,8 @@ export function App() {
   );
 
   const resolveMobilePeriodicPath = useCallback(
-    (period: MobilePeriod, date: Date) => periodicPath(period, date, periodic),
-    [periodic],
+    (period: MobilePeriod, date: Date) => periodicNotes.get(periodKey(period, date)) ?? periodicPath(period, date, periodic),
+    [periodic, periodicNotes],
   );
 
   const handleMobileSavePeriodic = useCallback(
@@ -2376,8 +2556,16 @@ export function App() {
         if (existsOnDisk) {
           await writeNoteScoped(vault, path, nextText, expected);
         } else {
-          await createNote(path, nextText, vault);
-          upsertVaultFile({ path, kind: 'note' });
+          try {
+            await createNote(path, nextText, vault);
+            upsertVaultFile({ path, kind: 'note' });
+          } catch (err) {
+            if (!isAlreadyExistsError(err)) throw err;
+            // Reconcile if a note appeared on disk before mobile saved its first draft.
+            const current = await readNote(path, vault);
+            await writeNoteScoped(vault, path, nextText, current);
+            upsertVaultFile({ path, kind: 'note' });
+          }
         }
         noteSaved(path, nextText);
       });
@@ -2500,6 +2688,7 @@ export function App() {
     },
     cbt: () => {
       void ensurePeriodic('day', now).then((path) => {
+        if (!path) return;
         setAgentCbt({ path, token: Date.now() });
         openNote(path);
       }).catch((error: unknown) => go({ kind: 'problem', title: 'Couldn’t open today’s note', message: String(error) }));
@@ -2750,7 +2939,7 @@ export function App() {
                   onOpenStatistics={plugins.statistics ? () => go({ kind: 'statistics' }) : undefined}
                 />
               )}
-              capture={capturePrefs} wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} />} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} sources={sources} albumStorefront={storefront} fileDefaults={preferences.fileDefaults} periodic={periodic} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
+              capture={capturePrefs} wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} />} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} sources={sources} albumStorefront={storefront} fileDefaults={preferences.fileDefaults} periodic={periodic} autoCreateDaily={preferences.autoCreateDaily} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
             {view.kind === 'problem' && <Problem title={view.title} message={view.message} onBack={back} />}
             </PluginRoute></Suspense>
           </Fragment>
@@ -2883,6 +3072,8 @@ export function App() {
             vaultRoot={vault}
             onVaultChanged={async (next) => {
               snapshotGenRef.current += 1;
+              openSessionRef.current += 1;
+              setHydratedVault(undefined);
               if (next.state === 'open') vaultRef.current = next.root;
               setStatus(next);
               await refresh(next.state === 'open' ? next.root : undefined);

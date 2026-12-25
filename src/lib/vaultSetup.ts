@@ -64,6 +64,7 @@ export function vaultPreferences(settings: Settings, root: string, dailyNaming?:
   return {
     complete: stored.complete === true || Boolean(legacy),
     periodic,
+    autoCreateDaily: stored.autoCreateDaily !== false,
     fileDefaults: filePreferences(stored.fileDefaults),
     recognition: recognitionSettings(stored.recognition ?? { dateOrder: legacy && /^M/.test(periodicSettings(settings).day.format) ? 'mdy' : 'dmy' }),
   };
@@ -78,10 +79,27 @@ export function changedPeriodicLocations(stored: PeriodicSettings, active: Perio
   return chosen;
 }
 
-export function vaultPreferencesPatch(settings: Settings, root: string, periodic: PeriodicSettings, recognition: PeriodicRecognition, fileDefaults?: FilePreferences): Settings {
+export function vaultPreferencesPatch(
+  settings: Settings,
+  root: string,
+  periodic: PeriodicSettings,
+  recognition: PeriodicRecognition,
+  fileDefaults?: FilePreferences,
+  autoCreateDaily?: boolean,
+): Settings {
   return {
     ...(settings.periodic && !settings.legacyPeriodicVault ? { legacyPeriodicVault: root } : {}),
-    vaults: { ...object(settings.vaults), [root]: { ...object(object(settings.vaults)[root]), complete: true, periodic, recognition, ...(fileDefaults ? { fileDefaults } : {}) } },
+    vaults: {
+      ...object(settings.vaults),
+      [root]: {
+        ...object(object(settings.vaults)[root]),
+        complete: true,
+        periodic,
+        recognition,
+        ...(fileDefaults ? { fileDefaults } : {}),
+        ...(autoCreateDaily !== undefined ? { autoCreateDaily } : {}),
+      },
+    },
   };
 }
 

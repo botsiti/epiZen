@@ -50,6 +50,12 @@ export function busyNotePaths(): Set<string> {
   return paths;
 }
 
+/** Whether any open editor or inline draft (excluding serialized path queues) currently owns `path`. */
+export function hasActiveNoteDraft(path: string): boolean {
+  for (const entry of activeDrafts.values()) if (entry.path === path) return true;
+  return false;
+}
+
 /** Whether any editor, inline control, or in-flight save currently owns `path`. */
 export function isNotePathBusy(path: string): boolean {
   for (const entry of activeDrafts.values()) if (entry.path === path) return true;

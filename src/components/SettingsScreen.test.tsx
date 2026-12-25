@@ -64,7 +64,7 @@ describe('podcast settings', () => {
     await user.selectOptions(screen.getByTestId('settings-podcast-artwork'), 'episode');
     await act(async () => { await flushAll(); });
     await screen.findByText('Saved');
-    expect(onSave).toHaveBeenCalledWith({ periodic: DEFAULT_PERIODIC, lifetimeYears: 80, birthDate: '1998-03-21', podcasts: { artwork: 'episode' }, features: DEFAULT_PERIODIC_FEATURES, sources: DEFAULT_SOURCES, fileDefaults: DEFAULT_FILE_PREFERENCES });
+    expect(onSave).toHaveBeenCalledWith({ periodic: DEFAULT_PERIODIC, autoCreateDaily: true, lifetimeYears: 80, birthDate: '1998-03-21', podcasts: { artwork: 'episode' }, features: DEFAULT_PERIODIC_FEATURES, sources: DEFAULT_SOURCES, fileDefaults: DEFAULT_FILE_PREFERENCES });
     view.unmount();
     render(<SettingsScreen {...props} podcasts={podcastSettings({ artwork: 'episode' })} />);
     await user.click(screen.getByTestId('settings-nav-library'));
@@ -73,7 +73,7 @@ describe('podcast settings', () => {
     await user.selectOptions(screen.getByTestId('settings-podcast-artwork'), 'show');
     await act(async () => { await flushAll(); });
     await screen.findByText('Saved');
-    expect(onSave).toHaveBeenLastCalledWith({ periodic: DEFAULT_PERIODIC, lifetimeYears: 80, birthDate: '1998-03-21', podcasts: { artwork: 'show' }, features: DEFAULT_PERIODIC_FEATURES, sources: DEFAULT_SOURCES, fileDefaults: DEFAULT_FILE_PREFERENCES });
+    expect(onSave).toHaveBeenLastCalledWith({ periodic: DEFAULT_PERIODIC, autoCreateDaily: true, lifetimeYears: 80, birthDate: '1998-03-21', podcasts: { artwork: 'show' }, features: DEFAULT_PERIODIC_FEATURES, sources: DEFAULT_SOURCES, fileDefaults: DEFAULT_FILE_PREFERENCES });
   });
 
   it('keeps the chosen artwork after a failed save and lets the user retry', async () => {

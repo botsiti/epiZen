@@ -1,8 +1,10 @@
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import type { VaultFile, VaultStatus } from '../../lib/api';
 import { appendCaptureToNote } from '../../lib/capture';
 import type { LinkTarget } from '../../lib/completion';
-import { formatDate, today } from '../../lib/dates';
+import { formatDate } from '../../lib/dates';
+import { registerNoteDraft } from '../../lib/saving';
+import { useToday } from '../../lib/useToday';
 import { resolveLink } from '../../lib/links';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { VaultSyncSheet } from '../sync/VaultSyncSheet';
@@ -67,7 +69,8 @@ export function MobileShell({
 }: MobileShellProps) {
   const [tab, setTab] = useState<MobileTabId>('today');
   const [period, setPeriod] = useState<MobilePeriod>('day');
-  const [selectedDate, setSelectedDate] = useState<Date>(() => today());
+  const todayDate = useToday();
+  const [selectedDate, setSelectedDate] = useState<Date>(() => todayDate);
   const [activeNotePath, setActiveNotePath] = useState<string | undefined>(undefined);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -76,12 +79,18 @@ export function MobileShell({
 
   const filePathSet = useMemo(() => new Set(files.map((f) => f.path)), [files]);
   const effectivePeriod: MobilePeriod = tab === 'today' ? 'day' : period;
-  const effectiveDate = tab === 'today' ? today() : selectedDate;
+  const effectiveDate = tab === 'today' ? todayDate : selectedDate;
   const periodicNotePath = resolvePeriodicPath(effectivePeriod, effectiveDate);
   const periodicExists = filePathSet.has(periodicNotePath);
   const periodicText = texts.get(periodicNotePath) ?? `# ${formatDate(effectiveDate, 'YYYY-MM-DD')}\n\n## Focus\n\n`;
 
-  const todayDate = today();
+  // Register active mobile periodic/note draft so background operations never collide with mobile edits.
+  const activeDraftPath = tab === 'today' || tab === 'periodic' ? periodicNotePath : tab === 'notes' ? activeNotePath : undefined;
+  useEffect(() => {
+    if (!activeDraftPath) return;
+    const handle = registerNoteDraft(activeDraftPath, 'editing');
+    return () => handle.release();
+  }, [activeDraftPath]);
   const todayPath = resolvePeriodicPath('day', todayDate);
   const todayExists = filePathSet.has(todayPath);
   const todayText = texts.get(todayPath) ?? `# ${formatDate(todayDate, 'YYYY-MM-DD')}\n\n## Focus\n\n`;
@@ -96,7 +105,7 @@ export function MobileShell({
     setTab(next);
     if (next === 'today') {
       setPeriod('day');
-      setSelectedDate(today());
+      setSelectedDate(todayDate);
     }
   };
 
