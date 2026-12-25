@@ -74,7 +74,10 @@
 .editor-context-chevron,
 .editor-context-check {
   flex: none;
+  display: inline-flex;
+  align-items: center;
   font-size: 11px;
+  line-height: 1;
   color: var(--text-muted);
 }
 

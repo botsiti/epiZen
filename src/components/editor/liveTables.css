@@ -45,6 +45,8 @@
 .live-table th {
   font-weight: 600;
   color: var(--text);
+  background: rgb(var(--scheme-tint) / 2.5%);
+  border-bottom-color: var(--hairline-strong);
 }
 
 .live-table td {
