@@ -117,3 +117,95 @@
   height: 0;
   border-top: 1px solid var(--border);
 }
+
+/* Reading-mode parity: headings (styles.css:486-514: 26/21/18/16.5px, 1.3 line-height, 600 weight). */
+.cm-line.cm-lp-heading {
+  font-weight: 600;
+  line-height: 1.3;
+  padding-top: var(--space-4, 16px);
+  padding-bottom: var(--space-1, 4px);
+}
+
+.cm-line.cm-lp-heading:first-child {
+  padding-top: 0;
+}
+
+.cm-line.cm-lp-heading span {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.cm-line.cm-lp-h1 {
+  font-size: 26px;
+}
+
+.cm-line.cm-lp-h2 {
+  font-size: 21px;
+}
+
+.cm-line.cm-lp-h3 {
+  font-size: 18px;
+}
+
+.cm-line.cm-lp-h4,
+.cm-line.cm-lp-h5,
+.cm-line.cm-lp-h6 {
+  font-size: 16.5px;
+  color: var(--text-muted);
+}
+
+.cm-line.cm-lp-setext-underline-hidden {
+  height: 0;
+  min-height: 0;
+  line-height: 0;
+  font-size: 0;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+}
+
+/* Reading-mode parity: nested blockquote rails (styles.css:565-570). */
+.cm-line.cm-lp-quote {
+  position: relative;
+  color: var(--text-muted);
+  padding-left: calc(var(--lp-quote-depth, 1) * 18px);
+  background-image: repeating-linear-gradient(
+    to right,
+    var(--border) 0,
+    var(--border) 2px,
+    transparent 2px,
+    transparent 18px
+  );
+  background-repeat: no-repeat;
+  background-size: calc(var(--lp-quote-depth, 1) * 18px) 100%;
+  background-position: left top;
+}
+
+/* Reading-mode parity: unordered, ordered, and nested list hanging indents (styles.css:516-529). */
+.cm-line.cm-lp-list-item {
+  --lp-list-indent: calc(var(--lp-list-depth, 1) * 20px);
+  padding-left: var(--lp-list-indent);
+  text-indent: -18px;
+}
+
+.cm-line.cm-lp-list-cont {
+  padding-left: calc(var(--lp-list-depth, 1) * 20px);
+}
+
+.cm-lp-bullet {
+  display: inline-block;
+  width: 18px;
+  text-indent: 0;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.cm-lp-ol-num {
+  display: inline-block;
+  min-width: 18px;
+  padding-right: 4px;
+  text-indent: 0;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}

@@ -374,3 +374,125 @@ describe('livePreview callout cards and horizontal rules (Images #3-#5 parity)',
     expect(v.dom.querySelector('[data-testid="live-hr"]')).not.toBeNull();
   });
 });
+
+describe('livePreview headings, quote rails, and list layout parity', () => {
+  let host: HTMLDivElement | undefined;
+  let view: EditorView | undefined;
+
+  afterEach(() => {
+    view?.destroy();
+    view = undefined;
+    host?.remove();
+    host = undefined;
+  });
+
+  function mount(doc: string) {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [noteMarkdown, createLivePreview()],
+      }),
+    });
+    forceParsing(view, view.state.doc.length);
+    return view;
+  }
+
+  it('applies Reading-mode heading classes for ATX H1-H6 and collapses/reveals Setext underlines', () => {
+    const doc = [
+      'Cursor line',
+      '',
+      '# Heading 1',
+      '## Heading 2',
+      '### Heading 3',
+      '#### Heading 4',
+      '##### Heading 5',
+      '###### Heading 6',
+      '',
+      'Setext One',
+      '===',
+      '',
+      'Setext Two',
+      '---',
+      '',
+    ].join('\n');
+
+    const v = mount(doc);
+    for (let level = 1; level <= 6; level += 1) {
+      const headingEl = v.contentDOM.querySelector(`.cm-line.cm-lp-heading.cm-lp-h${level}`);
+      expect(headingEl).not.toBeNull();
+    }
+    // Setext underlines are hidden cleanly when inactive.
+    const hiddenUnderlines = v.contentDOM.querySelectorAll('.cm-line.cm-lp-setext-underline-hidden');
+    expect(hiddenUnderlines).toHaveLength(2);
+    expect(v.contentDOM.textContent).not.toContain('===');
+
+    // Moving caret onto Setext heading reveals its underline cleanly.
+    v.dispatch({ selection: { anchor: doc.indexOf('Setext Two') + 2 } });
+    expect(v.contentDOM.querySelectorAll('.cm-line.cm-lp-setext-underline-hidden')).toHaveLength(1);
+    expect(v.contentDOM.textContent).toContain('---');
+
+    // Moving caret onto an ATX heading reveals its `#` marker.
+    v.dispatch({ selection: { anchor: doc.indexOf('## Heading 2') + 4 } });
+    expect(v.contentDOM.textContent).toContain('## Heading 2');
+  });
+
+  it('renders nested blockquote rails (> and >>) and reveals markers on caret entry', () => {
+    const doc = [
+      'Intro',
+      '',
+      '> Level one quote',
+      '>> Level two quote',
+      '>>> Level three quote',
+      '',
+    ].join('\n');
+
+    const v = mount(doc);
+    const quoteLines = [...v.contentDOM.querySelectorAll<HTMLElement>('.cm-line.cm-lp-quote')];
+    expect(quoteLines).toHaveLength(3);
+    expect(quoteLines.map((el) => el.dataset.quoteDepth)).toEqual(['1', '2', '3']);
+    // Inactive quote hides raw `>` markers.
+    expect(quoteLines[0]!.textContent).toBe('Level one quote');
+    expect(quoteLines[1]!.textContent).toBe('Level two quote');
+
+    // Caret on level-two quote reveals `>> ` while neighbors stay clean.
+    v.dispatch({ selection: { anchor: doc.indexOf('Level two') } });
+    const updatedQuotes = [...v.contentDOM.querySelectorAll<HTMLElement>('.cm-line.cm-lp-quote')];
+    expect(updatedQuotes[0]!.textContent).toBe('Level one quote');
+    expect(updatedQuotes[1]!.textContent).toContain('>> Level two quote');
+  });
+
+  it('renders unordered (-, *, +), ordered, and nested list items with hanging indents and preserves numbering', () => {
+    const doc = [
+      'Intro',
+      '',
+      '- Dash item',
+      '  * Nested star item',
+      '    + Deep plus item',
+      '',
+      '1. First ordered',
+      '2. Second ordered',
+      '   10) Nested tenth',
+      '',
+    ].join('\n');
+
+    const v = mount(doc);
+    const bullets = v.contentDOM.querySelectorAll('.cm-lp-bullet');
+    expect(bullets).toHaveLength(3);
+    const listLines = [...v.contentDOM.querySelectorAll<HTMLElement>('.cm-line.cm-lp-list-item')];
+    expect(listLines).toHaveLength(6);
+    expect(listLines.slice(0, 3).map((el) => el.dataset.listDepth)).toEqual(['1', '2', '3']);
+
+    const orderedNums = [...v.contentDOM.querySelectorAll('.cm-lp-ol-num')].map((el) => el.textContent);
+    expect(orderedNums).toEqual(['1.', '2.', '10)']);
+    expect(listLines.slice(3).map((el) => el.dataset.listDepth)).toEqual(['1', '1', '2']);
+
+    // Entering an unordered item reveals raw `- ` marker cleanly.
+    v.dispatch({ selection: { anchor: doc.indexOf('Dash item') } });
+    expect(v.contentDOM.textContent).toContain('- Dash item');
+    expect(v.contentDOM.querySelectorAll('.cm-lp-bullet')).toHaveLength(2);
+  });
+});
