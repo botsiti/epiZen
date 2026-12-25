@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { kindSpec, removeMediaActivity } from './library';
+import { kindSpec, logMediaActivity, removeMediaActivity } from './library';
 import type { VaultFile } from './api';
 import {
   filterDailyActivity,
@@ -301,5 +301,39 @@ rating: 71
       });
       expect(result.items.filter((item) => item.path === albumPath)).toHaveLength(0);
     }
+  });
+
+  it('projects both Today (timed) and past-date (untimed) relog entries on their respective days', () => {
+    const albumPath = 'Rating/music/Family.md';
+    const initial = `---
+Artist: Polaris
+Year: 2004
+listened:
+rating: 88
+---
+[[00. Music 2026 MOC|music 2026]]
+`;
+    const withPast = logMediaActivity(initial, kindSpec('album'), { date: '2026-12-06', timeZone: 'UTC' }).text;
+    const withToday = logMediaActivity(withPast, kindSpec('album'), { at: Date.UTC(2026, 11, 25, 14, 20, 0), timeZone: 'UTC' }).text;
+    const vaultFiles: VaultFile[] = [{ path: albumPath, kind: 'note' }];
+
+    const pastDay = projectDailyActivity({
+      date: new Date(2026, 11, 6),
+      files: vaultFiles,
+      texts: new Map([[albumPath, withToday]]),
+      timeZone: 'UTC',
+    });
+    const pastRow = pastDay.items.find((item) => item.path === albumPath);
+    expect(pastRow).toMatchObject({ verb: 'Listened', provenance: 'date-only' });
+    expect(pastRow?.clock).toBeUndefined();
+
+    const todayDay = projectDailyActivity({
+      date: new Date(2026, 11, 25),
+      files: vaultFiles,
+      texts: new Map([[albumPath, withToday]]),
+      timeZone: 'UTC',
+    });
+    const todayRow = todayDay.items.find((item) => item.path === albumPath);
+    expect(todayRow).toMatchObject({ verb: 'Listened', provenance: 'activity-log', clock: '14:20' });
   });
 });

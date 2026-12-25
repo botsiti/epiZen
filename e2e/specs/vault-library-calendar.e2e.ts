@@ -459,19 +459,17 @@ describe('the demo vault (library, calendar and tray)', () => {
     const saved = readFileSync(join(root, EPISODE_COVER));
     expect(['cover-1.png', 'cover-2.png', 'cover-3.png'].some((name) => readFileSync(join(FIXTURES, name)).equals(saved))).toBe(true);
 
-    // On its page the date opens the same calendar, and a day picked there is written at once.
-    await $('[data-testid="media-date"]').click();
-    await picker().waitForDisplayed();
-    await expect($('[data-testid="date-picker-month"]')).toHaveText('September 2026');
+    // On its page the compact relog popover logs another date and Activity removal reconciles the scalar back.
+    await expect($('[data-testid="media-date-summary"]')).toHaveText('2026-09-21');
+    await $('[data-testid="media-relog-trigger"]').click();
+    await $('[data-testid="media-relog-popover"]').waitForDisplayed();
+    await $('[data-testid="media-log-past-date"]').setValue('2026-09-22');
     await screenshot('84-podcast-episode');
-    await $('[data-testid="date-picker-day"][data-date="2026-09-22"]').click();
-    const moved = expectedLibraryNote(EPISODE, EPISODE_NOTE).replace('Listened: 2026-09-21', 'Listened: 2026-09-22');
-    await browser.waitUntil(() => readFileSync(file, 'utf8') === moved, { timeout: 5000, timeoutMsg: 'the picked day never reached the note' });
-    await expect($('[data-testid="media-date"]')).toHaveValue('2026-09-22');
-    await $('[data-testid="media-date"]').click();
-    await picker().waitForDisplayed();
-    await $('[data-testid="date-picker-day"][data-date="2026-09-21"]').click();
-    await browser.waitUntil(() => readFileSync(file, 'utf8') === expectedLibraryNote(EPISODE, EPISODE_NOTE), { timeout: 5000, timeoutMsg: 'the day picked back never reached the note' });
+    await $('[data-testid="media-log-past-submit"]').click();
+    await browser.waitUntil(() => readFileSync(file, 'utf8').includes('Listened: 2026-09-22'), { timeout: 5000, timeoutMsg: 'the logged day never reached the note' });
+    await expect($('[data-testid="media-date-summary"]')).toHaveText('2026-09-22');
+    await $('[data-testid="media-activity-delete"]').click();
+    await browser.waitUntil(() => readFileSync(file, 'utf8').includes('Listened: 2026-09-21'), { timeout: 5000, timeoutMsg: 'removing the newer activity row never reconciled the scalar back' });
   });
 
   it('adds a film found on Wikipedia: its director, year and genre from Wikidata, its poster as the cover', async () => {

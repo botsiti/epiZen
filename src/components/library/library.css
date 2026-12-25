@@ -2736,19 +2736,123 @@
   margin-bottom: var(--space-2);
 }
 
-.media-log-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
+.media-date-block {
+  display: grid;
+  gap: 6px;
 }
 
-.media-log-past {
+.media-date-block .tile-label {
+  margin: 0;
+}
+
+.media-date-line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
+  gap: var(--space-3);
+}
+
+.media-date-summary {
+  color: var(--text);
+  font: 400 14.5px/1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.media-date-summary.is-empty {
+  color: var(--text-faint);
+  font-family: var(--font-ui);
+}
+
+.media-relog-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.media-relog-trigger:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: var(--focus-field);
+}
+
+.media-relog-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  display: grid;
+  gap: 10px;
+  min-width: 268px;
+  padding: 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-floating);
+  box-shadow: var(--rim-specular), var(--shadow-dialog);
+  animation: popover-in var(--dur-enter) var(--ease-popover) both;
+}
+
+.media-relog-today {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--hairline));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-recessed));
+  color: var(--text);
+  font: 500 13.5px/1.3 var(--font-ui);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-press), border-color var(--dur-fast) var(--ease-press);
+}
+
+.media-relog-today:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-recessed));
+}
+
+.media-relog-today:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-field);
+}
+
+.media-relog-today-date {
+  color: var(--accent);
+  font: 400 12px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.media-relog-divider {
+  height: 1px;
+  background: var(--hairline-subtle);
+}
+
+.media-relog-past {
+  display: grid;
+  gap: 6px;
+}
+
+.media-relog-past-label {
+  color: var(--text-faint);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.media-relog-past-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.media-relog-submit {
+  flex: none;
+}
+
+.media-relog-error {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .media-activity {

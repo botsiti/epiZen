@@ -21,7 +21,6 @@ import {
 } from '../../lib/library';
 import { parseIsoTimestamp } from '../../lib/dailyActivity';
 import { systemCalendarZone } from '../../lib/calendarZone';
-import { DateField } from '../DateField';
 import { linkResolver } from '../../lib/links';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { order } from '../periodic/effects';
@@ -34,6 +33,7 @@ import { AlbumTracks } from './AlbumTracks';
 import { propertyList, type ListChange } from '../../lib/mediaProperties';
 import { Thoughts } from './Thoughts';
 import { InlineMediaField } from './InlineMediaField';
+import { RelogPopover } from './RelogPopover';
 import '../periodic/periodic.css';
 import './library.css';
 
@@ -96,8 +96,6 @@ export function MediaPage(props: Props) {
   // Finding a cover for it, or another one.
   const [finding, setFinding] = useState(false);
   const [logBusy, setLogBusy] = useState(false);
-  const [logPastOpen, setLogPastOpen] = useState(false);
-  const [logPastDate, setLogPastDate] = useState('');
   const [logError, setLogError] = useState<string>();
   const [removingRowId, setRemovingRowId] = useState<string>();
   const [confirmRowId, setConfirmRowId] = useState<string>();
@@ -124,21 +122,21 @@ export function MediaPage(props: Props) {
       setRemovingRowId(undefined);
     }
   };
-  const runLogActivity = async (input: LogMediaActivityInput) => {
-    if (!onLogActivity || logBusy) return;
+  const runLogActivity = async (input: LogMediaActivityInput): Promise<boolean> => {
+    if (!onLogActivity || logBusy) return false;
     setLogBusy(true);
     setLogError(undefined);
     try {
       const saved = await (flushThoughts.current?.() ?? Promise.resolve(true));
       if (!saved) {
         setLogError('Finish saving your thoughts before logging activity.');
-        return;
+        return false;
       }
       await onLogActivity(input);
-      setLogPastOpen(false);
-      setLogPastDate('');
+      return true;
     } catch (err) {
       setLogError(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setLogBusy(false);
     }
@@ -255,54 +253,35 @@ export function MediaPage(props: Props) {
             <MediaLabels label="Tags" property={key('tags')} values={propertyList(field(properties, 'tags'))} onSave={onSaveLists} />
           </> : <ul className="media-genres" data-testid="media-genres">{entry.genres.map((genre) => <li key={genre} className="media-genre">{genre}</li>)}</ul>}
           <div className="media-fields">
-            <ValueField label={spec.dateLabel} value={entry.date} kind="date" onCommit={(value) => onSetProperty(key(keys.date), value)} testId="media-date" />
+            {onLogActivity ? (
+              <div className="media-date-block">
+                <span className="tile-label">{spec.dateLabel}</span>
+                <div className="media-date-line">
+                  <span
+                    className={entry.date ? 'media-date-summary' : 'media-date-summary is-empty'}
+                    data-testid="media-date-summary"
+                  >
+                    {entry.date ?? 'Not yet'}
+                  </span>
+                  <RelogPopover
+                    kind={spec.kind}
+                    dateLabel={spec.dateLabel}
+                    currentDate={entry.date}
+                    busy={logBusy}
+                    error={logError}
+                    onClearError={() => setLogError(undefined)}
+                    onLog={runLogActivity}
+                  />
+                </div>
+              </div>
+            ) : (
+              <ValueField label={spec.dateLabel} value={entry.date} kind="date" onCommit={(value) => onSetProperty(key(keys.date), value)} testId="media-date" />
+            )}
             {keys.started && (
               <ValueField label="Started" value={entry.started} kind="date" onCommit={(value) => onSetProperty(key(keys.started ?? 'Started'), value)} testId="media-started" />
             )}
             {took !== undefined && took >= 0 && <p className="media-took">read in {took === 1 ? 'a day' : `${took} days`}</p>}
-            {onLogActivity && (
-              <div className="media-log-actions">
-                <button
-                  type="button"
-                  className="nav-chip is-action"
-                  disabled={logBusy}
-                  data-testid="media-log-now"
-                  onClick={() => void runLogActivity({ at: Date.now() })}
-                >
-                  Log {spec.dateLabel.toLowerCase()} now
-                </button>
-                <button
-                  type="button"
-                  className="nav-chip"
-                  disabled={logBusy}
-                  data-testid="media-log-past-toggle"
-                  onClick={() => setLogPastOpen((open) => !open)}
-                >
-                  Log date
-                </button>
-              </div>
-            )}
           </div>
-          {logPastOpen && onLogActivity && (
-            <div className="media-log-past" data-testid="media-log-past">
-              <DateField
-                label={`Log ${spec.dateLabel.toLowerCase()} date`}
-                testId="media-log-past-date"
-                value={logPastDate}
-                onChange={setLogPastDate}
-              />
-              <button
-                type="button"
-                className="nav-chip is-action"
-                disabled={logBusy || !/^\d{4}-\d{2}-\d{2}$/.test(logPastDate.trim())}
-                data-testid="media-log-past-submit"
-                onClick={() => void runLogActivity({ date: logPastDate.trim() })}
-              >
-                Save log
-              </button>
-            </div>
-          )}
-          {logError && <p className="note-warning" role="alert" data-testid="media-log-error">{logError}</p>}
         </div>
 
         <div className="media-aside">
