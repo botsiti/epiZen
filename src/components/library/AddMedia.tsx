@@ -19,17 +19,22 @@ import { formatOffsetIso } from '../../lib/capture';
 import { formatDate } from '../../lib/dates';
 import { readDay } from '../../lib/datePicker';
 import type { PodcastArtwork } from '../../lib/podcasts';
+import { DEFAULT_STOREFRONT, SOURCE_OPTIONS, type AlbumStorefront } from '../../lib/librarySources';
 import {
+  createLookupCache,
   episodeLength,
   filterEpisodes,
+  parseAlbumQuery,
   parseEpisodes,
   parseSearch,
   readDetails,
+  runAlbumSearch,
   SEARCH_PAUSE,
   searchRequests,
   SERVICE_NAMES,
   SOURCE_NAMES,
   SOURCE_SERVICES,
+  type AlbumSearchOutcome,
   type EpisodeResult,
   type LookupResult,
   type Service,
@@ -49,6 +54,7 @@ interface Props {
   today: Date;
   genreSuggestions?: string[];
   podcastArtwork?: PodcastArtwork;
+  storefront?: AlbumStorefront;
   onClose: () => void;
   /** The note was created: read the vault again and open it. */
   onCreated: (path: string) => Promise<void>;
@@ -62,6 +68,13 @@ interface Answers {
   answers: Partial<Record<Service, unknown>>;
   pending: Service[];
   failed: Partial<Record<Service, string>>;
+  previous: LookupResult[];
+}
+
+interface AlbumAnswer {
+  key: string;
+  pending: boolean;
+  outcome?: AlbumSearchOutcome;
   previous: LookupResult[];
 }
 
@@ -95,59 +108,149 @@ function details(result: LookupResult): Promise<LookupResult> {
  * filled in, set the rating and the date, save. Saving downloads the cover into the kind's
  * `_attachments` folder and writes the note in the vault's format.
  */
-export function AddMedia({ vaultRoot, spec, files, today, genreSuggestions = [], podcastArtwork = 'show', onClose, onCreated, onDelta }: Props) {
+export function AddMedia({
+  vaultRoot,
+  spec,
+  files,
+  today,
+  genreSuggestions = [],
+  podcastArtwork = 'show',
+  storefront = DEFAULT_STOREFRONT,
+  onClose,
+  onCreated,
+  onDelta,
+}: Props) {
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState('');
+  const [composing, setComposing] = useState(false);
+  const [sourceOverride, setSourceOverride] = useState<Source>();
+  const [retryNonce, setRetryNonce] = useState(0);
+  const sessionCache = useMemo(() => createLookupCache(), []);
   const [answer, setAnswer] = useState<Answers>();
+  const [albumAnswer, setAlbumAnswer] = useState<AlbumAnswer>();
   // A podcast's show, picked: its episodes are listed to pick one from.
   const [show, setShow] = useState<LookupResult>();
   const [picked, setPicked] = useState<LookupResult>();
   const [manual, setManual] = useState(false);
-  const requests = useMemo(() => searchRequests(spec.source, query), [spec.source, query]);
-  const key = requests.map((request) => request.url).join(' ');
 
-  // Asks every service at once when typing pauses, and shows each answer as it lands. An answer
-  // to an older question is dropped.
+  const isAlbum = spec.kind === 'album';
+  const activeSource: Source = isAlbum && sourceOverride ? sourceOverride : spec.source;
+  const normalizedAlbumQuery = useMemo(() => (isAlbum ? parseAlbumQuery(query).normalized : ''), [isAlbum, query]);
+  const albumKey = isAlbum && normalizedAlbumQuery.length >= 2 ? `${activeSource}|${storefront}|${normalizedAlbumQuery}|${retryNonce}` : '';
+  const requests = useMemo(() => (isAlbum ? [] : searchRequests(activeSource, query, storefront)), [isAlbum, activeSource, query, storefront]);
+  const key = isAlbum ? albumKey : `${requests.map((request) => request.url).join(' ')}|${retryNonce}`;
+
+  // Album search: debounced, IME-safe, abortable sequential search (Auto: iTunes -> MusicBrainz -> Wikipedia).
   useEffect(() => {
-    if (!requests.length) return;
-    let cancelled = false;
+    if (!isAlbum || !albumKey || composing) return;
+    const controller = new AbortController();
+    const bypassCache = retryNonce > 0;
     const timer = setTimeout(() => {
-      setAnswer((prev) => ({ key, answers: {}, pending: requests.map((request) => request.service), failed: {}, previous: shownBy(spec.source, prev) }));
+      setAlbumAnswer((prev) => ({
+        key: albumKey,
+        pending: true,
+        previous: prev?.outcome?.results.length ? prev.outcome.results : prev?.previous ?? [],
+      }));
+      void runAlbumSearch(
+        { source: activeSource, query: normalizedAlbumQuery, storefront, signal: controller.signal },
+        (url) => sessionCache.ask(url, lookupJson, { bypassCache }),
+      ).then((outcome) => {
+        if (controller.signal.aborted) return;
+        setAlbumAnswer((prev) => (prev?.key === albumKey ? { key: albumKey, pending: false, outcome, previous: outcome.results } : prev));
+      });
+    }, retryNonce > 0 ? 0 : SEARCH_PAUSE[activeSource]);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [isAlbum, albumKey, activeSource, normalizedAlbumQuery, storefront, composing, retryNonce, sessionCache]);
+
+  // Non-album searches: ask every service at once when typing pauses, and show each answer as it lands.
+  useEffect(() => {
+    if (isAlbum || !requests.length || composing) return;
+    let cancelled = false;
+    const bypassCache = retryNonce > 0;
+    const timer = setTimeout(() => {
+      setAnswer((prev) => ({ key, answers: {}, pending: requests.map((request) => request.service), failed: {}, previous: shownBy(activeSource, prev) }));
       for (const { service, url } of requests) {
         const settle = (change: (prev: Answers) => Answers) => !cancelled && setAnswer((prev) => (prev?.key === key ? change(prev) : prev));
         const done = (prev: Answers) => prev.pending.filter((other) => other !== service);
-        void lookupJson(url)
+        void sessionCache.ask(url, lookupJson, { bypassCache })
           .then((json) => settle((prev) => ({ ...prev, answers: { ...prev.answers, [service]: json }, pending: done(prev) })))
           .catch((err: unknown) => settle((prev) => ({ ...prev, failed: { ...prev.failed, [service]: reason(err) }, pending: done(prev) })));
       }
-    }, SEARCH_PAUSE[spec.source]);
+    }, retryNonce > 0 ? 0 : SEARCH_PAUSE[activeSource]);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [requests, key, spec.source]);
+  }, [isAlbum, requests, key, activeSource, composing, retryNonce, sessionCache]);
 
-  const current = requests.length && answer?.key === key ? answer : undefined;
+  const current = !isAlbum && requests.length && answer?.key === key ? answer : undefined;
   const answered = current ? (Object.keys(current.answers) as Service[]) : [];
+  const currentAlbum = isAlbum && albumKey && albumAnswer?.key === albumKey ? albumAnswer : undefined;
+  const albumOutcome = currentAlbum?.outcome;
   // Until the first answer to this search lands, the last results stay.
-  const results = requests.length ? shownBy(spec.source, answer) : [];
-  const pending = current ? current.pending : requests.map((request) => request.service);
+  const results = isAlbum
+    ? albumKey
+      ? currentAlbum?.outcome
+        ? currentAlbum.outcome.results
+        : currentAlbum?.previous ?? albumAnswer?.outcome?.results ?? []
+      : []
+    : requests.length
+      ? shownBy(activeSource, answer)
+      : [];
+  const pending = isAlbum
+    ? albumKey
+      ? currentAlbum
+        ? currentAlbum.pending
+          ? SOURCE_SERVICES[activeSource]
+          : []
+        : SOURCE_SERVICES[activeSource]
+      : []
+    : current
+      ? current.pending
+      : requests.map((request) => request.service);
   const failed = current ? (Object.keys(current.failed) as Service[]) : [];
-  const source = SOURCE_NAMES[spec.source];
-  const hint = !requests.length
-    ? `Searches ${source} as you type${spec.source === 'itunes-podcast' ? ', then lists the show’s episodes' : spec.source === 'wikipedia-podcast' ? '; enter the episode title after choosing a show' : ''}. Nothing is sent until you do.`
-    : pending.length && !answered.length
-      ? `Asking ${source}…`
+  const albumFailed = isAlbum && albumOutcome ? albumOutcome.attempts.filter((attempt) => !attempt.ok) : [];
+  const albumAllFailed = isAlbum && Boolean(albumOutcome?.attempts.length) && albumFailed.length === albumOutcome!.attempts.length;
+  const source = SOURCE_NAMES[activeSource];
+  const activeServiceLabel = isAlbum && albumOutcome?.activeService ? SERVICE_NAMES[albumOutcome.activeService] : undefined;
+  const kickerSource = isAlbum && activeSource === 'auto-album' && activeServiceLabel
+    ? `${source} · ${activeServiceLabel}${albumOutcome?.storefrontUsed && albumOutcome.storefrontUsed !== 'us' ? ` (${albumOutcome.storefrontUsed.toUpperCase()})` : ''}`
+    : source;
+
+  const hint = isAlbum
+    ? !albumKey
+      ? activeSource === 'auto-album'
+        ? 'Searches iTunes first, then MusicBrainz and Wikipedia as you type. Nothing is sent until you do.'
+        : `Searches ${source} as you type. Nothing is sent until you do.`
       : pending.length
-        ? `Asking ${names(pending)}…`
-        : failed.length === requests.length
-          ? `${source} didn't answer: ${failed.map((service) => current?.failed[service]).find(Boolean) ?? 'no reason given'}.`
+        ? activeSource === 'auto-album'
+          ? 'Searching catalogues…'
+          : `Asking ${source}…`
+        : albumAllFailed
+          ? `${activeSource === 'auto-album' ? 'Album catalogues' : source} didn't answer: ${albumFailed.at(-1)?.error ?? 'no reason given'}.`
           : !results.length
-            ? `Nothing found for “${query.trim()}”.`
-            : failed.length
-              ? `${names(failed)} didn't answer; these are from ${names(answered)}.`
-              : `${results.length} found on ${source}.`;
-  const mixed = SOURCE_SERVICES[spec.source].length > 1;
+            ? `Nothing found for “${normalizedAlbumQuery}”.`
+            : albumOutcome?.fellBackFrom && activeServiceLabel
+              ? `${results.length} found on ${activeServiceLabel} (fallback from ${SERVICE_NAMES[albumOutcome.fellBackFrom]}).`
+              : `${results.length} found on ${activeServiceLabel ?? source}${albumOutcome?.storefrontUsed && albumOutcome.storefrontUsed !== 'us' ? ` (${albumOutcome.storefrontUsed.toUpperCase()})` : ''}.`
+    : !requests.length
+      ? `Searches ${source} as you type${activeSource === 'itunes-podcast' ? ', then lists the show’s episodes' : activeSource === 'wikipedia-podcast' ? '; enter the episode title after choosing a show' : ''}. Nothing is sent until you do.`
+      : pending.length && !answered.length
+        ? `Asking ${source}…`
+        : pending.length
+          ? `Asking ${names(pending)}…`
+          : failed.length === requests.length
+            ? `${source} didn't answer: ${failed.map((service) => current?.failed[service]).find(Boolean) ?? 'no reason given'}.`
+            : !results.length
+              ? `Nothing found for “${query.trim()}”.`
+              : failed.length
+                ? `${names(failed)} didn't answer; these are from ${names(answered)}.`
+                : `${results.length} found on ${source}.`;
+  const mixed = !isAlbum && SOURCE_SERVICES[activeSource].length > 1;
+  const canRetry = Boolean((isAlbum && albumKey && !pending.length && (albumAllFailed || !results.length)) || (!isAlbum && requests.length && !pending.length && failed.length === requests.length));
 
   const form = picked !== undefined || manual;
   const back = () => {
@@ -168,8 +271,8 @@ export function AddMedia({ vaultRoot, spec, files, today, genreSuggestions = [],
       <div className="add-sheet" role="dialog" aria-modal="true" aria-label={`Add ${a(episode ? 'episode' : spec.one)}`}>
         <div className="add-top">
           <div>
-            <p className="kicker">
-              Add {a(episode ? 'podcast episode' : spec.one)} · {source}
+            <p className="kicker" data-testid="add-source-kicker">
+              Add {a(episode ? 'podcast episode' : spec.one)} · {kickerSource}
             </p>
             <h2 className="add-title">{form ? 'Rate it' : show ? 'Pick the episode' : episode ? 'Find the show' : `Find ${a(spec.one)}`}</h2>
           </div>
@@ -206,15 +309,55 @@ export function AddMedia({ vaultRoot, spec, files, today, genreSuggestions = [],
               className="add-search"
               type="search"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setRetryNonce(0);
+                setQuery(event.target.value);
+              }}
+              onCompositionStart={() => setComposing(true)}
+              onCompositionEnd={(event) => {
+                setComposing(false);
+                setRetryNonce(0);
+                setQuery(event.currentTarget.value);
+              }}
               placeholder={{ album: 'Album or artist', film: 'Film title', book: 'Title or author', podcast: 'Show or host', video: '' }[spec.kind]}
               autoFocus
               spellCheck={false}
               data-testid="add-search"
             />
-            <p className="add-hint" data-testid="add-hint">
-              {hint}
-            </p>
+            <div className="add-hint-row">
+              <p className="add-hint" data-testid="add-hint">
+                {hint}
+              </p>
+              {(isAlbum || canRetry) && (
+                <div className="add-source-controls" role="group" aria-label="Search source controls">
+                  {canRetry && (
+                    <button
+                      type="button"
+                      className="add-source-chip"
+                      data-testid="add-retry"
+                      onClick={() => setRetryNonce((n) => n + 1)}
+                    >
+                      Retry
+                    </button>
+                  )}
+                  {isAlbum && SOURCE_OPTIONS.album.map((candidate) => (
+                    <button
+                      key={candidate}
+                      type="button"
+                      className={activeSource === candidate ? 'add-source-chip is-active' : 'add-source-chip'}
+                      aria-pressed={activeSource === candidate}
+                      data-testid={`add-source-${candidate}`}
+                      onClick={() => {
+                        setSourceOverride(candidate);
+                        setRetryNonce(0);
+                      }}
+                    >
+                      {SOURCE_NAMES[candidate]}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <ul className="add-results">
               {results.map((result, i) => (
                 <li key={result.id} className="rise" style={order(Math.min(i, 10))}>
@@ -336,10 +479,10 @@ function AddForm({
     if (problem) return setError(problem);
     setSaving(true);
     setError(undefined);
-    // Tracks are optional enrichment. The album can still be saved offline and filled in later.
+    // Tracks are optional enrichment with a short independent timeout so Save never stalls.
     let trackList = trackText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     if (spec.kind === 'album' && !trackList.length) {
-      trackList = await lookupAlbumTracks(draft.title, draft.maker, result, lookupJson).catch(() => []);
+      trackList = await lookupAlbumTracks(draft.title, draft.maker, result, lookupJson, { timeoutMs: 2_000 }).catch(() => []);
     }
     if (!active.current) return;
     let cover: string | undefined;
@@ -357,9 +500,19 @@ function AddForm({
       try {
         cover = await fetchImageIntoVault(result.cover, imagePath, vaultRoot);
       } catch (err) {
-        setSaving(false);
-        setNoCover(true);
-        return setError(`The cover couldn't be downloaded: ${reason(err)}. Save again to add the ${spec.one} without it.`);
+        if (result.coverFallback && result.coverFallback !== result.cover) {
+          try {
+            cover = await fetchImageIntoVault(result.coverFallback, imagePath, vaultRoot);
+          } catch (fallbackErr) {
+            setSaving(false);
+            setNoCover(true);
+            return setError(`The cover couldn't be downloaded: ${reason(fallbackErr)}. Save again to add the ${spec.one} without it.`);
+          }
+        } else {
+          setSaving(false);
+          setNoCover(true);
+          return setError(`The cover couldn't be downloaded: ${reason(err)}. Save again to add the ${spec.one} without it.`);
+        }
       }
     }
     if (!active.current) return;

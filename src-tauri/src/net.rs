@@ -9,9 +9,10 @@
 //! and every request says who is asking ([`USER_AGENT`]). A cover reaches the vault only through
 //! [`Vault::create_file`], so it never replaces a file.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::{Client, Url, redirect};
 use serde::{Deserialize, Serialize};
@@ -20,14 +21,25 @@ use tokio::sync::Mutex;
 use crate::vault::{Vault, VaultError};
 
 /// MusicBrainz asks every client to name itself and give a way to reach its author.
-pub const USER_AGENT: &str = "Epizen/0.1.0 ( https://github.com/botsiti/epiZen )";
+pub const USER_AGENT: &str = concat!(
+    "Epizen/",
+    env!("CARGO_PKG_VERSION"),
+    " ( https://github.com/botsiti/epiZen )"
+);
 /// The most one answer may be: a page of search results, or a cover.
 pub const MAX_BYTES: usize = 15 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const JSON_TIMEOUT: Duration = Duration::from_secs(6);
+const JSON_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const FOREGROUND_BUDGET: Duration = Duration::from_secs(9);
 const MAX_REDIRECTS: usize = 5;
 /// MusicBrainz's rate limit: one request a second.
 const MUSICBRAINZ_GAP: Duration = Duration::from_secs(1);
+/// Gentle spacing for iTunes Search API (~20 requests/min sustained).
+const ITUNES_GAP: Duration = Duration::from_millis(350);
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
+const MAX_INLINE_RETRY_WAIT: Duration = Duration::from_secs(3);
 
 /// The hosts a lookup may reach: MusicBrainz and the Cover Art Archive (albums), the iTunes
 /// Search API (podcasts and their episodes), Open Library (books), English Wikipedia (films and
@@ -154,11 +166,159 @@ fn check(url: &Url) -> Result<(), NetError> {
     if listed { Ok(()) } else { Err(refuse()) }
 }
 
+/// Per-host request spacing so MusicBrainz and iTunes stay within their published budgets.
+fn host_gap(host: &str) -> Duration {
+    match host {
+        "musicbrainz.org" => MUSICBRAINZ_GAP,
+        "itunes.apple.com" => ITUNES_GAP,
+        _ => Duration::ZERO,
+    }
+}
+
 /// How long a request to MusicBrainz waits so it comes at least a second after the last one.
+#[cfg(test)]
 fn wait_after(last: Option<Instant>, now: Instant) -> Duration {
     last.map_or(Duration::ZERO, |last| {
         MUSICBRAINZ_GAP.saturating_sub(now.saturating_duration_since(last))
     })
+}
+
+/// Parses an HTTP `Retry-After` header value (delta-seconds or IMF-fixdate) clamped to
+/// [`MAX_RETRY_AFTER`].
+pub fn parse_retry_after(value: &str, now_unix_secs: u64) -> Option<Duration> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(seconds) = trimmed.parse::<u64>() {
+        return Some(Duration::from_secs(seconds).min(MAX_RETRY_AFTER));
+    }
+    let target = parse_http_date_unix(trimmed)?;
+    let delta = target.saturating_sub(now_unix_secs);
+    Some(Duration::from_secs(delta).min(MAX_RETRY_AFTER))
+}
+
+fn parse_http_date_unix(value: &str) -> Option<u64> {
+    // IMF-fixdate: "Sun, 06 Nov 1994 08:49:37 GMT"
+    let rest = value.split_once(", ")?.1.trim();
+    let parts: Vec<&str> = rest.split_whitespace().collect();
+    if parts.len() != 5 || !parts[4].eq_ignore_ascii_case("GMT") {
+        return None;
+    }
+    let day: i64 = parts[0].parse().ok()?;
+    let month: i64 = match parts[1] {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let year: i64 = parts[2].parse().ok()?;
+    let time_parts: Vec<&str> = parts[3].split(':').collect();
+    if time_parts.len() != 3 {
+        return None;
+    }
+    let hour: i64 = time_parts[0].parse().ok()?;
+    let minute: i64 = time_parts[1].parse().ok()?;
+    let second: i64 = time_parts[2].parse().ok()?;
+    if !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=60).contains(&second)
+        || year < 1970
+    {
+        return None;
+    }
+    // Howard Hinnant's civil-from-days inverse (UTC).
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + hour * 3_600 + minute * 60 + second;
+    u64::try_from(secs).ok()
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct ProviderSchedule {
+    last_slot: Option<Instant>,
+    cooldown_until: Option<Instant>,
+    cooldown_status: u16,
+}
+
+impl ProviderSchedule {
+    fn reserve_slot(&mut self, now: Instant, gap: Duration, budget: Option<Duration>) -> Result<Duration, NetError> {
+        if let Some(until) = self.cooldown_until {
+            if until > now {
+                let cooldown_wait = until.saturating_duration_since(now);
+                if budget.is_some_and(|limit| cooldown_wait > MAX_INLINE_RETRY_WAIT || cooldown_wait >= limit) {
+                    let status = if self.cooldown_status == 429 { 429 } else { 503 };
+                    return Err(NetError::Status(status));
+                }
+            } else {
+                self.cooldown_until = None;
+                self.cooldown_status = 0;
+            }
+        }
+        let mut target = now;
+        if let Some(until) = self.cooldown_until
+            && until > target
+        {
+            target = until;
+        }
+        if !gap.is_zero()
+            && let Some(last) = self.last_slot
+        {
+            let next_gap = last + gap;
+            if next_gap > target {
+                target = next_gap;
+            }
+        }
+        let wait = target.saturating_duration_since(now);
+        if budget.is_some_and(|limit| wait >= limit) {
+            return Err(NetError::Status(503));
+        }
+        self.last_slot = Some(target);
+        Ok(wait)
+    }
+
+    fn record_cooldown(&mut self, now: Instant, status: u16, delay: Duration) {
+        let until = now + delay;
+        if self.cooldown_until.is_none_or(|existing| until > existing) {
+            self.cooldown_until = Some(until);
+            self.cooldown_status = status;
+        }
+    }
+}
+
+fn jitter_millis(now_nanos: u32) -> Duration {
+    Duration::from_millis(150 + u64::from(now_nanos % 300))
+}
+
+fn retry_delay_for_status(
+    status: u16,
+    retry_after: Option<Duration>,
+    elapsed: Duration,
+    jitter: Duration,
+) -> (Duration, bool) {
+    let base = retry_after.unwrap_or(if status == 429 {
+        Duration::from_millis(1_500)
+    } else {
+        Duration::from_millis(1_000)
+    });
+    let delay = base.saturating_add(jitter).min(MAX_RETRY_AFTER);
+    let can_retry = delay <= MAX_INLINE_RETRY_WAIT
+        && elapsed.saturating_add(delay).saturating_add(Duration::from_secs(2)) <= FOREGROUND_BUDGET;
+    (delay, can_retry)
 }
 
 /// The image formats a cover may be, told by its first bytes rather than by what the server says.
@@ -423,14 +583,15 @@ pub fn store_youtube_thumbnail(
     Ok(path)
 }
 
-/// The HTTP client and MusicBrainz's clock, shared by every lookup.
+/// The HTTP clients and per-provider pacing/cooldown schedules shared by lookups.
 pub struct Net {
     client: OnceLock<Client>,
+    json_client: OnceLock<Client>,
     assistant_client: OnceLock<Client>,
     youtube_client: OnceLock<Client>,
     assistant_requests: Mutex<()>,
-    /// When the last request to MusicBrainz went out.
-    musicbrainz: Mutex<Option<Instant>>,
+    /// Per-host spacing and Retry-After cooldown windows.
+    providers: Mutex<HashMap<String, ProviderSchedule>>,
     /// Test-only: the e2e build answers from recorded responses and never goes on the network.
     #[cfg(feature = "e2e")]
     recorded: bool,
@@ -442,23 +603,21 @@ impl Net {
     pub fn new() -> Result<Self, NetError> {
         Ok(Self {
             client: OnceLock::new(),
+            json_client: OnceLock::new(),
             assistant_client: OnceLock::new(),
             youtube_client: OnceLock::new(),
             assistant_requests: Mutex::new(()),
-            musicbrainz: Mutex::new(None),
+            providers: Mutex::new(HashMap::new()),
             #[cfg(feature = "e2e")]
             recorded: true,
         })
     }
 
-    fn lookup_client(&self) -> Result<&Client, NetError> {
-        if let Some(client) = self.client.get() {
-            return Ok(client);
-        }
-        let built = Client::builder()
+    fn build_lookup_client(timeout: Duration, connect_timeout: Duration) -> Result<Client, NetError> {
+        Ok(Client::builder()
             .user_agent(USER_AGENT)
-            .timeout(TIMEOUT)
-            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(timeout)
+            .connect_timeout(connect_timeout)
             .https_only(true)
             .redirect(redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= MAX_REDIRECTS {
@@ -469,9 +628,25 @@ impl Net {
                     Err(err) => attempt.error(err),
                 }
             }))
-            .build()?;
+            .build()?)
+    }
+
+    fn lookup_client(&self) -> Result<&Client, NetError> {
+        if let Some(client) = self.client.get() {
+            return Ok(client);
+        }
+        let built = Self::build_lookup_client(TIMEOUT, CONNECT_TIMEOUT)?;
         let _ = self.client.set(built);
         Ok(self.client.get().expect("lookup client initialized"))
+    }
+
+    fn json_lookup_client(&self) -> Result<&Client, NetError> {
+        if let Some(client) = self.json_client.get() {
+            return Ok(client);
+        }
+        let built = Self::build_lookup_client(JSON_TIMEOUT, JSON_CONNECT_TIMEOUT)?;
+        let _ = self.json_client.set(built);
+        Ok(self.json_client.get().expect("json lookup client initialized"))
     }
 
     fn api_client(&self) -> Result<&Client, NetError> {
@@ -556,9 +731,10 @@ impl Net {
         Ok(bytes)
     }
 
-    /// A JSON answer, such as a page of search results.
+    /// A JSON answer, such as a page of search results, bounded by a foreground budget with
+    /// provider cooldowns and at most one jittered retry on transient 429/503 responses.
     pub async fn json(&self, url: &str) -> Result<serde_json::Value, NetError> {
-        let bytes = self.get(url).await?;
+        let bytes = self.get_json(url).await?;
         serde_json::from_slice(&bytes).map_err(|err| NetError::NotJson(err.to_string()))
     }
 
@@ -617,39 +793,97 @@ impl Net {
         if self.recorded {
             return e2e::answer(&url);
         }
-        self.pace(&url).await;
-        self.download(url).await
+        self.pace(&url, None).await?;
+        self.download(self.lookup_client()?, url).await.map_err(|(err, _)| err)
     }
 
-    /// Waits until a second has passed since the last request to MusicBrainz. Requests made
-    /// together queue here, one a second.
-    async fn pace(&self, url: &Url) {
-        if url.host_str() != Some("musicbrainz.org") {
-            return;
+    async fn get_json(&self, url: &str) -> Result<Vec<u8>, NetError> {
+        let url = allowed(url)?;
+        #[cfg(feature = "e2e")]
+        if self.recorded {
+            return e2e::answer(&url);
         }
-        let mut last = self.musicbrainz.lock().await;
-        let wait = wait_after(*last, Instant::now());
+        let started = Instant::now();
+        let host = url.host_str().unwrap_or_default().to_owned();
+        let client = self.json_lookup_client()?;
+        for attempt in 0..2 {
+            let remaining = FOREGROUND_BUDGET.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                return Err(NetError::Http("the service took too long to answer".to_owned()));
+            }
+            self.pace(&url, Some(remaining)).await?;
+            match self.download(client, url.clone()).await {
+                Ok(bytes) => return Ok(bytes),
+                Err((NetError::Status(code @ (429 | 503)), retry_after)) => {
+                    let now_nanos = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0, |d| d.subsec_nanos());
+                    let (delay, can_retry) = retry_delay_for_status(
+                        code,
+                        retry_after,
+                        started.elapsed(),
+                        jitter_millis(now_nanos),
+                    );
+                    {
+                        let mut providers = self.providers.lock().await;
+                        providers
+                            .entry(host.clone())
+                            .or_default()
+                            .record_cooldown(Instant::now(), code, delay);
+                    }
+                    if attempt == 0 && can_retry {
+                        tokio::time::sleep(delay).await;
+                        continue;
+                    }
+                    return Err(NetError::Status(code));
+                }
+                Err((err, _)) => return Err(err),
+            }
+        }
+        Err(NetError::Status(503))
+    }
+
+    /// Spaces requests per host and honors provider cooldowns without holding the mutex across sleeps.
+    async fn pace(&self, url: &Url, budget: Option<Duration>) -> Result<(), NetError> {
+        let Some(host) = url.host_str() else {
+            return Ok(());
+        };
+        let gap = host_gap(host);
+        let wait = {
+            let mut providers = self.providers.lock().await;
+            let schedule = providers.entry(host.to_owned()).or_default();
+            schedule.reserve_slot(Instant::now(), gap, budget)?
+        };
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
         }
-        *last = Some(Instant::now());
+        Ok(())
     }
 
-    async fn download(&self, url: Url) -> Result<Vec<u8>, NetError> {
-        let mut response = self.lookup_client()?.get(url).send().await?;
+    async fn download(&self, client: &Client, url: Url) -> Result<Vec<u8>, (NetError, Option<Duration>)> {
+        let mut response = client.get(url).send().await.map_err(|err| (NetError::from(err), None))?;
         if !response.status().is_success() {
-            return Err(NetError::Status(response.status().as_u16()));
+            let code = response.status().as_u16();
+            let now_secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let retry_after = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| parse_retry_after(value, now_secs));
+            return Err((NetError::Status(code), retry_after));
         }
         if response
             .content_length()
             .is_some_and(|length| length > MAX_BYTES as u64)
         {
-            return Err(NetError::TooLarge);
+            return Err((NetError::TooLarge, None));
         }
         let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
+        while let Some(chunk) = response.chunk().await.map_err(|err| (NetError::from(err), None))? {
             if body.len() + chunk.len() > MAX_BYTES {
-                return Err(NetError::TooLarge);
+                return Err((NetError::TooLarge, None));
             }
             body.extend_from_slice(&chunk);
         }
@@ -738,6 +972,9 @@ mod e2e {
             "www.wikidata.org" => {
                 include_bytes!("../../test/fixtures/lookup/wikidata-film-labels.json")
             }
+            "itunes.apple.com" if query.contains("media=music") => {
+                include_bytes!("../../test/fixtures/lookup/itunes-album.json")
+            }
             "itunes.apple.com" if query.contains("media=podcast") => {
                 include_bytes!("../../test/fixtures/lookup/itunes-podcast.json")
             }
@@ -768,6 +1005,76 @@ mod e2e {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn user_agent_uses_cargo_package_version() {
+        assert!(USER_AGENT.contains(env!("CARGO_PKG_VERSION")));
+        assert!(!USER_AGENT.contains("Epizen/0.1.0"));
+        assert!(USER_AGENT.contains("https://github.com/botsiti/epiZen"));
+    }
+
+    #[test]
+    fn parses_retry_after_delta_seconds_and_http_dates_with_clamping() {
+        assert_eq!(parse_retry_after("2", 1_000), Some(Duration::from_secs(2)));
+        assert_eq!(parse_retry_after("  0 ", 1_000), Some(Duration::from_secs(0)));
+        assert_eq!(parse_retry_after("120", 1_000), Some(MAX_RETRY_AFTER));
+        // Sun, 06 Nov 1994 08:49:37 GMT == 784111777
+        assert_eq!(
+            parse_retry_after("Sun, 06 Nov 1994 08:49:37 GMT", 784_111_772),
+            Some(Duration::from_secs(5))
+        );
+        // Past dates clamp to zero; far-future dates clamp to MAX_RETRY_AFTER.
+        assert_eq!(
+            parse_retry_after("Sun, 06 Nov 1994 08:49:37 GMT", 784_111_800),
+            Some(Duration::from_secs(0))
+        );
+        assert_eq!(
+            parse_retry_after("Sun, 06 Nov 1994 08:49:37 GMT", 784_111_700),
+            Some(MAX_RETRY_AFTER)
+        );
+        assert_eq!(parse_retry_after("", 1_000), None);
+        assert_eq!(parse_retry_after("not-a-date", 1_000), None);
+    }
+
+    #[test]
+    fn provider_schedule_paces_requests_and_honors_retry_after_cooldown() {
+        let base = Instant::now();
+        let mut sched = ProviderSchedule::default();
+        assert_eq!(sched.reserve_slot(base, MUSICBRAINZ_GAP, Some(FOREGROUND_BUDGET)).unwrap(), Duration::ZERO);
+        // Second call immediately after must wait 1s.
+        assert_eq!(
+            sched.reserve_slot(base, MUSICBRAINZ_GAP, Some(FOREGROUND_BUDGET)).unwrap(),
+            MUSICBRAINZ_GAP
+        );
+        // Short cooldown fits inside retry budget and shifts the next slot.
+        sched.record_cooldown(base, 503, Duration::from_secs(2));
+        assert_eq!(
+            sched.reserve_slot(base, MUSICBRAINZ_GAP, Some(FOREGROUND_BUDGET)).unwrap(),
+            Duration::from_secs(2)
+        );
+        // Long cooldown fast-fails with the recorded status instead of blocking foreground UI.
+        sched.record_cooldown(base, 429, Duration::from_secs(12));
+        assert!(matches!(
+            sched.reserve_slot(base, MUSICBRAINZ_GAP, Some(FOREGROUND_BUDGET)),
+            Err(NetError::Status(429))
+        ));
+    }
+
+    #[test]
+    fn retry_delay_respects_foreground_budget() {
+        let (delay, can_retry) = retry_delay_for_status(503, Some(Duration::from_secs(1)), Duration::from_secs(1), Duration::from_millis(200));
+        assert_eq!(delay, Duration::from_millis(1_200));
+        assert!(can_retry);
+
+        // Long Retry-After skips inline retry and falls back immediately.
+        let (long_delay, can_retry_long) = retry_delay_for_status(429, Some(Duration::from_secs(10)), Duration::from_secs(1), Duration::from_millis(200));
+        assert_eq!(long_delay, Duration::from_millis(10_200));
+        assert!(!can_retry_long);
+
+        // Exhausted foreground budget skips inline retry.
+        let (_, can_retry_late) = retry_delay_for_status(503, Some(Duration::from_secs(1)), Duration::from_secs(7), Duration::from_millis(200));
+        assert!(!can_retry_late);
+    }
 
     #[test]
     fn allows_https_to_the_listed_hosts_and_their_mirrors() {

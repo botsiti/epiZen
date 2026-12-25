@@ -43,3 +43,11 @@ it('requires one title and artist match when searching for tracks', async () => 
   expect(await lookupAlbumTracks('Record', '', undefined, ask)).toEqual([]);
   expect(ask).toHaveBeenCalledTimes(2);
 });
+
+it('degrades to an empty track list when Wikipedia exceeds the short Save timeout', async () => {
+  const never = vi.fn(() => new Promise(() => {}));
+  const started = Date.now();
+  const tracks = await lookupAlbumTracks('Slow Album', 'Slow Artist', undefined, never, { timeoutMs: 40 });
+  expect(tracks).toEqual([]);
+  expect(Date.now() - started).toBeLessThan(500);
+});

@@ -1,0 +1,31 @@
+{
+  "resultCount": 2,
+  "results": [
+    {
+      "wrapperType": "collection",
+      "collectionType": "Album",
+      "artistId": 1001,
+      "collectionId": 1440891234,
+      "artistName": "Polaris",
+      "collectionName": "Family",
+      "artworkUrl60": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/aa/bb/cc/aabbcc/60x60bb.jpg",
+      "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/aa/bb/cc/aabbcc/100x100bb.jpg",
+      "trackCount": 10,
+      "releaseDate": "2004-03-17T08:00:00Z",
+      "primaryGenreName": "Alternative"
+    },
+    {
+      "wrapperType": "collection",
+      "collectionType": "Album",
+      "artistId": 1002,
+      "collectionId": 1440895678,
+      "artistName": "advantage Lucy",
+      "collectionName": "ファンファーレ",
+      "artworkUrl60": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/dd/ee/ff/ddeeff/60x60bb.jpg",
+      "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/dd/ee/ff/ddeeff/100x100bb.jpg",
+      "trackCount": 12,
+      "releaseDate": "1999-05-19T08:00:00Z",
+      "primaryGenreName": "J-Pop"
+    }
+  ]
+}

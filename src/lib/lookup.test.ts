@@ -1,7 +1,7 @@
 /* @vitest-environment node */
 // Recorded answers from each service, trimmed (test/fixtures/lookup/). Tests never go on the network.
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   allowedUrl,
   episodeLength,
@@ -9,8 +9,14 @@ import {
   episodeTitle,
   filterEpisodes,
   LOOKUP_HOST_SUFFIXES,
+  createLookupCache,
+  dedupeAlbumResults,
+  itunesAlbumUrl,
   LOOKUP_HOSTS,
+  parseAlbumQuery,
   parseEpisodes,
+  runAlbumSearch,
+  storefrontChain,
   parseSearch,
   plainTitle,
   readDetails,
@@ -372,5 +378,131 @@ describe('the host allowlist', () => {
     ]) {
       expect(allowedUrl(url), url).toBe(false);
     }
+  });
+});
+
+describe('multi-source album search', () => {
+  it('normalizes NFC and splits Artist - Album queries without breaking AC/DC', () => {
+    expect(parseAlbumQuery('  Polaris  -  Famil ' )).toMatchObject({
+      normalized: 'Polaris - Famil',
+      artist: 'Polaris',
+      album: 'Famil',
+      hasCjk: false,
+    });
+    // Decomposed Japanese NFD normalizes to NFC and detects CJK.
+    const decomposed = 'advantage Lucy – ' + 'ファンファーレ'.normalize('NFD');
+    expect(parseAlbumQuery(decomposed)).toMatchObject({
+      normalized: 'advantage Lucy – ファンファーレ',
+      artist: 'advantage Lucy',
+      album: 'ファンファーレ',
+      hasCjk: true,
+    });
+    expect(parseAlbumQuery('AC/DC')).toEqual({ raw: 'AC/DC', normalized: 'AC/DC', hasCjk: false });
+    expect(parseAlbumQuery('Post-Punk')).toEqual({ raw: 'Post-Punk', normalized: 'Post-Punk', hasCjk: false });
+  });
+
+  it('builds structured MusicBrainz queries for Artist - Album and plain terms for iTunes', () => {
+    const mbUrl = searchRequests('musicbrainz', 'Polaris - Family')[0]!.url;
+    expect(allowedUrl(mbUrl)).toBe(true);
+    expect(decodeURIComponent(mbUrl)).toContain('artist:(Polaris) AND releasegroup:(Family)');
+    const jpUrl = itunesAlbumUrl('advantage Lucy - ファンファーレ', 'jp');
+    expect(allowedUrl(jpUrl)).toBe(true);
+    expect(jpUrl).toContain('media=music&entity=album');
+    expect(jpUrl).toContain('country=jp');
+    expect(jpUrl).toContain('lang=ja_jp');
+  });
+
+  it('parses iTunes albums, upgrades artwork to 600x600bb, and keeps raw fallback URL', () => {
+    const results = parseSearch('itunes-album', { itunes: fixture('itunes-album.json') });
+    expect(results).toHaveLength(2);
+    expect(results[0]).toMatchObject({
+      id: 'itunes:1440891234',
+      title: 'Family',
+      maker: 'Polaris',
+      year: '2004',
+      genres: ['alternative'],
+      thumb: 'https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/aa/bb/cc/aabbcc/200x200bb.jpg',
+      cover: 'https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/aa/bb/cc/aabbcc/600x600bb.jpg',
+      coverFallback: 'https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/aa/bb/cc/aabbcc/100x100bb.jpg',
+      from: 'itunes',
+    });
+    expect(results[1]).toMatchObject({
+      id: 'itunes:1440895678',
+      title: 'ファンファーレ',
+      maker: 'advantage Lucy',
+      year: '1999',
+    });
+  });
+
+  it('uses JP storefront first for CJK queries and falls back to JP when primary storefront has no match', async () => {
+    expect(storefrontChain('us', 'advantage Lucy - ファンファーレ')).toEqual(['jp', 'us']);
+    expect(storefrontChain('us', 'Polaris - Family')).toEqual(['us', 'jp']);
+    const asked: string[] = [];
+    const outcome = await runAlbumSearch(
+      { source: 'auto-album', query: 'Polaris - Famil', storefront: 'us' },
+      (url) => {
+        asked.push(url);
+        if (url.includes('country=us')) return Promise.resolve({ resultCount: 0, results: [] });
+        if (url.includes('country=jp')) return Promise.resolve(fixture('itunes-album.json'));
+        return Promise.reject(new Error('unexpected'));
+      },
+    );
+    expect(asked).toHaveLength(2);
+    expect(outcome.activeService).toBe('itunes');
+    expect(outcome.storefrontUsed).toBe('jp');
+    expect(outcome.results[0]).toMatchObject({ title: 'Family', maker: 'Polaris' });
+  });
+
+  it('falls back from iTunes to MusicBrainz and then Wikipedia when earlier sources fail or miss', async () => {
+    const outcome = await runAlbumSearch(
+      { source: 'auto-album', query: 'Dog Man Star', storefront: 'us' },
+      (url) => {
+        if (url.includes('itunes.apple.com')) return Promise.reject(new Error('the service is busy; try again in a moment'));
+        if (url.includes('musicbrainz.org')) return Promise.resolve(fixture('musicbrainz-search.json'));
+        return Promise.reject(new Error('unexpected'));
+      },
+    );
+    expect(outcome.activeService).toBe('musicbrainz');
+    expect(outcome.fellBackFrom).toBe('itunes');
+    expect(outcome.results[0]).toMatchObject({ title: 'Dog Man Star', maker: 'Suede' });
+
+    const wikiOutcome = await runAlbumSearch(
+      { source: 'auto-album', query: 'Dog Man Star', storefront: 'us' },
+      (url) => {
+        if (url.includes('itunes.apple.com')) return Promise.reject(new Error('rate limited'));
+        if (url.includes('musicbrainz.org')) return Promise.reject(new Error('the service is busy; try again in a moment'));
+        return Promise.resolve(fixture('wikipedia-dog-man-star.json'));
+      },
+    );
+    expect(wikiOutcome.activeService).toBe('wikipedia');
+    expect(wikiOutcome.results[0]).toMatchObject({ title: 'Dog Man Star', from: 'wikipedia' });
+  });
+
+  it('dedupes matching albums across providers while keeping distinct editions', () => {
+    const deduped = dedupeAlbumResults([
+      { id: 'itunes:1', title: 'Family', maker: 'Polaris', year: '2004', genres: [], from: 'itunes', cover: 'https://is1-ssl.mzstatic.com/600x600bb.jpg' },
+      { id: 'mb-1', title: 'Family', maker: 'Polaris', year: '2004', genres: [], from: 'musicbrainz' },
+      { id: 'mb-live', title: 'Family (Live)', maker: 'Polaris', year: '2004', genres: [], note: 'Album · Live', from: 'musicbrainz' },
+    ]);
+    expect(deduped.map((item) => item.id)).toEqual(['itunes:1', 'mb-live']);
+  });
+
+  it('coalesces in-flight requests, caches successes, and never caches failures', async () => {
+    const cache = createLookupCache();
+    let resolveFirst!: (value: unknown) => void;
+    const fetcher = vi.fn(() => new Promise((resolve) => { resolveFirst = resolve; }));
+    const a = cache.ask('https://itunes.apple.com/search?term=a', fetcher);
+    const b = cache.ask('https://itunes.apple.com/search?term=a', fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    resolveFirst({ ok: true });
+    expect(await Promise.all([a, b])).toEqual([{ ok: true }, { ok: true }]);
+    // Cached hit
+    await cache.ask('https://itunes.apple.com/search?term=a', fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    // Error is never cached
+    const failing = vi.fn().mockRejectedValueOnce(new Error('503')).mockResolvedValueOnce({ recovered: true });
+    await expect(cache.ask('https://musicbrainz.org/ws/2/release-group?query=x', failing)).rejects.toThrow('503');
+    await expect(cache.ask('https://musicbrainz.org/ws/2/release-group?query=x', failing)).resolves.toEqual({ recovered: true });
+    expect(failing).toHaveBeenCalledTimes(2);
   });
 });

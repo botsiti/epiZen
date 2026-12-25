@@ -58,4 +58,16 @@ describe('remoteImage bounded LRU cache', () => {
     expect(second).toBe('blob:big-2');
     expect(revokeSpy).toHaveBeenCalledWith('blob:big-1');
   });
+
+  it('caches mzstatic cover previews and retries cleanly after a transient failure', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mzstatic-1');
+    const url = 'https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/aa/bb/cc/600x600bb.jpg';
+    vi.mocked(lookupImage)
+      .mockRejectedValueOnce(new Error('the service is busy'))
+      .mockResolvedValueOnce(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer);
+
+    expect(await remoteImage(url)).toBeUndefined();
+    expect(await remoteImage(url)).toBe('blob:mzstatic-1');
+    expect(lookupImage).toHaveBeenCalledTimes(2);
+  });
 });

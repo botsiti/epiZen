@@ -384,3 +384,86 @@ describe('separating Add only from Log now', () => {
     expect(logNowBody).toMatch(/- Listened \[at:: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}\] \^log-/);
   });
 });
+
+describe('multi-source album search and recovery', () => {
+  const autoAlbum = kindSpec('album') as ReturnType<typeof kindSpec> & { source: 'auto-album' };
+
+  it('searches iTunes first in Auto mode with JP fallback for Japanese queries and shows active source', async () => {
+    const user = userEvent.setup();
+    vi.mocked(lookupJson).mockImplementation((url: string) => {
+      if (url.includes('itunes.apple.com') && url.includes('country=jp')) {
+        return Promise.resolve(recorded('itunes-album.json'));
+      }
+      return Promise.resolve({ resultCount: 0, results: [] });
+    });
+    render(<AddMedia vaultRoot="/demo" spec={autoAlbum} storefront="us" files={files} today={new Date(2026, 9, 28)} onClose={vi.fn()} onCreated={vi.fn().mockResolvedValue(undefined)} />);
+    await user.type(screen.getByTestId('add-search'), 'advantage Lucy - ファンファーレ');
+    await screen.findAllByTestId('add-result', {}, { timeout: 2000 });
+    expect(screen.getByTestId('add-source-kicker')).toHaveTextContent('Auto · iTunes (JP)');
+    expect(screen.getAllByTestId('add-result')[0]).toHaveTextContent('ファンファーレ');
+  });
+
+  it('suppresses searches while IME composition is active', async () => {
+    vi.mocked(lookupJson).mockResolvedValue(recorded('itunes-album.json'));
+    render(<AddMedia vaultRoot="/demo" spec={autoAlbum} files={files} today={new Date(2026, 9, 28)} onClose={vi.fn()} onCreated={vi.fn().mockResolvedValue(undefined)} />);
+    const input = screen.getByTestId('add-search');
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: 'ふぁん' } });
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    expect(lookupJson).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(input, { currentTarget: { value: 'ファンファーレ' }, target: { value: 'ファンファーレ' } });
+    await screen.findAllByTestId('add-result', {}, { timeout: 2000 });
+    expect(lookupJson).toHaveBeenCalled();
+  });
+
+  it('recovers from MusicBrainz 503 with Retry and one-click source switching', async () => {
+    const user = userEvent.setup();
+    vi.mocked(lookupJson).mockImplementation((url: string) => {
+      if (url.includes('musicbrainz.org')) return Promise.reject(new Error('the service is busy; try again in a moment'));
+      if (url.includes('itunes.apple.com')) return Promise.resolve(recorded('itunes-album.json'));
+      return Promise.resolve({});
+    });
+    const mbSpec = { ...kindSpec('album'), source: 'musicbrainz' as const };
+    render(<AddMedia vaultRoot="/demo" spec={mbSpec} files={files} today={new Date(2026, 9, 28)} onClose={vi.fn()} onCreated={vi.fn().mockResolvedValue(undefined)} />);
+    await user.type(screen.getByTestId('add-search'), 'Polaris - Family');
+    await waitFor(() => expect(screen.getByTestId('add-hint')).toHaveTextContent(/service is busy/i), { timeout: 2000 });
+    expect(screen.getByTestId('add-retry')).toBeInTheDocument();
+
+    // Switch directly to iTunes without leaving the modal
+    await user.click(screen.getByTestId('add-source-itunes-album'));
+    await screen.findAllByTestId('add-result', {}, { timeout: 2000 });
+    expect(screen.getAllByTestId('add-result')[0]).toHaveTextContent('Family');
+  });
+
+  it('falls back to raw iTunes cover URL when upgraded 600x600bb fails', async () => {
+    const user = userEvent.setup();
+    const onCreated = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(lookupJson).mockImplementation((url: string) => {
+      if (url.includes('itunes.apple.com')) return Promise.resolve(recorded('itunes-album.json'));
+      return Promise.resolve({ query: { pages: [] } });
+    });
+    vi.mocked(fetchImageIntoVault)
+      .mockRejectedValueOnce(new Error('not found'))
+      .mockResolvedValueOnce('Rating/music/_attachments/family.jpg');
+
+    render(<AddMedia vaultRoot="/demo" spec={autoAlbum} storefront="jp" files={files} today={new Date(2026, 9, 28)} onClose={vi.fn()} onCreated={onCreated} />);
+    await user.type(screen.getByTestId('add-search'), 'Polaris - Family');
+    const cards = await screen.findAllByTestId('add-result', {}, { timeout: 2000 });
+    await user.click(cards[0]!);
+    await screen.findByTestId('add-form');
+    await user.click(screen.getByTestId('add-save'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('Rating/music/Family.md'));
+    expect(fetchImageIntoVault).toHaveBeenNthCalledWith(
+      1,
+      'https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/aa/bb/cc/aabbcc/600x600bb.jpg',
+      'Rating/music/_attachments/family.jpg',
+      '/demo',
+    );
+    expect(fetchImageIntoVault).toHaveBeenNthCalledWith(
+      2,
+      'https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/aa/bb/cc/aabbcc/100x100bb.jpg',
+      'Rating/music/_attachments/family.jpg',
+      '/demo',
+    );
+  });
+});
