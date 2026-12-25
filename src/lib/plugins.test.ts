@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CORE_PLUGINS, type PluginId } from './pluginCatalog';
-import { ALL_PLUGINS, NO_PLUGINS, DEFAULT_HOME_SECTIONS, DEFAULT_LANGUAGE_SETTINGS, checkInSettings, effectivePlugins, pluginPreferencesPatch, pluginSettings, savedCheckIns, savedLanguageSettings, setPlugin } from './plugins';
+import { ALL_PLUGINS, NO_PLUGINS, DEFAULT_HOME_SECTIONS, DEFAULT_LANGUAGE_SETTINGS, DEFAULT_SYNTHESIS_SETTINGS, checkInSettings, effectivePlugins, normalizeSynthesisSettings, pluginPreferencesPatch, pluginSettings, savedCheckIns, savedLanguageSettings, savedSynthesisSettings, setPlugin } from './plugins';
 
 describe('Core Plugins', () => {
   it('starts new vaults with the Markdown core and preserves existing configured vaults', () => {
@@ -11,7 +11,7 @@ describe('Core Plugins', () => {
   });
   it('retains child preferences while a parent is disabled and enables the required parent explicitly', () => {
     const configured = { ...ALL_PLUGINS, periodic: false };
-    expect(effectivePlugins(configured)).toEqual({ ...NO_PLUGINS, editingToolbar: true, home: true, library: true, bases: true, graph: true, menubar: true, search: true, calendar: true });
+    expect(effectivePlugins(configured)).toEqual({ ...NO_PLUGINS, editingToolbar: true, synthesis: true, home: true, library: true, bases: true, graph: true, menubar: true, search: true, calendar: true });
     expect(configured.habits).toBe(true);
     expect(setPlugin(NO_PLUGINS, 'cbt', true)).toEqual({ ...NO_PLUGINS, cbt: true, periodic: true });
     expect(effectivePlugins({ ...configured, periodic: true })).toEqual(ALL_PLUGINS);
@@ -112,4 +112,33 @@ it('preserves independent workflows for every pair of plugin switches', () => {
       expect(effectivePlugins(setPlugin(remaining, first, true))).toEqual(configured);
     }
   }
+});
+
+it('keeps Synthesis enabled on existing vaults, respects explicit disable, and persists per-vault SynthesisSettings', () => {
+  expect(pluginSettings({}, '/new').synthesis).toBe(false);
+  const existing = { vaults: { one: { complete: true, plugins: { periodic: true } } } };
+  expect(pluginSettings(existing, 'one').synthesis).toBe(true);
+  const disabled = pluginPreferencesPatch(
+    existing,
+    'one',
+    setPlugin(pluginSettings(existing, 'one'), 'synthesis', false),
+    DEFAULT_HOME_SECTIONS,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { maxTokens: 9000, defaultPreset: 'evergreen', showCornerIcon: false },
+  );
+  expect(pluginSettings(disabled, 'one').synthesis).toBe(false);
+  expect(savedSynthesisSettings(disabled, 'one')).toEqual({
+    maxTokens: 9000,
+    defaultPreset: 'evergreen',
+    showCornerIcon: false,
+  });
+  expect(savedSynthesisSettings(disabled, 'two')).toEqual(DEFAULT_SYNTHESIS_SETTINGS);
+  expect(normalizeSynthesisSettings({ maxTokens: 200, defaultPreset: 'invalid', showCornerIcon: false })).toEqual({
+    maxTokens: 1000,
+    defaultPreset: 'auto',
+    showCornerIcon: false,
+  });
 });

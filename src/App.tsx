@@ -57,7 +57,7 @@ import { NewBase } from './components/bases/NewBase';
 import { BasesProvider } from './components/bases/context';
 import { savedPluginDisplays } from './lib/pluginDisplay';
 import { PluginDisplayProvider } from './components/workspace/PluginDisplay';
-import { savedCalendarImport, pluginSettings, effectivePlugins, pluginPreferencesPatch, savedHomeSections, visibleHomeSections, savedCheckIns, savedLanguageSettings } from './lib/plugins';
+import { savedCalendarImport, pluginSettings, effectivePlugins, pluginPreferencesPatch, savedHomeSections, visibleHomeSections, savedCheckIns, savedLanguageSettings, savedSynthesisSettings } from './lib/plugins';
 import type { LanguageAiConfig } from './lib/language/ai';
 import type { LanguageTabFocus } from './components/language/LanguageTab';
 import { SECTIONS, type Section } from './components/settings/settingsSections';
@@ -549,6 +549,7 @@ export function App() {
   }, [status]);
   const homeSections = useMemo(() => savedHomeSections(settings, status?.state === 'open' ? status.root : ''), [settings, status]);
   const languageSettings = useMemo(() => savedLanguageSettings(settings, status?.state === 'open' ? status.root : ''), [settings, status]);
+  const synthesisSettings = useMemo(() => savedSynthesisSettings(settings, status?.state === 'open' ? status.root : ''), [settings, status]);
   const languageAiConfig = useMemo((): LanguageAiConfig => ({ enabled: reviewSettings.enabled, provider: reviewSettings.provider, model: reviewSettings.model, effort: reviewSettings.effort }), [reviewSettings.enabled, reviewSettings.provider, reviewSettings.model, reviewSettings.effort]);
   const features = useMemo(() => ({ ...periodicFeatures(settings.periodicFeatures), habits: plugins.habits, thoughtRecords: plugins.cbt, language: plugins.language, quests: plugins.quests, timer: plugins.timer, statistics: plugins.statistics, checkIns: { ...savedCheckIns(settings, status?.state === 'open' ? status.root : ''), enabled: plugins.checkins } }), [settings, status, plugins]);
   const sources = useMemo(() => librarySources(settings.librarySources), [settings.librarySources]);
@@ -576,6 +577,7 @@ export function App() {
       rawSection === 'habits' ||
       rawSection === 'timer' ||
       rawSection === 'home' ||
+      rawSection === 'synthesis' ||
       rawSection === 'plugins' ||
       rawSection === 'files' ||
       rawSection === 'hotkeys' ||
@@ -1190,7 +1192,7 @@ export function App() {
       else { changeRight({ open: true, closed: right.closed.filter((panel) => panel !== 'graph') }); }
     },
     editNote: view.kind === 'triage' ? undefined : () => { if (view.kind === 'note' && /\.md$/i.test(view.path)) setEditing(tab.id, !editingNote); },
-    inlineSynthesis: () => {
+    inlineSynthesis: plugins.synthesis ? () => {
       if (view.kind !== 'note' || !/\.md$/i.test(view.path)) return;
       if (synthesisTarget?.path === view.path) {
         setSynthesisTarget(undefined);
@@ -1206,7 +1208,7 @@ export function App() {
         editing: editingNote,
         anchorText: texts.get(view.path) ?? '',
       });
-    },
+    } : undefined,
     toggleLeftSidebar: toggleLeft,
     toggleRightSidebar: toggleRight,
     newFolder: () => showFiles('folder'),
@@ -1341,13 +1343,13 @@ export function App() {
       const latest = await getSettings();
       const patch = vaultPreferencesPatch(latest, status.root, changedPeriodicLocations(vaultPreferences(latest, status.root).periodic, periodic, next.periodic), next.recognition ?? recognition, next.fileDefaults, next.autoCreateDaily);
       const pluginPatch = next.plugins
-        ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, next.plugins, next.homeSections ?? homeSections, next.features.checkIns, next.pluginDisplay, next.calendarImport, next.language ?? languageSettings)
-        : next.language
-          ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, configuredPlugins, homeSections, undefined, undefined, undefined, next.language)
+        ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, next.plugins, next.homeSections ?? homeSections, next.features.checkIns, next.pluginDisplay, next.calendarImport, next.language ?? languageSettings, next.synthesis ?? synthesisSettings)
+        : next.language || next.synthesis
+          ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, configuredPlugins, homeSections, undefined, undefined, undefined, next.language, next.synthesis)
           : {};
       setSettings(await updateSettings({ ...patch, ...pluginPatch, ...(next.capture ? { capture: next.capture } : {}), ...(next.editor ? { editor: next.editor } : {}), ...(next.calendarTimeZone !== undefined ? { calendarTimeZone: next.calendarTimeZone } : {}), ...(!preferences.complete && settings.libraryFilters === undefined ? { libraryFilters: DEFAULT_FILTERS } : {}), librarySources: next.sources, ...(next.albumStorefront ? { albumStorefront: next.albumStorefront } : {}), lifetimeYears: next.lifetimeYears, birthDate: next.birthDate.trim() || null, podcasts: next.podcasts, periodicFeatures: next.features }));
     },
-    [settings, status, periodic, recognition, homeSections, languageSettings, configuredPlugins, plugins.timer, preferences.complete, saveRewards],
+    [settings, status, periodic, recognition, homeSections, languageSettings, synthesisSettings, configuredPlugins, plugins.timer, preferences.complete, saveRewards],
   );
   const finishSetup = useCallback(async (next: PeriodicSettings, reading: PeriodicRecognition, create = false) => {
     if (status?.state !== 'open') throw new Error('No vault is open.');
@@ -2428,7 +2430,7 @@ export function App() {
     [editNote, resolveVaultLink],
   );
   const openInlineSynthesis = useCallback(() => {
-    if (!frontNote || !/\.md$/i.test(frontNote)) return;
+    if (!plugins.synthesis || !frontNote || !/\.md$/i.test(frontNote)) return;
     const liveSel = editingNote ? noteEditorRef.current?.getSelection() : undefined;
     const domSel = !editingNote ? window.getSelection()?.toString().trim() : undefined;
     setSynthesisTarget({
@@ -2439,7 +2441,7 @@ export function App() {
       editing: editingNote,
       anchorText: texts.get(frontNote) ?? '',
     });
-  }, [frontNote, editingNote, texts]);
+  }, [plugins.synthesis, frontNote, editingNote, texts]);
 
   // Derive active synthesis target so toggling edit mode or external disk changes immediately invalidate stale offsets.
   const activeSynthesisTarget =
@@ -2526,13 +2528,14 @@ export function App() {
             activePeriod: synthesisActivePeriod,
             todayIso,
             zone: calendarTimeZone,
+            maxTokens: synthesisSettings.maxTokens,
             exclusions: inheritedExclusions,
             resolve: resolveVaultLink,
           }
         : undefined,
-    [activeSynthesisTarget, texts, files, links, relationships, periodicNotes, synthesisActivePeriod, todayIso, calendarTimeZone, inheritedExclusions, resolveVaultLink],
+    [activeSynthesisTarget, texts, files, links, relationships, periodicNotes, synthesisActivePeriod, todayIso, calendarTimeZone, synthesisSettings.maxTokens, inheritedExclusions, resolveVaultLink],
   );
-  const openSynthesisSettings = useCallback(() => go({ kind: 'settings', section: 'language' }), [go]);
+  const openSynthesisSettings = useCallback(() => go({ kind: 'settings', section: 'synthesis' }), [go]);
   const closeInlineSynthesis = useCallback(() => setSynthesisTarget(undefined), []);
   const handleRemoveRelationship = useCallback(
     async (field: string, rawTarget: string) => {
@@ -2704,7 +2707,7 @@ export function App() {
   const commands = [
     { name: 'Quick Entry', run: () => openQuickEntry() },
     { name: 'Open Knowledge Triage Inbox', run: () => go({ kind: 'triage' }) },
-    ...(frontNote && /\.md$/i.test(frontNote) ? [{ name: 'Inline Synthesis', run: () => openInlineSynthesis() }] : []),
+    ...(plugins.synthesis && frontNote && /\.md$/i.test(frontNote) ? [{ name: 'Inline Synthesis', run: () => openInlineSynthesis() }] : []),
     ...(frontNote || neighborhood ? [{ name: 'Open Neighborhood', run: () => openNeighborhoodMode() }] : []),
     { name: 'Vault Sync & Storage', run: () => setVaultSyncOpen(true) },
     { name: 'Settings', run: () => go({ kind: 'settings' }) },
@@ -2800,12 +2803,13 @@ export function App() {
                 {editError}
               </p>
             )}
-            {view.kind === 'note' && activeSynthesisTarget?.path === view.path && synthesisContextInput && (
+            {plugins.synthesis && view.kind === 'note' && activeSynthesisTarget?.path === view.path && synthesisContextInput && (
               <ErrorBoundary label="Inline Synthesis" key={activeSynthesisTarget.path}>
                 <Suspense fallback={null}>
                   <InlineSynthesisBar
                     contextInput={synthesisContextInput}
                     settings={reviewSettings}
+                    defaultPreset={synthesisSettings.defaultPreset}
                     canInsertAtCursor={editingNote}
                     onInsertAtCursor={handleSynthesisInsertAtCursor}
                     onAppendSection={handleSynthesisAppendSection}
@@ -2831,7 +2835,7 @@ export function App() {
                 texts={texts}
                 onOpenLink={openLink}
                 onOpenConnections={() => changeRight({ ...right, open: true, closed: right.closed.filter((id) => id !== 'relationships' && id !== 'backlinks') })}
-                onOpenSynthesis={openInlineSynthesis}
+                onOpenSynthesis={plugins.synthesis && synthesisSettings.showCornerIcon ? openInlineSynthesis : undefined}
                 editorRef={noteEditorRef}
                 editing={editingNote}
                 searchLocation={searchJump?.root === status.root && searchJump.path === view.path ? searchJump.location : undefined}
@@ -2948,7 +2952,7 @@ export function App() {
                   onOpenStatistics={plugins.statistics ? () => go({ kind: 'statistics' }) : undefined}
                 />
               )}
-              capture={capturePrefs} wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} />} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} sources={sources} albumStorefront={storefront} fileDefaults={preferences.fileDefaults} periodic={periodic} autoCreateDaily={preferences.autoCreateDaily} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
+              capture={capturePrefs} wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} />} synthesisAssistant={{ value: reviewSettings, onSave: saveReviewSettings }} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} synthesis={synthesisSettings} sources={sources} albumStorefront={storefront} fileDefaults={preferences.fileDefaults} periodic={periodic} autoCreateDaily={preferences.autoCreateDaily} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
             {view.kind === 'problem' && <Problem title={view.title} message={view.message} onBack={back} />}
             </PluginRoute></Suspense>
           </Fragment>

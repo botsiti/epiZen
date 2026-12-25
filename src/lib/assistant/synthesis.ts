@@ -592,7 +592,7 @@ export async function runInlineSynthesis(
   if (!params.settings.enabled) {
     return {
       status: 'unconfigured',
-      message: 'Inline Synthesis uses your configured AI provider. Enable and connect Codex CLI or an OpenAI API key in Settings to run synthesis.',
+      message: 'Connect ChatGPT via Codex CLI or an OpenAI API key in Settings → Synthesis to run synthesis.',
     };
   }
 
@@ -607,8 +607,8 @@ export async function runInlineSynthesis(
   if (!configured) {
     const providerHint =
       params.settings.provider === 'codex'
-        ? 'Sign in with Codex CLI (`codex login`) or switch to an OpenAI API key in Settings to run Inline Synthesis.'
-        : 'Add your OpenAI API key in Settings (stored in macOS Keychain) or switch to Codex CLI to run Inline Synthesis.';
+        ? 'Sign in with Codex CLI (`codex login`) or switch to an OpenAI API key in Settings → Synthesis.'
+        : 'Add your OpenAI API key in Settings → Synthesis (stored in macOS Keychain) or switch to Codex CLI.';
     return { status: 'unconfigured', message: providerHint };
   }
 

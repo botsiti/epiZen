@@ -1,0 +1,123 @@
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { assistantConnection, setAssistantKey } from '../../lib/api';
+import { DEFAULT_ASSISTANT, reviewPreferencesPatch, vaultReviewSettings, type AssistantSettings } from '../../lib/assistant/types';
+import { DEFAULT_PERIODIC, DEFAULT_PERIODIC_FEATURES } from '../../lib/periodic';
+import { ALL_PLUGINS, DEFAULT_SYNTHESIS_SETTINGS } from '../../lib/plugins';
+import { flushAll } from '../../lib/saving';
+import { SettingsScreen, type SettingsDraft } from './SettingsScreen';
+
+vi.mock('../../lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/api')>();
+  return {
+    ...actual,
+    assistantConnection: vi.fn(),
+    setAssistantKey: vi.fn(),
+  };
+});
+
+describe('Settings → Synthesis Core Plugin', () => {
+  it('configures AI provider in sync with vaultReviewSettings and autosaves per-vault synthesis preferences', async () => {
+    const user = userEvent.setup();
+    vi.mocked(assistantConnection).mockResolvedValue({ configured: true });
+    vi.mocked(setAssistantKey).mockResolvedValue({ configured: true });
+
+    let persistedSettings = { vaults: { demo: { complete: true } } };
+    const onSaveAssistant = vi.fn((next: AssistantSettings) => {
+      persistedSettings = { ...persistedSettings, ...reviewPreferencesPatch(persistedSettings, 'demo', next) };
+      return Promise.resolve();
+    });
+    const onSave = vi.fn<(draft: SettingsDraft) => Promise<void>>().mockResolvedValue(undefined);
+
+    render(
+      <SettingsScreen
+        initialSection="synthesis"
+        plugins={ALL_PLUGINS}
+        synthesis={DEFAULT_SYNTHESIS_SETTINGS}
+        synthesisAssistant={{ value: DEFAULT_ASSISTANT, onSave: onSaveAssistant }}
+        periodic={DEFAULT_PERIODIC}
+        features={DEFAULT_PERIODIC_FEATURES}
+        birthDate=""
+        podcasts={{ artwork: 'show' }}
+        folders={[]}
+        onSave={onSave}
+      />,
+    );
+
+    expect(screen.getByTestId('synthesis-settings')).toBeVisible();
+
+    // Configure OpenAI provider, model, reasoning effort, and API key.
+    await user.selectOptions(screen.getByTestId('synthesis-provider-select'), 'openai');
+    const modelInput = screen.getByTestId('synthesis-model-input');
+    await user.clear(modelInput);
+    await user.type(modelInput, 'gpt-6.1-sol');
+    await user.selectOptions(screen.getByTestId('synthesis-effort-select'), 'high');
+    await user.type(screen.getByTestId('synthesis-api-key-input'), 'sk-test-secret');
+    await user.click(screen.getByTestId('synthesis-save-provider'));
+
+    expect(setAssistantKey).toHaveBeenCalledWith('sk-test-secret');
+    expect(assistantConnection).toHaveBeenCalledWith('openai');
+    expect(onSaveAssistant).toHaveBeenCalledWith(expect.objectContaining({
+      enabled: true,
+      provider: 'openai',
+      model: 'gpt-6.1-sol',
+      effort: 'high',
+    }));
+    // Underlying vaultReviewSettings stays cleanly in sync (shared with Language review).
+    expect(vaultReviewSettings(persistedSettings, 'demo')).toMatchObject({
+      enabled: true,
+      provider: 'openai',
+      model: 'gpt-6.1-sol',
+      effort: 'high',
+    });
+    expect(screen.getByText('AI provider settings saved.')).toBeVisible();
+
+    // Update Synthesis-specific preferences (token cap, default mode, corner bulb toggle).
+    const tokensInput = screen.getByTestId('synthesis-max-tokens-input');
+    await user.clear(tokensInput);
+    await user.type(tokensInput, '9500');
+    await user.selectOptions(screen.getByTestId('synthesis-default-preset-select'), 'tensions');
+    await user.click(screen.getByTestId('synthesis-corner-icon-switch'));
+    await act(async () => {
+      await flushAll();
+    });
+
+    const lastDraft = onSave.mock.lastCall?.[0];
+    expect(lastDraft?.synthesis).toEqual({
+      maxTokens: 9500,
+      defaultPreset: 'tensions',
+      showCornerIcon: false,
+    });
+  });
+
+  it('hides synthesis controls when the Synthesis Core Plugin is disabled and lets the user re-enable it', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn<(draft: SettingsDraft) => Promise<void>>().mockResolvedValue(undefined);
+
+    render(
+      <SettingsScreen
+        initialSection="synthesis"
+        plugins={{ ...ALL_PLUGINS, synthesis: false }}
+        synthesis={DEFAULT_SYNTHESIS_SETTINGS}
+        synthesisAssistant={{ value: DEFAULT_ASSISTANT, onSave: vi.fn().mockResolvedValue(undefined) }}
+        periodic={DEFAULT_PERIODIC}
+        features={DEFAULT_PERIODIC_FEATURES}
+        birthDate=""
+        podcasts={{ artwork: 'show' }}
+        folders={[]}
+        onSave={onSave}
+      />,
+    );
+
+    expect(screen.queryByTestId('synthesis-settings')).toBeNull();
+    expect(screen.getByText(/Enable Synthesis to configure/i)).toBeVisible();
+
+    await user.click(screen.getByRole('switch', { name: 'Enable Synthesis' }));
+    expect(screen.getByTestId('synthesis-settings')).toBeVisible();
+    await act(async () => {
+      await flushAll();
+    });
+    expect(onSave.mock.lastCall?.[0]?.plugins?.synthesis).toBe(true);
+  });
+});
