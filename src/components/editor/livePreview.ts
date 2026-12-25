@@ -64,6 +64,37 @@ class HeadingSeparatorWidget extends WidgetType {
 
 const headingSeparator = new HeadingSeparatorWidget();
 
+class BulletMarkerWidget extends WidgetType {
+  toDOM() {
+    const span = document.createElement('span');
+    span.className = 'cm-lp-bullet';
+    span.setAttribute('aria-hidden', 'true');
+    span.textContent = '•';
+    return span;
+  }
+  override eq() { return true; }
+  override ignoreEvent() { return false; }
+}
+
+const bulletMarkerWidget = new BulletMarkerWidget();
+
+class OrderedMarkerWidget extends WidgetType {
+  readonly label: string;
+  constructor(label: string) {
+    super();
+    this.label = label;
+  }
+  toDOM() {
+    const span = document.createElement('span');
+    span.className = 'cm-lp-ol-num';
+    span.setAttribute('aria-hidden', 'true');
+    span.textContent = this.label;
+    return span;
+  }
+  override eq(other: OrderedMarkerWidget) { return this.label === other.label; }
+  override ignoreEvent() { return false; }
+}
+
 /** A matched wrapper decorates the editable source range. Incomplete tags stay visible. */
 function decorateStudyTags(state: EditorState, tags: Span[], marks: Range<Decoration>[]) {
   const openings: { delimiter: Span; format: NonNullable<ReturnType<typeof studyTag>> }[] = [];
@@ -113,14 +144,23 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
   const currentDoc = () => (docText ??= state.doc.toString());
 
   // Suppress ALL descendant replacements and marker dimming inside active callouts so raw source is editable as a unit.
+  const calloutSpans: Span[] = [];
   const activeCalloutSpans: Span[] = [];
   for (const block of index.blocks) {
-    if (block.kind === 'callout' && edited(block.from, block.to)) {
-      activeCalloutSpans.push({ from: block.from, to: block.to });
+    if (block.kind === 'callout') {
+      calloutSpans.push({ from: block.from, to: block.to });
+      if (edited(block.from, block.to)) {
+        activeCalloutSpans.push({ from: block.from, to: block.to });
+      }
     }
   }
   const suppressed = (from: number, to: number) =>
     overlapsAnySpan(from, to, activeCalloutSpans);
+
+  // Track decorated lines so each line gets at most one heading / quote / list line decoration.
+  const decoratedHeadingLines = new Set<number>();
+  const decoratedQuoteLines = new Set<number>();
+  const decoratedListLines = new Set<number>();
 
   // Replace genuine HorizontalRule nodes visible in the viewport (never Setext headings or YAML).
   const placedRules = new Set<number>();
@@ -160,6 +200,153 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
         // Inside an active callout: skip all descendant replacements and dimming.
         if (isPosInSpans(from, activeCalloutSpans) && isPosInSpans(Math.max(from, to - 1), activeCalloutSpans)) {
           return false;
+        }
+      }
+
+      // 1. ATX headings (H1-H6) and Setext headings (H1-H2) typography matching Reading mode (26/21/18/16.5px).
+      if (name.startsWith('ATXHeading')) {
+        const level = Number(name.slice('ATXHeading'.length));
+        if (level >= 1 && level <= 6) {
+          const line = state.doc.lineAt(from);
+          if (!decoratedHeadingLines.has(line.number)) {
+            decoratedHeadingLines.add(line.number);
+            marks.push(Decoration.line({ class: `cm-lp-heading cm-lp-h${level}` }).range(line.from));
+          }
+        }
+      } else if (name === 'SetextHeading1' || name === 'SetextHeading2') {
+        const level = name === 'SetextHeading1' ? 1 : 2;
+        const headerMark = node.node.getChild('HeaderMark');
+        const underlineFrom = headerMark ? headerMark.from + treeOffset : -1;
+        const underlineLine = underlineFrom >= 0 ? state.doc.lineAt(underlineFrom) : undefined;
+        const startLine = state.doc.lineAt(from).number;
+        const endLine = underlineLine ? underlineLine.number - 1 : state.doc.lineAt(Math.max(from, to - 1)).number;
+        for (let ln = startLine; ln <= endLine; ln += 1) {
+          if (!decoratedHeadingLines.has(ln)) {
+            decoratedHeadingLines.add(ln);
+            const line = state.doc.line(ln);
+            marks.push(Decoration.line({ class: `cm-lp-heading cm-lp-h${level}` }).range(line.from));
+          }
+        }
+        if (underlineLine && !edited(from, to) && !decoratedHeadingLines.has(underlineLine.number)) {
+          decoratedHeadingLines.add(underlineLine.number);
+          marks.push(Decoration.line({ class: 'cm-lp-setext-underline-hidden' }).range(underlineLine.from));
+        }
+      }
+
+      // 2. Non-callout Blockquote nested rails (`, `>`, `>>`, `>>>`).
+      if (name === 'Blockquote' && !overlapsAnySpan(from, to, calloutSpans)) {
+        const startLine = state.doc.lineAt(from).number;
+        const endLine = state.doc.lineAt(Math.max(from, to - 1)).number;
+        for (let ln = startLine; ln <= endLine; ln += 1) {
+          if (decoratedQuoteLines.has(ln)) continue;
+          const line = state.doc.line(ln);
+          if (line.to < bounds.from || line.from > bounds.to) continue;
+          // Count nested `>` prefix markers on this line.
+          let depth = 0;
+          let scan = 0;
+          const text = line.text;
+          while (scan < text.length) {
+            let spaces = 0;
+            while (scan + spaces < text.length && spaces < 3 && text[scan + spaces] === ' ') spaces += 1;
+            if (text[scan + spaces] === '>') {
+              depth += 1;
+              scan += spaces + 1;
+              if (text[scan] === ' ') scan += 1;
+            } else {
+              break;
+            }
+          }
+          const clampedDepth = Math.max(1, Math.min(6, depth || 1));
+          decoratedQuoteLines.add(ln);
+          marks.push(
+            Decoration.line({
+              class: 'cm-lp-quote',
+              attributes: {
+                'data-quote-depth': String(clampedDepth),
+                style: `--lp-quote-depth:${clampedDepth}`,
+              },
+            }).range(line.from),
+          );
+          if (scan > 0 && !edited(line.from, line.to)) {
+            hide(line.from, line.from + scan);
+          }
+        }
+      }
+
+      // 3. Unordered (`-`, `*`, `+`) and ordered/nested list markers with hanging indents.
+      if (name === 'ListItem' && !overlapsAnySpan(from, to, calloutSpans)) {
+        let depth = 0;
+        let anc = node.node.parent;
+        while (anc) {
+          if (anc.name === 'BulletList' || anc.name === 'OrderedList') depth += 1;
+          anc = anc.parent;
+        }
+        const clampedDepth = Math.max(1, Math.min(6, depth || 1));
+        const isOrdered = node.node.parent?.name === 'OrderedList';
+        const hasTask = Boolean(node.node.getChild('Task'));
+        const listMark = node.node.getChild('ListMark');
+        const firstLine = state.doc.lineAt(from);
+
+        if (!decoratedListLines.has(firstLine.number)) {
+          decoratedListLines.add(firstLine.number);
+          const itemClasses = [
+            'cm-lp-list-item',
+            isOrdered ? 'cm-lp-ordered-item' : 'cm-lp-bullet-item',
+            ...(hasTask ? ['cm-lp-task-item'] : []),
+          ].join(' ');
+          marks.push(
+            Decoration.line({
+              class: itemClasses,
+              attributes: {
+                'data-list-depth': String(clampedDepth),
+                style: `--lp-list-depth:${clampedDepth}`,
+              },
+            }).range(firstLine.from),
+          );
+
+          if (listMark && !edited(firstLine.from, firstLine.to)) {
+            const markFrom = listMark.from + treeOffset;
+            const markTo = listMark.to + treeOffset;
+            const afterSpace = state.sliceDoc(markTo, markTo + 1) === ' ' || state.sliceDoc(markTo, markTo + 1) === '\t'
+              ? markTo + 1
+              : markTo;
+            // Hide leading spaces before ListMark on inactive line (indentation is rendered via CSS hanging indent).
+            if (markFrom > firstLine.from) {
+              const leading = state.sliceDoc(firstLine.from, markFrom);
+              if (/^[ \t]+$/.test(leading)) {
+                hide(firstLine.from, markFrom);
+              }
+            }
+            if (!hasTask) {
+              if (isOrdered) {
+                const label = state.sliceDoc(markFrom, markTo);
+                marks.push(Decoration.replace({ widget: new OrderedMarkerWidget(label) }).range(markFrom, afterSpace));
+              } else {
+                marks.push(Decoration.replace({ widget: bulletMarkerWidget }).range(markFrom, afterSpace));
+              }
+            }
+          }
+        }
+
+        // Continuation lines belonging directly to this ListItem (not nested child ListItems).
+        const lastLine = state.doc.lineAt(Math.max(from, to - 1)).number;
+        for (let ln = firstLine.number + 1; ln <= lastLine; ln += 1) {
+          if (decoratedListLines.has(ln)) continue;
+          const contLine = state.doc.line(ln);
+          if (contLine.to < bounds.from || contLine.from > bounds.to) continue;
+          // Only decorate lines that aren't starting a nested list item (nested items have their own ListItem node).
+          if (/^[ \t]*(?:[-*+]|\d+[.)])[ \t]/.test(contLine.text)) continue;
+          if (contLine.text.trim().length === 0) continue;
+          decoratedListLines.add(ln);
+          marks.push(
+            Decoration.line({
+              class: 'cm-lp-list-cont',
+              attributes: {
+                'data-list-depth': String(clampedDepth),
+                style: `--lp-list-depth:${clampedDepth}`,
+              },
+            }).range(contLine.from),
+          );
         }
       }
       if (name === 'Paragraph' || name === 'TableCell' || name === 'Emphasis' || name === 'StrongEmphasis' ||
