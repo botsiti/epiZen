@@ -683,3 +683,85 @@ function renderBlocksInto(
     i = j;
   }
 }
+
+/**
+ * Render a generic fenced or indented code block card matching Reading mode `pre/code`
+ * (`styles.css:548-563`) using text nodes only (zero `innerHTML`) with per-line relative
+ * UTF-16 source mapping so clicks land at the exact clicked line and column inside code.
+ */
+export function renderCodeBlockCard(rawSource: string, fenced: boolean): HTMLElement {
+  const pre = document.createElement('pre');
+  pre.className = 'cm-code-card';
+  pre.dataset.testid = 'live-code-block';
+
+  const code = document.createElement('code');
+  const rawLines = rawSource.split('\n');
+
+  let startIdx = 0;
+  let endIdx = rawLines.length;
+  let offset = 0;
+  const lineStarts: number[] = [];
+  for (const line of rawLines) {
+    lineStarts.push(offset);
+    offset += line.length + 1;
+  }
+
+  if (fenced && rawLines.length >= 1) {
+    // Skip opening fence line (e.g. ```ts) and closing fence line (``` or ~~~) if present.
+    const openMatch = /^[ ]{0,3}(`{3,}|~{3,})/.exec(rawLines[0]!);
+    if (openMatch) {
+      startIdx = 1;
+      const fenceChar = openMatch[1]![0]!;
+      const fenceLen = openMatch[1]!.length;
+      if (rawLines.length >= 2) {
+        const lastLine = rawLines[rawLines.length - 1]!;
+        const closeMatch = /^[ ]{0,3}(`+|~+)[ \t]*$/.exec(lastLine);
+        if (closeMatch && closeMatch[1]![0] === fenceChar && closeMatch[1]!.length >= fenceLen) {
+          endIdx = rawLines.length - 1;
+        }
+      }
+    }
+  }
+
+  const firstCodeRel = lineStarts[startIdx] ?? 0;
+  tagSourceSpan(pre, firstCodeRel, rawSource.length);
+
+  if (startIdx >= endIdx) {
+    // Empty code block: preserve one clickable empty line mapped to inner code start.
+    const lineSpan = document.createElement('span');
+    lineSpan.className = 'cm-code-line';
+    tagSourceSpan(lineSpan, firstCodeRel, firstCodeRel);
+    appendMappedText(lineSpan, '\u00A0', firstCodeRel, firstCodeRel);
+    code.appendChild(lineSpan);
+  } else {
+    for (let i = startIdx; i < endIdx; i += 1) {
+      if (i > startIdx) {
+        code.appendChild(document.createTextNode('\n'));
+      }
+      const rawLine = rawLines[i]!;
+      const rawStart = lineStarts[i]!;
+      let displayText = rawLine;
+      let relFrom = rawStart;
+      if (!fenced) {
+        // Indented code block: strip up to 4 leading spaces or 1 tab for display while keeping exact UTF-16 offset.
+        const indentMatch = /^(?: {1,4}|\t)/.exec(rawLine);
+        if (indentMatch) {
+          displayText = rawLine.slice(indentMatch[0].length);
+          relFrom = rawStart + indentMatch[0].length;
+        }
+      }
+      const lineSpan = document.createElement('span');
+      lineSpan.className = 'cm-code-line';
+      tagSourceSpan(lineSpan, relFrom, relFrom + displayText.length);
+      if (displayText.length > 0) {
+        appendMappedText(lineSpan, displayText, relFrom, relFrom + displayText.length);
+      } else {
+        appendMappedText(lineSpan, '\u00A0', relFrom, relFrom);
+      }
+      code.appendChild(lineSpan);
+    }
+  }
+
+  pre.appendChild(code);
+  return pre;
+}

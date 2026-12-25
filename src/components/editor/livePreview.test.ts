@@ -589,3 +589,153 @@ describe('livePreview clickable live task checkboxes with undoable edits', () =>
     }
   });
 });
+
+describe('livePreview fenced code surfaces, inline code pills, references, footnotes, and links', () => {
+  let host: HTMLDivElement | undefined;
+  let view: EditorView | undefined;
+
+  afterEach(() => {
+    view?.destroy();
+    view = undefined;
+    host?.remove();
+    host = undefined;
+  });
+
+  function mount(doc: string, resolver?: LivePreviewLinkResolver) {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [noteMarkdown, createLivePreview(resolver)],
+      }),
+    });
+    forceParsing(view, view.state.doc.length);
+    return view;
+  }
+
+  it('renders generic fenced code cards hiding fences at rest and maps clicks to exact code line and column', () => {
+    const doc = [
+      'Intro',
+      '',
+      '```ts',
+      'const alpha = 1;',
+      'const beta = 2;',
+      '```',
+      '',
+    ].join('\n');
+
+    const v = mount(doc);
+    const card = v.dom.querySelector<HTMLElement>('[data-testid="live-code-block"]');
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toBe('const alpha = 1;\nconst beta = 2;');
+    expect(card?.textContent).not.toContain('```');
+
+    // Click on second code line maps caret directly into line 2 (`const beta = 2;`)!
+    const lines = card!.querySelectorAll<HTMLElement>('.cm-code-line');
+    expect(lines).toHaveLength(2);
+    const betaLine = lines[1]!;
+    const textNode = betaLine.firstChild as Text;
+    // Simulate browser caretPositionFromPoint hitting column 6 (`beta`) on line 2.
+    const origDesc = Object.getOwnPropertyDescriptor(document, 'caretPositionFromPoint');
+    Object.defineProperty(document, 'caretPositionFromPoint', {
+      configurable: true,
+      value: () => ({ offsetNode: textNode, offset: 6, getClientRect: () => null }),
+    });
+    try {
+      betaLine.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 40, clientY: 20 }));
+    } finally {
+      if (origDesc) Object.defineProperty(document, 'caretPositionFromPoint', origDesc);
+      else delete (document as Partial<Document>).caretPositionFromPoint;
+    }
+
+    const expectedPos = doc.indexOf('const beta = 2;') + 6;
+    expect(v.state.selection.main.head).toBe(expectedPos);
+    // Code block reveals raw fences when active.
+    expect(v.dom.querySelector('[data-testid="live-code-block"]')).toBeNull();
+    expect(v.contentDOM.textContent).toContain('```ts');
+  });
+
+  it('coexists cleanly with Mermaid cards, #98 tables (adjacent to and inside quotes), and #96 wikilinks in cells', () => {
+    const doc = [
+      'Intro',
+      '',
+      '> Plain quote above table',
+      '',
+      '| Topic | Reference |',
+      '| --- | --- |',
+      '| Focus | [[ADHD#^para02\\|Keystone]] |',
+      '',
+      '> [!note] Quoted table',
+      '> | Inside | Callout |',
+      '> | --- | --- |',
+      '> | x | y |',
+      '',
+      '```mermaid',
+      'graph LR',
+      '  A --> B',
+      '```',
+      '',
+      '```js',
+      'console.log(42);',
+      '```',
+      '',
+    ].join('\n');
+
+    const resolver: LivePreviewLinkResolver = (raw) => {
+      if (raw === 'ADHD#^para02') {
+        return { noteExists: true, fragmentKind: 'block', target: 'ADHD', blockId: 'para02', missingBlock: true, isSameNote: false };
+      }
+      return undefined;
+    };
+
+    const v = mount(doc, resolver);
+    expect(v.dom.querySelector('[data-testid="live-table"]')).not.toBeNull();
+    expect(v.dom.querySelector('.mermaid-card')).not.toBeNull();
+    expect(v.dom.querySelector('[data-testid="live-code-block"]')?.textContent).toBe('console.log(42);');
+    expect(v.dom.querySelector('[data-testid="live-callout"] table.cm-callout-table')).not.toBeNull();
+
+    // #96 wikilink inside #98 table cell displays alias, data-wikilink, and missing-heading class cleanly.
+    const cellLink = v.dom.querySelector<HTMLElement>('[data-testid="live-table"] [data-wikilink="ADHD#^para02"]');
+    expect(cellLink).not.toBeNull();
+    expect(cellLink?.textContent).toBe('Keystone');
+    expect(cellLink?.classList.contains('cm-note-link-missing-heading')).toBe(true);
+  });
+
+  it('renders inline code pills, footnotes, reference links, inline titles, autolinks, and highlights while preserving unknown brackets', () => {
+    const doc = [
+      'Intro',
+      '',
+      'Use `npm test` with ==key== and [Docs](https://example.com "Guide") and [Ref][r1] and <https://auto.example.com>[^fn1].',
+      '',
+      'Unknown [literal] and [broken][nope] and [^missing] stay intact.',
+      '',
+      '[r1]: https://ref.example.com',
+      '[^fn1]: Footnote body',
+      '',
+    ].join('\n');
+
+    const v = mount(doc);
+    // Inline code pill class applied.
+    const pill = v.contentDOM.querySelector('.cm-inline-code-pill');
+    expect(pill).not.toBeNull();
+    expect(pill?.textContent).toBe('npm test');
+
+    // Highlight mark applied.
+    expect(v.contentDOM.querySelector('mark.cm-note-highlight')?.textContent).toBe('key');
+
+    // Footnote reference renders superscript ordinal `1`; unresolved `[^missing]` stays literal.
+    const fnSup = v.contentDOM.querySelector<HTMLElement>('.cm-lp-footnote-ref');
+    expect(fnSup).not.toBeNull();
+    expect(fnSup?.textContent).toBe('1');
+    expect(fnSup?.dataset.footnoteId).toBe('fn1');
+
+    const text = v.contentDOM.textContent ?? '';
+    expect(text).toContain('Use npm test with key and Docs and Ref and https://auto.example.com1.');
+    expect(text).not.toContain('"Guide"');
+    expect(text).not.toContain('<https://auto.example.com>');
+    expect(text).toContain('Unknown [literal] and [broken][nope] and [^missing] stay intact.');
+  });
+});

@@ -17,7 +17,9 @@ import {
   type GfmTableData,
   type TableAlignment,
 } from '../../lib/gfmTables';
-import { previewIndexField } from './previewIndex';
+import { highlightInk, studyTag } from '../../lib/highlights';
+import { splitWikilinkAlias } from '../../lib/wikilinkSyntax';
+import { livePreviewRefreshEffect, previewConfigFacet, previewIndexField, type LivePreviewLinkResolver } from './previewIndex';
 import './liveTables.css';
 
 export interface TableCellFocus {
@@ -59,12 +61,18 @@ interface TableFieldState {
   decorations: DecorationSet;
   focus: SequencedFocus | null;
   seq: number;
+  revision: number;
 }
 
 const SAFE_LINK_SCHEME = /^(?:https?:|mailto:)/i;
 
+interface CellInlineContext {
+  resolveLink?: LivePreviewLinkResolver;
+  currentDoc: () => string;
+}
+
 /** Render inline Markdown formatting inside an unfocused table cell without innerHTML. */
-function renderInlineMarkdown(container: HTMLElement, text: string): void {
+function renderInlineMarkdown(container: HTMLElement, text: string, ctx?: CellInlineContext): void {
   container.replaceChildren();
   if (!text) {
     const empty = document.createElement('span');
@@ -79,37 +87,81 @@ function renderInlineMarkdown(container: HTMLElement, text: string): void {
   const segments = text.split(/<br\s*\/?>/i);
   segments.forEach((segment, segIdx) => {
     if (segIdx > 0) container.appendChild(document.createElement('br'));
-    appendInlineTokens(container, segment);
+    appendInlineTokens(container, segment, ctx);
   });
 }
 
-const INLINE_TOKEN_RE =
-  /(`[^`\n]+`|\[\[[^\]\n]+\]\]|\[[^\]\n]+\]\([^)\s\n]+\)|\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|==[^=\n]+==|\*[^*\n]+\*|_[^_\n]+_)/g;
+const CELL_INLINE_PATTERN =
+  '(`[^`\\n]+`|\\[\\[[^\\]\\n]+\\]\\]|\\[[^\\]\\n]+\\]\\([^)\\s\\n]+\\)|\\*\\*\\*[^*\\n]+\\*\\*\\*|\\*\\*[^*\\n]+\\*\\*|__[^_\\n]+__|~~[^~\\n]+~~|==[^=\\n]+==|\\*[^*\\n]+\\*|_[^_\\n]+_|<[^>]+>)';
 
-function appendInlineTokens(parent: Node, text: string): void {
+function appendInlineTokens(parent: Node, text: string, ctx?: CellInlineContext): void {
+  const stack: { el: HTMLElement; closeTag: string }[] = [];
+  const currentParent = () => stack.at(-1)?.el ?? parent;
+  const re = new RegExp(CELL_INLINE_PATTERN, 'g');
   let cursor = 0;
-  INLINE_TOKEN_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = INLINE_TOKEN_RE.exec(text)) !== null) {
+  while ((match = re.exec(text)) !== null) {
     if (match.index > cursor) {
-      parent.appendChild(document.createTextNode(text.slice(cursor, match.index)));
+      currentParent().appendChild(document.createTextNode(text.slice(cursor, match.index)));
     }
     const token = match[0];
-    if (token.startsWith('`') && token.endsWith('`')) {
+    if (token.startsWith('<') && token.endsWith('>')) {
+      const parsed = studyTag(token);
+      if (parsed?.open && parsed.element) {
+        const el = document.createElement(parsed.element);
+        el.className = parsed.element === 'mark' ? 'cm-note-highlight' : 'cm-note-study';
+        if (parsed.color) {
+          if (parsed.element === 'mark') {
+            el.style.backgroundColor = parsed.color;
+            el.style.color = highlightInk(parsed.color);
+          } else {
+            el.style.color = parsed.color;
+          }
+        }
+        currentParent().appendChild(el);
+        stack.push({ el, closeTag: parsed.open });
+      } else if (parsed?.close && stack.at(-1)?.closeTag === parsed.close) {
+        stack.pop();
+      } else {
+        currentParent().appendChild(document.createTextNode(token));
+      }
+    } else if (token.startsWith('`') && token.endsWith('`')) {
       const code = document.createElement('code');
       code.textContent = token.slice(1, -1);
-      parent.appendChild(code);
+      currentParent().appendChild(code);
     } else if (token.startsWith('[[') && token.endsWith(']]')) {
-      const inner = token.slice(2, -2);
-      const pipe = inner.indexOf('|');
-      const target = (pipe === -1 ? inner : inner.slice(0, pipe)).trim();
-      const alias = (pipe === -1 ? '' : inner.slice(pipe + 1)).trim();
-      const label = alias || (target.includes('#') ? target.replace('#', ' › ') : target);
+      const rawInner = token.slice(2, -2);
+      const split = splitWikilinkAlias(rawInner);
+      const destination = split.rawDestination;
+      const info = ctx?.resolveLink?.(destination, ctx.currentDoc());
       const span = document.createElement('span');
-      span.className = 'live-table-wikilink';
-      span.dataset.wikilink = target;
+      const classes = ['live-table-wikilink', 'cm-note-link'];
+      if (info && !info.noteExists) classes.push('cm-note-link-missing');
+      else if (info?.missingHeading || info?.missingBlock || info?.duplicateBlock) {
+        classes.push('cm-note-link-missing-heading');
+      }
+      span.className = classes.join(' ');
+      span.dataset.wikilink = destination;
+      if (info?.blockExcerpt) span.title = `${info.blockExcerpt} · ⌘-click to open`;
+      else span.title = `⌘-click to open ${destination}`;
+
+      let label: string;
+      if (split.hasAliasSeparator && split.alias) {
+        label = split.alias;
+      } else if (info?.fragmentKind === 'block' && info.blockId) {
+        label = info.isSameNote ? `^${info.blockId}` : `${info.target ?? destination} › ^${info.blockId}`;
+      } else if (info?.heading) {
+        label = info.isSameNote ? info.heading : `${info.target ?? destination} › ${info.heading}`;
+      } else if (destination.includes('#')) {
+        const idx = destination.lastIndexOf('#');
+        const left = destination.slice(0, idx).trim();
+        const right = destination.slice(idx + 1).trim();
+        label = left ? `${left} › ${right}` : right;
+      } else {
+        label = destination;
+      }
       span.textContent = label;
-      parent.appendChild(span);
+      currentParent().appendChild(span);
     } else if (token.startsWith('[')) {
       const linkMatch = /^\[([^\]\n]+)\]\(([^)\s\n]+)\)$/.exec(token);
       if (linkMatch && SAFE_LINK_SCHEME.test(linkMatch[2]!)) {
@@ -118,40 +170,40 @@ function appendInlineTokens(parent: Node, text: string): void {
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
         a.textContent = linkMatch[1]!;
-        parent.appendChild(a);
+        currentParent().appendChild(a);
       } else {
-        parent.appendChild(document.createTextNode(token));
+        currentParent().appendChild(document.createTextNode(token));
       }
     } else if (token.startsWith('***') && token.endsWith('***')) {
       const strong = document.createElement('strong');
       const em = document.createElement('em');
       em.textContent = token.slice(3, -3);
       strong.appendChild(em);
-      parent.appendChild(strong);
+      currentParent().appendChild(strong);
     } else if ((token.startsWith('**') && token.endsWith('**')) || (token.startsWith('__') && token.endsWith('__'))) {
       const strong = document.createElement('strong');
       strong.textContent = token.slice(2, -2);
-      parent.appendChild(strong);
+      currentParent().appendChild(strong);
     } else if (token.startsWith('~~') && token.endsWith('~~')) {
       const del = document.createElement('del');
       del.textContent = token.slice(2, -2);
-      parent.appendChild(del);
+      currentParent().appendChild(del);
     } else if (token.startsWith('==') && token.endsWith('==')) {
       const mark = document.createElement('mark');
       mark.className = 'cm-note-highlight';
       mark.textContent = token.slice(2, -2);
-      parent.appendChild(mark);
+      currentParent().appendChild(mark);
     } else if ((token.startsWith('*') && token.endsWith('*')) || (token.startsWith('_') && token.endsWith('_'))) {
       const em = document.createElement('em');
       em.textContent = token.slice(1, -1);
-      parent.appendChild(em);
+      currentParent().appendChild(em);
     } else {
-      parent.appendChild(document.createTextNode(token));
+      currentParent().appendChild(document.createTextNode(token));
     }
     cursor = match.index + token.length;
   }
   if (cursor < text.length) {
-    parent.appendChild(document.createTextNode(text.slice(cursor)));
+    currentParent().appendChild(document.createTextNode(text.slice(cursor)));
   }
 }
 
@@ -379,7 +431,12 @@ class TableController {
     }
     display.dataset.row = String(rowIndex);
     display.dataset.col = String(colIndex);
-    renderInlineMarkdown(display, value);
+    const resolveLink = this.view.state.facet(previewConfigFacet).resolveLink;
+    let docText: string | undefined;
+    renderInlineMarkdown(display, value, resolveLink ? {
+      resolveLink,
+      currentDoc: () => (docText ??= this.view.state.doc.toString()),
+    } : undefined);
   }
 
   private findCellElement(row: number, col: number): HTMLTableCellElement | null {
@@ -665,16 +722,18 @@ class TableWidget extends WidgetType {
   readonly table: GfmTable;
   readonly readOnly: boolean;
   readonly focus: SequencedFocus | null;
+  readonly revision: number;
 
-  constructor(table: GfmTable, readOnly: boolean, focus: SequencedFocus | null) {
+  constructor(table: GfmTable, readOnly: boolean, focus: SequencedFocus | null, revision: number) {
     super();
     this.table = table;
     this.readOnly = readOnly;
     this.focus = focus;
+    this.revision = revision;
   }
 
   eq(other: TableWidget): boolean {
-    if (this.readOnly !== other.readOnly) return false;
+    if (this.readOnly !== other.readOnly || this.revision !== other.revision) return false;
     const sameFocus = (this.focus?.seq ?? -1) === (other.focus?.seq ?? -1);
     return sameFocus && tablesEqual(this.table, other.table);
   }
@@ -697,7 +756,7 @@ class TableWidget extends WidgetType {
   }
 }
 
-function buildTableDecorations(state: EditorState, focus: SequencedFocus | null): DecorationSet {
+function buildTableDecorations(state: EditorState, focus: SequencedFocus | null, revision: number): DecorationSet {
   const index = state.field(previewIndexField, false);
   const tables = index ? index.tables : findGfmTables(state.doc.toString());
   if (tables.length === 0) return Decoration.none;
@@ -706,7 +765,7 @@ function buildTableDecorations(state: EditorState, focus: SequencedFocus | null)
   const marks: Range<Decoration>[] = tables.map((table) => {
     const matchedFocus = focus && focus.from === table.from ? focus : null;
     return Decoration.replace({
-      widget: new TableWidget(table, readOnly, matchedFocus),
+      widget: new TableWidget(table, readOnly, matchedFocus, revision),
       block: true,
     }).range(table.from, table.to);
   });
@@ -720,15 +779,18 @@ function buildTableDecorations(state: EditorState, focus: SequencedFocus | null)
 export const tablePreviewField = StateField.define<TableFieldState>({
   create(state) {
     return {
-      decorations: buildTableDecorations(state, null),
+      decorations: buildTableDecorations(state, null, 0),
       focus: null,
       seq: 0,
+      revision: 0,
     };
   },
   update(value, tr) {
     let focus = value.focus;
     let seq = value.seq;
+    let revision = value.revision;
     let focusChanged = false;
+    let refreshed = false;
 
     if (focus && tr.docChanged) {
       focus = { ...focus, from: tr.changes.mapPos(focus.from, 1) };
@@ -739,16 +801,20 @@ export const tablePreviewField = StateField.define<TableFieldState>({
         seq += 1;
         focus = { ...effect.value, seq };
         focusChanged = true;
+      } else if (effect.is(livePreviewRefreshEffect)) {
+        revision += 1;
+        refreshed = true;
       }
     }
 
     const readOnlyChanged = isEditorReadOnly(tr.startState) !== isEditorReadOnly(tr.state);
     const indexChanged = tr.startState.field(previewIndexField, false) !== tr.state.field(previewIndexField, false);
-    if (tr.docChanged || focusChanged || readOnlyChanged || indexChanged) {
+    if (tr.docChanged || focusChanged || readOnlyChanged || indexChanged || refreshed) {
       return {
-        decorations: buildTableDecorations(tr.state, focus),
+        decorations: buildTableDecorations(tr.state, focus, revision),
         focus,
         seq,
+        revision,
       };
     }
     return value;

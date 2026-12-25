@@ -28,6 +28,7 @@ import {
   isRangeActive,
   isResolvedLinkNode,
   livePreviewRefreshEffect,
+  normalizeLinkRefLabel,
   noteMarkdown,
   overlapsAnySpan,
   previewConfigFacet,
@@ -206,6 +207,34 @@ class TaskCheckboxWidget extends WidgetType {
 
   override ignoreEvent(): boolean {
     return true;
+  }
+}
+
+class FootnoteRefWidget extends WidgetType {
+  readonly ordinal: number;
+  readonly id: string;
+
+  constructor(ordinal: number, id: string) {
+    super();
+    this.ordinal = ordinal;
+    this.id = id;
+  }
+
+  override eq(other: FootnoteRefWidget): boolean {
+    return this.ordinal === other.ordinal && this.id === other.id;
+  }
+
+  override toDOM(): HTMLElement {
+    const sup = document.createElement('sup');
+    sup.className = 'cm-lp-footnote-ref';
+    sup.dataset.footnoteId = this.id;
+    sup.title = `Footnote ${this.id}`;
+    sup.textContent = String(this.ordinal);
+    return sup;
+  }
+
+  override ignoreEvent(): boolean {
+    return false;
   }
 }
 
@@ -491,6 +520,57 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
         }
       }
       if (name === 'Highlight') marks.push(Decoration.mark({ tagName: 'mark', class: 'cm-note-highlight' }).range(from, to));
+      if (name === 'InlineCode') {
+        marks.push(Decoration.mark({ class: 'cm-inline-code-pill' }).range(from, to));
+      }
+      if (name === 'Autolink') {
+        const urlNode = node.node.getChild('URL');
+        const href = urlNode ? state.sliceDoc(urlNode.from + treeOffset, urlNode.to + treeOffset) : undefined;
+        marks.push(Decoration.mark({ class: 'cm-lp-link', ...(href ? { attributes: { title: href } } : {}) }).range(from, to));
+        if (!edited(from, to)) {
+          for (const lm of node.node.getChildren('LinkMark')) {
+            hide(lm.from + treeOffset, lm.to + treeOffset);
+          }
+        }
+      }
+      if (name === 'Link') {
+        // Footnote reference `[^id]` (when a matching `[^id]:` definition exists and not itself the definition opener).
+        if (to - from >= 4 && state.sliceDoc(from, from + 2) === '[^' && state.sliceDoc(to, to + 1) !== ':') {
+          const fnId = state.sliceDoc(from + 2, to - 1);
+          const ordinal = index.footnoteDefinitions.get(fnId.toLowerCase());
+          if (ordinal !== undefined && !edited(from, to)) {
+            marks.push(Decoration.replace({ widget: new FootnoteRefWidget(ordinal, fnId) }).range(from, to));
+            return false;
+          }
+        }
+        // Confirmed inline links `[label](url "title")` and resolved reference links `[label][ref]` / `[ref]` / `[ref][]`.
+        if (isResolvedLinkNode(state, node.node, index, treeOffset)) {
+          const urlNode = node.node.getChild('URL');
+          let href = urlNode ? state.sliceDoc(urlNode.from + treeOffset, urlNode.to + treeOffset) : undefined;
+          if (!href) {
+            const linkLabel = node.node.getChild('LinkLabel');
+            if (linkLabel) {
+              const rawLbl = state.sliceDoc(linkLabel.from + treeOffset, linkLabel.to + treeOffset);
+              const key = rawLbl === '[]'
+                ? normalizeLinkRefLabel(state.sliceDoc(from + 1, linkLabel.from + treeOffset - 1))
+                : normalizeLinkRefLabel(rawLbl);
+              href = index.linkReferenceUrls.get(key);
+            } else {
+              href = index.linkReferenceUrls.get(normalizeLinkRefLabel(state.sliceDoc(from + 1, to - 1)));
+            }
+          }
+          marks.push(Decoration.mark({ class: 'cm-lp-link', ...(href ? { attributes: { title: href } } : {}) }).range(from, to));
+          if (!edited(from, to)) {
+            const linkMarks = node.node.getChildren('LinkMark');
+            const openBracket = linkMarks[0];
+            const closeBracket = linkMarks[1];
+            if (openBracket && closeBracket) {
+              hide(openBracket.from + treeOffset, openBracket.to + treeOffset);
+              hide(closeBracket.from + treeOffset, to);
+            }
+          }
+        }
+      }
       if (name === 'WikiLink') {
         if (isPosInSpans(from, index.excludedRanges)) return false;
         const rawInner = state.sliceDoc(from + 2, to - 2);
@@ -593,13 +673,6 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
       if (edited(parentFrom, parentTo)) return;
       if (name === 'HeaderMark') hide(from, state.sliceDoc(to, to + 1) === ' ' ? to + 1 : to);
       if (['EmphasisMark', 'HighlightMark', 'StrikethroughMark'].includes(name) || name === 'CodeMark' && parent.name === 'InlineCode') hide(from, to);
-      if (
-        parent.name === 'Link' &&
-        (name === 'URL' || name === 'LinkMark' || name === 'LinkTitle' || name === 'LinkLabel') &&
-        isResolvedLinkNode(state, parent, index, treeOffset)
-      ) {
-        hide(from, to);
-      }
     } });
   }
   // Hide terminal ` ^block-id` and standalone `^block-id` markers outside selection, YAML, code, and comments.

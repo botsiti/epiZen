@@ -230,3 +230,62 @@
 .cm-line.cm-lp-task-checked {
   color: var(--text-muted);
 }
+
+/* Reading-mode parity: generic fenced & indented code card (styles.css:548-563, zero backdrop-filter). */
+.cm-code-card {
+  margin: var(--space-3, 12px) 0;
+  padding: var(--space-4, 16px) var(--space-5, 20px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  cursor: text;
+}
+
+.cm-code-card code {
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+}
+
+.cm-code-line {
+  display: inline;
+  white-space: pre;
+}
+
+/* Reading-mode parity: inline code pill (styles.css:197-203). */
+.cm-inline-code-pill {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  color: var(--text);
+  background: var(--surface);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+/* Reading-mode parity: inline highlight & links & footnotes. */
+.cm-note-highlight {
+  border-radius: 4px;
+  padding: 0.08em 0.22em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.cm-lp-link {
+  color: var(--accent);
+}
+
+.cm-lp-footnote-ref {
+  display: inline-block;
+  margin-left: 1px;
+  padding: 0 3px;
+  font-size: 0.72em;
+  line-height: 1;
+  color: var(--accent);
+  vertical-align: super;
+}
