@@ -2019,6 +2019,12 @@
   justify-content: space-between;
 }
 
+.sn-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .sn-meta-row {
   display: flex;
   flex-wrap: wrap;

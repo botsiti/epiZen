@@ -32,6 +32,7 @@ import { flushBeforeClose, isDiskConflict, registerNoteDraft, serializeByPath, t
 import { lineEnding } from '../lib/text';
 import type { EditorPreferences } from '../lib/editorPreferences';
 import { NoteViewToggle } from './editor/NoteViewToggle';
+import { SynthesisTrigger } from './editor/SynthesisIcon';
 import type { SearchLocation } from '../lib/fileSearch';
 import type { EditorView } from '@codemirror/view';
 import { Editor, type EditorHandle } from './Editor';
@@ -76,6 +77,7 @@ interface NoteProps {
   onExternalNoteUpdated?: (path: string, text: string) => void;
   /** Quiet trigger for Inline Synthesis (⇧⌘K). */
   onOpenSynthesis?: () => void;
+  synthesisActive?: boolean;
   /** Live CodeMirror editor handle for cursor-aware synthesis insertion. */
   editorRef?: Ref<EditorHandle>;
 }
@@ -222,6 +224,8 @@ export function NoteView(props: ViewProps) {
       onOpenPeriod,
       onOpenNote,
       onEdit: () => onEditingChange(true),
+      onOpenSynthesis: props.onOpenSynthesis,
+      synthesisActive: props.synthesisActive,
       // The task is found again in the text as it is now: the same line, still ticked or not as it was shown.
       onManageHabits,
       onMeasureHabit,
@@ -369,7 +373,7 @@ export function NoteView(props: ViewProps) {
       onRestoreCapture: (removed) => new Promise((settle) => change((text) => restoreCaptureInNote(text, removed), undefined, undefined, settle)),
       onNoteAction,
     }),
-    [change, onEditingChange, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onSaved, onRefreshVault, onOpenSettings, onAddCapture, focusControls, onNoteAction],
+    [change, onEditingChange, props.onOpenSynthesis, props.synthesisActive, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onSaved, onRefreshVault, onOpenSettings, onAddCapture, focusControls, onNoteAction],
   );
 
   // Read once the saves under way have landed: the editor this note was last open in (here, or in
@@ -455,6 +459,7 @@ export function NoteView(props: ViewProps) {
         onUnsaved={(text, message) => onUnsaved(path, text, message)}
         linkTargets={linkTargets}
         onOpenSynthesis={props.onOpenSynthesis}
+        synthesisActive={props.synthesisActive}
         editorRef={props.editorRef}
       />
     );
@@ -511,6 +516,8 @@ export function NoteView(props: ViewProps) {
         onExternalNoteUpdated={props.onExternalNoteUpdated}
         linkTargets={linkTargets}
         onEdit={actions.onEdit}
+        onOpenSynthesis={props.onOpenSynthesis}
+        synthesisActive={props.synthesisActive}
         onRename={props.onRename}
         onOpenLibrary={media.onOpenLibrary}
         onCoverSaved={media.onCoverSaved}
@@ -550,17 +557,7 @@ export function NoteView(props: ViewProps) {
     )}
     {props.basesEnabled !== false && <button type="button" className="quiet-button" onClick={() => setAddingTable(true)} data-testid="add-table">Add table</button>}
     {periodic?.period === 'month' && <button type="button" className="quiet-button" onClick={() => setReviewPath(path)} data-testid="open-month-review">Monthly review</button>}
-    {props.onOpenSynthesis && (
-      <button
-        type="button"
-        className="quiet-button"
-        onClick={props.onOpenSynthesis}
-        title="Inline Synthesis (⇧⌘K)"
-        data-testid="open-inline-synthesis"
-      >
-        Synthesize
-      </button>
-    )}
+    {props.onOpenSynthesis && <SynthesisTrigger onClick={props.onOpenSynthesis} active={props.synthesisActive} />}
     <NoteViewToggle editing={false} onClick={() => onEditingChange(true)} />
   </>);
   const plainNote = (
@@ -608,6 +605,8 @@ export function NoteView(props: ViewProps) {
             files={files}
             onOpenLink={onOpenLink}
             onEdit={() => onEditingChange(true)}
+            onOpenSynthesis={props.onOpenSynthesis}
+            synthesisActive={props.synthesisActive}
             onRename={props.onRename}
           />
         </ErrorBoundary>
@@ -629,6 +628,8 @@ export function NoteView(props: ViewProps) {
             onNoteSaved={onLanguageSaved ?? onSaved}
             onRefreshVault={onRefreshVault}
             onEdit={() => onEditingChange(true)}
+            onOpenSynthesis={props.onOpenSynthesis}
+            synthesisActive={props.synthesisActive}
             onRename={props.onRename}
           />
         </ErrorBoundary>
@@ -656,7 +657,7 @@ interface EditorProps extends NoteProps {
  * meanwhile, saving stops and says so; nothing is overwritten, and the text that wasn't saved
  * is never dropped without a word: Done stays put, and leaving hands it to `onUnsaved`.
  */
-function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, texts, onOpenLink, onSaved, onHeadingSettled, onExternalNoteUpdated, onDone, onUnsaved, linkTargets, onRename, onOpenSynthesis, editorRef }: EditorProps) {
+function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, texts, onOpenLink, onSaved, onHeadingSettled, onExternalNoteUpdated, onDone, onUnsaved, linkTargets, onRename, onOpenSynthesis, synthesisActive, editorRef }: EditorProps) {
   // Decided once: saves keep the note's line ending, so it can't change under the editor.
   const [separator] = useState(() => lineEnding(text));
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
@@ -867,17 +868,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
           <span className="save-state" data-testid="save-state">
             {label}
           </span>
-          {onOpenSynthesis && (
-            <button
-              type="button"
-              className="quiet-button"
-              onClick={onOpenSynthesis}
-              title="Inline Synthesis (⇧⌘K)"
-              data-testid="open-inline-synthesis"
-            >
-              Synthesize
-            </button>
-          )}
+          {onOpenSynthesis && <SynthesisTrigger onClick={onOpenSynthesis} active={synthesisActive} />}
           <NoteViewToggle editing onClick={done} />
         </div>
       </header>

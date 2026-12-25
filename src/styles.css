@@ -859,6 +859,26 @@ code {
   color: var(--text-muted);
 }
 .note-view-toggle:hover, .note-view-toggle:focus-visible { color: var(--accent); background: var(--accent-soft); }
+.synthesis-trigger {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.78;
+  transition: color var(--dur-fast) var(--ease-press), background-color var(--dur-fast) var(--ease-press), opacity var(--dur-fast) var(--ease-press);
+}
+.synthesis-trigger:hover,
+.synthesis-trigger:focus-visible,
+.synthesis-trigger.is-active {
+  opacity: 1;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
 .editor .cm-editor {
   min-height: 50vh;
 }

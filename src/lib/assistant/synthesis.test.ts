@@ -381,3 +381,62 @@ describe('Inline Synthesis hardening (frontmatter safety, exclusions, prompt/out
     expect(new TextEncoder().encode(longBuilt.path).length).toBeLessThanOrEqual(210);
   });
 });
+
+describe('Daily Note synthesis context', () => {
+  it('prioritizes the active Daily Note live captures and [!tldr] summary even before periodic indexing, and includes recent reflections in includedSources', () => {
+    const files: VaultFile[] = [
+      note('Daily/2026-12-25.md'),
+      note('Daily/2026-12-24.md'),
+      note('Notes/Calm Focus.md'),
+    ];
+    const activeDailyLive = [
+      '> [!tldr]',
+      '> Clear head after morning walk.',
+      '',
+      '### Captures',
+      '- 09:15 Distill daily notes into [[Calm Focus]] [captured:: 2026-12-25T09:15:00Z] ^cap-aaaaaaaaaaaa',
+    ].join('\n');
+    const prevDaily = [
+      '> [!tldr]',
+      '> Wrapped modular plugin architecture.',
+      '',
+      '### Captures',
+      '- 18:00 Keep the bulb trigger borderless [captured:: 2026-12-24T18:00:00Z] ^cap-bbbbbbbbbbbb',
+    ].join('\n');
+    const texts = new Map<string, string>([
+      ['Daily/2026-12-25.md', 'stale disk text without captures'],
+      ['Daily/2026-12-24.md', prevDaily],
+      ['Notes/Calm Focus.md', 'Calm focus thrives on quiet interfaces.'],
+    ]);
+    // Intentionally omit 2026-12-25 from periodicNotes to test plain/unindexed Daily note resilience.
+    const periodicNotes = new Map<string, string>([['day:2026-12-24', 'Daily/2026-12-24.md']]);
+    const resolve = linkResolver(files);
+    const links = createLinkIndex()(texts, files, false, resolve);
+    const relationships = createRelationshipIndex()(texts, files, resolve);
+
+    const bundle = buildSynthesisContext({
+      notePath: 'Daily/2026-12-25.md',
+      noteText: activeDailyLive,
+      files,
+      texts,
+      links,
+      relationships,
+      periodicNotes,
+      activePeriod: { period: 'day', date: new Date(2026, 11, 25) },
+      todayIso: '2026-12-25',
+      preset: 'distill',
+    });
+
+    expect(bundle.periodicSnippets[0]).toMatchObject({
+      dayIso: '2026-12-25',
+      path: 'Daily/2026-12-25.md',
+      summary: 'Clear head after morning walk.',
+    });
+    expect(bundle.periodicSnippets[0]?.captures.join(' ')).toContain('Calm Focus');
+    expect(bundle.periodicSnippets.some((s) => s.dayIso === '2026-12-24')).toBe(true);
+    expect(bundle.includedSources.some((s) => s.path === 'Daily/2026-12-24.md' && s.relation === 'Daily reflection')).toBe(true);
+
+    const prompt = buildSynthesisPrompt(bundle, { preset: 'distill' });
+    expect(prompt.instructions).toContain('This is a Daily note.');
+  });
+});
