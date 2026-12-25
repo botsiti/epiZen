@@ -1714,7 +1714,110 @@ section.timer-card[data-density="compact"] { padding: 8px 10px; gap: 3px; }
 
 .edit-task-blocks {
   display: grid;
+  gap: 0;
+}
+
+.edit-task-blocks-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  margin: 0 -8px;
+  width: calc(100% + 16px);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press);
+}
+
+.edit-task-blocks-toggle:hover {
+  background: var(--surface-interactive-hover);
+  color: var(--text);
+}
+
+.edit-task-blocks-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.edit-task-blocks-label {
+  min-width: 0;
+}
+
+.edit-task-blocks-summary {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  flex: none;
+  color: var(--text-faint);
+}
+
+.edit-task-blocks-summary small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+}
+
+.edit-task-blocks-chevron {
+  flex: none;
+  color: var(--text-faint);
+  transition: transform var(--dur-state) var(--ease-settle), color var(--dur-fast) var(--ease-press);
+}
+
+.edit-task-blocks-toggle:hover .edit-task-blocks-chevron,
+.edit-task-blocks-toggle[aria-expanded='true'] .edit-task-blocks-chevron {
+  color: var(--text-muted);
+}
+
+.edit-task-blocks-toggle[aria-expanded='true'] .edit-task-blocks-chevron {
+  transform: rotate(180deg);
+}
+
+.edit-task-blocks-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--dur-state) var(--ease-settle), opacity var(--dur-fast) var(--ease-press);
+}
+
+.edit-task-blocks-panel.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.edit-task-blocks-panel[hidden] {
+  display: none;
+}
+
+.edit-task-blocks-panel-inner {
+  overflow: hidden;
+  min-height: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.edit-task-blocks-panel.is-open .edit-task-blocks-panel-inner {
+  padding-top: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edit-task-blocks-toggle,
+  .edit-task-blocks-chevron,
+  .edit-task-blocks-panel {
+    transition: none;
+  }
+}
+
+:root[data-motion='off'] .edit-task-blocks-toggle,
+:root[data-motion='off'] .edit-task-blocks-chevron,
+:root[data-motion='off'] .edit-task-blocks-panel {
+  transition: none;
 }
 
 .edit-task-block-list {

@@ -587,6 +587,40 @@ describe('the calendar', () => {
     expect(screen.getByTestId('cal-plan').closest('[data-date]')).toHaveAttribute('data-date', dayKey(moved));
   });
 
+  it('keeps Logged sessions collapsed by default and reflects live block edits and deletes on a linked plan', async () => {
+    const moved = addDays(DAY, 1);
+    calendar.events = [{
+      id: 'code-blocks', calendar: 'home', title: 'code', notes: 'refactor the settings screen',
+      start: at(moved, 13 * 60), end: at(moved, 14 * 60), allDay: false, writable: true,
+      url: taskUrl({ vault: 'demo-vault', note: 'day.md', id: 'work' }),
+    }];
+    const text = TEXT.replace(
+      '- [ ] #daily/code — refactor the settings screen [minutes::58]',
+      '- [ ] #daily/code — refactor the settings screen [minutes::58] <!-- focus-id: work -->\n    - 09:00–09:30\n    - 10:00–10:28',
+    );
+    const { source } = setup(text);
+    const block = await screen.findByTestId('cal-plan');
+    const user = userEvent.setup();
+    await user.dblClick(within(block).getByRole('button', { name: 'code' }));
+    const editor = screen.getByRole('dialog', { name: 'Edit task' });
+    const toggle = within(editor).getByTestId('edit-task-blocks-toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveTextContent('3 blocks · 1h 56m');
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await user.click(within(editor).getAllByTestId('edit-block-btn')[0]!);
+    fireEvent.change(within(editor).getByTestId('edit-block-end'), { target: { value: '09:45' } });
+    await user.click(within(editor).getByTestId('edit-block-save'));
+    await waitFor(() => expect(toggle).toHaveTextContent('3 blocks · 2h 11m'));
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(source()).toContain('09:00–09:45');
+
+    await user.click(within(editor).getAllByTestId('delete-block-btn')[1]!);
+    await waitFor(() => expect(toggle).toHaveTextContent('2 blocks · 1h 43m'));
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  });
+
   it('finishes and reopens a moved read-only task in real time without rewriting formatting or its scheduled event', async () => {
     const moved = addDays(DAY, 1);
     const event = { id: 'plan', calendar: 'home', title: 'code', notes: 'planned',
