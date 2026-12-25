@@ -6,6 +6,7 @@ import { buildClientSnippet, CLIENT_IDS, type ClientId, type ConnectorProfile } 
 import { createSession, type Access, type Review } from '../../lib/connector/session';
 import { LibraryDialog } from '../library/LibraryDialog';
 import { agentPorts, type Host } from './ports';
+import { Select } from '../Select';
 import './agentAccess.css';
 
 interface Connection {
@@ -272,11 +273,17 @@ export function AgentAccess() {
     <div className="preferences-card agent-access-card">
       <div><h3>{name}</h3><p role="status">{enabled ? 'Connected on this Mac' : 'Disconnected'}</p></div>
       <label>Access
-        <select disabled={busy || enabled} value={mode} onChange={e => controls.modeChange(e.target.value as Access)}>
-          <option value="read">Read only</option>
-          <option value="review">Review each action</option>
-          <option value="direct">Allow direct changes</option>
-        </select>
+        <Select
+          aria-label="Access"
+          disabled={busy || enabled}
+          value={mode}
+          onChange={(next) => controls.modeChange(next)}
+          options={[
+            { value: 'read', label: 'Read only' },
+            { value: 'review', label: 'Review each action' },
+            { value: 'direct', label: 'Allow direct changes' },
+          ]}
+        />
       </label>
       <label className="agent-access-toggle">
         <input
@@ -386,10 +393,16 @@ export function AgentAccess() {
           })}
         </div>
         <label>Profile
-          <select value={profile} onChange={e => { setProfile(e.target.value as ConnectorProfile); setCopied(false); }}>
-            <option value="compact">Compact (3 tools)</option>
-            <option value="default">Default (5 tools · v1)</option>
-          </select>
+          <Select
+            aria-label="Profile"
+            value={profile}
+            align="end"
+            onChange={(next) => { setProfile(next); setCopied(false); }}
+            options={[
+              { value: 'compact', label: 'Compact (3 tools)' },
+              { value: 'default', label: 'Default (5 tools · v1)' },
+            ]}
+          />
         </label>
       </div>
       <p className="agent-client-note">{snippet.note}</p>

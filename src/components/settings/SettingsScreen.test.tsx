@@ -48,7 +48,8 @@ describe('Language plugin settings', () => {
     await user.type(goalExercises, '3');
 
     await user.click(screen.getByRole('checkbox', { name: 'Auto-check on Finish' }));
-    await user.selectOptions(screen.getByLabelText('Language default view'), 'Writing');
+    await user.click(screen.getByRole('combobox', { name: 'Language default view' }));
+    await user.click(screen.getByRole('option', { name: 'Writing' }));
 
     await act(async () => {
       await flushAll();

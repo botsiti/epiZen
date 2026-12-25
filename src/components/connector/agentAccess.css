@@ -7,8 +7,8 @@
 .agent-access-card > div { flex: 1; min-width: 136px; overflow-wrap: anywhere; }
 .agent-access-card label { display: grid; gap: 4px; color: var(--text-muted); font-size: 12px; }
 .agent-access-card label.agent-access-toggle { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; cursor: pointer; }
-.agent-access-card select, .agent-access button { max-width: 100%; color: var(--text); font-size: 13px; }
-.agent-access-card button { border: 1px solid var(--hairline); color: var(--accent); }
+.agent-access-card select, .agent-access-card .epizen-select-trigger, .agent-access button { max-width: 100%; color: var(--text); font-size: 13px; }
+.agent-access-card button:not(.epizen-select-trigger) { border: 1px solid var(--hairline); color: var(--accent); }
 .agent-access-test { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 0 4px; }
 .agent-check-ok { color: var(--text); font-size: 13px; }
 .agent-check-err { color: var(--danger, var(--accent)); font-size: 13px; }

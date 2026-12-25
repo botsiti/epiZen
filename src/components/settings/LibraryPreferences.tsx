@@ -4,11 +4,11 @@ import {
   STOREFRONT_OPTIONS,
   type AlbumStorefront,
   type LibrarySources,
-  type Source,
 } from '../../lib/librarySources';
 import { SOURCE_NAMES } from '../../lib/lookup';
 import type { PodcastSettings } from '../../lib/podcasts';
 import { KindMark } from '../library/marks';
+import { Select } from '../Select';
 import { SettingRow } from './SettingRow';
 
 interface Props {
@@ -31,24 +31,31 @@ export function LibraryPreferences({
     <section className="pref-group"><div className="pref-group-caption"><h3>Library sources</h3><p>Catalogues used for titles, metadata and cover artwork when adding media.</p></div>
       <div><div className="preferences-card">{([['album', 'Music albums'], ['film', 'Movies & series'], ['book', 'Books'], ['podcast', 'Podcasts']] as const).map(([kind, label]) =>
         <label className="preference-row source-row" key={kind}><span><KindMark kind={kind} />{label}</span>
-          <select aria-label={`${label} source`} data-testid={`settings-source-${kind}`} value={sources[kind]} onChange={(event) => onSources({ ...sources, [kind]: event.target.value as Source })}>
-            {SOURCE_OPTIONS[kind].map((source) => <option key={source} value={source}>{source === 'auto-album' ? 'Auto (iTunes → MusicBrainz)' : SOURCE_NAMES[source]}</option>)}</select>
+          <Select
+            aria-label={`${label} source`}
+            data-testid={`settings-source-${kind}`}
+            value={sources[kind]}
+            onChange={(next) => onSources({ ...sources, [kind]: next })}
+            align="end"
+            options={SOURCE_OPTIONS[kind].map((source) => ({
+              value: source,
+              label: source === 'auto-album' ? 'Auto (iTunes → MusicBrainz)' : SOURCE_NAMES[source],
+            }))}
+          />
         </label>)}
         {onStorefront && (
           <SettingRow
             title="Album storefront"
             description="Region used first by iTunes album search. Japanese queries automatically check JP too."
           >
-            <select
+            <Select
               aria-label="Album storefront"
               data-testid="settings-album-storefront"
               value={storefront}
-              onChange={(event) => onStorefront(event.target.value as AlbumStorefront)}
-            >
-              {STOREFRONT_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </select>
+              onChange={(next) => onStorefront(next)}
+              align="end"
+              options={STOREFRONT_OPTIONS}
+            />
           </SettingRow>
         )}
       </div>
@@ -56,7 +63,19 @@ export function LibraryPreferences({
       </div>
     </section>
     <section className="pref-group" data-testid="settings-podcasts"><div className="pref-group-caption"><h3>Podcast artwork</h3></div><div className="preferences-card">
-      <SettingRow title="Artwork for new episodes" description="Uses the other artwork when your first choice is unavailable."><select aria-label="Artwork for new episodes" data-testid="settings-podcast-artwork" value={podcasts.artwork} onChange={(event) => onPodcasts({ artwork: event.target.value === 'episode' ? 'episode' : 'show' })}><option value="show">Show thumbnail</option><option value="episode">Episode artwork</option></select></SettingRow>
+      <SettingRow title="Artwork for new episodes" description="Uses the other artwork when your first choice is unavailable.">
+        <Select
+          aria-label="Artwork for new episodes"
+          data-testid="settings-podcast-artwork"
+          value={podcasts.artwork}
+          onChange={(next) => onPodcasts({ artwork: next === 'episode' ? 'episode' : 'show' })}
+          align="end"
+          options={[
+            { value: 'show', label: 'Show thumbnail' },
+            { value: 'episode', label: 'Episode artwork' },
+          ]}
+        />
+      </SettingRow>
     </div></section>
   </>;
 }

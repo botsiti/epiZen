@@ -66,7 +66,7 @@
 .reward-share-row .catalog-action { width: 26px; }
 .reward-destination { position: relative; min-width: 0; }
 .reward-destination .settings-color-dot { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; }
-.preferences .reward-destination select { padding-left: 26px; font-size: 13px; text-overflow: ellipsis; }
+.preferences .reward-destination select, .preferences .reward-destination .epizen-select-trigger { padding-left: 26px; font-size: 13px; text-overflow: ellipsis; }
 .reward-percent { display: flex; align-items: center; min-width: 0; padding-right: 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text-muted); font-size: 12px; }
 .preferences .reward-percent input:not([type=checkbox]) { padding: 7px 3px; border: 0; background: transparent; box-shadow: none; text-align: right; appearance: textfield; }
 .reward-percent input::-webkit-inner-spin-button { -webkit-appearance: none; }

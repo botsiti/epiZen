@@ -2,6 +2,7 @@ import { useId, useState, type CSSProperties } from 'react';
 import { addRewardShare, changeTaskCategory, newQuestArea, removeRewardShare, type EditableCategory, type QuestPreferences } from '../../lib/questPreferences';
 import { percentBasisPoints, UNASSIGNED } from '../../lib/rewardRules';
 import { PreferenceIcon } from './icons';
+import { Select } from '../Select';
 import { SettingsNameList } from './SettingsNameList';
 
 interface Props { draft: QuestPreferences; onChange: (draft: QuestPreferences) => void; onManageCategories: () => void }
@@ -34,9 +35,12 @@ export function QuestRuleFields({ draft, onChange, onManageCategories }: Props) 
         <div className="reward-editor">
           <div className="reward-rate-row">
             <label className="reward-category-select"><span className="rules-label">Category</span>
-              <select aria-label="Task category" value={task.id} onChange={(event) => setSelected(event.target.value)}>
-                {categories.map((item) => <option key={item.id} value={item.id}>{item.tag || 'New category'}</option>)}
-              </select></label>
+              <Select
+                aria-label="Task category"
+                value={task.id}
+                onChange={(next) => setSelected(next)}
+                options={categories.map((item) => ({ value: item.id, label: item.tag || 'New category' }))}
+              /></label>
             <div className="reward-category-title"><span className="settings-color-dot" style={{ '--item-color': task.color } as CSSProperties} />{task.tag || 'New category'}</div>
             <label className="reward-rate"><span className="rules-label">XP / min</span>
               <input type="number" aria-label="XP per minute" min="0" max="10000" step=".01" placeholder="Profile rate" value={task.rate}
@@ -77,10 +81,21 @@ function SphereSplit({ task, areas, onChange }: SplitProps) {
     <div className="reward-split-meter" aria-hidden="true">{rows.map((row) => <i key={row.area} style={{ width: `${(row.basis ?? 0) / 100}%`, background: row.color }} />)}</div>
     {rows.map((row, index) => <div className="reward-share-row" key={index}>
       <label className="reward-destination"><span className="settings-color-dot" style={{ '--item-color': row.color } as CSSProperties} />
-        <select aria-label={`Reward sphere ${index + 1}`} value={row.area} onChange={(event) => onChange(task.shares.map((s, i) => i === index ? { ...s, area: event.target.value } : s))}>
-          {!destinations.some((item) => item.id === row.area) && <option value={row.area}>{row.name} (archived)</option>}
-          {destinations.map((area) => <option key={area.id} value={area.id} disabled={area.id !== row.area && rows.some((item) => item.area === area.id)}>{area.name}</option>)}
-        </select></label>
+        <Select
+          aria-label={`Reward sphere ${index + 1}`}
+          value={row.area}
+          onChange={(next) => onChange(task.shares.map((s, i) => i === index ? { ...s, area: next } : s))}
+          options={[
+            ...(!destinations.some((item) => item.id === row.area)
+              ? [{ value: row.area, label: `${row.name} (archived)` }]
+              : []),
+            ...destinations.map((area) => ({
+              value: area.id,
+              label: area.name,
+              disabled: area.id !== row.area && rows.some((item) => item.area === area.id),
+            })),
+          ]}
+        /></label>
       <label className="reward-percent"><input aria-label={`Share ${index + 1} percent`} type="number" min="0" max="100" step=".01" value={row.percent}
         onChange={(event) => onChange(task.shares.map((s, i) => i === index ? { ...s, percent: event.target.value } : s))} /><span>%</span></label>
       {rows.length > 1 && <button type="button" className="catalog-action" aria-label={`Remove share ${index + 1}`} title="Remove share" onClick={() => onChange(removeRewardShare(task.shares, index))}><PreferenceIcon name="remove" /></button>}

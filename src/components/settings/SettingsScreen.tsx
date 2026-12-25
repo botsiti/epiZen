@@ -3,6 +3,7 @@ import { capturePreferences, type CapturePreferences } from '../../lib/capturePr
 import { editorPreferences, type EditorPreferences } from '../../lib/editorPreferences';
 import { useAutosave } from '../useAutosave';
 import { ErrorBoundary } from '../ErrorBoundary';
+import { Select } from '../Select';
 import { CORE_PLUGINS, manifests, type PluginId } from '../../lib/pluginCatalog';
 import { PluginSurface } from '../workspace/PluginDisplay';
 import type { WallpaperLibrary } from './useWallpapers';
@@ -270,14 +271,34 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
           {(section === 'plugins' || section === 'menubar') && menuBarNotice}
           {section === 'editor' && <div className="preferences-card">
             <SettingRow title="Default view for notes" description="How existing Markdown notes open.">
-              <select aria-label="Default view for notes" value={editorValue.defaultView} onChange={(event) => {
-                setEditorDraft({ ...editorValue, defaultView: event.target.value === 'reading' ? 'reading' : 'editing' }); changed();
-              }}><option value="editing">Editing view</option><option value="reading">Reading view</option></select>
+              <Select
+                aria-label="Default view for notes"
+                value={editorValue.defaultView}
+                align="end"
+                onChange={(next) => {
+                  setEditorDraft({ ...editorValue, defaultView: next === 'reading' ? 'reading' : 'editing' });
+                  changed();
+                }}
+                options={[
+                  { value: 'editing', label: 'Editing view' },
+                  { value: 'reading', label: 'Reading view' },
+                ]}
+              />
             </SettingRow>
             <SettingRow title="Default editing mode" description="Live Preview shows formatting as you write. Source shows the Markdown.">
-              <select aria-label="Default editing mode" value={editorValue.editingMode} onChange={(event) => {
-                setEditorDraft({ ...editorValue, editingMode: event.target.value === 'source' ? 'source' : 'live' }); changed();
-              }}><option value="live">Live Preview</option><option value="source">Source mode</option></select>
+              <Select
+                aria-label="Default editing mode"
+                value={editorValue.editingMode}
+                align="end"
+                onChange={(next) => {
+                  setEditorDraft({ ...editorValue, editingMode: next === 'source' ? 'source' : 'live' });
+                  changed();
+                }}
+                options={[
+                  { value: 'live', label: 'Live Preview' },
+                  { value: 'source', label: 'Source mode' },
+                ]}
+              />
             </SettingRow>
           </div>}
           {section === 'plugins' && <PluginPreferences {...pluginControls} />}

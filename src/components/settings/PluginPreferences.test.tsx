@@ -33,8 +33,10 @@ it('opens configuration for every plugin and preserves appearance drafts when vi
   render(<SettingsScreen plugins={ALL_PLUGINS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} onSave={save} />);
   for (const plugin of CORE_PLUGINS) expect(screen.getByRole('button', { name: `Configure ${plugin.name}` })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Configure Habits' }));
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Habits layout' }), 'compact');
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Habits default view' }), 'History');
+  await user.click(screen.getByRole('combobox', { name: 'Habits layout' }));
+  await user.click(screen.getByRole('option', { name: 'Compact' }));
+  await user.click(screen.getByRole('combobox', { name: 'Habits default view' }));
+  await user.click(screen.getByRole('option', { name: 'History' }));
   await user.click(screen.getByRole('checkbox', { name: 'Today’s progress' }));
   await user.click(screen.getByRole('button', { name: 'Configure Periodic notes' }));
   await user.click(screen.getByRole('button', { name: 'Folders, dates & templates' }));
@@ -79,7 +81,8 @@ it('edits life spheres and task rules from the quest plugin and keeps the draft 
   await user.click(screen.getByRole('button', { name: 'piano' }));
   await user.clear(screen.getByLabelText('XP per minute'));
   await user.type(screen.getByLabelText('XP per minute'), '3');
-  await user.selectOptions(screen.getByLabelText('Reward sphere 1'), within(screen.getByLabelText('Reward sphere 1')).getByRole('option', { name: 'Music' }));
+  await user.click(screen.getByRole('combobox', { name: 'Reward sphere 1' }));
+  await user.click(screen.getByRole('option', { name: 'Music' }));
   await user.clear(screen.getByLabelText('rare quest XP'));
   await user.type(screen.getByLabelText('rare quest XP'), '375');
   await user.click(screen.getByTestId('settings-nav-library'));
@@ -181,10 +184,11 @@ it('opens a catalog module directly from the directory and keeps edits in the sh
   for (const plugin of CORE_PLUGINS) expect(modules.getByRole('button', { name: plugin.name })).toBeVisible();
   await user.type(screen.getByLabelText('Search settings'), 'timezone{Enter}');
   expect(screen.getByRole('heading', { name: 'Calendar' })).toBeVisible();
-  await user.selectOptions(screen.getByLabelText('Calendar layout'), 'compact');
+  await user.click(screen.getByRole('combobox', { name: 'Calendar layout' }));
+  await user.click(screen.getByRole('option', { name: 'Compact' }));
   await user.click(screen.getByTestId('settings-nav-plugins'));
   await user.click(screen.getByLabelText('Configure Calendar'));
-  expect(screen.getByLabelText('Calendar layout')).toHaveValue('compact');
+  expect(screen.getByRole('combobox', { name: 'Calendar layout' })).toHaveAttribute('data-value', 'compact');
   await act(async () => { await flushAll(); });
   expect((save.mock.lastCall![0] as SettingsDraft).pluginDisplay?.calendar.density).toBe('compact');
 });
@@ -215,11 +219,12 @@ it('places a sidebar shortcut from the catalog independently of configuration an
   const user = userEvent.setup(), save = vi.fn().mockResolvedValue(undefined);
   render(<SettingsScreen plugins={ALL_PLUGINS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES}
     folders={[]} birthDate="" podcasts={{ artwork: 'show' }} onSave={save} />);
-  await user.selectOptions(screen.getByLabelText('Graph sidebar shortcut'), 'hidden');
+  await user.click(screen.getByRole('combobox', { name: 'Graph sidebar shortcut' }));
+  await user.click(screen.getByRole('option', { name: 'Hidden' }));
   expect(screen.getByLabelText('Configure Graph')).toHaveAttribute('aria-expanded', 'false');
   expect(screen.getByLabelText('Enable Graph')).toBeChecked();
   await user.click(screen.getByTestId('settings-nav-graph'));
-  expect(screen.getByLabelText('Graph sidebar shortcut')).toHaveValue('hidden');
+  expect(screen.getByRole('combobox', { name: 'Graph sidebar shortcut' })).toHaveAttribute('data-value', 'hidden');
   await act(async () => { await flushAll(); });
   expect((save.mock.lastCall![0] as SettingsDraft).pluginDisplay?.graph.placement).toBe('hidden');
 });

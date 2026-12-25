@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { assistantConnection, setAssistantKey } from '../../lib/api';
 import type { AssistantSettings } from '../../lib/assistant/types';
+import { Select } from '../Select';
 import { VoicePreferences } from './VoicePreferences';
 
 interface Props {
@@ -40,13 +41,18 @@ export function LanguageReviewSettings({ value, onSave }: Props) {
   return <div className="language-connections">
     <fieldset className="preferences-card" disabled={busy}>
       <h3>Language review</h3>
-      <label>Review provider<select value={provider} onChange={event => {
-        setProvider(event.target.value); setStatus(''); setError(''); setKey('');
-      }}>
-        <option value="offline">Offline practice</option>
-        <option value="codex">ChatGPT subscription via Codex</option>
-        <option value="openai">OpenAI API</option>
-      </select></label>
+      <label>Review provider<Select
+        aria-label="Review provider"
+        value={provider}
+        onChange={(next) => {
+          setProvider(next); setStatus(''); setError(''); setKey('');
+        }}
+        options={[
+          { value: 'offline', label: 'Offline practice' },
+          { value: 'codex', label: 'ChatGPT subscription via Codex' },
+          { value: 'openai', label: 'OpenAI API' },
+        ]}
+      /></label>
       {provider !== 'offline' && <>
         <p>Requested evaluations send the exercise, submission and relevant study context to the selected provider.</p>
         <label>Model<input value={model} onChange={event => { setModel(event.target.value); setStatus(''); }} /></label>

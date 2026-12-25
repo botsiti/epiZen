@@ -44,7 +44,7 @@
 @container plugin-column (max-width: 500px) {
   .plugin-row:has(.plugin-placement) { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
   .plugin-row .plugin-placement { grid-row: 2; grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; padding: 0 0 8px 8px; }
-  .plugin-row .plugin-placement select { width: min(136px, 100%); }
+  .plugin-row .plugin-placement select, .plugin-row .plugin-placement .epizen-select-trigger { width: min(136px, 100%); }
   .plugin-row { gap: 7px; padding: 4px 12px 4px 4px; }
   .plugin-open { gap: 10px; padding: 10px 6px; }
   .plugin-options { padding-inline: 16px; }

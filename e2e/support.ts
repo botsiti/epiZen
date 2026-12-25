@@ -3,10 +3,28 @@ import { join } from 'node:path';
 import { EVIDENCE } from './paths';
 import { assertTestDesktop } from './desktop';
 
-/** WKWebView's WebDriver option click can return without changing the native select.
- * Use the same input/change path as the existing preferences and Bases journeys. */
+/** WKWebView's WebDriver option click can return without changing a native select.
+ * For custom Select comboboxes, click the trigger and click the matching option; for native
+ * selects, keep the input/change path used by Calendar, Habits and Bases journeys. */
 export async function selectOption(selector: string, value: string) {
-  await $(selector).waitForEnabled();
+  const trigger = $(selector);
+  await trigger.waitForEnabled();
+  const isCustom = await browser.execute((css) => {
+    const el = document.querySelector(css);
+    return el?.getAttribute('role') === 'combobox';
+  }, selector);
+  if (isCustom) {
+    await trigger.click();
+    const listboxId = await trigger.getAttribute('aria-controls');
+    const optionSelector = listboxId
+      ? `[id="${listboxId}"] [role="option"][data-value="${value.replace(/"/g, '\\"')}"]`
+      : `[role="listbox"] [role="option"][data-value="${value.replace(/"/g, '\\"')}"]`;
+    const option = $(optionSelector);
+    await option.waitForDisplayed();
+    await option.click();
+    await expect(trigger).toHaveAttribute('data-value', value);
+    return;
+  }
   await browser.execute((css, next) => {
     const element = document.querySelector<HTMLSelectElement>(css);
     if (!element || ![...element.options].some((option) => option.value === next)) throw new Error(`Missing option ${next} in ${css}`);
@@ -14,7 +32,7 @@ export async function selectOption(selector: string, value: string) {
     element.dispatchEvent(new Event('input', { bubbles: true }));
     element.dispatchEvent(new Event('change', { bubbles: true }));
   }, selector, value);
-  await expect($(selector)).toHaveValue(value);
+  await expect(trigger).toHaveValue(value);
 }
 
 /**

@@ -95,8 +95,8 @@ describe('a Markdown core with optional workflows', () => {
     await reloadWindow();
     await $('[data-testid="open-settings"]').click();
     await $('[aria-label="Configure Habits"]').click();
-    await expect($('[aria-label="Habits layout"]')).toHaveValue('compact');
-    await expect($('[aria-label="Habits default view"]')).toHaveValue('History');
+    await expect($('[aria-label="Habits layout"]')).toHaveAttribute('data-value', 'compact');
+    await expect($('[aria-label="Habits default view"]')).toHaveAttribute('data-value', 'History');
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
   });
   it('manages a tracked habit in its plugin settings and keeps the same definition through disable and reload', async () => {

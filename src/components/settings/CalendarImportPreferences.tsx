@@ -4,6 +4,7 @@ import { calendarOnlySource, type DailyCalendarImport, type ImportCalendar } fro
 import { LOCAL_CALENDAR } from '../../lib/calendarSources';
 import { textIdentity } from '../../lib/text';
 import { useTaskColor } from '../CategoryColors';
+import { Select } from '../Select';
 import './calendarImportPreferences.css';
 
 export function CalendarImportPreferences({ value, categories, onChange }: {
@@ -47,11 +48,18 @@ export function CalendarImportPreferences({ value, categories, onChange }: {
           {calendar.id !== LOCAL_CALENDAR && <label className="import-recurring"><input type="checkbox" checked={!!rule.recurringOnly}
             onChange={(e) => choose({ ...rule, recurringOnly: e.target.checked })} aria-label={`Repeating events only in ${name}`} /> Repeating events only</label>}
           <label className="import-fallback">Other event titles
-          <select aria-label={`Other event titles in ${name}`} value={rule.category ?? ''} onChange={(e) => choose({ ...rule, category: e.target.value || null })}>
-            <option value="">Skip</option>
-            {rule.category && !categories.includes(rule.category) && <option value={rule.category}>Skip · {rule.category} unavailable</option>}
-            {categories.map((tag) => <option value={tag} key={tag}>Use #{tag}</option>)}
-          </select></label></div>}
+          <Select
+            aria-label={`Other event titles in ${name}`}
+            value={rule.category ?? ''}
+            onChange={(next) => choose({ ...rule, category: next || null })}
+            options={[
+              { value: '', label: 'Skip' },
+              ...(rule.category && !categories.includes(rule.category)
+                ? [{ value: rule.category, label: `Skip · ${rule.category} unavailable` }]
+                : []),
+              ...categories.map((tag) => ({ value: tag, label: `Use #${tag}` })),
+            ]}
+          /></label></div>}
       </div>;
     })}
     {calendars && value.calendars.filter((rule) => !calendars.some((c) => c.id === rule.id)).map((rule) =>
