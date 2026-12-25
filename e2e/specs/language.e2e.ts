@@ -26,7 +26,7 @@ describe('Language built-in plugin: CEFR placement, writing review, conscious st
     await screenshot('240-language-plugin-settings');
 
     await $('[data-testid="settings-nav-language"]').click();
-    await selectOption('.language-connections select', 'codex');
+    await selectOption('.language-connections [aria-label="Review provider"]', 'codex');
     await $('button=Save review settings').click();
     await expect($('.language-connections [role="status"]')).toHaveText('Review settings saved.');
     await screenshot('240-language-review-settings');
@@ -36,7 +36,7 @@ describe('Language built-in plugin: CEFR placement, writing review, conscious st
     await $('.language-voice [aria-label="Voice API key"]').setValue('router-test-only-credential');
     await $('.language-voice').$('button=Save voice settings').click();
     await expect($('.language-voice [role="status"]')).toHaveText('Voice settings saved.');
-    await expect($('.language-connections select')).toHaveValue('codex');
+    await expect($('.language-connections [aria-label="Review provider"]')).toHaveAttribute('data-value', 'codex');
     await scrollIntoView('.language-voice');
     await screenshot('240-language-dictation');
 

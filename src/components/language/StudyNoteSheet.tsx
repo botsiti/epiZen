@@ -11,7 +11,8 @@ import {
   type StudyNoteQuickCheck,
   type StudyNoteQuickRule,
 } from '../../lib/language';
-import { Layer } from '../Layer';
+import { Layer, PortalHostProvider } from '../Layer';
+import { Select } from '../Select';
 import { StudyNoteCardBody } from './StudyNotePage';
 
 export interface StudyNoteSheetProps {
@@ -61,6 +62,7 @@ export function StudyNoteSheet({
   const [error, setError] = useState<string | undefined>(undefined);
   const [aiStatus, setAiStatus] = useState<string | undefined>(undefined);
   const [leaving, setLeaving] = useState(false);
+  const [portalHost, setPortalHost] = useState<HTMLDivElement | null>(null);
 
   const initialFingerprint = useMemo(
     () =>
@@ -290,6 +292,7 @@ export function StudyNoteSheet({
             void handleSubmit(event);
           }}
         >
+          <PortalHostProvider host={portalHost}>
           <div className="wizard-top">
             <p className="kicker">Visual Rule Card</p>
             <div className="lang-sheet-top-controls">
@@ -373,32 +376,22 @@ export function StudyNoteSheet({
 
                   <label className="field">
                     <span>Category</span>
-                    <select
+                    <Select
                       value={category}
-                      onChange={(event) => setCategory(event.target.value as LedgerCategory)}
+                      onChange={(next) => setCategory(next)}
                       aria-label="Category"
-                    >
-                      {LEDGER_CATEGORIES.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
+                      options={LEDGER_CATEGORIES.map((cat) => ({ value: cat, label: cat }))}
+                    />
                   </label>
 
                   <label className="field">
                     <span>CEFR Band</span>
-                    <select
+                    <Select
                       value={cefr}
-                      onChange={(event) => setCefr(event.target.value as CefrBand)}
+                      onChange={(next) => setCefr(next)}
                       aria-label="CEFR Band"
-                    >
-                      {CEFR_BANDS.map((band) => (
-                        <option key={band} value={band}>
-                          {band}
-                        </option>
-                      ))}
-                    </select>
+                      options={CEFR_BANDS.map((band) => ({ value: band, label: band }))}
+                    />
                   </label>
                 </div>
 
@@ -610,6 +603,8 @@ export function StudyNoteSheet({
               </div>
             </div>
           )}
+          </PortalHostProvider>
+          <div ref={setPortalHost} className="modal-portal-host" />
         </form>
       </div>
     </Layer>

@@ -348,9 +348,11 @@ it('opens ordinary notes in the chosen view and uses the saved editor mode behin
   command(',');
   await user.click(await screen.findByTestId('settings-nav-editor'));
   const mode = screen.getByRole('combobox', { name: 'Default editing mode' });
-  expect(mode).toHaveValue('live');
-  await user.selectOptions(mode, 'source');
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Default view for notes' }), 'reading');
+  expect(mode).toHaveAttribute('data-value', 'live');
+  await user.click(mode);
+  await user.click(screen.getByRole('option', { name: 'Source mode' }));
+  await user.click(screen.getByRole('combobox', { name: 'Default view for notes' }));
+  await user.click(screen.getByRole('option', { name: 'Reading view' }));
   await waitFor(() => expect(settings.editor).toEqual({ defaultView: 'reading', editingMode: 'source' }));
   command('f', true);
   await user.type(await screen.findByRole('searchbox', { name: 'Search in all files' }), 'content:"distinct line"{Enter}');

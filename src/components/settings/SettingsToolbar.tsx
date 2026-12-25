@@ -70,9 +70,22 @@ export function SettingsToolbar({ section, query, onQuery, onNavigate, error, on
           }
         }}
         onClick={() => { if (browsing) onQuery(''); setExpanded(!browsing); }}><PreferenceIcon name="sections" />Sections<PreferenceIcon name="configure" /></button>
-      <label className="settings-finder"><PreferenceIcon name="search" />
+      <div className="settings-finder">
+        <PreferenceIcon name="search" />
         <input ref={finder} type="search" aria-label="Search settings" aria-controls={id} placeholder="Search settings" value={query}
-          onChange={(event) => onQuery(event.target.value)} onKeyDown={searchKey} /></label>
+          onChange={(event) => onQuery(event.target.value)} onKeyDown={searchKey} />
+        {query && (
+          <button
+            type="button"
+            tabIndex={-1}
+            className="settings-finder-clear"
+            aria-label="Clear search"
+            onClick={() => { onQuery(''); finder.current?.focus(); }}
+          >
+            ×
+          </button>
+        )}
+      </div>
     </div>
     {error && <div className="preferences-error"><span role="alert">{error}</span><button type="button" className="preferences-commit" onClick={onRetry}>Retry</button></div>}
     <nav onKeyDown={directoryKey} ref={nav} id={id} aria-label="Settings sections" className="settings-directory" data-expanded={browsing}>

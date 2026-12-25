@@ -48,11 +48,13 @@ describe('Settings → Synthesis Core Plugin', () => {
     expect(screen.getByTestId('synthesis-settings')).toBeVisible();
 
     // Configure OpenAI provider, model, reasoning effort, and API key.
-    await user.selectOptions(screen.getByTestId('synthesis-provider-select'), 'openai');
+    await user.click(screen.getByTestId('synthesis-provider-select'));
+    await user.click(screen.getByRole('option', { name: 'OpenAI API' }));
     const modelInput = screen.getByTestId('synthesis-model-input');
     await user.clear(modelInput);
     await user.type(modelInput, 'gpt-6.1-sol');
-    await user.selectOptions(screen.getByTestId('synthesis-effort-select'), 'high');
+    await user.click(screen.getByTestId('synthesis-effort-select'));
+    await user.click(screen.getByRole('option', { name: 'High' }));
     await user.type(screen.getByTestId('synthesis-api-key-input'), 'sk-test-secret');
     await user.click(screen.getByTestId('synthesis-save-provider'));
 
@@ -77,7 +79,8 @@ describe('Settings → Synthesis Core Plugin', () => {
     const tokensInput = screen.getByTestId('synthesis-max-tokens-input');
     await user.clear(tokensInput);
     await user.type(tokensInput, '9500');
-    await user.selectOptions(screen.getByTestId('synthesis-default-preset-select'), 'tensions');
+    await user.click(screen.getByTestId('synthesis-default-preset-select'));
+    await user.click(screen.getByRole('option', { name: 'Tensions & connections' }));
     await user.click(screen.getByTestId('synthesis-corner-icon-switch'));
     await act(async () => {
       await flushAll();

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { VaultFile } from '../../lib/api';
 import { discoverDailyNotes } from '../../lib/dailyImport';
 import type { PeriodicRecognition, PeriodicSettings } from '../../lib/periodic';
+import { Select } from '../Select';
 import { SettingRow } from './SettingRow';
 
 export function DailyImport({ folders, files, texts, periodic, value, onChange }: { folders: string[]; files: VaultFile[]; texts: ReadonlyMap<string, string>; periodic: PeriodicSettings; value: PeriodicRecognition; onChange: (value: PeriodicRecognition) => void }) {
@@ -14,8 +15,28 @@ export function DailyImport({ folders, files, texts, periodic, value, onChange }
   return <details className="preferences-disclosure" data-testid="daily-import">
     <summary><span><strong>Connect existing daily notes</strong><small>Find daily notes in this vault and add them to your calendar.</small></span></summary>
     <div className="preferences-disclosure-body">
-      <SettingRow title="Look in" description="Includes notes in subfolders."><select aria-label="Daily notes to import" value={folder} onChange={(event) => { setFolder(event.target.value); setScanned(false); setConnected(false); }}><option value="">Entire vault</option>{[...new Set([...folders, periodic.day.folder])].filter(Boolean).map((path) => <option key={path}>{path}</option>)}</select></SettingRow>
-      <SettingRow title="Dates in filenames" description="For example, how should 03-04-2026 be read?"><select aria-label="Dates in imported filenames" value={value.dateOrder} onChange={(event) => { onChange({ ...value, dateOrder: event.target.value === 'mdy' ? 'mdy' : 'dmy' }); setScanned(false); setConnected(false); }}><option value="dmy">3 April · day first</option><option value="mdy">March 4 · month first</option></select></SettingRow>
+      <SettingRow title="Look in" description="Includes notes in subfolders.">
+        <Select
+          aria-label="Daily notes to import"
+          value={folder}
+          onChange={(next) => { setFolder(next); setScanned(false); setConnected(false); }}
+          options={[
+            { value: '', label: 'Entire vault' },
+            ...[...new Set([...folders, periodic.day.folder])].filter(Boolean).map((path) => ({ value: path, label: path })),
+          ]}
+        />
+      </SettingRow>
+      <SettingRow title="Dates in filenames" description="For example, how should 03-04-2026 be read?">
+        <Select
+          aria-label="Dates in imported filenames"
+          value={value.dateOrder}
+          onChange={(next) => { onChange({ ...value, dateOrder: next === 'mdy' ? 'mdy' : 'dmy' }); setScanned(false); setConnected(false); }}
+          options={[
+            { value: 'dmy', label: '3 April · day first' },
+            { value: 'mdy', label: 'March 4 · month first' },
+          ]}
+        />
+      </SettingRow>
       <button type="button" className="quiet-button" onClick={() => { setScanned(true); setConnected(false); }}>Find daily notes</button>
       {scanned && <div className="daily-import-preview" aria-live="polite">
         <p><strong>{found.length} daily {found.length === 1 ? 'note' : 'notes'} found</strong>{duplicateCount > 0 && <span> · {duplicateCount} extra {duplicateCount === 1 ? 'note shares' : 'notes share'} a date</span>}</p>

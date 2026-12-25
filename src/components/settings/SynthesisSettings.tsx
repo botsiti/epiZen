@@ -7,6 +7,7 @@ import {
   type SynthesisDefaultPreset,
   type SynthesisSettings as SynthesisPreferences,
 } from '../../lib/synthesisSettings';
+import { Select } from '../Select';
 import { SettingRow } from './SettingRow';
 
 interface Props {
@@ -101,21 +102,22 @@ export function SynthesisSettings({ value, onChange, assistant, onSaveAssistant 
           <p>Shared with Language review. Notes stay local until you start a synthesis.</p>
           <label>
             Provider
-            <select
+            <Select
               aria-label="Synthesis AI provider"
               data-testid="synthesis-provider-select"
               value={provider}
-              onChange={(event) => {
-                setProvider(event.target.value);
+              onChange={(next) => {
+                setProvider(next);
                 setStatus('');
                 setError('');
                 setApiKey('');
               }}
-            >
-              <option value="offline">Offline (disabled)</option>
-              <option value="codex">ChatGPT via Codex CLI</option>
-              <option value="openai">OpenAI API</option>
-            </select>
+              options={[
+                { value: 'offline', label: 'Offline (disabled)' },
+                { value: 'codex', label: 'ChatGPT via Codex CLI' },
+                { value: 'openai', label: 'OpenAI API' },
+              ]}
+            />
           </label>
           {provider !== 'offline' && (
             <>
@@ -134,21 +136,16 @@ export function SynthesisSettings({ value, onChange, assistant, onSaveAssistant 
               </label>
               <label>
                 Reasoning effort
-                <select
+                <Select
                   aria-label="Reasoning effort"
                   data-testid="synthesis-effort-select"
                   value={effort}
-                  onChange={(event) => {
-                    setEffort(event.target.value as AssistantSettings['effort']);
+                  onChange={(next) => {
+                    setEffort(next);
                     setStatus('');
                   }}
-                >
-                  {EFFORT_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                  options={EFFORT_OPTIONS}
+                />
               </label>
             </>
           )}
@@ -213,23 +210,19 @@ export function SynthesisSettings({ value, onChange, assistant, onSaveAssistant 
           title="Default mode"
           description="Preselected action when opening Synthesis."
         >
-          <select
+          <Select
             aria-label="Default synthesis mode"
             data-testid="synthesis-default-preset-select"
             value={value.defaultPreset}
-            onChange={(event) =>
+            align="end"
+            onChange={(next) =>
               onChange({
                 ...value,
-                defaultPreset: event.target.value as SynthesisDefaultPreset,
+                defaultPreset: next,
               })
             }
-          >
-            {PRESET_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            options={PRESET_OPTIONS}
+          />
         </SettingRow>
         <SettingRow
           title="Corner bulb icon"
