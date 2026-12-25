@@ -10,11 +10,14 @@ import {
   field,
   inlineTitleProblem,
   keyIn,
+  mediaActivityRows,
   normalizeMakerInput,
   normalizeYearInput,
   readEntry,
   type KindSpec,
   type LogMediaActivityInput,
+  type MediaActivityRow,
+  type RemoveMediaActivityTarget,
 } from '../../lib/library';
 import { parseIsoTimestamp } from '../../lib/dailyActivity';
 import { systemCalendarZone } from '../../lib/calendarZone';
@@ -50,6 +53,8 @@ interface Props {
   onRenameInline?: (name: string) => Promise<void>;
   /** Appends an explicit timed or date-only consumption log under `### Activity`. */
   onLogActivity?: (input: LogMediaActivityInput) => Promise<void>;
+  /** Removes an explicit Activity bullet or legacy scalar-only date and reconciles frontmatter. */
+  onRemoveActivity?: (target: RemoveMediaActivityTarget) => Promise<void>;
   onSaveLists?: (changes: ListChange[]) => Promise<void>;
   /** Writes the note's own text, under its properties, link and cover, from `before` to `after`. */
   onSaveThoughts: (before: string, after: string) => Promise<void>;
@@ -76,7 +81,7 @@ const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.par
  * is written right there.
  */
 export function MediaPage(props: Props) {
-  const { spec, path, text, files, onOpenLink, onSetProperty, onSetMetadata, onRenameInline, onLogActivity, onSaveThoughts, onUnsavedThoughts, linkTargets, onEdit, onOpenLibrary, warning, onCoverSaved, onSaveLists } = props;
+  const { spec, path, text, files, onOpenLink, onSetProperty, onSetMetadata, onRenameInline, onLogActivity, onRemoveActivity, onSaveThoughts, onUnsavedThoughts, linkTargets, onEdit, onOpenLibrary, warning, onCoverSaved, onSaveLists } = props;
   const resolve = useMemo(() => linkResolver(files), [files]);
   const { properties, body } = useMemo(() => parseNote(text), [text]);
   const entry = useMemo(() => readEntry(path, text, resolve), [path, text, resolve]);
@@ -94,6 +99,31 @@ export function MediaPage(props: Props) {
   const [logPastOpen, setLogPastOpen] = useState(false);
   const [logPastDate, setLogPastDate] = useState('');
   const [logError, setLogError] = useState<string>();
+  const [removingRowId, setRemovingRowId] = useState<string>();
+  const [confirmRowId, setConfirmRowId] = useState<string>();
+  const [activityError, setActivityError] = useState<string>();
+  const runRemoveActivity = async (row: MediaActivityRow) => {
+    if (!onRemoveActivity || removingRowId) return;
+    setRemovingRowId(row.id);
+    setActivityError(undefined);
+    try {
+      const saved = await (flushThoughts.current?.() ?? Promise.resolve(true));
+      if (!saved) {
+        setActivityError('Finish saving your thoughts before removing activity.');
+        return;
+      }
+      const target: RemoveMediaActivityTarget =
+        row.source === 'log'
+          ? { source: 'log', verb: row.verb, date: row.date, blockId: row.blockId, rawLine: row.rawLine, line: row.line }
+          : { source: 'scalar', verb: row.verb, date: row.date };
+      await onRemoveActivity(target);
+      setConfirmRowId(undefined);
+    } catch (err) {
+      setActivityError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRemovingRowId(undefined);
+    }
+  };
   const runLogActivity = async (input: LogMediaActivityInput) => {
     if (!onLogActivity || logBusy) return;
     setLogBusy(true);
@@ -306,40 +336,103 @@ export function MediaPage(props: Props) {
         onUnsaved={onUnsavedThoughts}
         onFlush={holdFlush}
       />
-      {(entry.addedAt || (entry.activity && entry.activity.length > 0)) && (
-        <section className="media-activity" data-testid="media-activity">
-          <p className="tile-label">Activity</p>
-          <ul className="media-activity-list">
-            {(entry.activity ?? []).slice().reverse().map((item, idx) => {
-              const parsed = item.at ? parseIsoTimestamp(item.at, systemCalendarZone()) : undefined;
-              return (
-                <li key={item.blockId ?? `${item.date}-${idx}`} className="media-activity-row" data-testid="media-activity-row">
-                  <span className="media-activity-verb">{item.verb}</span>
-                  {item.note && <span className="media-activity-note">{item.note}</span>}
-                  <span className="media-activity-when">
-                    {parsed ? (
-                      <time dateTime={parsed.iso}>{parsed.day} · {parsed.clock}</time>
-                    ) : (
-                      <span>{item.date}</span>
-                    )}
-                  </span>
-                </li>
-              );
-            })}
-            {entry.addedAt && (() => {
-              const parsed = parseIsoTimestamp(entry.addedAt, systemCalendarZone());
-              return (
-                <li className="media-activity-row" data-testid="media-activity-added">
-                  <span className="media-activity-verb">Added</span>
-                  <span className="media-activity-when">
-                    {parsed ? <time dateTime={parsed.iso}>{parsed.day} · {parsed.clock}</time> : <span>{entry.addedAt}</span>}
-                  </span>
-                </li>
-              );
-            })()}
-          </ul>
-        </section>
-      )}
+      {(() => {
+        const zone = systemCalendarZone();
+        const activityRows = mediaActivityRows(entry, spec, zone);
+        if (!entry.addedAt && !activityRows.length) return null;
+        return (
+          <section className="media-activity" data-testid="media-activity">
+            <p className="tile-label">Activity</p>
+            {activityError && (
+              <p className="note-warning" role="alert" data-testid="media-activity-error">
+                {activityError}
+              </p>
+            )}
+            <ul className="media-activity-list">
+              {activityRows.map((item) => {
+                const parsed = item.at ? parseIsoTimestamp(item.at, zone) : undefined;
+                const whenLabel = parsed ? `${parsed.day} · ${parsed.clock}` : item.date;
+                const confirming = confirmRowId === item.id;
+                const needsConfirm = item.source === 'log' && Boolean(item.note);
+                const busy = removingRowId === item.id;
+                return (
+                  <li
+                    key={item.id}
+                    className="media-activity-row"
+                    data-testid="media-activity-row"
+                    data-source={item.source}
+                  >
+                    <span className="media-activity-verb">{item.verb}</span>
+                    {item.source === 'log' && item.note && <span className="media-activity-note">{item.note}</span>}
+                    <span className="media-activity-tail">
+                      <span className="media-activity-when">
+                        {parsed ? (
+                          <time dateTime={parsed.iso}>{parsed.day} · {parsed.clock}</time>
+                        ) : (
+                          <span>{item.date}</span>
+                        )}
+                      </span>
+                      {onRemoveActivity && (
+                        confirming ? (
+                          <span className="media-activity-confirm" role="group" aria-label={`Confirm removing ${item.verb} on ${whenLabel}`}>
+                            <button
+                              type="button"
+                              className="media-activity-confirm-btn"
+                              disabled={Boolean(removingRowId)}
+                              data-testid="media-activity-confirm-delete"
+                              onClick={() => void runRemoveActivity(item)}
+                            >
+                              {busy ? 'Removing…' : 'Remove'}
+                            </button>
+                            <button
+                              type="button"
+                              className="media-activity-cancel-btn"
+                              disabled={Boolean(removingRowId)}
+                              data-testid="media-activity-cancel-delete"
+                              onClick={() => setConfirmRowId(undefined)}
+                            >
+                              Cancel
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="media-activity-delete"
+                            disabled={Boolean(removingRowId)}
+                            aria-label={`Remove ${item.verb} on ${whenLabel}`}
+                            title={`Remove ${item.verb} on ${whenLabel}`}
+                            data-testid="media-activity-delete"
+                            onClick={() => {
+                              if (needsConfirm) {
+                                setConfirmRowId(item.id);
+                              } else {
+                                void runRemoveActivity(item);
+                              }
+                            }}
+                          >
+                            ×
+                          </button>
+                        )
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
+              {entry.addedAt && (() => {
+                const parsed = parseIsoTimestamp(entry.addedAt, zone);
+                return (
+                  <li className="media-activity-row" data-testid="media-activity-added">
+                    <span className="media-activity-verb">Added</span>
+                    <span className="media-activity-when">
+                      {parsed ? <time dateTime={parsed.iso}>{parsed.day} · {parsed.clock}</time> : <span>{entry.addedAt}</span>}
+                    </span>
+                  </li>
+                );
+              })()}
+            </ul>
+          </section>
+        );
+      })()}
     </div>
   );
 }

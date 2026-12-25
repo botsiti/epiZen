@@ -41,7 +41,9 @@ import {
   kindSpec,
   libraryStats,
   logMediaActivity,
+  mediaActivityRows,
   mediaNoteText,
+  removeMediaActivity,
   readEntry,
   monthCounts,
   monthCovers,
@@ -571,5 +573,83 @@ describe('inline card title, creator, and year helpers', () => {
     // Works for podcast Author (show).
     const podcast = '---\nAuthor: Old Show\nRating: 80\n---\n';
     expect(setMediaMetadataField(podcast, kindSpec('podcast'), 'maker', 'New Show', 'Old Show')).toContain('Author: New Show');
+  });
+});
+
+describe('Activity deletion and frontmatter date reconciliation', () => {
+  it('reconciles older, latest, same-day, and last Activity rows atomically', () => {
+    const album = `---
+Artist: advantage Lucy
+Year: 1999
+listened: 2026-12-25
+rating: 71
+addedAt: 2026-12-01T10:00:00+00:00
+---
+[[00. Music 2026 MOC|music 2026]]
+
+### Activity
+
+- Listened [at:: 2026-12-06] ^log-old
+- Listened [at:: 2026-12-25T02:41:00+00:00] ^log-new1
+- Listened [at:: 2026-12-25T18:10:00+00:00] ^log-new2
+`;
+    const spec = kindSpec('album');
+
+    // Removing older row leaves newer scalar intact.
+    const afterOld = removeMediaActivity(album, spec, { source: 'log', verb: 'Listened', date: '2026-12-06', blockId: 'log-old' }, { timeZone: 'UTC' });
+    expect(afterOld).toContain('listened: 2026-12-25');
+    expect(afterOld).not.toContain('^log-old');
+
+    // Removing one of two same-day logs leaves scalar intact.
+    const afterOneNew = removeMediaActivity(album, spec, { source: 'log', verb: 'Listened', date: '2026-12-25', blockId: 'log-new2' }, { timeZone: 'UTC' });
+    expect(afterOneNew).toContain('listened: 2026-12-25');
+    expect(afterOneNew).toContain('^log-new1');
+
+    // Removing the last 2026-12-25 log reconciles scalar back to surviving 2026-12-06.
+    const afterBothNew = removeMediaActivity(afterOneNew, spec, { source: 'log', verb: 'Listened', date: '2026-12-25', blockId: 'log-new1' }, { timeZone: 'UTC' });
+    expect(afterBothNew).toContain('listened: 2026-12-06');
+    expect(afterBothNew).toContain('^log-old');
+
+    // Removing the final surviving log clears scalar AND removes empty ### Activity heading.
+    const afterLast = removeMediaActivity(afterBothNew, spec, { source: 'log', verb: 'Listened', date: '2026-12-06', blockId: 'log-old' }, { timeZone: 'UTC' });
+    expect(afterLast).toContain('listened:\n');
+    expect(afterLast).not.toContain('### Activity');
+    expect(afterLast).toContain('addedAt: 2026-12-01T10:00:00+00:00');
+  });
+
+  it('surfaces and deletes legacy scalar-only rows while preserving BOM, CRLF, comments and book Finshed spelling', () => {
+    const legacyBook = '\uFEFF---\r\nAuthor: Susanna Clarke\r\nRating: 92\r\nFinshed: 2026-11-10\r\nStarted: 2026-11-01\r\n---\r\n[[00. Books]]\r\n\r\n<!-- keep comment -->\r\n';
+    const spec = kindSpec('book');
+    const entry = readEntry('Rating/books/Piranesi.md', legacyBook, () => undefined)!;
+    const rows = mediaActivityRows(entry, spec, 'UTC');
+    expect(rows.map((r) => [r.source, r.verb, r.date])).toEqual([
+      ['scalar', 'Finished', '2026-11-10'],
+      ['scalar', 'Started', '2026-11-01'],
+    ]);
+
+    const afterFinished = removeMediaActivity(legacyBook, spec, { source: 'scalar', verb: 'Finished', date: '2026-11-10' }, { timeZone: 'UTC' });
+    expect(afterFinished.startsWith('\uFEFF---\r\n')).toBe(true);
+    expect(afterFinished).toContain('Finshed:\r\n');
+    expect(afterFinished).toContain('Started: 2026-11-01\r\n');
+    expect(afterFinished).toContain('<!-- keep comment -->');
+
+    // Conflicting Finshed and Finished dates are rejected cleanly.
+    const conflicting = '---\nAuthor: A\nRating: 80\nFinshed: 2026-11-10\nFinished: 2026-11-12\n---\n';
+    expect(() => removeMediaActivity(conflicting, spec, { source: 'scalar', verb: 'Finished', date: '2026-11-10' })).toThrow(/conflicting/i);
+  });
+
+  it('rejects stale, duplicate block IDs, and ambiguous non-ID rows, and preserves comments inside Activity', () => {
+    const spec = kindSpec('album');
+    const dupId = '---\nrating: 70\nlistened: 2026-12-01\n---\n### Activity\n\n- Listened [at:: 2026-12-01] ^log-dup\n- Listened [at:: 2026-12-01] ^log-dup\n';
+    expect(() => removeMediaActivity(dupId, spec, { source: 'log', verb: 'Listened', date: '2026-12-01', blockId: 'log-dup' })).toThrow(/same block ID/i);
+
+    const stale = '---\nrating: 70\nlistened: 2026-12-01\n---\n### Activity\n\n- Listened [at:: 2026-12-01] ^log-a\n';
+    expect(() => removeMediaActivity(stale, spec, { source: 'log', verb: 'Listened', date: '2026-12-01', blockId: 'log-missing' })).toThrow(/already changed or removed/i);
+
+    const withComment = '---\nrating: 70\nlistened: 2026-12-01\n---\n### Activity\n\n<!-- note -->\n- Listened [at:: 2026-12-01] ^log-a\n';
+    const after = removeMediaActivity(withComment, spec, { source: 'log', verb: 'Listened', date: '2026-12-01', blockId: 'log-a' });
+    expect(after).toContain('### Activity');
+    expect(after).toContain('<!-- note -->');
+    expect(after).toContain('listened:\n');
   });
 });
