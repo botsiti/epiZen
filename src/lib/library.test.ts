@@ -30,10 +30,15 @@ import {
   kindOfFolder,
   kindCounts,
   kindOfPath,
+  libraryTemplateForPath,
+  libraryTemplateHint,
+  libraryTemplateText,
+  resolveNewNotePath,
   kindSpec,
   libraryStats,
   logMediaActivity,
   mediaNoteText,
+  readEntry,
   monthCounts,
   monthCovers,
   noteFileName,
@@ -459,5 +464,65 @@ Thoughtful book.
     expect(older.text).toContain('Finshed: 2026-12-17');
     expect(older.text).toContain('- Finished [at:: 2026-01-15] ^log-past1');
     expect(older.text).not.toContain('2026-01-15T00:00');
+  });
+});
+
+describe('New Note Library folder templates', () => {
+  const vaultFiles: VaultFile[] = [
+    { path: 'Rating/music/00. Music 2026 MOC.md', kind: 'note' },
+    { path: 'Rating/kino/00. Kino 2026.md', kind: 'note' },
+    { path: 'Rating/books/00. Books.md', kind: 'note' },
+    { path: 'Rating/podcasts/00. Podcast 2026.md', kind: 'note' },
+  ];
+
+  it('resolves NFC destination paths consistently for preview and creation', () => {
+    const nfd = 'ファンファーレ'.normalize('NFD');
+    expect(resolveNewNotePath('Rating/music', nfd)).toBe('Rating/music/ファンファーレ.md');
+    expect(resolveNewNotePath('/Rating/music/', '  Family.md ')).toBe('Rating/music/Family.md');
+    expect(resolveNewNotePath('', '')).toBe('Untitled.md');
+  });
+
+  it('matches the four Library roots and excludes overviews, _attachments, hidden paths and disabled Library', () => {
+    expect(libraryTemplateForPath('Rating/music/Family.md')?.kind).toBe('album');
+    expect(libraryTemplateForPath('Rating/kino/Ikiru.md')?.kind).toBe('film');
+    expect(libraryTemplateForPath('Rating/books/Piranesi.md')?.kind).toBe('book');
+    expect(libraryTemplateForPath('Rating/podcasts/Sleep.md')?.kind).toBe('podcast');
+    expect(libraryTemplateHint(libraryTemplateForPath('Rating/music/Family.md')!)).toBe('Music album template will be applied');
+
+    for (const excluded of [
+      'Rating/music/00. Music 2026 MOC.md',
+      'Rating/music/_attachments/note.md',
+      'Rating/music/.hidden/note.md',
+      'Rating/music/sub/Album.md',
+      'Rating/youtube/Talk.md',
+      'Inbox/Plain.md',
+    ]) {
+      expect(libraryTemplateForPath(excluded)).toBeUndefined();
+    }
+    expect(libraryTemplateForPath('Rating/music/Family.md', false)).toBeUndefined();
+  });
+
+  it('builds valid media templates with blank fields, offset-aware addedAt, and overview links', () => {
+    const now = new Date(2026, 11, 25, 10, 30, 0);
+    for (const [path, expectedKind, expectedLink, requiredKey] of [
+      ['Rating/music/Family.md', 'album', '[[00. Music 2026 MOC|music 2026]]', 'Artist:'],
+      ['Rating/kino/Ikiru.md', 'film', '[[00. Kino 2026]]', 'Director:'],
+      ['Rating/books/Piranesi.md', 'book', '[[00. Books]]', 'Finshed:'],
+      ['Rating/podcasts/Episode.md', 'podcast', '[[00. Podcast 2026]]', 'Author:'],
+    ] as const) {
+      const built = libraryTemplateText(path, vaultFiles, now, { enabled: true, nowMs: now.getTime(), timeZone: 'UTC' });
+      expect(built.kind).toBe(expectedKind);
+      expect(built.text).toContain(requiredKey);
+      expect(built.text).toContain(expectedLink);
+      expect(built.text).toMatch(/addedAt: 2026-12-25T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})/);
+      expect(built.text).not.toContain('### Activity');
+      // Immediately recognized as a Library entry by readEntry.
+      const entry = readEntry(path, built.text, () => undefined);
+      expect(entry?.kind).toBe(expectedKind);
+      expect(entry?.rating).toBeUndefined();
+      expect(entry?.date).toBeUndefined();
+    }
+    expect(libraryTemplateText('Inbox/Plain.md', vaultFiles, now)).toEqual({ text: '' });
+    expect(libraryTemplateText('Rating/music/Family.md', vaultFiles, now, { enabled: false })).toEqual({ text: '' });
   });
 });

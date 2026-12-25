@@ -147,6 +147,84 @@ export function kindOfPath(path: string): KindSpec | undefined {
   return kindOfFolder(path.slice(0, path.lastIndexOf('/')));
 }
 
+const TEMPLATE_MEDIA_KINDS = new Set<MediaKind>(['album', 'film', 'book', 'podcast']);
+
+/**
+ * Shared final destination path resolver for New Note preview and creation.
+ * Normalizes the folder and basename to NFC and appends `.md` once.
+ */
+export function resolveNewNotePath(folder: string, name: string): string {
+  const cleanFolder = folder.normalize('NFC').trim().replace(/^\/+|\/+$/g, '');
+  const basename = name.normalize('NFC').trim();
+  const filename = `${basename.replace(/\.md$/i, '') || 'Untitled'}.md`;
+  return cleanFolder ? `${cleanFolder}/${filename}` : filename;
+}
+
+/**
+ * Returns the Library template spec for a resolved destination path when Library is enabled.
+ * Matches exact configured Library roots (`Rating/music`, `Rating/kino`, `Rating/books`,
+ * `Rating/podcasts`) and excludes `00.` overview notes, `_attachments`, and hidden segments.
+ */
+export function libraryTemplateForPath(path: string, enabled = true): KindSpec | undefined {
+  if (!enabled) return undefined;
+  const normalized = path.normalize('NFC').trim().replace(/^\/+/, '');
+  if (!normalized || !/\.md$/i.test(normalized)) return undefined;
+  const segments = normalized.split('/');
+  if (segments.some((segment) => !segment || segment.startsWith('.') || segment.toLowerCase() === '_attachments')) {
+    return undefined;
+  }
+  const spec = kindOfPath(normalized);
+  if (!spec || !TEMPLATE_MEDIA_KINDS.has(spec.kind)) return undefined;
+  return spec;
+}
+
+export function libraryTemplateHint(spec: KindSpec): string {
+  switch (spec.kind) {
+    case 'album':
+      return 'Music album template will be applied';
+    case 'film':
+      return 'Film template will be applied';
+    case 'book':
+      return 'Book template will be applied';
+    case 'podcast':
+      return 'Podcast episode template will be applied';
+    default:
+      return `${spec.one.charAt(0).toUpperCase()}${spec.one.slice(1)} template will be applied`;
+  }
+}
+
+/**
+ * Builds the initial Markdown text for a New Note destination.
+ * Library destinations receive their structured media template with blank metadata, offset-aware
+ * `addedAt`, and a resolvable overview link; all other destinations remain empty Markdown notes.
+ */
+export function libraryTemplateText(
+  path: string,
+  files: VaultFile[],
+  now: Date,
+  options?: { enabled?: boolean; nowMs?: number; timeZone?: string },
+): { text: string; kind?: MediaKind } {
+  const spec = libraryTemplateForPath(path, options?.enabled ?? true);
+  if (!spec) return { text: '' };
+  const addedAt = formatLibraryOffsetIso(options?.nowMs ?? now.getTime(), options?.timeZone).iso;
+  const overview = findOverview(spec, files, now.getFullYear());
+  const text = mediaNoteText(
+    spec,
+    {
+      title: noteTitle(path),
+      maker: '',
+      year: '',
+      genres: [],
+      rating: '',
+      date: '',
+      started: '',
+      addedAt,
+    },
+    { overview },
+  );
+  return { text, kind: spec.kind };
+}
+
 /** The note's own spelling of a property, matched without regard to case, if it has it. */
 export function keyIn(properties: Properties, key: string): string | undefined {
   const wanted = key.toLowerCase();
