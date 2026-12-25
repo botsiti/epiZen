@@ -851,20 +851,28 @@ code {
 
 .note-view-toggle {
   flex: none;
+  align-self: center;
   display: inline-grid;
   place-items: center;
   width: 32px;
   height: 32px;
+  padding: 0;
+  border: none;
   border-radius: var(--radius);
+  background: transparent;
   color: var(--text-muted);
+  transition: color var(--dur-fast) var(--ease-press), background-color var(--dur-fast) var(--ease-press);
 }
 .note-view-toggle:hover, .note-view-toggle:focus-visible { color: var(--accent); background: var(--accent-soft); }
+.note-view-toggle:focus-visible { outline: none; box-shadow: var(--focus-field); }
 .synthesis-trigger {
   flex: none;
+  align-self: center;
   display: inline-grid;
   place-items: center;
   width: 32px;
   height: 32px;
+  padding: 0;
   border: none;
   border-radius: var(--radius);
   background: transparent;
@@ -878,6 +886,10 @@ code {
   opacity: 1;
   color: var(--accent);
   background: var(--accent-soft);
+}
+.synthesis-trigger:focus-visible { outline: none; box-shadow: var(--focus-field); }
+.title-row .synthesis-trigger + .note-view-toggle {
+  margin-left: calc(var(--space-2) - var(--space-4));
 }
 .editor .cm-editor {
   min-height: 50vh;

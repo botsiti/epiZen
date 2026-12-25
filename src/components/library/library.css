@@ -1233,7 +1233,7 @@
 
 .media-inline-trigger:hover {
   border-color: var(--glass-line);
-  background: rgb(255 255 255 / 4%);
+  background: var(--surface-interactive-hover);
 }
 
 .media-inline-trigger:focus-visible {
@@ -1280,7 +1280,7 @@
 .media-inline-error {
   font: 400 12.5px/1.4 var(--font-ui);
   letter-spacing: 0;
-  color: var(--text);
+  color: var(--metric-red);
 }
 
 .media-genres {
@@ -1644,7 +1644,7 @@
   border: 1px solid var(--glass-line);
   border-radius: 999px;
   background: transparent;
-  color: var(--text-faint);
+  color: var(--text-muted);
   font: 500 11.5px/1.4 var(--font-ui);
   cursor: pointer;
   transition: color var(--dur-fast) var(--ease-press), border-color var(--dur-fast) var(--ease-press), background var(--dur-fast) var(--ease-press);
@@ -1652,7 +1652,8 @@
 
 .add-source-chip:hover {
   border-color: var(--glass-line-strong);
-  color: var(--text-muted);
+  background: var(--surface-interactive);
+  color: var(--text);
 }
 
 .add-source-chip.is-active {
@@ -1662,8 +1663,9 @@
 }
 
 .add-source-chip:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: var(--focus-field);
 }
 
 .add-results {
@@ -2850,7 +2852,7 @@
 
 .media-relog-error {
   margin: 0;
-  color: var(--text);
+  color: var(--metric-red);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -2930,7 +2932,7 @@
 
 .media-activity-delete:hover:not(:disabled) {
   border-color: var(--glass-line);
-  background: rgb(255 255 255 / 5%);
+  background: var(--surface-interactive-hover);
   color: var(--text);
 }
 
@@ -2962,8 +2964,21 @@
   color: var(--accent);
 }
 
+.media-activity-confirm-btn:hover:not(:disabled),
+.media-activity-cancel-btn:hover:not(:disabled) {
+  border-color: var(--glass-line-strong);
+  background: var(--surface-interactive-hover);
+  color: var(--text);
+}
+
+.media-activity-confirm-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .media-activity-confirm-btn:focus-visible,
 .media-activity-cancel-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: var(--focus-field);
 }
