@@ -463,6 +463,11 @@ pub mod stubs {
     pub fn connector_reply(_scope: String, _serial: u64, _result: Value) -> Result<(), String> {
         Ok(())
     }
+
+    #[tauri::command]
+    pub async fn connector_setup_client(_request: Value) -> Result<Value, String> {
+        Err("Local agent setup is only available on macOS.".to_owned())
+    }
 }
 
 #[cfg(test)]

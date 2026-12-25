@@ -3,7 +3,7 @@
 //! Model replies cannot directly execute Epizen native commands.
 // Test builds use deterministic providers and must never discover real CLI credentials.
 #[cfg_attr(any(test, feature = "e2e"), allow(dead_code))]
-mod codex;
+pub(crate) mod codex;
 #[cfg_attr(any(test, feature = "e2e"), allow(dead_code))]
 mod process;
 #[cfg_attr(any(test, feature = "e2e"), allow(dead_code))]

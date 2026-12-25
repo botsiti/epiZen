@@ -1,3 +1,4 @@
+pub mod setup;
 use crate::{Shared, SharedSettings, local_socket};
 use serde_json::Value;
 use tauri::{State, WebviewWindow};
@@ -30,4 +31,11 @@ pub fn connector_reply(
     result: Value,
 ) -> Result<(), String> {
     local_socket::reply(window, state, scope, serial, result)
+}
+#[tauri::command]
+pub async fn connector_setup_client(
+    window: WebviewWindow,
+    request: setup::SetupClientRequest,
+) -> Result<setup::SetupClientResult, String> {
+    setup::setup_client(window, request).await
 }
