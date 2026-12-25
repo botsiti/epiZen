@@ -13,7 +13,8 @@ import {
 } from '../lib/headingLinks';
 import { markdownLinkTarget, linkResolver } from '../lib/links';
 import { highlightInk, remarkHighlights } from '../lib/highlights';
-import { parseVaultUrl, remarkCallouts, remarkWikilinks, urlTransform } from '../lib/markdown';
+import { findBlockMatch, getCachedNoteBlocks } from '../lib/blockLinks';
+import { parseVaultUrl, remarkBlockIds, remarkCallouts, remarkWikilinks, urlTransform } from '../lib/markdown';
 import { VaultImage } from './VaultImage';
 import { openClicks } from './workspace/clicks';
 import { BaseBlock } from './bases/BaseBlock';
@@ -38,16 +39,19 @@ function resolveLink(target: string, files: VaultFile[], from: string) {
   return getResolver(files)(target, from);
 }
 
-const remarkPlugins = [remarkGfm, remarkCallouts, remarkHighlights, remarkWikilinks];
+const remarkPlugins = [remarkGfm, remarkCallouts, remarkHighlights, remarkWikilinks, remarkBlockIds];
 
 export interface HeadingJump {
-  heading: string;
+  heading?: string;
+  blockId?: string;
   token: number;
 }
 
 interface Props {
   path: string; body: string; files: VaultFile[];
+  vaultRoot?: string;
   headings?: HeadingIndex;
+  texts?: ReadonlyMap<string, string>;
   scrollToHeading?: HeadingJump;
   onOpenLink: (target: string, fromPath: string, newTab?: boolean) => void;
   onChangeBase?: (before: string, after: string, occurrence: number) => Promise<void>;
@@ -83,12 +87,13 @@ const components: Components = {
   },
   p: function MarkdownParagraph({ node, children }) {
     const hasBase = node?.children.some((child) => child.type === 'element' && child.tagName === 'img' && /\.base$/i.test(parseVaultUrl(String(child.properties.src))?.target ?? ''));
-    return hasBase ? <div className="note-base-embed">{children}</div> : <p>{children}</p>;
+    const blockId = typeof node?.properties?.dataBlockId === 'string' ? node.properties.dataBlockId : undefined;
+    return hasBase ? <div className="note-base-embed" data-block-id={blockId}>{children}</div> : <p data-block-id={blockId}>{children}</p>;
   },
   mark({ node, children }) { const color = node?.properties?.dataHighlightColor; const hex = typeof color === 'string' ? color : undefined; return <mark className="note-highlight" style={hex ? { backgroundColor: hex, color: highlightInk(hex) } : undefined}>{children}</mark>; },
   span({ node, children, className }) { const color = node?.properties?.dataHighlightColor; return <span className={typeof color === 'string' ? 'note-colored-text' : className} style={typeof color === 'string' ? { color } : undefined}>{children}</span>; },
   a: function MarkdownLink({ href, children, node }) {
-    const { path, files, headings, onOpenLink } = useNote();
+    const { path, body, vaultRoot, files, headings, texts, onOpenLink } = useNote();
     const link = parseVaultUrl(href);
     const markdown = markdownLinkTarget(href, path);
     const local = markdown ? resolveLink(markdown, files, path) : undefined;
@@ -105,16 +110,34 @@ const components: Components = {
           headings &&
           !findHeadingMatch(headings.get(found.path), resolved.heading),
         );
+        let missingBlock = false;
+        let duplicateBlock = false;
+        if (found && found.kind === 'note' && resolved.fragmentKind === 'block' && resolved.blockId) {
+          const targetText = found.path === path ? (texts?.get(path) ?? body) : texts?.get(found.path);
+          if (targetText !== undefined) {
+            const match = findBlockMatch(getCachedNoteBlocks(vaultRoot, found.path, targetText), resolved.blockId);
+            if (match.status === 'missing') missingBlock = true;
+            else if (match.status === 'duplicate') duplicateBlock = true;
+          }
+        }
         const hasAlias = node?.properties?.dataWikilinkAlias === '1';
         const label = hasAlias ? children : formatHeadingWikilinkLabel(resolved);
-        const className = !found ? 'wikilink is-missing' : missingHeading ? 'wikilink is-missing-heading' : 'wikilink';
+        const missingFragment = missingHeading || missingBlock || duplicateBlock;
+        const className = !found ? 'wikilink is-missing' : missingFragment ? 'wikilink is-missing-heading' : 'wikilink';
+        const title = duplicateBlock
+          ? `Duplicate block ID ^${resolved.blockId} — opens note`
+          : missingBlock
+            ? `Block ^${resolved.blockId} not found yet — opens note`
+            : missingHeading
+              ? 'Heading not found yet — opens note'
+              : undefined;
         return (
           <a
             href="#"
             className={className}
             data-wikilink={target}
-            data-missing-heading={missingHeading ? 'true' : undefined}
-            title={missingHeading ? 'Heading not found yet — opens note' : undefined}
+            data-missing-heading={missingFragment ? 'true' : undefined}
+            title={title}
             {...openClicks((newTab) => onOpenLink(target, path, newTab))}
           >
             {label}
@@ -141,11 +164,12 @@ const components: Components = {
     return <EmbedLink target={embed.target} found={Boolean(file)} onOpen={(newTab) => onOpenLink(embed.target, path, newTab)} />;
   },
 };
-export const NoteMarkdown = memo(function NoteMarkdown({ path, body, files, headings, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase }: Props) {
+export const NoteMarkdown = memo(function NoteMarkdown({ path, body, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const consumedJumpRef = useRef<number | undefined>(undefined);
   const ctx = useMemo(
-    (): Props => ({ path, body, files, headings, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase }),
-    [path, body, files, headings, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase],
+    (): Props => ({ path, body, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase }),
+    [path, body, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase],
   );
   const rendered = useMemo(
     () => <Markdown remarkPlugins={remarkPlugins} urlTransform={urlTransform} components={components}>{body}</Markdown>,
@@ -153,13 +177,23 @@ export const NoteMarkdown = memo(function NoteMarkdown({ path, body, files, head
   );
   useEffect(() => {
     if (!scrollToHeading || !containerRef.current) return;
-    const wantedText = scrollToHeading.heading.trim().toLowerCase();
-    const wantedKey = headingLinkKey(scrollToHeading.heading);
-    const elements = [...containerRef.current.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')];
-    const target =
-      elements.find((el) => (el.textContent ?? '').trim().toLowerCase() === wantedText)
-      ?? (wantedKey ? elements.find((el) => headingLinkKey(el.textContent ?? '') === wantedKey) : undefined);
+    if (consumedJumpRef.current === scrollToHeading.token) return;
+    let target: HTMLElement | undefined;
+    if (scrollToHeading.blockId) {
+      const wantedId = scrollToHeading.blockId.trim().toLowerCase();
+      const candidates = [...containerRef.current.querySelectorAll<HTMLElement>('[data-block-id]')];
+      const matches = candidates.filter((el) => (el.dataset.blockId ?? '').trim().toLowerCase() === wantedId);
+      if (matches.length === 1) target = matches[0];
+    } else if (scrollToHeading.heading) {
+      const wantedText = scrollToHeading.heading.trim().toLowerCase();
+      const wantedKey = headingLinkKey(scrollToHeading.heading);
+      const elements = [...containerRef.current.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')];
+      target =
+        elements.find((el) => (el.textContent ?? '').trim().toLowerCase() === wantedText)
+        ?? (wantedKey ? elements.find((el) => headingLinkKey(el.textContent ?? '') === wantedKey) : undefined);
+    }
     if (!target) return;
+    consumedJumpRef.current = scrollToHeading.token;
     target.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     target.classList.add('is-heading-target');
     const timer = setTimeout(() => target.classList.remove('is-heading-target'), 1600);

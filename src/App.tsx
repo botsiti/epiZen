@@ -304,7 +304,7 @@ export function App() {
   const [clipError, setClipError] = useState<string>();
   const [activityFocus, setActivityFocus] = useState<{ path: string; token: number }>();
   const [searchJump, setSearchJump] = useState<{ root: string; path: string; location: SearchLocation }>();
-  const [headingJump, setHeadingJump] = useState<{ root: string; path: string; heading: string; token: number }>();
+  const [headingJump, setHeadingJump] = useState<{ root: string; path: string; heading?: string; blockId?: string; token: number }>();
   const headingJumpToken = useRef(0);
   const [finder, setFinder] = useState<{ mode: 'recent' | 'search'; initialQuery?: string; folder?: string }>();
   const [revealedPath, setRevealedPath] = useState<string>();
@@ -1254,9 +1254,15 @@ export function App() {
       if (named) openPeriodicOrSay(named.period, named.date, newTab);
       else if (!file) go({ kind: 'missing', target }, newTab);
       else {
-        if (file.kind === 'note' && heading && vault) {
+        if (file.kind === 'note' && (heading || resolved.blockId) && vault) {
           headingJumpToken.current += 1;
-          setHeadingJump({ root: vault, path: file.path, heading, token: headingJumpToken.current });
+          setHeadingJump({
+            root: vault,
+            path: file.path,
+            heading,
+            blockId: resolved.blockId,
+            token: headingJumpToken.current,
+          });
         }
         if (resolved.isSameNote && !newTab && file.path === fromPath) return;
         go({ kind: 'note', path: file.path, ...(file.kind === 'base' && heading ? { baseView: heading } : {}) }, newTab);
@@ -2822,13 +2828,14 @@ export function App() {
                 onImageAdded={(path) => upsertVaultFile({ path, kind: 'image' })}
                 files={files}
                 headings={headings}
+                texts={texts}
                 onOpenLink={openLink}
                 onOpenConnections={() => changeRight({ ...right, open: true, closed: right.closed.filter((id) => id !== 'relationships' && id !== 'backlinks') })}
                 onOpenSynthesis={openInlineSynthesis}
                 editorRef={noteEditorRef}
                 editing={editingNote}
                 searchLocation={searchJump?.root === status.root && searchJump.path === view.path ? searchJump.location : undefined}
-                scrollToHeading={headingJump?.root === status.root && headingJump.path === view.path ? { heading: headingJump.heading, token: headingJump.token } : undefined}
+                scrollToHeading={headingJump?.root === status.root && headingJump.path === view.path ? { heading: headingJump.heading, blockId: headingJump.blockId, token: headingJump.token } : undefined}
                 onEditingChange={(editing) => setEditing(tab.id, editing)}
                 onRename={() => chooseNoteAction(view.path, 'rename')}
                 onRenameInline={(name) => runNoteAction('rename', view.path, name)}

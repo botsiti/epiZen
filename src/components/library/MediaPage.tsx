@@ -5,7 +5,7 @@ import type { VaultFile } from '../../lib/api';
 import type { VaultDelta } from '../../lib/vaultDelta';
 import type { LinkTarget } from '../../lib/completion';
 import type { HeadingIndex, NoteHeading } from '../../lib/headingLinks';
-import { locateHeadingInThoughts } from '../../lib/thoughts';
+import { locateJumpInThoughts } from '../../lib/thoughts';
 import type { HeadingJump } from '../NoteMarkdown';
 import { parseNote } from '../../lib/frontmatter';
 import {
@@ -65,7 +65,9 @@ interface Props {
   onUnsavedThoughts: (thoughts: string, message: string) => void;
   /** Per-note heading index for linked-notes parity inside Thoughts. */
   headings?: HeadingIndex;
-  /** Incoming heading jump targeting this media note. */
+  /** Vault note texts for lazy on-demand block lookup. */
+  texts?: ReadonlyMap<string, string>;
+  /** Incoming heading or block jump targeting this media note. */
   scrollToHeading?: HeadingJump;
   /** Called once Thoughts saves settle so heading renames propagate across backlinks. */
   onHeadingSettled?: (path: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => Promise<void> | void;
@@ -92,7 +94,7 @@ const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.par
  * is written right there.
  */
 export function MediaPage(props: Props) {
-  const { spec, path, text, files, headings, scrollToHeading, onHeadingSettled, onOpenConnections, onOpenLink, onSetProperty, onSetMetadata, onRenameInline, onLogActivity, onRemoveActivity, onSaveThoughts, onUnsavedThoughts, linkTargets, onEdit, onOpenLibrary, warning, onCoverSaved, onSaveLists } = props;
+  const { spec, path, vaultRoot, text, files, headings, texts, scrollToHeading, onHeadingSettled, onOpenConnections, onOpenLink, onSetProperty, onSetMetadata, onRenameInline, onLogActivity, onRemoveActivity, onSaveThoughts, onUnsavedThoughts, linkTargets, onEdit, onOpenLibrary, warning, onCoverSaved, onSaveLists } = props;
   const resolve = useMemo(() => linkResolver(files), [files]);
   const { properties, body } = useMemo(() => parseNote(text), [text]);
   const entry = useMemo(() => readEntry(path, text, resolve), [path, text, resolve]);
@@ -108,7 +110,7 @@ export function MediaPage(props: Props) {
   const handledJumpToken = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!scrollToHeading || handledJumpToken.current === scrollToHeading.token) return;
-    const region = locateHeadingInThoughts(text, scrollToHeading.heading, cover?.link);
+    const region = locateJumpInThoughts(text, scrollToHeading, cover?.link);
     if (region === 'hidden') {
       handledJumpToken.current = scrollToHeading.token;
       edit();
@@ -329,7 +331,9 @@ export function MediaPage(props: Props) {
         path={path}
         text={text}
         files={files}
+        vaultRoot={vaultRoot}
         headings={headings}
+        texts={texts}
         scrollToHeading={scrollToHeading}
         cover={cover?.link}
         onOpenLink={onOpenLink}

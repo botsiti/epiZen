@@ -2,7 +2,7 @@
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createLivePreview, noteMarkdown, type LivePreviewLinkResolver } from './livePreview';
+import { createLivePreview, livePreviewRefreshEffect, noteMarkdown, type LivePreviewLinkResolver } from './livePreview';
 
 vi.mock('./mermaidLoader', () => ({
   isMermaidLanguage: (lang: string) => lang.trim().toLowerCase() === 'mermaid',
@@ -94,6 +94,50 @@ describe('livePreview table-escaped alias and empty alias handling', () => {
     const emptyAliasLink = view.dom.querySelector('[data-wikilink="ADHD"]');
     expect(emptyAliasLink).not.toBeNull();
     expect(emptyAliasLink?.textContent).toBe('ADHD');
+    view.destroy();
+  });
+});
+
+describe('livePreview ^block-id links and external target revision refresh', () => {
+  it('renders block links cleanly outside selection and refreshes missing -> valid on livePreviewRefreshEffect', () => {
+    let blockExists = false;
+    const doc = 'Intro\n\nSee [[ADHD#^para02]] and [[ADHD^para02|Keystone]]\n\nParagraph with marker ^local1\n';
+    const view = new EditorView({
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [
+          noteMarkdown,
+          createLivePreview((dest) => {
+            if (dest === 'ADHD#^para02' || dest === 'ADHD^para02') {
+              return {
+                noteExists: true,
+                fragmentKind: 'block',
+                target: 'ADHD',
+                blockId: 'para02',
+                missingBlock: !blockExists,
+                blockExcerpt: blockExists ? 'find keystone habits' : undefined,
+                isSameNote: false,
+              };
+            }
+            return undefined;
+          }),
+        ],
+      }),
+      parent: document.body,
+    });
+
+    const missingEl = view.dom.querySelector('[data-wikilink="ADHD#^para02"]');
+    expect(missingEl).not.toBeNull();
+    expect(missingEl?.classList.contains('cm-note-link-missing-heading')).toBe(true);
+    expect(view.dom.querySelector('[data-wikilink="ADHD^para02"]')?.textContent).toBe('Keystone');
+    expect(view.dom.querySelector('.cm-block-id-marker')).not.toBeNull();
+
+    // Target note gains ^para02 -> dispatch livePreviewRefreshEffect -> decoration clears missing class!
+    blockExists = true;
+    view.dispatch({ effects: livePreviewRefreshEffect.of(undefined) });
+    const updatedEl = view.dom.querySelector('[data-wikilink="ADHD#^para02"]');
+    expect(updatedEl?.classList.contains('cm-note-link-missing-heading')).toBe(false);
     view.destroy();
   });
 });

@@ -222,3 +222,44 @@ describe('NoteMarkdown GFM table-escaped wikilink aliases', () => {
     expect(link?.getAttribute('data-wikilink')).toBe('Meditations#Book I');
   });
 });
+
+describe('NoteMarkdown ^block-id rendering, validation, and jumps', () => {
+  it('strips ^id from rendered headings/paragraphs, validates block links, and scrolls+highlights target block', () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const adhdBody = '#### ADHD refocused after trip ^head01\n\nFind keystone habits ^para02\n';
+    const noteBody = 'See [[ADHD#^para02]] and [[ADHD#^missing99]] and [[ADHD^para02|Keystone]]\n';
+    const files = [{ path: 'ADHD.md', kind: 'note' as const }, { path: 'Daily.md', kind: 'note' as const }];
+    const texts = new Map([['ADHD.md', adhdBody], ['Daily.md', noteBody]]);
+
+    const first = render(
+      <NoteMarkdown path="Daily.md" body={noteBody} files={files} texts={texts} onOpenLink={vi.fn()} />,
+    );
+    const valid = first.container.querySelector('a[data-wikilink="ADHD#^para02"]');
+    const missing = first.container.querySelector('a[data-wikilink="ADHD#^missing99"]');
+    const aliased = first.container.querySelector('a[data-wikilink="ADHD^para02"]');
+    expect(valid).not.toHaveClass('is-missing-heading');
+    expect(missing).toHaveClass('is-missing-heading');
+    expect(aliased?.textContent).toBe('Keystone');
+    first.unmount();
+
+    // Render target note with incoming block jump -> strips raw ^head01/^para02 and highlights target block!
+    const target = render(
+      <NoteMarkdown
+        path="ADHD.md"
+        body={adhdBody}
+        files={files}
+        texts={texts}
+        scrollToHeading={{ blockId: 'para02', token: 42 }}
+        onOpenLink={vi.fn()}
+      />,
+    );
+    expect(target.getByRole('heading', { level: 4 }).textContent).toBe('ADHD refocused after trip');
+    const targetPara = target.container.querySelector('[data-block-id="para02"]');
+    expect(targetPara).not.toBeNull();
+    expect(targetPara?.textContent?.trim()).toBe('Find keystone habits');
+    expect(targetPara).toHaveClass('is-heading-target');
+    expect(scrollIntoView).toHaveBeenCalled();
+    target.unmount();
+  });
+});

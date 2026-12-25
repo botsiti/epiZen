@@ -117,3 +117,62 @@ function splitFirstLine(children: PhrasingContent[]): { title: PhrasingContent[]
 }
 
 const hasText = (nodes: PhrasingContent[]) => nodes.some((node) => node.type !== 'text' || node.value.trim());
+
+const STANDALONE_BLOCK_ID = /^[ \t]*\^([A-Za-z0-9-]+)[ \t]*$/;
+const TERMINAL_BLOCK_ID = /([ \t]+)\^([A-Za-z0-9-]+)[ \t]*$/;
+
+function setNodeBlockId(node: { data?: Record<string, unknown> }, id: string): void {
+  const data = (node.data ??= {});
+  const hProps = ((data.hProperties as Record<string, unknown> | undefined) ??= {});
+  hProps.dataBlockId = id;
+}
+
+/**
+ * Strips Obsidian `^block-id` markers from rendered headings, paragraphs, list items, tables,
+ * and blockquotes/callouts, attaching `data-block-id` on the target element for smooth jumps.
+ */
+export function remarkBlockIds() {
+  return (tree: Root) => {
+    const attach = (children: Root['children']) => {
+      for (let i = 0; i < children.length; i += 1) {
+        const node = children[i]!;
+        if (
+          node.type === 'paragraph' &&
+          node.children.length === 1 &&
+          node.children[0]?.type === 'text'
+        ) {
+          const standalone = STANDALONE_BLOCK_ID.exec(node.children[0].value);
+          if (standalone) {
+            const prev = children[i - 1];
+            if (prev) setNodeBlockId(prev as { data?: Record<string, unknown> }, standalone[1]!);
+            children.splice(i, 1);
+            i -= 1;
+            continue;
+          }
+        }
+        if (node.type === 'heading' || node.type === 'paragraph') {
+          const last = node.children[node.children.length - 1];
+          if (last?.type === 'text') {
+            const m = TERMINAL_BLOCK_ID.exec(last.value);
+            if (m) {
+              last.value = last.value.slice(0, m.index);
+              setNodeBlockId(node as { data?: Record<string, unknown> }, m[2]!);
+            }
+          }
+        }
+        if (node.type === 'list') {
+          for (const item of node.children) {
+            attach(item.children);
+            const firstPara = item.children[0];
+            const id = (firstPara?.data as { hProperties?: { dataBlockId?: string } } | undefined)?.hProperties?.dataBlockId;
+            if (id) setNodeBlockId(item as { data?: Record<string, unknown> }, id);
+          }
+        }
+        if (node.type === 'blockquote') {
+          attach(node.children);
+        }
+      }
+    };
+    attach(tree.children);
+  };
+}

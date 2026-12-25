@@ -1,3 +1,4 @@
+import { findBlockMatch } from './blockLinks';
 import { extractHeadings, findHeadingMatch } from './headingLinks';
 import type { WikilinkMatch } from './links';
 import { parseNote } from './frontmatter';
@@ -159,22 +160,31 @@ export type ThoughtsJumpRegion = 'links' | 'thoughts' | 'hidden' | 'missing';
  * reveal the rendered fragment (`links` or `thoughts`) or flush and switch to full Markdown for
  * hidden content (`properties`, stripped cover, or trailing `### Activity`).
  */
-export function locateHeadingInThoughts(
+export function locateJumpInThoughts(
   fullText: string,
-  heading: string,
+  jump: { heading?: string; blockId?: string },
   cover?: WikilinkMatch,
 ): ThoughtsJumpRegion {
-  const headings = extractHeadings(fullText);
-  const match = findHeadingMatch(headings, heading);
-  if (!match) return 'missing';
-  let offset = 0;
-  let line = 1;
-  while (line < match.line && offset < fullText.length) {
-    const nl = fullText.indexOf('\n', offset);
-    if (nl === -1) { offset = fullText.length; break; }
-    offset = nl + 1;
-    line += 1;
+  let offset: number | undefined;
+  if (jump.blockId) {
+    const block = findBlockMatch(fullText, jump.blockId);
+    if (block.status !== 'found') return 'missing';
+    offset = block.block.from;
+  } else if (jump.heading) {
+    const headings = extractHeadings(fullText);
+    const match = findHeadingMatch(headings, jump.heading);
+    if (!match) return 'missing';
+    let cur = 0;
+    let line = 1;
+    while (line < match.line && cur < fullText.length) {
+      const nl = fullText.indexOf('\n', cur);
+      if (nl === -1) { cur = fullText.length; break; }
+      cur = nl + 1;
+      line += 1;
+    }
+    offset = cur;
   }
+  if (offset === undefined) return 'missing';
   const parts = splitThoughts(fullText);
   const linksStart = parts.properties.length;
   const thoughtsStart = linksStart + parts.links.length;
@@ -187,4 +197,12 @@ export function locateHeadingInThoughts(
   }
   if (offset < thoughtsStart) return 'links';
   return 'thoughts';
+}
+
+export function locateHeadingInThoughts(
+  fullText: string,
+  heading: string,
+  cover?: WikilinkMatch,
+): ThoughtsJumpRegion {
+  return locateJumpInThoughts(fullText, { heading }, cover);
 }

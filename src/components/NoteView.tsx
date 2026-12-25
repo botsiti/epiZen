@@ -60,6 +60,8 @@ interface NoteProps {
   files: VaultFile[];
   /** Per-note heading index for heading wikilink status and autocomplete. */
   headings?: HeadingIndex;
+  /** Vault note texts for lazy on-demand block lookup (never eagerly parsed). */
+  texts?: ReadonlyMap<string, string>;
   /** Smoothly scroll to a target heading in reading or editing mode. */
   scrollToHeading?: HeadingJump;
   /** A [[link]] was clicked; `newTab` for a ⌘-click or a middle click. */
@@ -432,6 +434,7 @@ export function NoteView(props: ViewProps) {
         text={note.text}
         files={files}
         headings={props.headings}
+        texts={props.texts}
         scrollToHeading={props.scrollToHeading}
         onOpenLink={onOpenLink}
         onSaved={(text) => {
@@ -494,6 +497,7 @@ export function NoteView(props: ViewProps) {
           onUnsaved(path, properties + links + thoughts + (activity ?? ''), message);
         }}
         headings={props.headings}
+        texts={props.texts}
         scrollToHeading={props.scrollToHeading}
         onHeadingSettled={props.onHeadingSettled}
         onOpenConnections={props.onOpenConnections}
@@ -559,6 +563,7 @@ export function NoteView(props: ViewProps) {
       parsed={parsedNote}
       files={files}
       headings={props.headings}
+      texts={props.texts}
       scrollToHeading={props.scrollToHeading}
       onOpenLink={onOpenLink}
       actions={edit}
@@ -643,7 +648,7 @@ interface EditorProps extends NoteProps {
  * meanwhile, saving stops and says so; nothing is overwritten, and the text that wasn't saved
  * is never dropped without a word: Done stays put, and leaving hands it to `onUnsaved`.
  */
-function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, onOpenLink, onSaved, onHeadingSettled, onDone, onUnsaved, linkTargets, onRename, onOpenSynthesis, editorRef }: EditorProps) {
+function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, texts, onOpenLink, onSaved, onHeadingSettled, onDone, onUnsaved, linkTargets, onRename, onOpenSynthesis, editorRef }: EditorProps) {
   // Decided once: saves keep the note's line ending, so it can't change under the editor.
   const [separator] = useState(() => lineEnding(text));
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
@@ -775,8 +780,8 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
     });
 
   const { headingsFor, resolvePreviewLink } = useMemo(
-    () => createNoteLinkAdapters({ path, files, headings }),
-    [path, files, headings],
+    () => createNoteLinkAdapters({ path, vaultRoot, files, headings, texts }),
+    [path, vaultRoot, files, headings, texts],
   );
 
   const folder = noteFolder(path);
@@ -821,7 +826,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
       {separator ? (
         <Editor editorRef={editorRef} formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
           initial={text} searchLocation={searchLocation} scrollToHeading={scrollToHeading} lineSeparator={separator} onDirty={markDirty}
-          linkTargets={linkTargets} headingsFor={headingsFor} resolvePreviewLink={resolvePreviewLink} />
+          linkTargets={linkTargets} headingsFor={headingsFor} resolvePreviewLink={resolvePreviewLink} previewRevision={texts ?? headings} />
       ) : (
         <p className="note-warning" data-testid="mixed-line-endings">
           This note mixes line endings, so Epizen won't edit it: saving would change lines you didn't touch.
@@ -831,7 +836,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
   );
 }
 
-export function NoteContent({ path, text, parsed, files, headings, scrollToHeading, onOpenLink, actions, onRename, beforeBody, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote; actions?: ReactNode; onRename?: () => void; beforeBody?: ReactNode }) {
+export function NoteContent({ path, vaultRoot, text, parsed, files, headings, texts, scrollToHeading, onOpenLink, actions, onRename, beforeBody, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote; actions?: ReactNode; onRename?: () => void; beforeBody?: ReactNode }) {
   const folder = noteFolder(path);
   return (
     <article className="note" data-testid="note" data-path={path}>
@@ -843,20 +848,20 @@ export function NoteContent({ path, text, parsed, files, headings, scrollToHeadi
         </div>
       </header>
       {beforeBody}
-      <NoteBody path={path} text={text} parsed={parsed} files={files} headings={headings} scrollToHeading={scrollToHeading} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
+      <NoteBody path={path} vaultRoot={vaultRoot} text={text} parsed={parsed} files={files} headings={headings} texts={texts} scrollToHeading={scrollToHeading} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
     </article>
   );
 }
 
 /** A note's properties and Markdown, rendered. */
-function NoteBody({ path, text, parsed, files, headings, scrollToHeading, onOpenLink, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote }) {
+function NoteBody({ path, vaultRoot, text, parsed, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote }) {
   const fallback = useMemo(() => (parsed ? undefined : parseNote(text)), [parsed, text]);
   const { properties, body, error } = parsed ?? fallback!;
   return (
     <>
       {error && <p className="note-warning">These properties aren't valid YAML, so the note is shown as written.</p>}
       <PropertyList properties={properties} />
-      <NoteMarkdown path={path} body={body} files={files} headings={headings} scrollToHeading={scrollToHeading} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
+      <NoteMarkdown path={path} vaultRoot={vaultRoot} body={body} files={files} headings={headings} texts={texts} scrollToHeading={scrollToHeading} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
     </>
   );
 }

@@ -69,3 +69,21 @@ it('can skip graph-only metadata while preserving note links and backlink contex
   expect(plain.backlinks).toEqual(full.backlinks);
   expect(plain.graphReferences.size).toBe(0);
 });
+
+describe('block-link backlinks', () => {
+  it('indexes file-level backlinks for [[Note#^id]] and [[Note^id]] even when the block ID does not exist yet', () => {
+    const files = [
+      { path: 'ADHD.md', kind: 'note' as const },
+      { path: 'Rating/music/(No Pussyfooting).md', kind: 'note' as const },
+      { path: 'Daily.md', kind: 'note' as const },
+    ];
+    const texts = new Map([
+      ['ADHD.md', 'Self link [[#^local1]]\n\nParagraph ^local1\n'],
+      ['Rating/music/(No Pussyfooting).md', 'Check [[ADHD#^missing99]]'],
+      ['Daily.md', 'Also [[ADHD^local1|Habit tip]]'],
+    ]);
+    const index = buildLinkIndex([...texts].map(([path, text]) => ({ path, text })), files);
+    const backlinks = (index.backlinks.get('ADHD.md') ?? []).map((b) => b.from).sort();
+    expect(backlinks).toEqual(['Daily.md', 'Rating/music/(No Pussyfooting).md']);
+  });
+});
