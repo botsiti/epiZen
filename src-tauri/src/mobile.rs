@@ -435,6 +435,16 @@ pub mod stubs {
     }
 
     #[tauri::command]
+    pub fn begin_hotkey_capture(_lease_ms: Option<u64>) -> Result<u64, String> {
+        Ok(0)
+    }
+
+    #[tauri::command]
+    pub fn end_hotkey_capture(_session_id: Option<u64>) -> Result<(), String> {
+        Ok(())
+    }
+
+    #[tauri::command]
     pub async fn control_start(_root: String, _scope: String) -> Result<(), String> {
         Ok(())
     }

@@ -1157,12 +1157,16 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.emit(CLOSE_REQUESTED, ());
             }
+            WindowEvent::Focused(false) if window.label() == tray::MAIN => {
+                quick_entry::release_hotkey_capture();
+            }
             // The menu bar's panel goes when it loses focus, as a menu does.
             WindowEvent::Focused(false) if window.label() == tray::PANEL => {
                 tray::hide(window.app_handle());
             }
             // The panel's window goes with the main one, so closing the main window still quits.
             WindowEvent::Destroyed if window.label() == tray::MAIN => {
+                quick_entry::release_hotkey_capture();
                 tray::close(window.app_handle());
                 quick_entry::close_window(window.app_handle());
             },
@@ -1325,7 +1329,9 @@ pub fn run() {
             quick_entry::capture_list_pending,
             quick_entry::capture_ack_pending,
             quick_entry::get_global_capture_shortcut,
-            quick_entry::set_global_capture_shortcut
+            quick_entry::set_global_capture_shortcut,
+            quick_entry::begin_hotkey_capture,
+            quick_entry::end_hotkey_capture
             ];
             #[cfg(any(target_os = "android", target_os = "ios"))]
             let platform_dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
@@ -1346,7 +1352,9 @@ pub fn run() {
             mobile::stubs::capture_list_pending,
             mobile::stubs::capture_ack_pending,
             mobile::stubs::get_global_capture_shortcut,
-            mobile::stubs::set_global_capture_shortcut
+            mobile::stubs::set_global_capture_shortcut,
+            mobile::stubs::begin_hotkey_capture,
+            mobile::stubs::end_hotkey_capture
             ];
             #[cfg(feature = "e2e")]
             let test_dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![tray::tray_test_show];
@@ -1375,6 +1383,7 @@ pub fn run() {
                     | "quick_entry_publish" | "quick_entry_submit"
                     | "capture_list_pending" | "capture_ack_pending"
                     | "get_global_capture_shortcut" | "set_global_capture_shortcut"
+                    | "begin_hotkey_capture" | "end_hotkey_capture"
                 ) {
                     return platform_dispatch(invoke);
                 }

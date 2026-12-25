@@ -9,7 +9,7 @@ use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -26,6 +26,10 @@ pub const SHOWN_EVENT: &str = "epizen://quick-entry-shown";
 pub const FILES_EVENT: &str = "epizen://quick-entry-files";
 pub const SUBMIT_EVENT: &str = "epizen://quick-entry-submit";
 pub const PENDING_EVENT: &str = "epizen://capture-pending";
+pub const HOTKEY_CAPTURE_EVENT: &str = "epizen://hotkey-captured";
+
+const DEFAULT_CAPTURE_LEASE: Duration = Duration::from_secs(15);
+const MAX_CAPTURE_LEASE: Duration = Duration::from_secs(30);
 
 const PANEL_WIDTH: f64 = 500.0;
 const PANEL_HEIGHT: f64 = 430.0;
@@ -45,13 +49,89 @@ pub struct QuickEntry {
     state: Mutex<Value>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HotkeyDispatch {
+    OpenQuickEntry,
+    ForwardToRecorder { session_id: u64, shortcut: String },
+}
+
+#[derive(Debug, Clone)]
+struct ActiveCaptureSession {
+    id: u64,
+    expires_at: Instant,
+}
+
+#[derive(Debug, Default)]
+struct CaptureSessionState {
+    active: Option<ActiveCaptureSession>,
+    next_id: u64,
+}
+
+impl CaptureSessionState {
+    fn begin(&mut self, now: Instant, lease: Duration) -> u64 {
+        let clamped = lease.clamp(Duration::from_millis(250), MAX_CAPTURE_LEASE);
+        self.next_id = self.next_id.saturating_add(1);
+        let id = self.next_id;
+        self.active = Some(ActiveCaptureSession {
+            id,
+            expires_at: now + clamped,
+        });
+        id
+    }
+
+    fn end(&mut self, session_id: Option<u64>) {
+        match (session_id, &self.active) {
+            (None, _) => self.active = None,
+            (Some(id), Some(current)) if current.id == id => self.active = None,
+            _ => {}
+        }
+    }
+
+    fn route_hotkey(&mut self, now: Instant, main_focused: bool, saved_shortcut: &str) -> HotkeyDispatch {
+        let Some(current) = self.active.as_ref() else {
+            return HotkeyDispatch::OpenQuickEntry;
+        };
+        if now >= current.expires_at || !main_focused {
+            self.active = None;
+            return HotkeyDispatch::OpenQuickEntry;
+        }
+        let session = self.active.take().expect("checked active session");
+        let clean = saved_shortcut.trim();
+        if clean.is_empty() {
+            return HotkeyDispatch::OpenQuickEntry;
+        }
+        HotkeyDispatch::ForwardToRecorder {
+            session_id: session.id,
+            shortcut: clean.to_owned(),
+        }
+    }
+}
+
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();
+static CAPTURE_SESSION: OnceLock<Mutex<CaptureSessionState>> = OnceLock::new();
+static SAVED_SHORTCUT: OnceLock<Mutex<String>> = OnceLock::new();
+
+fn capture_session() -> &'static Mutex<CaptureSessionState> {
+    CAPTURE_SESSION.get_or_init(|| Mutex::new(CaptureSessionState::default()))
+}
+
+fn saved_shortcut_store() -> &'static Mutex<String> {
+    SAVED_SHORTCUT.get_or_init(|| Mutex::new(String::new()))
+}
+
+pub fn release_hotkey_capture() {
+    capture_session()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .end(None);
+}
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn epizen_register_global_hotkey(keycode: u32, carbon_mods: u32, cb: extern "C" fn()) -> i32;
     fn epizen_unregister_global_hotkey();
+    fn epizen_app_is_active() -> i32;
     fn epizen_capture_previous_app();
     fn epizen_restore_previous_app();
     fn epizen_install_services(cb: extern "C" fn(*const c_char, *mut c_char, usize) -> i32);
@@ -425,7 +505,32 @@ pub fn handle_dropped_paths(app: &AppHandle, config_dir: &Path, batch_id: &str, 
 extern "C" fn on_hotkey_pressed() {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if let Some(app) = APP_HANDLE.get() {
-            let _ = show_window(app);
+            let app_active = unsafe { epizen_app_is_active() != 0 };
+            let main_focused = app_active
+                && app
+                    .get_webview_window(crate::tray::MAIN)
+                    .and_then(|window| window.is_focused().ok())
+                    .unwrap_or(false);
+            let saved = saved_shortcut_store()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            let dispatch = capture_session()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .route_hotkey(Instant::now(), main_focused, &saved);
+            match dispatch {
+                HotkeyDispatch::ForwardToRecorder { session_id, shortcut } => {
+                    let _ = app.emit_to(
+                        crate::tray::MAIN,
+                        HOTKEY_CAPTURE_EVENT,
+                        serde_json::json!({ "sessionId": session_id, "shortcut": shortcut }),
+                    );
+                }
+                HotkeyDispatch::OpenQuickEntry => {
+                    let _ = show_window(app);
+                }
+            }
         }
     }));
 }
@@ -520,12 +625,16 @@ pub fn install(app: &AppHandle, settings: &Settings, background: bool) {
     }
     if let Some(saved) = settings.load().get(SHORTCUT_SETTING_KEY).and_then(Value::as_str)
         && !saved.trim().is_empty()
+        && apply_global_shortcut(saved).is_ok()
     {
-        let _ = apply_global_shortcut(saved);
+        *saved_shortcut_store()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = saved.trim().to_owned();
     }
 }
 
 pub fn shutdown() {
+    release_hotkey_capture();
     #[cfg(target_os = "macos")]
     unsafe {
         epizen_unregister_global_hotkey();
@@ -619,11 +728,42 @@ pub fn get_global_capture_shortcut(settings: crate::SharedSettings<'_>) -> Strin
 pub fn set_global_capture_shortcut(settings: crate::SharedSettings<'_>, shortcut: String) -> Result<String, String> {
     let clean = shortcut.trim().to_owned();
     apply_global_shortcut(&clean)?;
+    *saved_shortcut_store()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = clean.clone();
     let value = if clean.is_empty() { Value::Null } else { Value::String(clean.clone()) };
     settings
         .update(Map::from_iter([(SHORTCUT_SETTING_KEY.to_owned(), value)]))
         .map_err(|err| err.to_string())?;
     Ok(clean)
+}
+
+#[tauri::command]
+pub fn begin_hotkey_capture(window: WebviewWindow, lease_ms: Option<u64>) -> Result<u64, String> {
+    if window.label() != crate::tray::MAIN {
+        return Err("Hotkey capture requires the main workspace.".to_owned());
+    }
+    if !window.is_focused().unwrap_or(false) {
+        return Err("Focus the main window to capture a hotkey.".to_owned());
+    }
+    let lease = lease_ms.map(Duration::from_millis).unwrap_or(DEFAULT_CAPTURE_LEASE);
+    let session_id = capture_session()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .begin(Instant::now(), lease);
+    Ok(session_id)
+}
+
+#[tauri::command]
+pub fn end_hotkey_capture(window: WebviewWindow, session_id: Option<u64>) -> Result<(), String> {
+    if window.label() != crate::tray::MAIN {
+        return Err("Hotkey capture requires the main workspace.".to_owned());
+    }
+    capture_session()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .end(session_id);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -737,5 +877,66 @@ mod tests {
             enqueue_deep_link(cfg.path(), &format!("epizen://capture?text=item%20{i}")).unwrap();
         }
         assert!(enqueue_deep_link(cfg.path(), "epizen://capture?text=overflow").is_err());
+    }
+
+    #[test]
+    fn hotkey_capture_lease_routes_focused_sessions_and_releases_on_capture_blur_cancel_and_expiry() {
+        let mut state = CaptureSessionState::default();
+        let t0 = Instant::now();
+
+        // Idle -> opens Quick Entry
+        assert_eq!(state.route_hotkey(t0, true, "Cmd+Shift+Space"), HotkeyDispatch::OpenQuickEntry);
+
+        // Active & focused within lease -> forwards canonical saved shortcut and consumes session
+        let s1 = state.begin(t0, Duration::from_secs(10));
+        assert_eq!(
+            state.route_hotkey(t0 + Duration::from_secs(2), true, "Cmd+Shift+Space"),
+            HotkeyDispatch::ForwardToRecorder {
+                session_id: s1,
+                shortcut: "Cmd+Shift+Space".to_owned(),
+            }
+        );
+        // Subsequent press after capture opens Quick Entry again
+        assert_eq!(
+            state.route_hotkey(t0 + Duration::from_secs(3), true, "Cmd+Shift+Space"),
+            HotkeyDispatch::OpenQuickEntry
+        );
+
+        // Blurred main window -> releases session and opens Quick Entry
+        let _s2 = state.begin(t0, Duration::from_secs(10));
+        assert_eq!(
+            state.route_hotkey(t0 + Duration::from_secs(1), false, "Cmd+Shift+Space"),
+            HotkeyDispatch::OpenQuickEntry
+        );
+        // Even if focus returns, the blurred session stays cleared
+        assert_eq!(
+            state.route_hotkey(t0 + Duration::from_secs(2), true, "Cmd+Shift+Space"),
+            HotkeyDispatch::OpenQuickEntry
+        );
+
+        // Lease expiration -> bounded at MAX_CAPTURE_LEASE even if caller requests huge duration
+        let _s3 = state.begin(t0, Duration::from_secs(3600));
+        assert_eq!(
+            state.route_hotkey(t0 + MAX_CAPTURE_LEASE, true, "Cmd+Shift+Space"),
+            HotkeyDispatch::OpenQuickEntry
+        );
+
+        // Cancel by matching session ID releases; mismatched ID does not clear newer session
+        let s4 = state.begin(t0, Duration::from_secs(10));
+        let s5 = state.begin(t0, Duration::from_secs(10));
+        state.end(Some(s4));
+        assert_eq!(
+            state.route_hotkey(t0 + Duration::from_secs(1), true, "Cmd+Shift+Space"),
+            HotkeyDispatch::ForwardToRecorder {
+                session_id: s5,
+                shortcut: "Cmd+Shift+Space".to_owned(),
+            }
+        );
+        let s6 = state.begin(t0, Duration::from_secs(10));
+        state.end(Some(s6));
+        assert_eq!(
+            state.route_hotkey(t0 + Duration::from_secs(1), true, "Cmd+Shift+Space"),
+            HotkeyDispatch::OpenQuickEntry
+        );
     }
 }

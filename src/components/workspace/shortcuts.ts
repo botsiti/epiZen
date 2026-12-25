@@ -22,22 +22,34 @@ export const SHORTCUTS = [
 
 export type ShortcutAction = typeof SHORTCUTS[number]['action'];
 
+export interface ShortcutReferenceItem {
+  group: string;
+  label: string;
+  keys: string;
+  /** Explicit canonical chord IDs (in `⌃⌥⇧⌘<Key>` form) matched by Hotkey capture filtering. */
+  chords: readonly string[];
+}
+
 const shortcutGroup: Record<ShortcutAction, string> = {
   collapseFolders: 'Workspace', toggleLeftSidebar: 'Workspace', toggleRightSidebar: 'Workspace',
   commands: 'Workspace', neighborhood: 'Navigation', newNote: 'Workspace', settings: 'Navigation', home: 'Navigation', library: 'Navigation', today: 'Navigation',
   newTab: 'Tabs', closeTab: 'Tabs', closeOthers: 'Tabs', editNote: 'Markdown', inlineSynthesis: 'Markdown',
 };
-export const SHORTCUT_REFERENCE = [
-  ...SHORTCUTS.map((item) => ({ ...item, group: shortcutGroup[item.action] })),
-  { group: 'Tabs', label: 'Previous tab', keys: '⇧⌃Tab / ⇧⌘[' },
-  { group: 'Tabs', label: 'Next tab', keys: '⌃Tab / ⇧⌘]' },
-  { group: 'Tabs', label: 'Go to tab 1–8', keys: '⌥⌘1–8' },
-  { group: 'Tabs', label: 'Go to last tab', keys: '⌥⌘9' },
-  { group: 'Tabs', label: 'Go to tab 1–6 (alternate)', keys: '⌘1–6' },
-  { group: 'Navigation', label: 'Back in tab history (outside text fields)', keys: '⌘[' },
-  { group: 'Navigation', label: 'Forward in tab history (outside text fields)', keys: '⌘]' },
-  ...MARKDOWN_KEYS.map(({ label, keys }) => ({ group: 'Markdown', label, keys })),
-  { group: 'Markdown', label: 'Save note now', keys: '⌘S' },
-  { group: 'Markdown', label: 'Save and finish editing', keys: '⌘↵' },
-  { group: 'Markdown', label: 'Undo / redo', keys: '⌘Z / ⇧⌘Z' },
+
+const rangeChords = (prefix: string, start: number, end: number): string[] =>
+  Array.from({ length: end - start + 1 }, (_, i) => `${prefix}${start + i}`);
+
+export const SHORTCUT_REFERENCE: readonly ShortcutReferenceItem[] = [
+  ...SHORTCUTS.map((item) => ({ ...item, group: shortcutGroup[item.action], chords: [item.keys] })),
+  { group: 'Tabs', label: 'Previous tab', keys: '⇧⌃Tab / ⇧⌘[', chords: ['⌃⇧Tab', '⇧⌘['] },
+  { group: 'Tabs', label: 'Next tab', keys: '⌃Tab / ⇧⌘]', chords: ['⌃Tab', '⇧⌘]'] },
+  { group: 'Tabs', label: 'Go to tab 1–8', keys: '⌥⌘1–8', chords: rangeChords('⌥⌘', 1, 8) },
+  { group: 'Tabs', label: 'Go to last tab', keys: '⌥⌘9', chords: ['⌥⌘9'] },
+  { group: 'Tabs', label: 'Go to tab 1–6 (alternate)', keys: '⌘1–6', chords: rangeChords('⌘', 1, 6) },
+  { group: 'Navigation', label: 'Back in tab history (outside text fields)', keys: '⌘[', chords: ['⌘['] },
+  { group: 'Navigation', label: 'Forward in tab history (outside text fields)', keys: '⌘]', chords: ['⌘]'] },
+  ...MARKDOWN_KEYS.map(({ label, keys }) => ({ group: 'Markdown', label, keys, chords: [keys] })),
+  { group: 'Markdown', label: 'Save note now', keys: '⌘S', chords: ['⌘S'] },
+  { group: 'Markdown', label: 'Save and finish editing', keys: '⌘↵', chords: ['⌘↵'] },
+  { group: 'Markdown', label: 'Undo / redo', keys: '⌘Z / ⇧⌘Z', chords: ['⌘Z', '⇧⌘Z'] },
 ];

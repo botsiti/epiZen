@@ -163,6 +163,8 @@ fn main() {
         "capture_ack_pending",
         "get_global_capture_shortcut",
         "set_global_capture_shortcut",
+        "begin_hotkey_capture",
+        "end_hotkey_capture",
         "clip_list_pending",
         "clip_ack_pending",
         "clip_read_clipboard",

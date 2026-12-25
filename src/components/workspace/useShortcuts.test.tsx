@@ -167,3 +167,30 @@ it('dispatches inlineSynthesis on Shift+Cmd+K without claiming plain Cmd+K', () 
   command('k', { shiftKey: true });
   expect(callbacks.inlineSynthesis).toHaveBeenCalledOnce();
 });
+
+it('suppresses workspace commands and native menu events while recording a hotkey filter and recovers afterward', async () => {
+  const callbacks = actions();
+  renderHook(() => useShortcuts(callbacks));
+  await act(async () => { await Promise.resolve(); });
+
+  const pill = render(
+    <button type="button" data-recording-shortcut="true">
+      Press hotkey…
+    </button>,
+  );
+
+  command('n');
+  command('7');
+  act(() => menu('new-note'));
+  act(() => menu('today'));
+  expect(callbacks.newNote).not.toHaveBeenCalled();
+  expect(callbacks.toggleLeftSidebar).not.toHaveBeenCalled();
+  expect(callbacks.today).not.toHaveBeenCalled();
+
+  pill.unmount();
+
+  command('n');
+  act(() => menu('today'));
+  expect(callbacks.newNote).toHaveBeenCalledOnce();
+  expect(callbacks.today).toHaveBeenCalledOnce();
+});
