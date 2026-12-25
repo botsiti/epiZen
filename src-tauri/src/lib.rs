@@ -15,6 +15,8 @@ use calendar_workspace::CalendarWorkspace;
 #[cfg(target_os = "macos")]
 mod eventkit;
 #[cfg(target_os = "macos")]
+mod system_wake;
+#[cfg(target_os = "macos")]
 mod menu;
 mod git_sync;
 mod mobile;
@@ -1087,7 +1089,7 @@ fn close_now(app: tauri::AppHandle, closing: State<'_, Closing>) {
 
 /// Coalesces rapid bursts (e.g. macOS iCloud/CalDAV `EKEventStoreChangedNotification` storms)
 /// into a single trailing invocation after `delay` of quiet time.
-#[cfg(any(test, all(target_os = "macos", not(feature = "e2e"))))]
+#[cfg(any(test, target_os = "macos"))]
 fn trailing_debounce(
     delay: std::time::Duration,
     callback: impl Fn() + Send + Sync + 'static,
@@ -1403,6 +1405,14 @@ pub fn run() {
             let _ = handle.emit("epizen://calendar-changed", ());
         });
         eventkit::observe_changes(debounced)
+    });
+    #[cfg(target_os = "macos")]
+    let _wake_observer = (!background).then(|| {
+        let handle = app.handle().clone();
+        let debounced = trailing_debounce(std::time::Duration::from_millis(150), move || {
+            let _ = handle.emit("epizen://system-wake", ());
+        });
+        system_wake::observe_wake(debounced)
     });
     app.run(move |app, event| {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]

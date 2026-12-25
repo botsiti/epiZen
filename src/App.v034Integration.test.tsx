@@ -151,11 +151,12 @@ describe('v0.34 combined desktop + mobile-guard + triage integration', () => {
     await user.click(screen.getByTestId('new-note-create'));
 
     expect(await screen.findByTestId('media-page')).toBeInTheDocument();
-    expect(created[0]?.path).toBe('Rating/music/ファンファーレ.md');
-    expect(created[0]?.text).toContain('Artist:');
-    expect(created[0]?.text).toContain('rating:');
-    expect(created[0]?.text).toMatch(/addedAt: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})/);
-    expect(created[0]?.text).toContain('[[00. Music 2026 MOC|music 2026]]');
+    const albumNote = created.find((item) => item.path === 'Rating/music/ファンファーレ.md');
+    expect(albumNote).toBeDefined();
+    expect(albumNote?.text).toContain('Artist:');
+    expect(albumNote?.text).toContain('rating:');
+    expect(albumNote?.text).toMatch(/addedAt: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})/);
+    expect(albumNote?.text).toContain('[[00. Music 2026 MOC|music 2026]]');
 
     // Creating a plain note in Inbox writes empty text and opens in Markdown editor.
     await user.click(screen.getByTestId('new-note-button'));
@@ -166,6 +167,6 @@ describe('v0.34 combined desktop + mobile-guard + triage integration', () => {
     await user.click(screen.getByTestId('new-note-create'));
 
     await screen.findByTestId('editor');
-    expect(created[1]).toEqual({ path: 'Inbox/Scratch.md', text: '' });
+    expect(created.find((item) => item.path === 'Inbox/Scratch.md')).toEqual({ path: 'Inbox/Scratch.md', text: '' });
   });
 });

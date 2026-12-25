@@ -22,7 +22,13 @@ export function useDailyCalendarImport(root: string | undefined, enabled: boolea
   }, [enabled, rules, categories, zonePreference, occurrenceNotes]);
   const newDayText = useCallback(async (date: Date) =>
     addCalendarTasks(builtInPeriodicText('day', date), await readTasks(date)), [readTasks]);
-  const create = useCallback(async (period: Period, date: Date, path: string, edit?: (text: string) => string | undefined) => {
+  const create = useCallback(async (
+    period: Period,
+    date: Date,
+    path: string,
+    edit?: (text: string) => string | undefined,
+    beforeCreate?: () => boolean | Promise<boolean>,
+  ) => {
     if (!root) throw new Error('No vault is open.');
     let text = builtInPeriodicText(period, date);
     let failure: string | undefined;
@@ -30,6 +36,7 @@ export function useDailyCalendarImport(root: string | undefined, enabled: boolea
       try { text = addCalendarTasks(text, await readTasks(date)); }
       catch (error) { failure = reason(error); }
     }
+    if (beforeCreate && !(await beforeCreate())) return undefined;
     text = edit?.(text) ?? text;
     await createNote(path, text, root);
     if (failure !== undefined) {

@@ -15,7 +15,7 @@ const previous = '2026-11-25.md';
 const target = 'Calendar/2026/days 2026/26.11.2026.md';
 const command = (key: string, shiftKey = false) => fireEvent.keyDown(window, { key, metaKey: true, shiftKey });
 
-function workspace(extraNotes: [string, string][] = [], focus = false, calendar?: { events: () => CalendarEvent[] }, calendarTimeZone?: string, language = false) {
+function workspace(extraNotes: [string, string][] = [], focus = false, calendar?: { events: () => CalendarEvent[] }, calendarTimeZone?: string, language = false, autoCreateDaily?: boolean) {
   const notes = new Map([
     [previous, builtInPeriodicText('day', new Date(2026, 10, 25)) + 'Searchable journal passage.\n'],
     ['Notes/Projects/Idea.md', 'A distinct line from the notebook.'],
@@ -25,7 +25,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
     const habit = newHabit(name!, '2026-01-01', id!);
     notes.set(habit.path, habit.text);
   }
-  const settings: Settings = { calendarTimeZone, leftSidebarOpen: false, vaults: { [root]: { complete: true, periodic: DEFAULT_PERIODIC, recognition: { preferred: { 'day:2026-11-25': previous } }, plugins: { language, periodic: true, habits: true, cbt: true, timer: focus || !!calendarTimeZone, calendar: !!calendar } } } };
+  const settings: Settings = { calendarTimeZone, leftSidebarOpen: false, vaults: { [root]: { complete: true, periodic: DEFAULT_PERIODIC, ...(autoCreateDaily !== undefined ? { autoCreateDaily } : {}), recognition: { preferred: { 'day:2026-11-25': previous } }, plugins: { language, periodic: true, habits: true, cbt: true, timer: focus || !!calendarTimeZone, calendar: !!calendar } } } };
   if (focus) {
     const now = Date.now();
     settings.timer = { prefs: { mode: 'stopwatch', minutes: 25, rest: 367 }, pending: [], session: {
@@ -203,7 +203,7 @@ it('starts and logs focus against the calendar day when its date differs from th
 });
 
 it('opens an old ISO note by content, creates its next day in Calendar, and keeps CBT intact after a habit click', async () => {
-  const { notes, user } = workspace();
+  const { notes, user } = workspace([], false, undefined, undefined, false, false);
   const before = new Map(notes);
   await screen.findByTestId('markdown-home');
   command('f', true);
@@ -302,7 +302,7 @@ it('saves calendar import choices in plugin settings and retries a failed read i
     { id: 'weekly', calendar: 'sport', title: 'sport', notes: 'Morning swim', start, end: start + 3600000, recurring: true, allDay: false, writable: false },
     { id: 'skip', calendar: 'sport', title: 'routine', start, end: start + 600000, recurring: true, allDay: false, writable: false },
   ]);
-  const { notes, user, settings } = workspace([], false, { events });
+  const { notes, user, settings } = workspace([], false, { events }, undefined, false, false);
   const original = new Map(notes);
   await screen.findByTestId('markdown-home');
   command(',');
@@ -378,7 +378,7 @@ it('opens a language study note as a rule card and still allows explicit Markdow
 });
 
 it('shares reversible daily Routine visibility with Calendar without changing source import rules or Markdown', async () => {
-  const { settings, user, notes } = workspace([], false, { events: () => [] });
+  const { settings, user, notes } = workspace([], false, { events: () => [] }, undefined, false, false);
   const before = new Map(notes);
   await screen.findByTestId('markdown-home');
   command(',');
@@ -470,4 +470,179 @@ it('paints immediately from two-phase bootstrap_workspace and hydrates remaining
   command('f', true);
   await user.type(await screen.findByRole('searchbox', { name: 'Search in all files' }), 'content:"Hydrated in phase B"{Enter}');
   expect(await screen.findByTestId('note-editor')).toBeVisible();
+});
+
+it('auto-creates today-only daily note at launch without stealing tab/focus, respects deletion and toggle', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date(2026, 10, 26, 9, 30)); // 2026-11-26 local
+    const { notes, user, settings } = workspace();
+    // Active screen stays Home — auto-daily must NOT navigate away!
+    await screen.findByTestId('markdown-home');
+    await waitFor(() => expect(notes.has(target)).toBe(true));
+    expect(screen.getByTestId('markdown-home')).toBeInTheDocument();
+    // Zero past or future days created:
+    expect(notes.has('Calendar/2026/days 2026/27.11.2026.md')).toBe(false);
+    expect(notes.has('Calendar/2026/days 2026/24.11.2026.md')).toBe(false);
+
+    // Deliberate deletion during the same open session is respected (no immediate recreation on focus/wake).
+    notes.delete(target);
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await emit('epizen://system-wake');
+    });
+    await Promise.resolve();
+    expect(notes.has(target)).toBe(false);
+
+    // Toggle setting OFF in Settings -> Periodic notes -> Daily
+    command(',');
+    await user.click(await screen.findByTestId('settings-nav-periodic'));
+    const toggle = await screen.findByTestId('settings-auto-daily');
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+    await waitFor(() => expect(settings.vaults).toMatchObject({ [root]: { autoCreateDaily: false } }));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('waits for late Phase B hydration before auto-creating so a YAML-recognized daily note is never duplicated', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date(2026, 10, 26, 10, 0)); // 2026-11-26 local
+    const yamlPath = 'Calendar/2026/days 2026/Special Journal Entry.md';
+    const yamlText = '---\ndate: 2026-11-26\n---\nAlready written today.\n';
+    const created: string[] = [];
+    let resolvePhaseB!: (value: ArrayBuffer) => void;
+    const phaseB = new Promise<ArrayBuffer>((resolve) => { resolvePhaseB = resolve; });
+
+    const files = [
+      { path: 'Welcome.md', kind: 'note' },
+      { path: yamlPath, kind: 'note' },
+    ];
+    const settings: Settings = {
+      leftSidebarOpen: false,
+      vaults: {
+        [root]: {
+          complete: true,
+          periodic: DEFAULT_PERIODIC,
+          plugins: { periodic: true },
+        },
+      },
+    };
+    mockIPC((cmd, args) => {
+      const payload = args as { path?: string; text?: string };
+      switch (cmd) {
+        case 'bootstrap_workspace':
+          return encodeSnapshotFrame(
+            {
+              status: { state: 'open', root, name: 'Test', dailyNaming: { folder: 'Calendar', format: 'YYYY/[days ]YYYY/DD.MM.YYYY' } },
+              settings,
+              files,
+              folders: ['Calendar', 'Calendar/2026', 'Calendar/2026/days 2026'],
+              hydrated: false,
+            },
+            [{ path: 'Welcome.md', text: '# Welcome\n' }],
+          );
+        case 'read_vault_notes_binary':
+          return phaseB;
+        case 'get_settings':
+          return structuredClone(settings);
+        case 'list_wallpapers':
+          return [];
+        case 'create_note':
+          created.push(payload.path!);
+          return;
+      }
+    }, { shouldMockEvents: true });
+    Element.prototype.scrollIntoView = vi.fn();
+    Element.prototype.scrollTo = vi.fn();
+
+    render(<App />);
+    await screen.findByTestId('markdown-home');
+    // Before Phase B resolves, auto-daily must NOT create a duplicate daily note!
+    await new Promise((r) => setTimeout(r, 25));
+    expect(created).toEqual([]);
+
+    // Now Phase B delivers the YAML-recognized daily note.
+    await act(async () => {
+      resolvePhaseB(encodeSnapshotFrame({}, [{ path: yamlPath, text: yamlText }]));
+      await Promise.resolve();
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(created).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('creates only the new current day after multi-day sleep on wake and retries transient failures on next signal', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date(2026, 10, 25, 22, 0)); // 2026-11-25 local (previous already exists!)
+    let failNextCreate = true;
+    const createdPaths: string[] = [];
+    const notes = new Map([
+      [previous, builtInPeriodicText('day', new Date(2026, 10, 25))],
+    ]);
+    const settings: Settings = {
+      leftSidebarOpen: false,
+      vaults: {
+        [root]: {
+          complete: true,
+          periodic: DEFAULT_PERIODIC,
+          recognition: { preferred: { 'day:2026-11-25': previous } },
+          plugins: { periodic: true },
+        },
+      },
+    };
+    mockIPC((cmd, args) => {
+      const { path, text } = args as { path: string; text: string };
+      switch (cmd) {
+        case 'vault_status':
+          return { state: 'open', root, name: 'Test', dailyNaming: { folder: 'Calendar', format: 'YYYY/[days ]YYYY/DD.MM.YYYY' } };
+        case 'read_vault_snapshot':
+          return { files: [...notes.keys()].map((p) => ({ path: p, kind: 'note' })), folders: [], notes: [...notes].map(([p, t]) => ({ path: p, text: t })) };
+        case 'list_wallpapers':
+          return [];
+        case 'get_settings':
+          return structuredClone(settings);
+        case 'create_note':
+          if (failNextCreate) {
+            failNextCreate = false;
+            throw new Error('Temporary disk error');
+          }
+          createdPaths.push(path);
+          notes.set(path, text);
+          return;
+      }
+    }, { shouldMockEvents: true });
+    Element.prototype.scrollIntoView = vi.fn();
+    Element.prototype.scrollTo = vi.fn();
+
+    render(<App />);
+    await screen.findByTestId('markdown-home');
+    expect(createdPaths).toEqual([]);
+
+    // Sleep 3 days forward (skipping Nov 26 & Nov 27 -> wake on Nov 28).
+    vi.setSystemTime(new Date(2026, 10, 28, 8, 15));
+    await act(async () => {
+      await emit('epizen://system-wake');
+    });
+    // First attempt hits transient disk error — nothing created yet.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(createdPaths).toEqual([]);
+
+    // Next signal on the SAME date retries and succeeds, creating ONLY Nov 28 (never Nov 26/27/29).
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(createdPaths).toEqual(['Calendar/2026/days 2026/28.11.2026.md']));
+    expect(notes.has('Calendar/2026/days 2026/26.11.2026.md')).toBe(false);
+    expect(notes.has('Calendar/2026/days 2026/27.11.2026.md')).toBe(false);
+    expect(notes.has('Calendar/2026/days 2026/29.11.2026.md')).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });
