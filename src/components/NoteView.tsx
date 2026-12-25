@@ -39,8 +39,6 @@ import { Editor, type EditorHandle } from './Editor';
 import { NoteTitle } from './workspace/NoteTitle';
 import { MediaPage } from './library/MediaPage';
 import { NoteMarkdown, type HeadingJump } from './NoteMarkdown';
-import { TableBuilder } from './bases/TableBuilder';
-import { appendBase } from '../lib/bases/bases';
 import { replaceBaseBlock } from '../lib/bases/document';
 import { DailyActivitySection } from './periodic/DailyActivity';
 import { PeriodicPage } from './periodic/PeriodicPage';
@@ -150,7 +148,6 @@ export function NoteView(props: ViewProps) {
   }
   const [changeError, setChangeError] = useState<string>();
   const [reviewPath, setReviewPath] = useState<string>();
-  const [addingTable, setAddingTable] = useState(false);
   const [activityOpenPath, setActivityOpenPath] = useState<string>();
   const monthlyRecovery = useRef<{ path: string; source: string; drafts: Map<MonthlyField, { value: string; expected: string }> } | undefined>(undefined);
   const latest = useRef<string | undefined>(known);
@@ -555,7 +552,6 @@ export function NoteView(props: ViewProps) {
         {activityCount > 0 ? `Activity · ${activityCount}` : 'Activity'}
       </button>
     )}
-    {props.basesEnabled !== false && <button type="button" className="quiet-button" onClick={() => setAddingTable(true)} data-testid="add-table">Add table</button>}
     {periodic?.period === 'month' && <button type="button" className="quiet-button" onClick={() => setReviewPath(path)} data-testid="open-month-review">Monthly review</button>}
     {props.onOpenSynthesis && <SynthesisTrigger onClick={props.onOpenSynthesis} active={props.synthesisActive} />}
     <NoteViewToggle editing={false} onClick={() => onEditingChange(true)} />
@@ -589,7 +585,6 @@ export function NoteView(props: ViewProps) {
               />
             </div>
           )}
-          {addingTable && <TableBuilder path={path} onCancel={() => setAddingTable(false)} onOpenLink={onOpenLink} onSave={(source) => new Promise<void>((resolve, reject) => change((text) => appendBase(text, source), undefined, () => setAddingTable(false), (problem) => problem ? reject(new Error(problem)) : resolve()))} />}
         </>
       }
     />

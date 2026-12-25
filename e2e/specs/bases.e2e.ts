@@ -3,8 +3,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { diffSnapshots, snapshotVault } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
-import { CINEMA_MOC, MUSIC_MOC, MUSIC_TEXT } from '../bases-fixture';
-import { openFolders, openNote, prepareWindow, reloadWindow, screenshot, scrollIntoView } from '../support';
+import { CINEMA_MOC, MUSIC_MOC } from '../bases-fixture';
+import { openFolders, openNote, prepareWindow, reloadWindow, screenshot } from '../support';
 
 const root = join(dirname(vaultCopy()), 'bases-vault');
 async function select(selector: string, value: string) {
@@ -82,34 +82,17 @@ describe('vault-backed music tables', () => {
     await expect($('[data-testid="media-page"]')).toHaveAttribute('data-path', 'Rating/music/Glasshouse Weather.md');
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
   });
-  it('creates a table in a note, preserves its previous bytes, and reloads the same result', async () => {
+  it('hides the reading-mode Add table button and keeps embedded tables contained on narrow widths', async () => {
     const before = snapshotVault(root);
     await openFolders('Rating', 'Rating/music'); await openNote(MUSIC_MOC);
-    await $('[data-testid="add-table"]').click();
-    await $('[data-testid="table-builder"] input').setValue('Favorites');
-    await $('label=rating').$('input').click();
-    await $('button=Add filter').click();
-    await select('[aria-label="Filter 1 property"]', 'note.rating');
-    await select('[aria-label="Filter 1 comparison"]', '>=');
-    await $('[aria-label="Filter 1 value"]').setValue('80');
-    await scrollIntoView('.base-builder-actions');
-    await screenshot('182-table-builder');
-    await $('button=Add to note').click();
-    await $('[data-testid="table-builder"]').waitForExist({ reverse: true });
-    const saved = readFileSync(join(root, MUSIC_MOC), 'utf8');
-    expect(saved.startsWith(MUSIC_TEXT)).toBe(true);
-    expect(saved).toContain('name: Favorites');
-    expect(diffSnapshots(before, snapshotVault(root))).toEqual([`changed: ${MUSIC_MOC}`]);
-    await reloadWindow();
-    await openFolders('Rating', 'Rating/music'); await openNote(MUSIC_MOC);
-    await expect($$('.base-block table')).toBeElementsArrayOfSize(4);
-    const favorites = $$('.base-block')[3];
-    await expect(favorites).toHaveText(expect.stringContaining('Favorites'));
+    await expect($('[data-testid="add-table"]')).not.toBeExisting();
+    await expect($$('.base-block table')).toBeElementsArrayOfSize(3);
     await browser.setWindowSize(880, 760);
     await browser.execute(() => document.querySelector('.base-block')?.scrollIntoView({ block: 'start' }));
     await screenshot('183-music-narrow');
     expect(await browser.execute(() => document.querySelector('.main')!.scrollWidth > document.querySelector('.main')!.clientWidth)).toBe(false);
     await browser.setWindowSize(1280, 820);
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
   });
   it('refreshes external property edits and contains an unsupported table', async () => {
     const album = 'Rating/music/Glasshouse Weather.md';
