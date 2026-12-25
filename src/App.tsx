@@ -206,7 +206,7 @@ import {
   type NeighborhoodItem,
 } from './lib/relationships';
 import { renameLinkEdits } from './lib/rename';
-import { DEFAULT_FILTERS, genreCounts, hiddenColumns, isLibraryLayout, kindOfPath, type LibraryLayout, type LibraryTab, type ListColumn } from './lib/library';
+import { DEFAULT_FILTERS, genreCounts, hiddenColumns, isLibraryLayout, kindOfPath, type LibraryLayout, type LibraryTab, type ListColumn , libraryTemplateText } from './lib/library';
 import type { LibraryFilters } from './lib/library';
 import { applyFileMeta, createHabitCatalogIndex, createLanguageTextsCache, createLibraryIndex, createMediaIndex, createPeriodicCatalog, createQuestIndex, type FileMeta } from './lib/vaultIndex';
 import { removeFileList, removeMetaMap, removeTextMap, renameCandidateNeedles, upsertFileList, upsertFolderList, upsertTextMap, type VaultDelta } from './lib/vaultDelta';
@@ -937,13 +937,17 @@ export function App() {
   );
 
   const create = useCallback(
-    async (path: string) => {
+    async (rawPath: string) => {
       if (!vault) throw new Error('No vault is open.');
-      await createNote(path, '', vault);
-      upsertVaultFile({ path, kind: 'note', modified: Date.now(), size: 0 }, '');
-      go({ kind: 'note', path, editing: true });
+      const path = rawPath.normalize('NFC');
+      const nowMs = Date.now();
+      const { text, kind } = libraryTemplateText(path, files, now, { enabled: plugins.library, nowMs });
+      await createNote(path, text, vault);
+      const size = new TextEncoder().encode(text).length;
+      upsertVaultFile({ path, kind: 'note', modified: nowMs, size }, text);
+      go({ kind: 'note', path, editing: !kind });
     },
-    [go, upsertVaultFile, vault],
+    [files, go, now, plugins.library, upsertVaultFile, vault],
   );
 
   // A day, week or month's note: the one it has, or one created with built-in starting text.
@@ -2707,7 +2711,7 @@ export function App() {
             {view.kind === 'missing' && <MissingNote target={view.target} onBack={back} />}
             {view.kind === 'unsaved' && <Unsaved path={view.path} text={view.text} message={view.message} />}
             {view.kind === 'new' && view.item === 'base' && <NewBase root={status.root} folder={view.folder} folders={folders} onCreated={(path) => { upsertVaultFile({ path, kind: 'base' }); openNote(path); return Promise.resolve(); }} />}
-            {view.kind === 'new' && view.item !== 'base' && <NewNote key={tab.index} folders={folders} folder={view.folder} initialName={view.name} onCreate={create} />}
+            {view.kind === 'new' && view.item !== 'base' && <NewNote key={tab.index} folders={folders} folder={view.folder} initialName={view.name} libraryEnabled={plugins.library} onCreate={create} />}
             {view.kind === 'graph' && shownGraph && <GraphView key={JSON.stringify([vault, center])} graph={shownGraph} center={center} {...graphActions}
               options={graphPrefs.views[graphMode]} onChange={(next) => graphPrefs.change(graphMode, next)} />}
             {view.kind === 'settings' && <SettingsScreen editor={editorPrefs} key={status.root} fileKeys={fileKeys} onSaveFileKeys={async (keys) => {

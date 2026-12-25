@@ -87,4 +87,85 @@ describe('v0.34 combined desktop + mobile-guard + triage integration', () => {
     await user.click(triageButton);
     expect(await screen.findByText(/A raw fleeting thought to triage\./)).toBeInTheDocument();
   });
+
+  it('applies Library templates on New Note in Rating/music and opens card view, while plain notes stay empty in editor', async () => {
+    const root = '/fixture/v034-library-template';
+    const created: { path: string; text: string }[] = [];
+    const mocPath = 'Rating/music/00. Music 2026 MOC.md';
+    const mocText = '# Music 2026\n';
+    const saved = {
+      lastVault: root,
+      vaults: { [root]: { complete: true } },
+    };
+
+    mockIPC((command, args) => {
+      switch (command) {
+        case 'platform_info':
+          return { os: 'macos', isMobile: false };
+        case 'vault_status':
+          return { state: 'open', root, name: 'Demo' };
+        case 'read_vault_snapshot':
+          return {
+            files: [{ path: mocPath, kind: 'note', created: Date.UTC(2026, 0, 1), modified: Date.UTC(2026, 0, 1), size: mocText.length }],
+            notes: [{ path: mocPath, text: mocText }],
+            folders: ['Inbox', 'Rating', 'Rating/music'],
+          };
+        case 'list_files':
+          return [{ path: mocPath, kind: 'note', created: Date.UTC(2026, 0, 1), modified: Date.UTC(2026, 0, 1), size: mocText.length }];
+        case 'read_all_notes':
+          return [{ path: mocPath, text: mocText }];
+        case 'list_folders':
+          return ['Inbox', 'Rating', 'Rating/music'];
+        case 'list_wallpapers':
+          return [];
+        case 'get_settings':
+          return saved;
+        case 'create_note': {
+          const payload = args as { path: string; text: string };
+          created.push({ path: payload.path, text: payload.text });
+          return undefined;
+        }
+        case 'read_note': {
+          const payload = args as { path: string };
+          const found = created.find((item) => item.path === payload.path);
+          return found ? found.text : mocText;
+        }
+      }
+    }, { shouldMockEvents: true });
+
+    Element.prototype.scrollIntoView = vi.fn();
+    Element.prototype.scrollTo = vi.fn();
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Open New Note via sidebar button.
+    const newNoteButton = await screen.findByTestId('new-note-button');
+    await user.click(newNoteButton);
+    await screen.findByTestId('new-note');
+
+    // Create a music album note in Rating/music -> applies album template and opens card view directly.
+    await user.selectOptions(screen.getByTestId('new-note-folder'), 'Rating/music');
+    expect(screen.getByTestId('new-note-template-hint')).toHaveTextContent('Music album template will be applied');
+    await user.type(screen.getByTestId('new-note-name'), 'ファンファーレ');
+    await user.click(screen.getByTestId('new-note-create'));
+
+    expect(await screen.findByTestId('media-page')).toBeInTheDocument();
+    expect(created[0]?.path).toBe('Rating/music/ファンファーレ.md');
+    expect(created[0]?.text).toContain('Artist:');
+    expect(created[0]?.text).toContain('rating:');
+    expect(created[0]?.text).toMatch(/addedAt: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})/);
+    expect(created[0]?.text).toContain('[[00. Music 2026 MOC|music 2026]]');
+
+    // Creating a plain note in Inbox writes empty text and opens in Markdown editor.
+    await user.click(screen.getByTestId('new-note-button'));
+    await screen.findByTestId('new-note');
+    await user.selectOptions(screen.getByTestId('new-note-folder'), 'Inbox');
+    expect(screen.queryByTestId('new-note-template-hint')).toBeNull();
+    await user.type(screen.getByTestId('new-note-name'), 'Scratch');
+    await user.click(screen.getByTestId('new-note-create'));
+
+    await screen.findByTestId('editor');
+    expect(created[1]).toEqual({ path: 'Inbox/Scratch.md', text: '' });
+  });
 });
