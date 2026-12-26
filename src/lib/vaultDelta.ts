@@ -1,4 +1,4 @@
-import type { NoteText, VaultFile } from './api';
+import type { NoteNavMeta, NoteText, VaultFile } from './api';
 import { noteTitle } from './links';
 
 export interface FileMeta {
@@ -41,9 +41,11 @@ const MAX_DELTA_HOPS = 8;
 let nextTextDeltaRev = 1;
 let nextMetaDeltaRev = 1;
 let nextFilesDeltaRev = 1;
+let nextNavMetaDeltaRev = 1;
 
 const textMapSteps = new WeakMap<ReadonlyMap<string, string>, MapDeltaStep<string, string>>();
 const metaMapSteps = new WeakMap<ReadonlyMap<string, FileMeta>, MapDeltaStep<string, FileMeta>>();
+const navMetaMapSteps = new WeakMap<ReadonlyMap<string, NoteNavMeta>, MapDeltaStep<string, NoteNavMeta>>();
 const filesMetaSteps = new WeakMap<readonly VaultFile[], FilesMetaStep>();
 
 function resolveMapDelta<V>(
@@ -104,6 +106,26 @@ export function getMetaMapDelta(
   next: ReadonlyMap<string, FileMeta>,
 ): PathMapDelta | null {
   return resolveMapDelta(metaMapSteps, prev, next);
+}
+
+/** Records an O(1) incremental `NoteNavMeta` map delta between `prev` and `next`. */
+export function recordNavMetaDelta(
+  prev: ReadonlyMap<string, NoteNavMeta>,
+  next: ReadonlyMap<string, NoteNavMeta>,
+  changedPaths: readonly string[],
+  removedPaths: readonly string[] = [],
+): void {
+  if (prev === next) return;
+  navMetaMapSteps.set(next, { prev, rev: nextNavMetaDeltaRev++, changedPaths, removedPaths });
+}
+
+/** Returns O(1) monotonic delta hints between `prev` and `next` `NoteNavMeta` maps, or `null`. */
+export function getNavMetaDelta(
+  prev: ReadonlyMap<string, NoteNavMeta> | undefined,
+  next: ReadonlyMap<string, NoteNavMeta> | undefined,
+): PathMapDelta | null {
+  if (next === undefined) return prev === undefined ? { rev: 0, changedPaths: [], removedPaths: [] } : null;
+  return resolveMapDelta(navMetaMapSteps, prev, next);
 }
 
 /** Records a non-structural `modified`/`size` overlay transition on `VaultFile[]`. */

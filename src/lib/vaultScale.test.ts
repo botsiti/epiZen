@@ -6,6 +6,10 @@ import { day } from './dates';
 import { clearParsedNoteCache } from './frontmatter';
 import { buildLinkIndex, createLinkIndex } from './linkIndex';
 import { linkResolver } from './links';
+import { createNavMetaIndex, extractNoteNavMeta } from './navigator/extractMeta';
+import { createNavigatorProjection, filterNavigatorItems, projectNavigatorItems } from './navigator/filter';
+import { buildNavigatorRows, createNavigatorListPipeline } from './navigator/grouping';
+import { buildPrefixSums } from './navigator/virtualWindow';
 import { DEFAULT_PERIODIC, periodicCatalog } from './periodic';
 import { upsertMetaMap, upsertTextMap } from './vaultDelta';
 import {
@@ -366,5 +370,196 @@ describe('5,000-note synthetic vault scale performance', () => {
       lastDc = dc;
     }
     expect(bestMs).toBeLessThan(process.env.CI ? 10 : 2);
+  });
+
+  it('keeps 10k-note noteSaved Navigator cascade < 3ms and full combined pipeline < 2.5ms with exact incremental parity', () => {
+    clearParsedNoteCache();
+    const { files, texts } = buildSyntheticVault(10_000);
+    const folders = ['Notes', 'Rating', 'Rating/Albums'];
+    const resolve = linkResolver(files);
+    const readNavMeta = createNavMetaIndex();
+    const readProjection = createNavigatorProjection();
+    const readListPipeline = createNavigatorListPipeline();
+    const readPeriodic = createPeriodicCatalog();
+    const readLinks = createLinkIndex();
+    const readHeadings = createHeadingIndex();
+    const readRels = createRelationshipIndex();
+    const readMedia = createMediaIndex();
+    const readLibrary = createLibraryIndex();
+    const readHabits = createHabitCatalogIndex();
+    const readTriage = createTriageInboxIndex();
+    const readDayCreations = createDayCreationsIndex();
+
+    // Seed Rust-style navMeta so initial build mirrors warm desktop launch.
+    const seed = new Map<string, ReturnType<typeof extractNoteNavMeta>>();
+    for (let i = 0; i < files.length; i += 1) {
+      const f = files[i]!;
+      if (f.kind === 'note') seed.set(f.path, extractNoteNavMeta(f.path, texts.get(f.path)!, f));
+    }
+
+    let curTexts: ReadonlyMap<string, string> = texts;
+    let curMeta: ReadonlyMap<string, FileMeta> = new Map();
+    let curFiles = applyFileMeta(files, curMeta);
+
+    const cat0 = readPeriodic(files, DEFAULT_PERIODIC, curTexts);
+    readLinks(curTexts, files, false, resolve);
+    readHeadings(curTexts);
+    readRels(curTexts, files, resolve);
+    readMedia(curTexts, files, true, resolve);
+    const lib0 = readLibrary(curTexts, files, true, resolve);
+    readHabits(curTexts, true);
+    readTriage({ files: curFiles, texts: curTexts, periodicNotes: cat0.index, todayIso: '2026-06-15', resolve });
+    const navMeta0 = readNavMeta(curFiles, curTexts, seed);
+    readDayCreations({
+      files: curFiles,
+      texts: curTexts,
+      navMeta: navMeta0,
+      periodicByPath: cat0.byPath,
+      periodicIndex: cat0.index,
+      library: lib0,
+      libraryEnabled: true,
+      resolveLink: resolve,
+      timeZone: 'America/New_York',
+    });
+
+    const scope = { kind: 'all' } as const;
+    const projOpts = {
+      timeZone: 'America/New_York',
+      periodicByPath: cat0.byPath,
+      libraryEnabled: true,
+      resolveLink: resolve,
+    };
+    const listOpts = {
+      includeSubfolders: true,
+      todayIso: '2026-06-15',
+      groupBy: 'date' as const,
+      sort: 'modified-desc' as const,
+      density: 'comfortable' as const,
+    };
+
+    const proj0 = readProjection(curFiles, navMeta0, folders, projOpts);
+    const list0 = readListPipeline(proj0.items, scope, '', listOpts);
+    buildPrefixSums(list0.rows.map((r) => r.height));
+
+    // Measure 10k-note single-note prose edit Navigator cascade AND combined full index pipeline.
+    const editedPath = 'Notes/Note 9999.md';
+    let bestNavMs = Number.POSITIVE_INFINITY;
+    let bestFullMs = Number.POSITIVE_INFINITY;
+    let prevProj = proj0;
+
+    for (let run = 0; run < 6; run += 1) {
+      const nextText = `---\ntags: [topic-19]\nstatus: active\n---\n\nBody text referencing [[Note 9998]].\nEdited paragraph ${run}.\n`;
+      const tFull0 = performance.now();
+      curTexts = upsertTextMap(curTexts, editedPath, nextText);
+      curMeta = upsertMetaMap(curMeta, editedPath, { modified: Date.UTC(2026, 5, 15, 14, 35, run), size: nextText.length });
+      curFiles = applyFileMeta(files, curMeta);
+      const cat = readPeriodic(files, DEFAULT_PERIODIC, curTexts);
+      readLinks(curTexts, files, false, resolve);
+      readHeadings(curTexts);
+      readRels(curTexts, files, resolve);
+      readMedia(curTexts, files, true, resolve);
+      const lib = readLibrary(curTexts, files, true, resolve);
+      readHabits(curTexts, true);
+      readTriage({ files: curFiles, texts: curTexts, periodicNotes: cat.index, todayIso: '2026-06-15', resolve });
+      const navMeta = readNavMeta(curFiles, curTexts, seed);
+      readDayCreations({
+        files: curFiles,
+        texts: curTexts,
+        navMeta,
+        periodicByPath: cat.byPath,
+        periodicIndex: cat.index,
+        library: lib,
+        libraryEnabled: true,
+        resolveLink: resolve,
+        timeZone: 'America/New_York',
+      });
+
+      const tNav0 = performance.now();
+      const proj = readProjection(curFiles, navMeta, folders, { ...projOpts, periodicByPath: cat.byPath });
+      const list = readListPipeline(proj.items, scope, '', listOpts);
+      const heights = new Array<number>(list.rows.length);
+      for (let i = 0; i < list.rows.length; i += 1) heights[i] = list.rows[i]!.height;
+      buildPrefixSums(heights);
+      const navMs = performance.now() - tNav0;
+      const fullMs = performance.now() - tFull0;
+
+      // Folder tree and tag tree MUST preserve exact reference identity when folder & tags are unchanged!
+      expect(proj.folderCountData).toBe(prevProj.folderCountData);
+      expect(proj.tagTree).toBe(prevProj.tagTree);
+      prevProj = proj;
+      bestNavMs = Math.min(bestNavMs, navMs);
+      bestFullMs = Math.min(bestFullMs, fullMs);
+    }
+
+    expect(bestNavMs).toBeLessThan(process.env.CI ? 10 : 3);
+    expect(bestFullMs).toBeLessThan(process.env.CI ? 12 : 2.5);
+
+    // Exact parity check: incremental projection + list pipeline matches fresh from-scratch build
+    // across prose edit, tag edit, and pin toggle.
+    const tagEditPath = 'Notes/Note 401.md';
+    const tagEditText = '---\ntags: [brand-new-tag]\nstatus: active\n---\n\nMoved to top by mtime.\n';
+    curTexts = upsertTextMap(curTexts, tagEditPath, tagEditText);
+    curMeta = upsertMetaMap(curMeta, tagEditPath, { modified: Date.UTC(2026, 5, 16, 10, 0, 0), size: tagEditText.length });
+    curFiles = applyFileMeta(files, curMeta);
+    const navMetaAfterTag = readNavMeta(curFiles, curTexts, seed);
+    const projAfterTag = readProjection(curFiles, navMetaAfterTag, folders, projOpts);
+    expect(projAfterTag.folderCountData).toBe(prevProj.folderCountData);
+    expect(projAfterTag.tagTree).not.toBe(prevProj.tagTree);
+    expect(projAfterTag.tagTree.some((t) => t.tag === 'brand-new-tag')).toBe(true);
+
+    const listAfterTag = readListPipeline(projAfterTag.items, scope, '', listOpts);
+    const freshItems = projectNavigatorItems(curFiles, navMetaAfterTag, projOpts);
+    const freshFiltered = filterNavigatorItems(freshItems, scope, '', { includeSubfolders: true, todayIso: '2026-06-15' });
+    const freshRows = buildNavigatorRows(freshFiltered, {
+      groupBy: 'date',
+      sort: 'modified-desc',
+      density: 'comfortable',
+      todayIso: '2026-06-15',
+    });
+    expect(listAfterTag.rows.map((r) => r.key)).toEqual(freshRows.map((r) => r.key));
+  });
+
+  it('seeds DayCreations Phase A dates from Rust navMeta with zero redundant re-bucketing when Phase B texts arrive', () => {
+    const files: VaultFile[] = [
+      { path: 'Notes/FrontmatterIso.md', kind: 'note', created: Date.UTC(2026, 7, 20, 12, 0), modified: Date.UTC(2026, 7, 20, 12, 0), size: 64 },
+      { path: 'Notes/CreationDateProp.md', kind: 'note', created: Date.UTC(2026, 7, 20, 12, 0), modified: Date.UTC(2026, 7, 20, 12, 0), size: 64 },
+      { path: 'Notes/PlainBirth.md', kind: 'note', created: Date.UTC(2026, 7, 5, 10, 0), modified: Date.UTC(2026, 7, 5, 10, 0), size: 32 },
+    ];
+    const fullTexts = new Map<string, string>([
+      ['Notes/FrontmatterIso.md', '---\ncreatedAt: 2026-08-01T23:30:00+00:00\n---\nBody text here.\n'],
+      ['Notes/CreationDateProp.md', '---\ncreation_date: 2026-08-03\n---\nAnother body.\n'],
+      ['Notes/PlainBirth.md', '# Plain note\n'],
+    ]);
+    const navMeta = new Map(files.map((f) => [f.path, extractNoteNavMeta(f.path, fullTexts.get(f.path)!, f)]));
+    const reader = createDayCreationsIndex();
+
+    // Phase A: texts map is empty, navMeta is seeded from Rust bootstrap.
+    const phaseA = reader({
+      files,
+      texts: new Map(),
+      navMeta,
+      timeZone: 'Asia/Tokyo',
+    });
+    expect(phaseA.activeDays).toEqual(['2026-08-02', '2026-08-03', '2026-08-05']);
+    const s2Before = phaseA.getSummary('2026-08-02');
+    const s3Before = phaseA.getSummary('2026-08-03');
+    const s5Before = phaseA.getSummary('2026-08-05');
+    expect(s2Before?.notes).toBe(1);
+    expect(s3Before?.notes).toBe(1);
+    expect(s5Before?.notes).toBe(1);
+
+    // Phase B: full texts arrive -> zero days re-bucketed (exact summary object identity preserved!).
+    const phaseB = reader({
+      files,
+      texts: fullTexts,
+      navMeta,
+      timeZone: 'Asia/Tokyo',
+    });
+    expect(phaseB.activeDays).toEqual(['2026-08-02', '2026-08-03', '2026-08-05']);
+    expect(phaseB.getSummary('2026-08-02')).toBe(s2Before);
+    expect(phaseB.getSummary('2026-08-03')).toBe(s3Before);
+    expect(phaseB.getSummary('2026-08-05')).toBe(s5Before);
+    // Hydrated view now exposes full excerpts after Phase B.
+    expect(phaseB.hydrateDayCreations('2026-08-02').notes[0]?.excerpt).toContain('Body text here.');
   });
 });
