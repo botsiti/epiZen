@@ -7,6 +7,8 @@ interface Props {
   width?: number;
   /** Target pixel size for macOS CGImageSource thumbnail downscaling (`epizen-media://...?w=`). */
   thumbWidth?: number;
+  /** Optional image file modification timestamp in ms for cache invalidation (`&m=`). */
+  modified?: number;
   className?: string;
   /** Read the image only once it scrolls near the view, for long grids of covers. */
   lazy?: boolean;
@@ -43,8 +45,8 @@ function unwatch(root: Element | null, watcher: Watcher, element: Element, near?
 
 /** Calls `near` once the element comes within NEAR of the view. Returns what stops waiting. */
 function whenNear(element: Element, near: () => void): () => void {
-  // The main pane scrolls, not the window: measured against it, an image a screen below counts as near.
-  const root = element.closest('.main');
+  // Prefer an explicit scroll root (e.g. Navigator panes) and fall back to `.main`.
+  const root = element.closest('[data-scroll-root], .main');
   let watcher = watchers.get(root);
   if (!watcher) {
     const waiting = new Map<Element, Set<() => void>>();
@@ -87,9 +89,9 @@ function useNearView(on: boolean) {
 }
 
 /** An image from the vault, served via `epizen-media://` in Tauri or cached Blob URLs in tests. */
-export function VaultImage({ path, alt, width, thumbWidth, className = 'embed', lazy = false }: Props) {
+export function VaultImage({ path, alt, width, thumbWidth, modified, className = 'embed', lazy = false }: Props) {
   const { ref, near } = useNearView(lazy);
-  const image = useVaultImage(path, near, thumbWidth);
+  const image = useVaultImage(path, near, thumbWidth, modified);
   const [erroredUrl, setErroredUrl] = useState<string>();
 
   if (image.failed || (image.url && erroredUrl === image.url)) {

@@ -204,6 +204,24 @@ export interface NoteText {
   path: string;
   text: string;
 }
+
+/** Mirrors `NoteNavMeta` in src-tauri/src/vault_index.rs. */
+export interface NoteNavMeta {
+  path: string;
+  modified: number;
+  size: number;
+  title?: string;
+  fmCreatedMs?: number;
+  fmCreatedDay?: string;
+  excerpt: string;
+  rawCover?: string;
+  tags: string[];
+  fmTagCount: number;
+  props: [string, string][];
+  tasksTotal: number;
+  tasksOpen: number;
+}
+
 export interface VaultSnapshot { files: VaultFile[]; folders: string[]; notes: NoteText[] }
 export interface WorkspaceBootstrap {
   status: VaultStatus;
@@ -212,6 +230,7 @@ export interface WorkspaceBootstrap {
   folders: string[];
   notes: NoteText[];
   hydrated: boolean;
+  navIndex?: NoteNavMeta[];
 }
 
 const isBinaryBuffer = (value: unknown): value is ArrayBuffer =>
@@ -236,9 +255,10 @@ export const bootstrapWorkspace = async (): Promise<WorkspaceBootstrap | undefin
   if (!raw) return undefined;
   if (isBinaryBuffer(raw)) {
     const { meta, notes } = decodeSnapshotFrame<Omit<WorkspaceBootstrap, 'notes'>>(toArrayBuffer(raw));
-    return { ...meta, notes };
+    const navIndex = meta.navIndex ? meta.navIndex.map(normalizeRawNavMeta) : undefined;
+    return { ...meta, ...(navIndex ? { navIndex } : {}), notes };
   }
-  return raw;
+  return raw.navIndex ? { ...raw, navIndex: raw.navIndex.map(normalizeRawNavMeta) } : raw;
 };
 
 export const readVaultNotesBinary = async (root: string, exclude: string[] = []): Promise<NoteText[]> => {
@@ -248,6 +268,33 @@ export const readVaultNotesBinary = async (root: string, exclude: string[] = [])
   }
   return raw;
 };
+
+const normalizeRawNavMeta = (raw: Partial<NoteNavMeta> & { path: string }): NoteNavMeta => ({
+  path: raw.path,
+  modified: raw.modified ?? 0,
+  size: raw.size ?? 0,
+  ...(raw.title !== undefined ? { title: raw.title } : {}),
+  ...(raw.fmCreatedMs !== undefined ? { fmCreatedMs: raw.fmCreatedMs } : {}),
+  ...(raw.fmCreatedDay !== undefined ? { fmCreatedDay: raw.fmCreatedDay } : {}),
+  excerpt: raw.excerpt ?? '',
+  ...(raw.rawCover !== undefined ? { rawCover: raw.rawCover } : {}),
+  tags: raw.tags ?? [],
+  fmTagCount: raw.fmTagCount ?? 0,
+  props: raw.props ?? [],
+  tasksTotal: raw.tasksTotal ?? 0,
+  tasksOpen: raw.tasksOpen ?? 0,
+});
+
+export const readVaultNavIndex = async (root: string): Promise<NoteNavMeta[]> => {
+  const raw = await invoke<(Partial<NoteNavMeta> & { path: string })[]>('read_vault_nav_index', { root });
+  return raw.map(normalizeRawNavMeta);
+};
+
+export const updateNavIndexEntries = (
+  root: string,
+  upserts: NoteNavMeta[],
+  removed: string[] = [],
+) => invoke<void>('update_nav_index_entries', { root, upserts, removed });
 
 /** Every note's text in one call. A note that isn't UTF-8 text is left out. */
 export const readAllNotes = () => invoke<NoteText[]>('read_all_notes');

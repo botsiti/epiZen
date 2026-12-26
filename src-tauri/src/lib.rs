@@ -41,6 +41,7 @@ mod media;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod control;
 mod vault;
+mod vault_index;
 mod vault_management;
 
 use std::ffi::OsString;
@@ -59,6 +60,7 @@ pub use calendar::{Access, CalendarInfo, Calendars, Event, EventChange, MemoryCa
 pub use net::{Net, NetError, store_image};
 pub use settings::Settings;
 pub use vault::{FileKind, NoteEdit, NoteText, Vault, VaultError, VaultFile};
+pub use vault_index::NoteNavMeta;
 
 #[cfg(all(feature = "e2e", not(debug_assertions)))]
 compile_error!("the `e2e` feature opens a WebDriver port; build it in debug mode only");
@@ -329,6 +331,8 @@ struct BootstrapMeta {
     files: Vec<VaultFile>,
     folders: Vec<String>,
     hydrated: bool,
+    #[serde(rename = "navIndex", skip_serializing_if = "Vec::is_empty")]
+    nav_index: Vec<NoteNavMeta>,
 }
 
 fn active_tab_note_paths(settings: &Map<String, Value>, root: &str, max_paths: usize) -> Vec<String> {
@@ -375,14 +379,19 @@ async fn bootstrap_workspace(
         let saved = settings.load();
         let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
         let status = VaultStatus::from(&*guard);
-        let (files, folders, notes, hydrated) = match guard.vault() {
+        let (files, folders, notes, hydrated, nav_index) = match guard.vault() {
             Ok(vault) => {
                 let root = vault.root();
-                let (files, folders) = vault.list_files_and_folders().map_err(|err| err.to_string())?;
+                let (walked, mut folders) = vault.walk_with_paths(true).map_err(|err| err.to_string())?;
+                folders.sort();
+                let mut files: Vec<VaultFile> = walked.iter().map(|(file, _)| file.clone()).collect();
+                files.sort_by(|a, b| a.path.cmp(&b.path));
+                let nav_index = vault_index::build_or_load_nav_index(vault, &settings, &walked, false)
+                    .unwrap_or_default();
                 let note_count = files.iter().filter(|f| f.kind == vault::FileKind::Note).count();
                 if note_count <= 64 {
                     let notes = vault.read_notes_excluding(&std::collections::HashSet::new()).map_err(|err| err.to_string())?;
-                    (files, folders, notes, true)
+                    (files, folders, notes, true, nav_index)
                 } else {
                     let active_paths = active_tab_note_paths(&saved, &root, 8);
                     let notes = if active_paths.is_empty() {
@@ -390,14 +399,53 @@ async fn bootstrap_workspace(
                     } else {
                         vault.read_notes_batch(&active_paths, &[], &[]).map_err(|err| err.to_string())?
                     };
-                    (files, folders, notes, false)
+                    (files, folders, notes, false, nav_index)
                 }
             }
-            Err(_) => (Vec::new(), Vec::new(), Vec::new(), true),
+            Err(_) => (Vec::new(), Vec::new(), Vec::new(), true, Vec::new()),
         };
-        let meta = serde_json::to_vec(&BootstrapMeta { status, settings: saved, files, folders, hydrated })
+        let meta = serde_json::to_vec(&BootstrapMeta { status, settings: saved, files, folders, hydrated, nav_index })
             .map_err(|err| err.to_string())?;
         Ok(Response::new(vault::encode_snapshot_frame(&meta, &notes)))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn read_vault_nav_index(
+    window: tauri::WebviewWindow,
+    state: Shared<'_>,
+    settings: SharedSettings<'_>,
+    root: String,
+) -> Result<Vec<NoteNavMeta>, String> {
+    require_main_window(&window)?;
+    let state = Arc::clone(&*state);
+    let settings = Arc::clone(&*settings);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let vault = guard.vault_for_note(Some(&root))?;
+        vault_index::read_vault_nav_index(vault, &settings).map_err(|err| err.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn update_nav_index_entries(
+    window: tauri::WebviewWindow,
+    state: Shared<'_>,
+    settings: SharedSettings<'_>,
+    root: String,
+    upserts: Vec<NoteNavMeta>,
+    removed: Option<Vec<String>>,
+) -> Result<(), String> {
+    require_main_window(&window)?;
+    let state = Arc::clone(&*state);
+    let settings = Arc::clone(&*settings);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let vault = guard.vault_for_note(Some(&root))?;
+        vault_index::update_nav_index_entries(vault, &settings, upserts, removed.unwrap_or_default())
+            .map_err(|err| err.to_string())
     })
     .await
 }
@@ -1251,6 +1299,8 @@ pub fn run() {
             read_all_notes,
             read_notes_batch,
             bootstrap_workspace,
+            read_vault_nav_index,
+            update_nav_index_entries,
             read_vault_notes_binary,
             read_vault_snapshot,
             read_image,
