@@ -186,4 +186,35 @@ describe('extractNoteNavMeta (TS mirror of Rust vault_index)', () => {
     const extract10kMs = performance.now() - sample10kStart;
     expect(extract10kMs).toBeLessThan(process.env.CI ? 2_500 : 1_000);
   });
+
+  it('mirrors Rust parser hardening for inline-code comments, escaped flow lists, flow-map comments, UTF-8 wikilinks, dates, and cover extensions', () => {
+    const note = [
+      '---',
+      'title: "Quote Test"',
+      'meta: {a: 1, b: "x#y"} # trailing flow map comment',
+      'tags: ["alpha", "a\\"b", "beta/sub"]',
+      'createdAt: 2026-+5-+1',
+      '---',
+      'Use `<!--` and `%%` inside code spans without swallowing the note.',
+      'See [[Привет]], [[🔥]], [[Café!]], [[日本語a]], [[Привет.MD]], and [[Заметки#Раздел|Алиас]].',
+      '![[unsupported.avif]]',
+      '![[unsupported.heic]]',
+      '![[supported.webp]]',
+      '- [ ] Visible task #kept',
+    ].join('\n');
+
+    const meta = extractNoteNavMeta('Edge.md', note, { modified: 1, size: note.length });
+    expect(meta.title).toBe('Quote Test');
+    expect(meta.fmCreatedDay).toBeUndefined();
+    expect(meta.fmCreatedMs).toBeUndefined();
+    expect(meta.tags).toEqual(['alpha', 'beta/sub', 'kept']);
+    expect(meta.rawCover).toBe('supported.webp');
+    expect(meta.tasksTotal).toBe(1);
+    expect(meta.tasksOpen).toBe(1);
+    expect(meta.excerpt).toContain('without swallowing the note.');
+    expect(meta.excerpt).toContain('See Привет, 🔥, Café!, 日本語a, Привет, and Алиас.');
+
+    const badTz = '---\ncreatedAt: 2026-08-01T10:00+🔥\n---\nBody\n';
+    expect(extractNoteNavMeta('BadTz.md', badTz, { modified: 1, size: 1 }).fmCreatedMs).toBeUndefined();
+  });
 });

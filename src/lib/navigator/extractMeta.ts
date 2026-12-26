@@ -8,7 +8,7 @@ const MAX_PROP_VALUE_CHARS = 120;
 const MAX_PROP_LIST_ITEMS = 8;
 
 const IMAGE_EXTENSIONS = new Set([
-  'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'bmp', 'heic',
+  'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp',
 ]);
 
 const PERIODIC_MARKERS = new Set(['daily', 'weekly', 'monthly', 'quarterly', 'yearly']);
@@ -136,6 +136,31 @@ function parseYamlScalar(raw: string): { ok: true; value?: string } | { ok: fals
   return { ok: true, value: val };
 }
 
+function isValidFlowMap(trimmed: string): boolean {
+  let quote: string | undefined;
+  let escaped = false;
+  let depth = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    if (quote) {
+      if (quote === '"' && escaped) escaped = false;
+      else if (quote === '"' && ch === '\\') escaped = true;
+      else if (ch === quote) quote = undefined;
+    } else if (ch === '"' || ch === '\'') {
+      quote = ch;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) {
+        const tail = trimmed.slice(i + 1).trim();
+        return !tail || tail.startsWith('#');
+      }
+    }
+  }
+  return false;
+}
+
 function findFlowListEnd(trimmed: string): number {
   let quote: string | undefined;
   let escaped = false;
@@ -168,7 +193,7 @@ function parseYamlFlowList(raw: string): string[] | undefined {
   for (const ch of inner) {
     if (quote) {
       if (quote === '"' && escaped) {
-        cur += ch === 'n' ? '\n' : ch === 't' ? '\t' : ch === 'r' ? '\r' : ch;
+        cur += '\\' + ch;
         escaped = false;
         continue;
       }
@@ -264,7 +289,7 @@ function parseFrontmatterEntries(header: string): [string, FmValue][] | undefine
       continue;
     }
     if (rest.startsWith('{')) {
-      if (!rest.endsWith('}')) return undefined;
+      if (!isValidFlowMap(rest)) return undefined;
       i += 1;
       continue;
     }
@@ -301,7 +326,7 @@ function daysFromCivil(year: number, month: number, day: number): number {
 
 function parseFmDate(raw: string): { ms?: number; day: string } | undefined {
   const s = raw.trim();
-  if (s.length < 10 || s[4] !== '-' || s[7] !== '-') return undefined;
+  if (s.length < 10 || !/^\d{4}-\d{2}-\d{2}/.test(s)) return undefined;
   const year = Number(s.slice(0, 4));
   const month = Number(s.slice(5, 7));
   const day = Number(s.slice(8, 10));
@@ -420,6 +445,21 @@ function isClosingFence(line: string, fChar: string, fLen: number): boolean {
   return true;
 }
 
+function hasClosingBackticks(line: string, start: number, ticks: number): boolean {
+  let j = start;
+  while (j < line.length) {
+    if (line[j] === '`') {
+      let run = 0;
+      while (j + run < line.length && line[j + run] === '`') run += 1;
+      if (run === ticks) return true;
+      j += run;
+    } else {
+      j += 1;
+    }
+  }
+  return false;
+}
+
 function stripCommentsLine(
   line: string,
   state: { inHtml: boolean; inObs: boolean },
@@ -429,6 +469,7 @@ function stripCommentsLine(
   }
   let out = '';
   let i = 0;
+  let inCode = 0;
   while (i < line.length) {
     if (state.inHtml) {
       if (line.startsWith('-->', i)) {
@@ -446,6 +487,23 @@ function stripCommentsLine(
       } else {
         i += 1;
       }
+      continue;
+    }
+    if (line[i] === '`') {
+      let ticks = 0;
+      while (i + ticks < line.length && line[i + ticks] === '`') ticks += 1;
+      if (inCode === 0) {
+        if (hasClosingBackticks(line, i + ticks, ticks)) inCode = ticks;
+      } else if (inCode === ticks) {
+        inCode = 0;
+      }
+      out += line.slice(i, i + ticks);
+      i += ticks;
+      continue;
+    }
+    if (inCode > 0) {
+      out += line[i]!;
+      i += 1;
       continue;
     }
     if (line.startsWith('<!--', i)) {
