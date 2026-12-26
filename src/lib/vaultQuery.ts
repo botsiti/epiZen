@@ -1,4 +1,3 @@
-import { markdownLanguage } from '@codemirror/lang-markdown';
 import type { Properties } from './frontmatter';
 
 export interface SearchData {
@@ -81,9 +80,16 @@ function tokenize(source: string): Token[] {
 
 const foldedText = new WeakMap<SearchData, string>();
 
+function foldSearchText(source: string): string {
+  for (let i = 0; i < source.length; i += 1) {
+    if (source.charCodeAt(i) >= 0x80) return source.normalize('NFC').toLowerCase();
+  }
+  return source.toLowerCase();
+}
+
 function term(token: Token): Predicate {
   const regex = token.kind === 'regex' ? [new RegExp(token.value, 'i'), new RegExp(token.value)] : undefined;
-  const folded = token.value.normalize('NFC').toLowerCase();
+  const folded = foldSearchText(token.value);
   const compare = token.kind === 'word' && /^(<=|>=|<|>|=)(.+)$/.exec(token.value);
   return (context) => {
     const test = (source: string, capture = false) => {
@@ -98,9 +104,9 @@ function term(token: Token): Predicate {
       if (!exact) {
         if (data && source === data.text) {
           const cached = foldedText.get(data);
-          haystack = cached ?? source.normalize('NFC').toLowerCase();
+          haystack = cached ?? foldSearchText(source);
           if (cached === undefined) foldedText.set(data, haystack);
-        } else haystack = source.normalize('NFC').toLowerCase();
+        } else haystack = foldSearchText(source);
       }
       const needle = exact ? token.value : folded;
       if (context.field === 'tag') {
@@ -139,7 +145,13 @@ interface Part { text: string; start: number }
 interface MarkdownParts { blocks: Part[]; sections: Part[]; tasks: (Part & { done: boolean })[] }
 const parsedMarkdown = new WeakMap<SearchData, MarkdownParts>();
 
-/** Only structural searches pay for parsing blocks. Cache by the immutable note snapshot. */
+const ATX_HEADING_RE = /^[ ]{0,3}#{1,6}(?:[ \t]+|$)/;
+const SETEXT_UNDERLINE_RE = /^[ ]{0,3}(?:=+|-+)[ \t]*$/;
+const TABLE_SEP_RE = /^[ ]{0,3}\|?[\t :]*-{1,}[\t :]*(?:\|[\t :]*-{1,}[\t :]*)*\|?[ \t]*$/;
+const LIST_ITEM_RE = /^([ \t]*(?:>[ \t]*)*)(?:[-*+]|\d{1,9}[.)])[ \t]+/;
+const THEMATIC_BREAK_RE = /^[ ]{0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+
+/** Zero-dependency structural Markdown block/section/task scanner. Cached per immutable note snapshot. */
 function markdownParts(data: SearchData): MarkdownParts {
   const cached = parsedMarkdown.get(data);
   if (cached) return cached;
@@ -147,19 +159,134 @@ function markdownParts(data: SearchData): MarkdownParts {
   const { markdown } = data;
   // Link indexing masks markup without changing its length, and trims frontmatter.
   const offset = data.text.length - markdown.length;
+  const len = markdown.length;
+
+  interface LineInfo { start: number; end: number; raw: string }
+  const lines: LineInfo[] = [];
+  let pos = 0;
+  while (pos < len) {
+    const nl = markdown.indexOf('\n', pos);
+    const lineEnd = nl < 0 ? len : nl;
+    const end = lineEnd > pos && markdown.charCodeAt(lineEnd - 1) === 13 ? lineEnd - 1 : lineEnd;
+    lines.push({ start: pos, end, raw: markdown.slice(pos, end) });
+    if (nl < 0) break;
+    pos = nl + 1;
+  }
+
   let sectionStart = 0;
-  markdownLanguage.parser.parse(markdown).iterate({ enter(node) {
-    const heading = /^(?:ATX|Setext)Heading/.test(node.name);
-    if (heading && node.from > sectionStart) {
-      parts.sections.push({ text: markdown.slice(sectionStart, node.from), start: offset + sectionStart });
-      sectionStart = node.from;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let i = 0;
+
+  const pushSectionBreak = (at: number) => {
+    if (at > sectionStart) {
+      parts.sections.push({ text: markdown.slice(sectionStart, at), start: offset + sectionStart });
+      sectionStart = at;
     }
-    if (heading || ['Paragraph', 'Task', 'TableRow', 'TableHeader'].includes(node.name)) {
-      const block = markdown.slice(node.from, node.to);
-      parts.blocks.push({ text: block, start: offset + node.from });
-      if (node.name === 'Task') parts.tasks.push({ done: /^\[x\]/i.test(block), text: block.slice(3), start: offset + node.from + 3 });
+  };
+
+  while (i < lines.length) {
+    const line = lines[i]!;
+    const raw = line.raw;
+    const trimmed = raw.trim();
+
+    if (fenceChar) {
+      const m = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(raw);
+      if (m && m[1]![0] === fenceChar && m[1]!.length >= fenceLen) {
+        fenceChar = '';
+        fenceLen = 0;
+      }
+      i += 1;
+      continue;
     }
-  } });
+
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    const fenceOpen = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/.exec(raw);
+    if (fenceOpen && !(fenceOpen[1]![0] === '`' && fenceOpen[2]!.includes('`'))) {
+      fenceChar = fenceOpen[1]![0]!;
+      fenceLen = fenceOpen[1]!.length;
+      i += 1;
+      continue;
+    }
+
+    // ATX heading
+    if (ATX_HEADING_RE.test(raw)) {
+      pushSectionBreak(line.start);
+      parts.blocks.push({ text: raw, start: offset + line.start });
+      i += 1;
+      continue;
+    }
+
+    // GFM table (header line containing `|` followed by separator row)
+    if (raw.includes('|') && i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1]!.raw)) {
+      parts.blocks.push({ text: raw, start: offset + line.start });
+      i += 2;
+      while (i < lines.length && lines[i]!.raw.trim() && lines[i]!.raw.includes('|')) {
+        const row = lines[i]!;
+        parts.blocks.push({ text: row.raw, start: offset + row.start });
+        i += 1;
+      }
+      continue;
+    }
+
+    // List item (and GFM task item)
+    const listMatch = LIST_ITEM_RE.exec(raw);
+    if (listMatch) {
+      const itemStart = line.start + listMatch[0].length;
+      let itemEnd = line.end;
+      const isTask = /^\[[ xX]\](?:[ \t]|$)/.test(raw.slice(listMatch[0].length));
+      const done = isTask && (raw[listMatch[0].length + 1] === 'x' || raw[listMatch[0].length + 1] === 'X');
+      i += 1;
+      while (i < lines.length) {
+        const nextRaw = lines[i]!.raw;
+        if (!nextRaw.trim()) break;
+        if (ATX_HEADING_RE.test(nextRaw) || LIST_ITEM_RE.test(nextRaw) || THEMATIC_BREAK_RE.test(nextRaw)) break;
+        const f = /^[ ]{0,3}(`{3,}|~{3,})/.exec(nextRaw);
+        if (f) break;
+        itemEnd = lines[i]!.end;
+        i += 1;
+      }
+      const blockText = markdown.slice(itemStart, itemEnd);
+      parts.blocks.push({ text: blockText, start: offset + itemStart });
+      if (isTask) {
+        parts.tasks.push({ done, text: blockText.slice(3), start: offset + itemStart + 3 });
+      }
+      continue;
+    }
+
+    if (THEMATIC_BREAK_RE.test(raw)) {
+      i += 1;
+      continue;
+    }
+
+    // Paragraph (or Setext heading if followed by `===` / `---`)
+    const paraStart = line.start;
+    let paraEnd = line.end;
+    let isSetext = false;
+    i += 1;
+    while (i < lines.length) {
+      const nextRaw = lines[i]!.raw;
+      if (!nextRaw.trim()) break;
+      if (SETEXT_UNDERLINE_RE.test(nextRaw)) {
+        paraEnd = lines[i]!.end;
+        isSetext = true;
+        i += 1;
+        break;
+      }
+      if (ATX_HEADING_RE.test(nextRaw) || LIST_ITEM_RE.test(nextRaw) || THEMATIC_BREAK_RE.test(nextRaw)) break;
+      const f = /^[ ]{0,3}(`{3,}|~{3,})/.exec(nextRaw);
+      if (f) break;
+      paraEnd = lines[i]!.end;
+      i += 1;
+    }
+    if (isSetext) pushSectionBreak(paraStart);
+    parts.blocks.push({ text: markdown.slice(paraStart, paraEnd), start: offset + paraStart });
+  }
+
   parts.sections.push({ text: markdown.slice(sectionStart), start: offset + sectionStart });
   parsedMarkdown.set(data, parts);
   return parts;
