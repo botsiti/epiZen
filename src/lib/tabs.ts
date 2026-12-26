@@ -1,4 +1,5 @@
 import type { PluginId } from './pluginCatalog';
+import { formatDate, parseDate } from './dates';
 import { isLibraryTab, type LibraryTab } from './library';
 import { noteTitle } from './links';
 
@@ -12,6 +13,7 @@ export type View =
   | { kind: 'settings'; section?: PluginId | 'agents' | 'editor' | 'plugins' | 'files' | 'hotkeys' | 'appearance' }
   | { kind: 'graph'; center?: string }
   | { kind: 'calendar' }
+  | { kind: 'day-creations'; date: string }
   | { kind: 'quests' }
   | { kind: 'statistics' }
   | { kind: 'habits' }
@@ -78,6 +80,7 @@ export function sameView(a: View, b: View): boolean {
       return b.kind === 'library' && a.tab === b.tab;
     case 'settings': return b.kind === 'settings' && a.section === b.section;
     case 'graph': return b.kind === 'graph' && a.center === b.center;
+    case 'day-creations': return b.kind === 'day-creations' && a.date === b.date;
     case 'home':
     case 'calendar':
     case 'quests':
@@ -227,6 +230,10 @@ export function tabTitle(view: View): string {
       return view.center ? 'Graph · ' + noteTitle(view.center) : 'Graph';
     case 'calendar':
       return 'Calendar';
+    case 'day-creations': {
+      const parsed = parseDate(view.date, 'YYYY-MM-DD');
+      return parsed ? `Creations · ${formatDate(parsed, 'D MMM YYYY')}` : `Creations · ${view.date}`;
+    }
     case 'library':
       return 'Library';
     case 'quests':
@@ -276,6 +283,7 @@ function storable(view: View): View | undefined {
     case 'library':
       return { kind: 'library', tab: view.tab };
     case 'graph': return view;
+    case 'day-creations': return { kind: 'day-creations', date: view.date };
     case 'home':
     case 'settings':
     case 'calendar':
@@ -320,6 +328,13 @@ export function parseView(value: unknown, notes: ReadonlySet<string>): View | un
       return typeof value.path === 'string' && notes.has(value.path) ? { kind: 'note', path: value.path, ...(typeof value.baseView === 'string' ? { baseView: value.baseView } : {}) } : undefined;
     case 'library':
       return isLibraryTab(value.tab) ? { kind: 'library', tab: value.tab } : undefined;
+    case 'day-creations': {
+      if (typeof value.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.date)) return undefined;
+      const parsed = parseDate(value.date, 'YYYY-MM-DD');
+      return parsed && formatDate(parsed, 'YYYY-MM-DD') === value.date
+        ? { kind: 'day-creations', date: value.date }
+        : undefined;
+    }
     default:
       return undefined;
   }

@@ -21,6 +21,7 @@ import {
   parseRightSidebar,
   parseView,
   replaceView,
+  sameView,
   setPinned,
   showIn,
   tabTitle,
@@ -327,4 +328,35 @@ it('keeps distinct local graph centers through rename and workspace restore', ()
   ws = renameNoteViews(ws, 'Two.md', 'New.md');
   const restored = fromStored(toStored(ws, '/v'), { vault: '/v', notes: new Set(['One.md', 'New.md']) });
   expect(currentView(activeTab(restored))).toEqual({ kind: 'graph', center: 'New.md' });
+});
+
+it('supports day-creations tabs across history, pinning, tab titles, and session restore', () => {
+  const june17: View = { kind: 'day-creations', date: '2026-06-17' };
+  const june18: View = { kind: 'day-creations', date: '2026-06-18' };
+  expect(sameView(june17, { kind: 'day-creations', date: '2026-06-17' })).toBe(true);
+  expect(sameView(june17, june18)).toBe(false);
+  expect(tabTitle(june17)).toBe('Creations · 17 Jun 2026');
+
+  let ws = open(newWorkspace(), june17);
+  // Opening the same date is a no-op
+  expect(open(ws, { kind: 'day-creations', date: '2026-06-17' })).toBe(ws);
+  // Stepping to another date pushes onto history (⌘[/⌘] back/forward)
+  ws = open(ws, june18);
+  expect(currentView(activeTab(ws))).toEqual(june18);
+  ws = back(ws);
+  expect(currentView(activeTab(ws))).toEqual(june17);
+  ws = forward(ws);
+  expect(currentView(activeTab(ws))).toEqual(june18);
+
+  // Pinning & session restore preserve day-creations
+  ws = setPinned(ws, activeTab(ws).id, true);
+  const restored = fromStored(toStored(ws, '/v'), { vault: '/v', notes: new Set() });
+  expect(currentView(activeTab(restored))).toEqual(june18);
+  expect(activeTab(restored).pinned).toBe(true);
+
+  // parseView rejects malformed or invalid calendar dates
+  expect(parseView({ kind: 'day-creations', date: '2026-06-17' }, new Set())).toEqual(june17);
+  expect(parseView({ kind: 'day-creations', date: '2026-02-30' }, new Set())).toBeUndefined();
+  expect(parseView({ kind: 'day-creations', date: 'not-a-date' }, new Set())).toBeUndefined();
+  expect(parseView({ kind: 'day-creations', date: 20260617 }, new Set())).toBeUndefined();
 });

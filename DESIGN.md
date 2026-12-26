@@ -790,3 +790,15 @@ daily overview card and narrow panes, with zero `backdrop-filter`).
   clipboard-link action, `#tag` and `@mention` completions, destination chip (`Today · D MMM` with
   date or project-note override), attachment tokens, draft retention on Escape, and zero focus theft
   after save.
+- **Calendar Day Hover Preview & Day Creations Showcase** keep mini-calendar cells calm with
+  monochrome/sage micro-geometry at `bottom: 3px` (existing `3×3px` `--accent` dot for Daily Notes,
+  companion pip for `1–3` creations widening to a `7×3px` capsule on `4+`, muted pip when creations
+  exist without a Daily Note, bulk-cloned `birthtime` bursts excluded). Hovering an active day opens
+  a `320px` opaque composite floating preview card (`<Layer>`, zero `backdrop-filter`) beside the
+  sidebar calendar or below `CalendarView` day headers (`210ms` intent / `60ms` scrub, silent on
+  empty days) with up to 6 aligned rows and `"View all from this day"`. `⌘⇧Click`, `⌥Click`, or
+  expanding the card opens the full `{ kind: 'day-creations', date }` tab inside the `1000px`
+  periodic frame (while plain `Click` and `⌘+Click` keep opening Daily Notes unchanged), leading
+  with a `New York` serif date, italic `daySummary`, conditional bucket filters, asymmetric visual
+  vs. prose note cards, a true-aspect Library cover shelf, and Captures media cards wired to
+  `ActivityLightbox`.
