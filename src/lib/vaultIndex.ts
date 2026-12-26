@@ -5,7 +5,7 @@ import { cleanLanguageFolder } from './language/types';
 import { KINDS, kindOfPath, readEntry, type MediaEntry, type MediaKind } from './library';
 import { linkResolver, noteTitle } from './links';
 import { buildShelvesFromItems, readMediaItem, type MediaItem, type Shelf } from './media';
-import { DEFAULT_RECOGNITION, periodKey, periodOf, type PeriodicRecognition, type PeriodicSettings } from './periodic';
+import { DEFAULT_RECOGNITION, mayPeriodicDependOnText, periodKey, periodOf, type PeriodicRecognition, type PeriodicSettings } from './periodic';
 type PeriodDate = NonNullable<ReturnType<typeof periodOf>>;
 import { parseQuests, type Quest, type QuestEntry } from './quests';
 import { rewardArea, type RewardSettings } from './rewardRules';
@@ -46,7 +46,7 @@ export function createPeriodicCatalog() {
   let prevSettings: PeriodicSettings | undefined;
   let prevRecognition: PeriodicRecognition | undefined;
   let prevEnabled: boolean | undefined;
-  const perPath = new Map<string, { text: string | undefined; found: PeriodDate | undefined }>();
+  const perPath = new Map<string, { text: string | undefined; textDependent: boolean; found: PeriodDate | undefined }>();
   let current: PeriodicCatalogResult = { index: new Map(), byPath: new Map(), matches: new Map() };
 
   return (
@@ -83,8 +83,15 @@ export function createPeriodicCatalog() {
       const text = texts.get(file.path);
       const cached = perPath.get(file.path);
       if (cached && cached.text === text) continue;
+      const textDependent = mayPeriodicDependOnText(file.path, settings, text);
+      // Skip Phase B re-scan when prior result was already computed from path and neither old nor new text
+      // carries periodic frontmatter (`period`/`type`/`date`) or sits inside a configured periodic folder.
+      if (cached && !cached.textDependent && !textDependent) {
+        cached.text = text;
+        continue;
+      }
       const found = periodOf(file.path, settings, text, recognition);
-      perPath.set(file.path, { text, found });
+      perPath.set(file.path, { text, textDependent, found });
       if (!samePeriodDate(cached?.found, found)) dirty = true;
     }
     if (seen) {
