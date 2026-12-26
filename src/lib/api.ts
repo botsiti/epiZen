@@ -2,7 +2,7 @@ import type { TrayDestination } from './tray';
 import type { VoiceProvider, VoiceSettings } from './assistant/voice';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { decodeSnapshotFrame } from './snapshotFrame';
+import { decodeNavIndexBinary, decodeSnapshotFrame } from './snapshotFrame';
 
 /** Mirrors `VaultStatus` in src-tauri/src/lib.rs. */
 export type VaultStatus =
@@ -231,6 +231,7 @@ export interface WorkspaceBootstrap {
   notes: NoteText[];
   hydrated: boolean;
   navIndex?: NoteNavMeta[];
+  navIndexMap?: Map<string, NoteNavMeta>;
 }
 
 const isBinaryBuffer = (value: unknown): value is ArrayBuffer =>
@@ -254,20 +255,37 @@ export const bootstrapWorkspace = async (): Promise<WorkspaceBootstrap | undefin
   const raw = await invoke<ArrayBuffer | WorkspaceBootstrap | undefined>('bootstrap_workspace');
   if (!raw) return undefined;
   if (isBinaryBuffer(raw)) {
-    const { meta, notes } = decodeSnapshotFrame<Omit<WorkspaceBootstrap, 'notes'>>(toArrayBuffer(raw));
+    const { meta, notes, navIndexMap } = decodeSnapshotFrame<Omit<WorkspaceBootstrap, 'notes'>>(toArrayBuffer(raw));
     const navIndex = meta.navIndex ? meta.navIndex.map(normalizeRawNavMeta) : undefined;
-    return { ...meta, ...(navIndex ? { navIndex } : {}), notes };
+    return {
+      ...meta,
+      ...(navIndex ? { navIndex } : {}),
+      ...(navIndexMap ? { navIndexMap } : {}),
+      notes,
+    };
   }
   return raw.navIndex ? { ...raw, navIndex: raw.navIndex.map(normalizeRawNavMeta) } : raw;
 };
 
-export const readVaultNotesBinary = async (root: string, exclude: string[] = []): Promise<NoteText[]> => {
+export interface VaultHydrationPayload {
+  notes: NoteText[];
+  navIndexMap?: Map<string, NoteNavMeta>;
+}
+
+export const readVaultHydrationBinary = async (
+  root: string,
+  exclude: string[] = [],
+): Promise<VaultHydrationPayload> => {
   const raw = await invoke<ArrayBuffer | NoteText[]>('read_vault_notes_binary', { root, exclude });
   if (isBinaryBuffer(raw)) {
-    return decodeSnapshotFrame<Record<string, never>>(toArrayBuffer(raw)).notes;
+    const { notes, navIndexMap } = decodeSnapshotFrame<Record<string, never>>(toArrayBuffer(raw));
+    return navIndexMap ? { notes, navIndexMap } : { notes };
   }
-  return raw;
+  return { notes: raw };
 };
+
+export const readVaultNotesBinary = async (root: string, exclude: string[] = []): Promise<NoteText[]> =>
+  (await readVaultHydrationBinary(root, exclude)).notes;
 
 const normalizeRawNavMeta = (raw: Partial<NoteNavMeta> & { path: string }): NoteNavMeta => ({
   path: raw.path,
@@ -286,7 +304,10 @@ const normalizeRawNavMeta = (raw: Partial<NoteNavMeta> & { path: string }): Note
 });
 
 export const readVaultNavIndex = async (root: string): Promise<NoteNavMeta[]> => {
-  const raw = await invoke<(Partial<NoteNavMeta> & { path: string })[]>('read_vault_nav_index', { root });
+  const raw = await invoke<ArrayBuffer | (Partial<NoteNavMeta> & { path: string })[]>('read_vault_nav_index', { root });
+  if (isBinaryBuffer(raw)) {
+    return Array.from(decodeNavIndexBinary(new Uint8Array(toArrayBuffer(raw))).values());
+  }
   return raw.map(normalizeRawNavMeta);
 };
 
