@@ -1,6 +1,6 @@
 import { EditorView } from '@codemirror/view';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { writeNote } from '../../lib/api';
+import { writeNote, type VaultFile } from '../../lib/api';
 import { rawOffsetToCmOffset } from '../../lib/blockIdInsert';
 import {
   broadcastExternalSync,
@@ -10,7 +10,7 @@ import {
   type ExternalSyncMeta,
   type RegisteredEditor,
 } from '../../lib/editorRegistry';
-import { extractHeadings, type NoteHeading } from '../../lib/headingLinks';
+import { extractHeadings, type HeadingIndex, type NoteHeading } from '../../lib/headingLinks';
 import { flushBeforeClose, registerNoteDraft, serializeByPath, trackSave, whenPathSaved } from '../../lib/saving';
 import { lineEnding } from '../../lib/text';
 import { applyExternalSyncToView } from './editorSync';
@@ -508,4 +508,55 @@ export function useNoteEditorSession({
     isDirty,
     hasFailure,
   };
+}
+
+/**
+ * Computes a monotonic revision token for Live Preview external link/heading refreshes while
+ * ignoring own-note autosaves (when `files` is unchanged and only `path`'s own text/headings moved).
+ */
+export function useExternalPreviewRevision(
+  path: string,
+  files: readonly VaultFile[],
+  headings?: HeadingIndex,
+  texts?: ReadonlyMap<string, string>,
+): number {
+  const selfText = texts?.get(path);
+  const selfHeadings = headings?.get(path);
+  const [tracker, setTracker] = useState(() => ({
+    rev: 0,
+    path,
+    files,
+    headings,
+    texts,
+    selfText,
+    selfHeadings,
+  }));
+
+  if (
+    tracker.path !== path
+    || tracker.files !== files
+    || tracker.headings !== headings
+    || tracker.texts !== texts
+  ) {
+    const filesChanged = tracker.files !== files || tracker.path !== path;
+    const textsChanged = tracker.texts !== texts;
+    const headingsChanged = tracker.headings !== headings;
+    const ownTextChanged = textsChanged && selfText !== tracker.selfText && texts?.size === tracker.texts?.size;
+    const ownHeadingsChanged = headingsChanged && selfHeadings !== tracker.selfHeadings && headings?.size === tracker.headings?.size;
+    const externalChanged =
+      filesChanged
+      || (textsChanged && !ownTextChanged)
+      || (headingsChanged && !ownHeadingsChanged);
+    setTracker({
+      rev: externalChanged ? tracker.rev + 1 : tracker.rev,
+      path,
+      files,
+      headings,
+      texts,
+      selfText,
+      selfHeadings,
+    });
+  }
+
+  return tracker.rev;
 }

@@ -2,11 +2,14 @@
 import { forceParsing } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
+import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { VaultFile } from '../../lib/api';
 import { createNoteLinkAdapters } from '../../lib/noteLinkAdapters';
 import { clearVaultImageCache, vaultImageCacheStats } from '../useVaultImage';
 import { createLivePreview, noteMarkdown, previewIndexField } from './livePreview';
 import type { LivePreviewAssetResolver } from './previewIndex';
+import { useExternalPreviewRevision } from './useNoteEditorSession';
 
 const readImageMock = vi.fn(() =>
   Promise.resolve(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>').buffer),
@@ -294,5 +297,102 @@ describe('livePreview vault image embeds, YAML properties preview, and large-not
     const h2 = adapters.headingsFor('', doc);
     expect(h1).toBe(h2);
     expect(h1.length).toBeGreaterThan(200);
+  });
+
+  it('maintains 100% incremental hit rate and <1ms avg keystrokes on 10,000-line notes WITHOUT forceParsing', () => {
+    const lines: string[] = ['---', 'title: 10k Incremental Fixture', 'tags:', '  - perf', '---', ''];
+    let sec = 1;
+    while (lines.length < 10_000) {
+      lines.push(`## Section ${sec}`);
+      lines.push('');
+      lines.push(`Paragraph ${sec} with **bold** and [[#Section 1]].`);
+      lines.push('');
+      lines.push(`> [!note] Callout ${sec}`);
+      lines.push(`> Callout body ${sec}`);
+      lines.push('');
+      lines.push('| Metric | Value |');
+      lines.push('| --- | ---: |');
+      lines.push(`| Row ${sec} | ${sec * 10} |`);
+      lines.push('');
+      sec += 1;
+    }
+    const doc = lines.slice(0, 10_000).join('\n') + '\n';
+
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [noteMarkdown, createLivePreview()],
+      }),
+    });
+
+    // Deliberately do NOT call forceParsing — CM6 lazily parses only the viewport prefix!
+    const initial = view.state.field(previewIndexField);
+    expect(initial.rebuilds).toBe(1);
+    expect(initial.tables.length).toBeGreaterThan(700);
+
+    // Warm up 3 edits, then measure 50 mid-doc plain keystrokes at line 5000.
+    let pos = view.state.doc.line(5000).to;
+    for (let i = 0; i < 3; i += 1) {
+      view.dispatch({ changes: { from: pos, to: pos, insert: 'w' }, selection: { anchor: pos + 1 } });
+      pos += 1;
+    }
+    const beforeBench = view.state.field(previewIndexField);
+    expect(beforeBench.rebuilds).toBe(1);
+    expect(beforeBench.incrementalUpdates).toBe(3);
+
+    const start = performance.now();
+    for (let i = 0; i < 50; i += 1) {
+      view.dispatch({ changes: { from: pos, to: pos, insert: 'x' }, selection: { anchor: pos + 1 } });
+      pos += 1;
+    }
+    const elapsedMs = performance.now() - start;
+    const avgMs = elapsedMs / 50;
+
+    const afterBench = view.state.field(previewIndexField);
+    expect(afterBench.incrementalUpdates - beforeBench.incrementalUpdates).toBe(50);
+    expect(afterBench.rebuilds).toBe(1);
+    const avgBudgetMs = process.env.CI ? 5 : 1.0;
+    expect(avgMs).toBeLessThan(avgBudgetMs);
+  });
+
+  it('decouples useExternalPreviewRevision from own-note autosaves while bumping on external note or file changes', () => {
+    const files1: VaultFile[] = [
+      { path: 'A.md', kind: 'note' },
+      { path: 'B.md', kind: 'note' },
+    ];
+    const texts1 = new Map([['A.md', '# A\n'], ['B.md', '# B\n']]);
+    const headings1 = new Map([
+      ['A.md', [{ text: 'A', level: 1, line: 1, key: 'a' }]],
+      ['B.md', [{ text: 'B', level: 1, line: 1, key: 'b' }]],
+    ]);
+
+    const { result, rerender } = renderHook(
+      ({ files, headings, texts }) => useExternalPreviewRevision('A.md', files, headings, texts),
+      { initialProps: { files: files1, headings: headings1, texts: texts1 } },
+    );
+    const initialRev = result.current;
+
+    // Own-note autosave (only A.md changed in texts and headings) -> NO preview revision bump!
+    const textsSelf = new Map(texts1).set('A.md', '# A\nTyped line\n');
+    const headingsSelf = new Map(headings1).set('A.md', [
+      { text: 'A', level: 1, line: 1, key: 'a' },
+      { text: 'Sub', level: 2, line: 3, key: 'sub' },
+    ]);
+    rerender({ files: files1, headings: headingsSelf, texts: textsSelf });
+    expect(result.current).toBe(initialRev);
+
+    // External note edit (B.md changed in texts) -> bumps preview revision!
+    const textsExt = new Map(textsSelf).set('B.md', '# B\nAdded block ^id1\n');
+    rerender({ files: files1, headings: headingsSelf, texts: textsExt });
+    expect(result.current).toBe(initialRev + 1);
+
+    // File list change (C.md created) -> bumps preview revision!
+    const files2: VaultFile[] = [...files1, { path: 'C.md', kind: 'note' }];
+    rerender({ files: files2, headings: headingsSelf, texts: textsExt });
+    expect(result.current).toBe(initialRev + 2);
   });
 });

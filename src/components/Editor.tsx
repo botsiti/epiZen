@@ -318,9 +318,11 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
   useEffect(() => { applyHeadingJumpRef.current = applyHeadingJump; }, [applyHeadingJump]);
 
   // Built once per mount: the parent remounts the editor (with `key`) to show another note.
-  const setup = useRef({ initial, lineSeparator, extensions, empty, documentMode, passive, autoFocus, path });
+  const setup = useRef({ initial, lineSeparator, extensions, empty, documentMode, passive, autoFocus, path, live });
+  const appliedModeRef = useRef({ live, passive });
+  const appliedRevisionRef = useRef<unknown>(previewRevision);
   useEffect(() => {
-    const { initial: doc, lineSeparator: separator, extensions: extra = [], empty: hint, documentMode: docMode, passive: isPassive, autoFocus: shouldAutoFocus, path: initialPath } = setup.current;
+    const { initial: doc, lineSeparator: separator, extensions: extra = [], empty: hint, documentMode: docMode, passive: isPassive, autoFocus: shouldAutoFocus, path: initialPath, live: initialLive } = setup.current;
     livePlugin.current = createLivePreview({
       resolveLink: (destination, docText) => previewLinkResolver.current?.(destination, docText),
       resolveAsset: (target) => previewAssetResolver.current?.(target),
@@ -329,6 +331,9 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
       passive: isPassive,
       onOpenLink: (target) => openWiki.current?.(target),
     });
+    const initialModeExt = initialLive && livePlugin.current
+      ? [livePlugin.current, previewConfigFacet.of({ passive: isPassive })]
+      : [];
     const view = new EditorView({
       parent: host.current ?? undefined,
       state: EditorState.create({
@@ -337,7 +342,7 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
           history(),
           keymap.of([...MARKDOWN_KEYS, ...defaultKeymap, ...historyKeymap, indentWithTab]),
           noteMarkdown,
-          mode.current.of([]),
+          mode.current.of(initialModeExt),
           syntaxHighlighting(highlight),
           EditorView.lineWrapping,
           EditorView.domEventHandlers({ mousedown(event, currentView) {
@@ -405,6 +410,8 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
   }, []);
 
   useEffect(() => {
+    if (appliedModeRef.current.live === live && appliedModeRef.current.passive === passive) return;
+    appliedModeRef.current = { live, passive };
     editor.current?.dispatch({
       effects: mode.current.reconfigure(
         live && livePlugin.current ? [livePlugin.current, previewConfigFacet.of({ passive })] : [],
@@ -413,7 +420,8 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
   }, [live, passive]);
   // Refresh live-preview link decorations when target notes / headings / texts change externally.
   useEffect(() => {
-    if (previewRevision === undefined) return;
+    if (previewRevision === undefined || appliedRevisionRef.current === previewRevision) return;
+    appliedRevisionRef.current = previewRevision;
     editor.current?.dispatch({ effects: livePreviewRefreshEffect.of(undefined) });
   }, [previewRevision]);
 

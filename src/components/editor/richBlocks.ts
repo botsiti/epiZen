@@ -10,17 +10,21 @@ import {
   resolveWidgetClickOffset,
 } from './livePreviewRenderer';
 import {
-  computeActiveBlockKey,
+  computeActiveBlocks,
   findOwnedBlockAt,
+  findOverlappingBlockRange,
   isRangeActive,
   livePreviewRefreshEffect,
+  mergeSpans,
   previewConfigFacet,
   previewIndexField,
   type CalloutBlock,
   type CodeBlockInfo,
   type FrontmatterBlock,
   type ImageEmbedBlock,
+  type LivePreviewConfig,
   type OwnedBlock,
+  type Span,
 } from './previewIndex';
 
 /** Tracks active IME composition so preview fields defer rebuilds and preserve composition DOM. */
@@ -475,6 +479,88 @@ class ImageEmbedWidget extends WidgetType {
 const isRichBlockKind = (kind: OwnedBlock['kind']) =>
   kind === 'callout' || kind === 'codeBlock' || kind === 'frontmatter' || kind === 'imageEmbed';
 
+function buildRichBlockRange(
+  state: EditorState,
+  block: OwnedBlock,
+  config: LivePreviewConfig,
+  revision: number,
+): Range<Decoration> | null {
+  if (block.kind === 'frontmatter') {
+    const fm: FrontmatterBlock = block;
+    // Only compact-preview valid YAML; invalid/unfinished YAML stays raw.
+    if (fm.status !== 'valid') return null;
+    if (isRangeActive(state, fm.from, fm.to)) return null;
+    const rawSource = state.sliceDoc(fm.from, fm.to);
+    return Decoration.replace({
+      widget: new FrontmatterPropertiesWidget(rawSource, fm.properties ?? {}),
+      block: true,
+    }).range(fm.from, fm.to);
+  }
+  if (block.kind === 'callout') {
+    const callout: CalloutBlock = block;
+    if (isRangeActive(state, callout.from, callout.to)) return null;
+    const rawSource = state.sliceDoc(callout.from, callout.to);
+    const fallbackRel = Math.max(0, callout.markerFrom - callout.from);
+    return Decoration.replace({
+      widget: new CalloutWidget(rawSource, callout.type, revision, fallbackRel),
+      block: true,
+    }).range(callout.from, callout.to);
+  }
+  if (block.kind === 'codeBlock') {
+    const codeBlock: CodeBlockInfo = block;
+    if (isRangeActive(state, codeBlock.from, codeBlock.to)) return null;
+    const rawSource = state.sliceDoc(codeBlock.from, codeBlock.to);
+    const codeStartRel = Math.max(0, codeBlock.codeFrom - codeBlock.from);
+    return Decoration.replace({
+      widget: new CodeBlockWidget(rawSource, codeBlock.fenced, codeStartRel),
+      block: true,
+    }).range(codeBlock.from, codeBlock.to);
+  }
+  if (block.kind === 'imageEmbed') {
+    const embed: ImageEmbedBlock = block;
+    if (isRangeActive(state, embed.from, embed.to)) return null;
+    const rawSource = state.sliceDoc(embed.from, embed.to);
+    if (embed.syntax === 'wiki') {
+      const split = splitWikilinkAlias(embed.rawInner);
+      const target = split.rawDestination;
+      const sizeMatch = WIKI_SIZE_RE.exec(split.alias ?? '');
+      const width = sizeMatch?.[1] ? Number(sizeMatch[1]) : undefined;
+      const height = sizeMatch?.[2] ? Number(sizeMatch[2]) : undefined;
+      const resolved = config.resolveAsset?.(target);
+      return Decoration.replace({
+        widget: new ImageEmbedWidget({
+          rawSource,
+          syntax: 'wiki',
+          target,
+          alt: target,
+          width,
+          height,
+          assetKind: resolved?.kind ?? 'missing',
+          assetPath: resolved?.path,
+          revision,
+        }),
+        block: true,
+      }).range(embed.from, embed.to);
+    }
+    const url = embed.url ?? '';
+    const isRemote = /^(?:https?:|data:|blob:)/i.test(url);
+    const resolved = !isRemote && url ? config.resolveAsset?.(url) : undefined;
+    return Decoration.replace({
+      widget: new ImageEmbedWidget({
+        rawSource,
+        syntax: 'markdown',
+        target: url,
+        alt: embed.alt ?? '',
+        assetKind: resolved?.kind === 'image' ? 'image' : 'missing',
+        assetPath: resolved?.kind === 'image' ? resolved.path : undefined,
+        revision,
+      }),
+      block: true,
+    }).range(embed.from, embed.to);
+  }
+  return null;
+}
+
 function buildRichBlockDecorations(state: EditorState): DecorationSet {
   const index = state.field(previewIndexField, false);
   if (!index) return Decoration.none;
@@ -483,128 +569,127 @@ function buildRichBlockDecorations(state: EditorState): DecorationSet {
   const marks: Range<Decoration>[] = [];
 
   for (const block of index.blocks) {
-    if (block.kind === 'frontmatter') {
-      const fm: FrontmatterBlock = block;
-      // Only compact-preview valid YAML; invalid/unfinished YAML stays raw.
-      if (fm.status !== 'valid') continue;
-      if (isRangeActive(state, fm.from, fm.to)) continue;
-      const rawSource = state.sliceDoc(fm.from, fm.to);
-      marks.push(
-        Decoration.replace({
-          widget: new FrontmatterPropertiesWidget(rawSource, fm.properties ?? {}),
-          block: true,
-        }).range(fm.from, fm.to),
-      );
-    } else if (block.kind === 'callout') {
-      const callout: CalloutBlock = block;
-      if (isRangeActive(state, callout.from, callout.to)) continue;
-      const rawSource = state.sliceDoc(callout.from, callout.to);
-      const fallbackRel = Math.max(0, callout.markerFrom - callout.from);
-      marks.push(
-        Decoration.replace({
-          widget: new CalloutWidget(rawSource, callout.type, revision, fallbackRel),
-          block: true,
-        }).range(callout.from, callout.to),
-      );
-    } else if (block.kind === 'codeBlock') {
-      const codeBlock: CodeBlockInfo = block;
-      if (isRangeActive(state, codeBlock.from, codeBlock.to)) continue;
-      const rawSource = state.sliceDoc(codeBlock.from, codeBlock.to);
-      const codeStartRel = Math.max(0, codeBlock.codeFrom - codeBlock.from);
-      marks.push(
-        Decoration.replace({
-          widget: new CodeBlockWidget(rawSource, codeBlock.fenced, codeStartRel),
-          block: true,
-        }).range(codeBlock.from, codeBlock.to),
-      );
-    } else if (block.kind === 'imageEmbed') {
-      const embed: ImageEmbedBlock = block;
-      if (isRangeActive(state, embed.from, embed.to)) continue;
-      const rawSource = state.sliceDoc(embed.from, embed.to);
-      if (embed.syntax === 'wiki') {
-        const split = splitWikilinkAlias(embed.rawInner);
-        const target = split.rawDestination;
-        const sizeMatch = WIKI_SIZE_RE.exec(split.alias ?? '');
-        const width = sizeMatch?.[1] ? Number(sizeMatch[1]) : undefined;
-        const height = sizeMatch?.[2] ? Number(sizeMatch[2]) : undefined;
-        const resolved = config.resolveAsset?.(target);
-        marks.push(
-          Decoration.replace({
-            widget: new ImageEmbedWidget({
-              rawSource,
-              syntax: 'wiki',
-              target,
-              alt: target,
-              width,
-              height,
-              assetKind: resolved?.kind ?? 'missing',
-              assetPath: resolved?.path,
-              revision,
-            }),
-            block: true,
-          }).range(embed.from, embed.to),
-        );
-      } else {
-        const url = embed.url ?? '';
-        const isRemote = /^(?:https?:|data:|blob:)/i.test(url);
-        const resolved = !isRemote && url ? config.resolveAsset?.(url) : undefined;
-        marks.push(
-          Decoration.replace({
-            widget: new ImageEmbedWidget({
-              rawSource,
-              syntax: 'markdown',
-              target: url,
-              alt: embed.alt ?? '',
-              assetKind: resolved?.kind === 'image' ? 'image' : 'missing',
-              assetPath: resolved?.kind === 'image' ? resolved.path : undefined,
-              revision,
-            }),
-            block: true,
-          }).range(embed.from, embed.to),
-        );
-      }
-    }
+    const mark = buildRichBlockRange(state, block, config, revision);
+    if (mark) marks.push(mark);
   }
 
   return Decoration.set(marks, true);
 }
 
+function patchRichBlockDecorations(
+  prevDecos: DecorationSet,
+  state: EditorState,
+  touchedSpans: readonly Span[],
+): DecorationSet {
+  const index = state.field(previewIndexField, false);
+  if (!index) return Decoration.none;
+  if (touchedSpans.length === 0) return prevDecos;
+  const config = state.facet(previewConfigFacet);
+  const revision = state.field(richBlockRevisionField, false) ?? 0;
+  const merged = mergeSpans(touchedSpans);
+  let decos = prevDecos;
+  const docLen = state.doc.length;
+
+  for (const span of merged) {
+    const sFrom = Math.max(0, Math.min(docLen, span.from));
+    const sTo = Math.max(sFrom, Math.min(docLen, span.to));
+    let hasOld = false;
+    decos.between(sFrom, sTo, () => {
+      hasOld = true;
+      return false;
+    });
+    const range = findOverlappingBlockRange(index.blocks, sFrom, sTo);
+    const add: Range<Decoration>[] = [];
+    for (let i = range.start; i < range.end; i += 1) {
+      const block = index.blocks[i]!;
+      if (!isRichBlockKind(block.kind)) continue;
+      const mark = buildRichBlockRange(state, block, config, revision);
+      if (mark) add.push(mark);
+    }
+    if (!hasOld && add.length === 0) continue;
+    decos = decos.update({
+      filter: (from, to) => to < sFrom || from > sTo,
+      filterFrom: sFrom,
+      filterTo: sTo,
+      add,
+      sort: true,
+    });
+  }
+  return decos;
+}
+
 interface RichBlockFieldState {
   decorations: DecorationSet;
   activeKey: string;
+  activeSpans: readonly Span[];
 }
 
 /**
  * Direct CodeMirror StateField owning block-level Live Preview cards (valid YAML properties,
  * callouts, generic code blocks, and standalone vault image embeds).
- * Uses O(log N) active-block key short-circuiting on selection moves.
+ * Uses O(log N) incremental RangeSet patching on localized edits and selection moves.
  */
 export const richBlockField = StateField.define<RichBlockFieldState>({
   create(state) {
     const index = state.field(previewIndexField, false);
+    const active = index ? computeActiveBlocks(state, index, isRichBlockKind) : { key: '', spans: [] };
     return {
       decorations: buildRichBlockDecorations(state),
-      activeKey: index ? computeActiveBlockKey(state, index, isRichBlockKind) : '',
+      activeKey: active.key,
+      activeSpans: active.spans,
     };
   },
   update(value, tr) {
     // Keep composition DOM intact during IME and map existing ranges through changes.
     if (tr.state.field(imeComposingField, false)) {
-      return { decorations: value.decorations.map(tr.changes), activeKey: value.activeKey };
-    }
-    const index = tr.state.field(previewIndexField, false);
-    const indexChanged = tr.startState.field(previewIndexField, false) !== index;
-    const revChanged = tr.startState.field(richBlockRevisionField, false) !== tr.state.field(richBlockRevisionField, false);
-    const imeSettled = tr.startState.field(imeComposingField, false) && !tr.state.field(imeComposingField, false);
-    const nextActiveKey = index ? computeActiveBlockKey(tr.state, index, isRichBlockKind) : '';
-
-    if (tr.docChanged || indexChanged || revChanged || imeSettled || nextActiveKey !== value.activeKey) {
       return {
-        decorations: buildRichBlockDecorations(tr.state),
-        activeKey: nextActiveKey,
+        decorations: value.decorations.map(tr.changes),
+        activeKey: value.activeKey,
+        activeSpans: value.activeSpans.map((s) => ({
+          from: tr.changes.mapPos(s.from, 1),
+          to: tr.changes.mapPos(s.to, -1),
+        })),
       };
     }
-    return value;
+    const index = tr.state.field(previewIndexField, false);
+    const prevIndex = tr.startState.field(previewIndexField, false);
+    const indexChanged = prevIndex !== index;
+    const revChanged = tr.startState.field(richBlockRevisionField, false) !== tr.state.field(richBlockRevisionField, false);
+    const imeSettled = tr.startState.field(imeComposingField, false) && !tr.state.field(imeComposingField, false);
+    const nextActive = index ? computeActiveBlocks(tr.state, index, isRichBlockKind) : { key: '', spans: [] };
+    const activeChanged = nextActive.key !== value.activeKey;
+
+    if (!tr.docChanged && !indexChanged && !revChanged && !imeSettled && !activeChanged) {
+      return value;
+    }
+
+    if (revChanged || imeSettled || !index || (indexChanged && index.lastDirtyWindow === null)) {
+      return {
+        decorations: buildRichBlockDecorations(tr.state),
+        activeKey: nextActive.key,
+        activeSpans: nextActive.spans,
+      };
+    }
+
+    const mapped = tr.docChanged ? value.decorations.map(tr.changes) : value.decorations;
+    const touched: Span[] = [];
+    if (indexChanged && index.lastDirtyWindow) {
+      touched.push(index.lastDirtyWindow);
+    }
+    if (activeChanged) {
+      for (const s of value.activeSpans) {
+        touched.push({
+          from: tr.docChanged ? tr.changes.mapPos(s.from, 1) : s.from,
+          to: tr.docChanged ? tr.changes.mapPos(s.to, -1) : s.to,
+        });
+      }
+      for (const s of nextActive.spans) touched.push(s);
+    }
+    return {
+      decorations: patchRichBlockDecorations(mapped, tr.state, touched),
+      activeKey: nextActive.key,
+      activeSpans: nextActive.spans,
+    };
   },
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });

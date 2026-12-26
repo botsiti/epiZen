@@ -25,7 +25,7 @@ import { ErrorBoundary } from '../ErrorBoundary';
 import { Layer } from '../Layer';
 import type { HeadingJump } from '../NoteMarkdown';
 import { VaultImage } from '../VaultImage';
-import { useNoteEditorSession, type PendingEditorHandoff } from '../editor/useNoteEditorSession';
+import { useExternalPreviewRevision, useNoteEditorSession, type PendingEditorHandoff } from '../editor/useNoteEditorSession';
 import type { HoverPopoverEntry, PopoverFlushHandle } from './useHoverNoteController';
 import './hoverNote.css';
 
@@ -222,6 +222,7 @@ function HoverNoteEditorBody({
     () => createNoteLinkAdapters({ path: entry.path, vaultRoot, files, headings, texts }),
     [entry.path, vaultRoot, files, headings, texts],
   );
+  const externalPreviewRevision = useExternalPreviewRevision(entry.path, files, headings, texts);
 
   const blockSource = useMemo(
     () =>
@@ -384,7 +385,7 @@ function HoverNoteEditorBody({
             blockSource={blockSource}
             resolvePreviewLink={resolvePreviewLink}
             resolvePreviewAsset={resolvePreviewAsset}
-            previewRevision={texts ?? headings}
+            previewRevision={externalPreviewRevision}
           />
         ) : (
           <p className="hover-note-mixed" data-testid="hover-note-mixed-line-endings">

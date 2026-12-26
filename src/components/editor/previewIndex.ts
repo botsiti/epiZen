@@ -229,6 +229,8 @@ export interface PreviewIndex {
   rebuilds: number;
   /** Diagnostic counter incremented each time a localized incremental window update runs. */
   incrementalUpdates: number;
+  /** Dirty range updated by the most recent incremental transaction, or `null` after a full rebuild. */
+  lastDirtyWindow: Span | null;
 }
 
 // Bounded LRU cache for validated YAML frontmatter headers so body edits never re-parse YAML.
@@ -405,12 +407,12 @@ function findObsidianComments(doc: Text, startOffset: number, skipRanges: readon
   return ranges;
 }
 
-function mergeSpans(spans: Span[]): Span[] {
-  if (spans.length <= 1) return spans;
-  spans.sort((a, b) => a.from - b.from || a.to - b.to);
-  const merged: Span[] = [spans[0]!];
-  for (let i = 1; i < spans.length; i += 1) {
-    const cur = spans[i]!;
+export function mergeSpans(spans: readonly Span[]): Span[] {
+  if (spans.length <= 1) return [...spans];
+  const sorted = [...spans].sort((a, b) => a.from - b.from || a.to - b.to);
+  const merged: Span[] = [{ from: sorted[0]!.from, to: sorted[0]!.to }];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const cur = sorted[i]!;
     const last = merged[merged.length - 1]!;
     if (cur.from <= last.to) {
       if (cur.to > last.to) last.to = cur.to;
@@ -497,25 +499,49 @@ export function findOverlappingBlockRange(
   return { start, end: lo };
 }
 
+/** O(log N) range lookup for GFM tables overlapping `[from, to]`. */
+export function findOverlappingTableRange(
+  tables: readonly GfmTable[],
+  from: number,
+  to: number,
+): { start: number; end: number } {
+  let lo = 0;
+  let hi = tables.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (tables[mid]!.to < from) lo = mid + 1;
+    else hi = mid;
+  }
+  const start = lo;
+  hi = tables.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (tables[mid]!.from <= to) lo = mid + 1;
+    else hi = mid;
+  }
+  return { start, end: lo };
+}
+
 /**
- * Compute a canonical key of active owned-block indices matching `kindFilter` in O(log N)
- * so selection-only moves outside rich blocks skip full DecorationSet rebuilds completely.
+ * Compute a canonical key and active spans for owned-block indices matching `kindFilter` in O(log N)
+ * so selection-only moves and incremental edits only touch blocks whose active state changed.
  */
-export function computeActiveBlockKey(
+export function computeActiveBlocks(
   state: EditorState,
   index: PreviewIndex,
   kindFilter: (kind: OwnedBlock['kind']) => boolean,
-): string {
+): { key: string; spans: Span[] } {
   const untouched = state.field(initialCaretUntouchedField, false) ?? false;
   if (
     untouched &&
     state.selection.ranges.length === 1 &&
     state.selection.main.empty
   ) {
-    return '';
+    return { key: '', spans: [] };
   }
 
   let key = '';
+  const spans: Span[] = [];
   const seen = new Set<number>();
   for (const range of state.selection.ranges) {
     const { start, end } = findOverlappingBlockRange(index.blocks, range.from, range.to);
@@ -530,9 +556,22 @@ export function computeActiveBlockKey(
       }
       seen.add(i);
       key += key ? `,${i}` : `${i}`;
+      spans.push({ from: block.from, to: block.to });
     }
   }
-  return key;
+  return { key, spans };
+}
+
+/**
+ * Compute a canonical key of active owned-block indices matching `kindFilter` in O(log N)
+ * so selection-only moves outside rich blocks skip full DecorationSet rebuilds completely.
+ */
+export function computeActiveBlockKey(
+  state: EditorState,
+  index: PreviewIndex,
+  kindFilter: (kind: OwnedBlock['kind']) => boolean,
+): string {
+  return computeActiveBlocks(state, index, kindFilter).key;
 }
 
 function hasDerailedFrontmatterTree(tree: Tree, bodyStart: number): boolean {
@@ -869,10 +908,70 @@ export function buildPreviewIndex(state: EditorState, prevRebuilds = 0, prevIncr
     bodyTreeOffset: treeOffset,
     rebuilds: prevRebuilds + 1,
     incrementalUpdates: prevIncremental,
+    lastDirtyWindow: null,
   };
 }
 
 const STRUCTURAL_CHANGE_RE = /(?:```|~~~|<!--|-->|%%|\]:|^---[ \t]*$)/m;
+
+function shiftOwnedBlockFast(block: OwnedBlock, charDelta: number, lineDelta: number): OwnedBlock {
+  if (charDelta === 0 && lineDelta === 0) return block;
+  const from = block.from + charDelta;
+  const to = block.to + charDelta;
+  switch (block.kind) {
+    case 'frontmatter':
+      return { ...block, from, to, bodyStart: block.bodyStart + charDelta };
+    case 'callout':
+      return {
+        ...block,
+        from,
+        to,
+        markerFrom: block.markerFrom + charDelta,
+        markerTo: block.markerTo + charDelta,
+        titleFrom: block.titleFrom + charDelta,
+        titleTo: block.titleTo + charDelta,
+      };
+    case 'mermaid':
+      return { ...block, from, to, codeFrom: block.codeFrom + charDelta, codeTo: block.codeTo + charDelta };
+    case 'codeBlock':
+      return { ...block, from, to, codeFrom: block.codeFrom + charDelta, codeTo: block.codeTo + charDelta };
+    case 'table':
+      return {
+        kind: 'table',
+        from,
+        to,
+        table: {
+          ...block.table,
+          from,
+          to,
+          startLine: block.table.startLine + lineDelta,
+          endLine: block.table.endLine + lineDelta,
+        },
+      };
+    case 'horizontalRule':
+      return { kind: 'horizontalRule', from, to };
+    case 'imageEmbed':
+      return { ...block, from, to };
+  }
+}
+
+function findOverlappingSpanRange(spans: readonly Span[], from: number, to: number): { start: number; end: number } {
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (spans[mid]!.to < from) lo = mid + 1;
+    else hi = mid;
+  }
+  const start = lo;
+  hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (spans[mid]!.from <= to) lo = mid + 1;
+    else hi = mid;
+  }
+  return { start, end: lo };
+}
 
 function mapOwnedBlock(block: OwnedBlock, changes: ChangeDesc, doc: Text): OwnedBlock {
   const from = changes.mapPos(block.from, 1);
@@ -940,8 +1039,11 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
   if (doc.lines < 80 || prev.bodyTree) return null;
 
   const fmEnd = prev.frontmatter ? prev.frontmatter.bodyStart : (tr.startState.doc.line(1).to + 1);
+  let dirtyFromA = tr.startState.doc.length;
+  let dirtyToA = 0;
   let dirtyFrom = doc.length;
   let dirtyTo = 0;
+  let changeCount = 0;
   let structural = false;
 
   tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
@@ -956,11 +1058,18 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
       structural = true;
       return;
     }
+    changeCount += 1;
+    if (fromA < dirtyFromA) dirtyFromA = fromA;
+    if (toA > dirtyToA) dirtyToA = toA;
     if (fromB < dirtyFrom) dirtyFrom = fromB;
     if (toB > dirtyTo) dirtyTo = toB;
   });
 
   if (structural || dirtyFrom > dirtyTo) return null;
+
+  const charDelta = doc.length - tr.startState.doc.length;
+  const lineDelta = doc.lines - tr.startState.doc.lines;
+  const singleContiguous = changeCount === 1;
 
   // Expand window outward to blank-line container boundaries around the edit.
   const bodyStart = prev.frontmatter ? prev.frontmatter.bodyStart : 0;
@@ -976,11 +1085,17 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
   let winFrom = Math.max(bodyStart, doc.line(startLine).from);
   let winTo = doc.line(endLine).to;
 
-  // Expand window until no mapped previous block or excluded range straddles `[winFrom, winTo]`.
+  // Expand window using O(log N) binary search until no mapped previous block or excluded range straddles `[winFrom, winTo]`.
+  const prevDocLen = tr.startState.doc.length;
+  const invChanges = tr.changes.invert(tr.startState.doc);
   let changed = true;
   while (changed) {
     changed = false;
-    for (const b of prev.blocks) {
+    const oldFrom = Math.max(0, Math.min(prevDocLen, invChanges.mapPos(winFrom, -1)));
+    const oldTo = Math.max(0, Math.min(prevDocLen, invChanges.mapPos(winTo, 1)));
+    const bRange = findOverlappingBlockRange(prev.blocks, oldFrom, oldTo);
+    for (let i = bRange.start; i < bRange.end; i += 1) {
+      const b = prev.blocks[i]!;
       if (b.kind === 'frontmatter') continue;
       const mFrom = tr.changes.mapPos(b.from, 1);
       const mTo = tr.changes.mapPos(b.to, -1);
@@ -995,7 +1110,9 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
         }
       }
     }
-    for (const ex of prev.excludedRanges) {
+    const exRange = findOverlappingSpanRange(prev.excludedRanges, oldFrom, oldTo);
+    for (let i = exRange.start; i < exRange.end; i += 1) {
+      const ex = prev.excludedRanges[i]!;
       if (prev.frontmatter && ex.to <= prev.frontmatter.to) continue;
       const mFrom = tr.changes.mapPos(ex.from, 1);
       const mTo = tr.changes.mapPos(ex.to, -1);
@@ -1016,11 +1133,26 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
   winFrom = Math.max(bodyStart, doc.lineAt(winFrom).from);
   winTo = doc.lineAt(Math.min(doc.length, winTo)).to;
 
-  // Check if any structural token exists on the boundary lines (safety net).
-  const tree = syntaxTree(state);
-  if (tree.length < winTo) return null;
+  // Use CM's incremental syntaxTree when it already covers `winTo`; otherwise parse ONLY `[winFrom, winTo]`
+  // (a stabilized blank-line container window, typically <1 KB) so edits past the lazily parsed prefix stay O(1)!
+  const cmTree = syntaxTree(state);
+  let activeWinTree: Tree;
+  let winTreeOffset: number;
+  let winIterFrom: number;
+  let winIterTo: number;
+  if (cmTree.length >= winTo) {
+    activeWinTree = cmTree;
+    winTreeOffset = 0;
+    winIterFrom = winFrom;
+    winIterTo = winTo;
+  } else {
+    activeWinTree = bodyReparseLanguage.parser.parse(doc.sliceString(winFrom, winTo));
+    winTreeOffset = winFrom;
+    winIterFrom = 0;
+    winIterTo = activeWinTree.length;
+  }
 
-  // Re-classify ONLY `[winFrom, winTo]` using CM's incremental syntaxTree.
+  // Re-classify ONLY `[winFrom, winTo]`.
   const winExcluded: Span[] = [];
   const winCallouts: CalloutBlock[] = [];
   const winMermaids: MermaidBlock[] = [];
@@ -1029,26 +1161,27 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
   const winEmbeds: ImageEmbedBlock[] = [];
   const winCommentOnly: Span[] = [];
 
-  tree.iterate({
-    from: winFrom,
-    to: winTo,
+  activeWinTree.iterate({
+    from: winIterFrom,
+    to: winIterTo,
     enter(node) {
       if (node.name === 'Document') return;
-      if (node.from < winFrom || node.to > winTo) {
-        // Container straddling window unexpectedly -> let caller fall back cleanly if needed.
+      const from = node.from + winTreeOffset;
+      const to = node.to + winTreeOffset;
+      if (from < winFrom || to > winTo) {
         if (node.name === 'Blockquote' || node.name === 'FencedCode' || node.name === 'CodeBlock' || node.name === 'CommentBlock') {
           return false;
         }
         return;
       }
-      const { from, to, name } = node;
+      const { name } = node;
       if (name === 'CommentBlock' || name === 'Comment') {
         winExcluded.push({ from, to });
         winCommentOnly.push({ from, to });
         return false;
       }
       if (name === 'Blockquote') {
-        const callout = detectCallout(doc, node.node, 0);
+        const callout = detectCallout(doc, node.node, winTreeOffset);
         if (callout) {
           winCallouts.push(callout);
           return false;
@@ -1058,10 +1191,10 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
       if (name === 'FencedCode') {
         winExcluded.push({ from, to });
         const info = node.node.getChild('CodeInfo');
-        const lang = info ? doc.sliceString(info.from, info.to).trim() : '';
+        const lang = info ? doc.sliceString(info.from + winTreeOffset, info.to + winTreeOffset).trim() : '';
         const textNode = node.node.getChild('CodeText');
-        const codeFrom = textNode ? textNode.from : from;
-        const codeTo = textNode ? textNode.to : from;
+        const codeFrom = textNode ? textNode.from + winTreeOffset : from;
+        const codeTo = textNode ? textNode.to + winTreeOffset : from;
         if (lang && isMermaidLanguage(lang)) {
           winMermaids.push({
             kind: 'mermaid',
@@ -1089,18 +1222,22 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
         const first = node.node.firstChild;
         if (first && first.name === 'WikiEmbed' && !first.nextSibling) {
           const paraText = doc.sliceString(from, to).trim();
-          const embedText = doc.sliceString(first.from, first.to);
+          const embedFrom = first.from + winTreeOffset;
+          const embedTo = first.to + winTreeOffset;
+          const embedText = doc.sliceString(embedFrom, embedTo);
           if (paraText === embedText) {
-            winEmbeds.push({ kind: 'imageEmbed', from, to, syntax: 'wiki', rawInner: doc.sliceString(first.from + 3, first.to - 2) });
+            winEmbeds.push({ kind: 'imageEmbed', from, to, syntax: 'wiki', rawInner: doc.sliceString(embedFrom + 3, embedTo - 2) });
           }
         } else if (first && first.name === 'Image' && !first.nextSibling) {
           const paraText = doc.sliceString(from, to).trim();
-          const imgText = doc.sliceString(first.from, first.to);
+          const imgFrom = first.from + winTreeOffset;
+          const imgTo = first.to + winTreeOffset;
+          const imgText = doc.sliceString(imgFrom, imgTo);
           if (paraText === imgText) {
             const urlNode = first.getChild('URL');
-            const url = urlNode ? doc.sliceString(urlNode.from, urlNode.to) : '';
+            const url = urlNode ? doc.sliceString(urlNode.from + winTreeOffset, urlNode.to + winTreeOffset) : '';
             const closeBracket = first.getChildren('LinkMark')[1];
-            const alt = closeBracket ? doc.sliceString(first.from + 2, closeBracket.from) : '';
+            const alt = closeBracket ? doc.sliceString(imgFrom + 2, closeBracket.from + winTreeOffset) : '';
             winEmbeds.push({ kind: 'imageEmbed', from, to, syntax: 'markdown', rawInner: imgText, alt, url });
           }
         }
@@ -1126,7 +1263,8 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
   for (const c of winCodeBlocks) claimWin(c);
 
   const winLineOffset = doc.lineAt(winFrom).number - 1;
-  const winTablesRaw = findGfmTables(doc.sliceString(winFrom, winTo), { allowFrontmatter: false });
+  const winText = doc.sliceString(winFrom, winTo);
+  const winTablesRaw = winText.includes('|') ? findGfmTables(winText, { allowFrontmatter: false }) : [];
   const winTables: GfmTable[] = [];
   for (const t of winTablesRaw) {
     const shifted: GfmTable = {
@@ -1144,37 +1282,56 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
   for (const img of winEmbeds) claimWin(img);
   winOwned.sort((a, b) => a.from - b.from || a.to - b.to);
 
-  // Splice mapped prefix + window + mapped suffix.
+  // Splice untouched prefix (zero alloc!) + window + shifted suffix (no `doc.lineAt`!).
   const nextBlocks: OwnedBlock[] = [];
   const nextTables: GfmTable[] = [];
   let winInserted = false;
-  for (const b of prev.blocks) {
-    const mapped = mapOwnedBlock(b, tr.changes, doc);
+  for (let i = 0; i < prev.blocks.length; i += 1) {
+    const b = prev.blocks[i]!;
+    let mapped: OwnedBlock;
+    if (b.to < dirtyFromA) {
+      mapped = b;
+    } else if (singleContiguous && b.from > dirtyToA) {
+      mapped = shiftOwnedBlockFast(b, charDelta, lineDelta);
+    } else {
+      mapped = mapOwnedBlock(b, tr.changes, doc);
+    }
     if (mapped.kind !== 'frontmatter' && mapped.to >= winFrom && mapped.from <= winTo) {
       if (!winInserted) {
-        nextBlocks.push(...winOwned);
-        nextTables.push(...winTables);
+        for (const w of winOwned) nextBlocks.push(w);
+        for (const t of winTables) nextTables.push(t);
         winInserted = true;
       }
       continue;
     }
     if (!winInserted && mapped.from > winTo) {
-      nextBlocks.push(...winOwned);
-      nextTables.push(...winTables);
+      for (const w of winOwned) nextBlocks.push(w);
+      for (const t of winTables) nextTables.push(t);
       winInserted = true;
     }
     nextBlocks.push(mapped);
     if (mapped.kind === 'table') nextTables.push(mapped.table);
   }
   if (!winInserted) {
-    nextBlocks.push(...winOwned);
-    nextTables.push(...winTables);
+    for (const w of winOwned) nextBlocks.push(w);
+    for (const t of winTables) nextTables.push(t);
   }
 
   const nextExcluded: Span[] = [];
-  for (const ex of prev.excludedRanges) {
-    const mFrom = tr.changes.mapPos(ex.from, 1);
-    const mTo = tr.changes.mapPos(ex.to, -1);
+  for (let i = 0; i < prev.excludedRanges.length; i += 1) {
+    const ex = prev.excludedRanges[i]!;
+    let mFrom: number;
+    let mTo: number;
+    if (ex.to < dirtyFromA) {
+      mFrom = ex.from;
+      mTo = ex.to;
+    } else if (singleContiguous && ex.from > dirtyToA) {
+      mFrom = ex.from + charDelta;
+      mTo = ex.to + charDelta;
+    } else {
+      mFrom = tr.changes.mapPos(ex.from, 1);
+      mTo = tr.changes.mapPos(ex.to, -1);
+    }
     if (prev.frontmatter && ex.to <= prev.frontmatter.to) {
       nextExcluded.push({ from: mFrom, to: mTo });
       continue;
@@ -1182,14 +1339,15 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
     if (mTo >= winFrom && mFrom <= winTo) continue;
     nextExcluded.push({ from: mFrom, to: mTo });
   }
-  nextExcluded.push(...winExcluded);
+  for (const ex of winExcluded) nextExcluded.push(ex);
 
   return {
     ...prev,
     blocks: nextBlocks,
     tables: nextTables,
-    excludedRanges: mergeSpans(nextExcluded),
+    excludedRanges: winExcluded.length > 0 ? mergeSpans(nextExcluded) : nextExcluded,
     incrementalUpdates: prev.incrementalUpdates + 1,
+    lastDirtyWindow: { from: winFrom, to: winTo },
   };
 }
 
