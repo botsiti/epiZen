@@ -122,16 +122,19 @@ export const Sidebar = memo(function Sidebar(props: Props) {
   }, [drag.over, reveal]);
   const habitsOff = plugins?.habits === false;
   const periodicOff = plugins?.periodic === false;
-  const visibleTree = useMemo(() => tree.filter((node) => {
-    if (node.kind !== 'folder' || revealedFile?.startsWith(`${node.path}/`)) return true;
-    if (node.path === 'Habits') return habitsOff;
-    if (node.path === 'Templates') return periodicOff;
-    return true;
-  }), [tree, revealedFile, habitsOff, periodicOff]);
+  const visibleTree = useMemo(() => {
+    if (navActive) return EMPTY_TREE;
+    return tree.filter((node) => {
+      if (node.kind !== 'folder' || revealedFile?.startsWith(`${node.path}/`)) return true;
+      if (node.path === 'Habits') return habitsOff;
+      if (node.path === 'Templates') return periodicOff;
+      return true;
+    });
+  }, [navActive, tree, revealedFile, habitsOff, periodicOff]);
   const hasCreateFolder = Boolean(onCreateFolder);
   const flatRows = useMemo(
-    () => flattenVisibleTree(visibleTree, isFolderOpen, creating?.parent, Boolean(creating && hasCreateFolder)),
-    [visibleTree, isFolderOpen, creating, hasCreateFolder],
+    () => (navActive ? EMPTY_FLAT_ROWS : flattenVisibleTree(visibleTree, isFolderOpen, creating?.parent, Boolean(creating && hasCreateFolder))),
+    [navActive, visibleTree, isFolderOpen, creating, hasCreateFolder],
   );
   const virtualized = flatRows.length > VIRTUAL_TREE_THRESHOLD;
   const [treeWindow, setTreeWindow] = useState<{ start: number; end: number }>({ start: 0, end: 60 });
@@ -369,11 +372,13 @@ export const Sidebar = memo(function Sidebar(props: Props) {
     window.addEventListener('pointercancel', onCancel);
   }, [nav]);
 
-  const destinations: PluginDestination[] = [
-    ['calendar', onCalendar], ['library', onLibrary], ['quests', onQuests],
-    ...(onHabits ? [['habits', onHabits] as const] : []), ['statistics', onStatistics], ['graph', onGraph],
-  ];
-  const visibleDestinations = destinations.filter(([id]) => props.plugins?.[id] !== false && (props.pluginDisplay?.[id].placement ?? 'left') === 'left');
+  const visibleDestinations = useMemo<PluginDestination[]>(() => {
+    const destinations: PluginDestination[] = [
+      ['calendar', onCalendar], ['library', onLibrary], ['quests', onQuests],
+      ...(onHabits ? [['habits', onHabits] as const] : []), ['statistics', onStatistics], ['graph', onGraph],
+    ];
+    return destinations.filter(([id]) => plugins?.[id] !== false && (props.pluginDisplay?.[id].placement ?? 'left') === 'left');
+  }, [onCalendar, onLibrary, onQuests, onHabits, onStatistics, onGraph, plugins, props.pluginDisplay]);
 
   if (nav && nav.effectiveMode !== 'classic') {
     return (
@@ -628,6 +633,8 @@ function TreeItems({ nodes, depth, selected, isOpen, toggle, onOpenNote, onNoteM
 }
 
 const VIRTUAL_TREE_THRESHOLD = 80;
+const EMPTY_TREE: TreeNode[] = [];
+const EMPTY_FLAT_ROWS: FlatTreeRow[] = [];
 const TREE_ROW_HEIGHT = 30;
 const TREE_OVERSCAN = 12;
 

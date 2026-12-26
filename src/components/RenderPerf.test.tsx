@@ -1,4 +1,4 @@
-import { Profiler, useCallback, useState } from 'react';
+import { Profiler, useCallback, useMemo, useRef, useState } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -8,6 +8,11 @@ import { setSummary } from '../lib/edits';
 import { builtInPeriodicText } from '../lib/periodic';
 import { NoteMarkdown } from './NoteMarkdown';
 import { NoteView } from './NoteView';
+import { fireEvent } from '@testing-library/react';
+import { linkResolver } from '../lib/links';
+import { buildTree, countFolders, countTreeFolders } from '../lib/tree';
+import { Calendar } from './Calendar';
+import { HoverNoteHost, type HoverNoteHostHandle } from './hover/HoverNoteHost';
 import { Sidebar } from './Sidebar';
 import { DEFAULT_NAVIGATOR_PREFERENCES } from '../lib/navigator/preferences';
 import type { NoteNavMeta, VaultFile } from '../lib/api';
@@ -311,4 +316,224 @@ it('mounts at most 32 NoteCard DOM nodes while browsing 10,000 notes in Notebook
   const mountedCards = screen.getAllByTestId('nav-note-card');
   expect(mountedCards.length).toBeGreaterThan(0);
   expect(mountedCards.length).toBeLessThanOrEqual(32);
+});
+
+it('causes 0 wasted NotebookNavigator and NoteView re-renders across hover open/close, Calendar month navigation, and unrelated App state updates', async () => {
+  const count = 2_000;
+  const baseMs = Date.UTC(2026, 11, 26, 12, 0, 0);
+  const files: VaultFile[] = [];
+  const navMeta = new Map<string, NoteNavMeta>();
+  const texts = new Map<string, string>();
+  for (let i = 0; i < count; i += 1) {
+    const path = `Notes/Note-${i}.md`;
+    const ms = baseMs - i * 60_000;
+    files.push({ path, kind: 'note', created: ms, modified: ms, size: 80 });
+    navMeta.set(path, {
+      path,
+      modified: ms,
+      size: 80,
+      excerpt: `Excerpt for note ${i}`,
+      tags: ['scale'],
+      fmTagCount: 1,
+      props: [],
+      tasksTotal: 0,
+      tasksOpen: 0,
+    });
+    if (i < 5) texts.set(path, `# Note ${i}\n\nBody text ${i}.\n`);
+  }
+  vi.mocked(readNote).mockImplementation((path) => Promise.resolve(texts.get(path) ?? '# Fallback'));
+
+  let harnessRenders = 0;
+  let sidebarCommits = 0;
+  let sidebarActualMs = 0;
+  let noteViewCommits = 0;
+  let noteViewActualMs = 0;
+  let hostCommits = 0;
+  const noop = () => undefined;
+  const noopAsync = () => Promise.resolve(undefined);
+  const alwaysClosed = () => false;
+  const emptyTree = [] as ReturnType<typeof buildTree>;
+  const emptyTargets = [] as never[];
+  const recentFiles: readonly string[] = [];
+  const folders = ['Notes'];
+  const prefs = { ...DEFAULT_NAVIGATOR_PREFERENCES, mode: 'dual' as const, calendarDockedOpen: true };
+  const resolveLink = linkResolver(files);
+  const calendarHas = () => false;
+  const recoveryFor = () => undefined;
+
+  function AppLikeHarness() {
+    harnessRenders += 1;
+    const [unrelatedTick, setUnrelatedTick] = useState(0);
+    const hoverRef = useRef<HoverNoteHostHandle>(null);
+
+    const calendarEl = useMemo(
+      () => (
+        <Calendar
+          has={calendarHas}
+          onOpen={noop}
+          onOpenCalendar={noop}
+        />
+      ),
+      [],
+    );
+
+    const navigatorProps = useMemo(
+      () => ({
+        files,
+        folders,
+        navMeta,
+        recentFiles,
+        todayIso: '2026-12-26',
+        timeZone: 'UTC',
+        resolveLink,
+        prefs,
+        effectiveMode: 'dual' as const,
+        onChangePrefs: noop,
+        onChangeMode: noop,
+        onResizeSidebar: noop,
+        onResetSidebarWidth: noop,
+        onNudgeSidebarWidth: noop,
+      }),
+      [],
+    );
+
+    return (
+      <div>
+        <button type="button" data-testid="unrelated-bump" onClick={() => setUnrelatedTick((n) => n + 1)}>
+          Tick {unrelatedTick}
+        </button>
+        <button type="button" data-testid="trigger-hover-peek" data-hover-note="Notes/Note-1.md" onClick={() => hoverRef.current?.openFromKeyboard()}>
+          Peek Note 1
+        </button>
+        <button type="button" data-testid="close-hover-peek" onClick={() => void hoverRef.current?.closeAll({ restoreFocus: false })}>
+          Close Peek
+        </button>
+        <Profiler id="sidebar-nav" onRender={(_id, _phase, actualDuration) => { sidebarCommits += 1; sidebarActualMs += actualDuration; }}>
+          <Sidebar
+            vaultName="Scale Vault"
+            tree={emptyTree}
+            isFolderOpen={alwaysClosed}
+            onToggleFolder={noop}
+            onCollapseFolders={noop}
+            onOpenNote={noop}
+            onHome={noop}
+            onNewNote={noop}
+            onOpenFolder={noop}
+            onSettings={noop}
+            onGraph={noop}
+            onCalendar={noop}
+            onLibrary={noop}
+            onQuests={noop}
+            onHabits={noop}
+            onStatistics={noop}
+            onNoteMenu={noop}
+            calendar={calendarEl}
+            navigator={navigatorProps}
+          />
+        </Profiler>
+        <Profiler id="note-view" onRender={(_id, _phase, actualDuration) => { noteViewCommits += 1; noteViewActualMs += actualDuration; }}>
+          <NoteView
+            path="Notes/Note-0.md"
+            known={texts.get('Notes/Note-0.md')}
+            files={files}
+            texts={texts}
+            editing={false}
+            onEditingChange={noop}
+            onRename={noop}
+            onSaved={noop}
+            onUnsaved={noop}
+            linkTargets={emptyTargets}
+            onOpenLink={noop}
+            onOpenNote={noop}
+            onOpenPeriod={noop}
+            onQuestToggle={noop}
+            onQuestProgress={noop}
+            onQuestChange={noopAsync}
+            onStartTimer={noop}
+            onTaskChanged={noop}
+            onDeleteDailyTask={noopAsync}
+          />
+        </Profiler>
+        <Profiler id="hover-host" onRender={() => { hostCommits += 1; }}>
+          <HoverNoteHost
+            ref={hoverRef}
+            enabled
+            vaultRoot="/vault"
+            files={files}
+            frontNote="Notes/Note-0.md"
+            resolveVaultLink={resolveLink}
+            texts={texts}
+            linkTargets={emptyTargets}
+            recoveryTabIdForPath={recoveryFor}
+            onFocusRecoveryTab={noop}
+            onSaved={noop}
+            onUnsaved={noop}
+            onOpenLink={noop}
+            onPromote={noop}
+            onOpenImage={noop}
+          />
+        </Profiler>
+      </div>
+    );
+  }
+
+  expect((Sidebar as unknown as { $$typeof?: symbol }).$$typeof).toBe(Symbol.for('react.memo'));
+  expect((NoteView as unknown as { $$typeof?: symbol }).$$typeof).toBe(Symbol.for('react.memo'));
+  expect((Calendar as unknown as { $$typeof?: symbol }).$$typeof).toBe(Symbol.for('react.memo'));
+  expect((HoverNoteHost as unknown as { $$typeof?: symbol }).$$typeof).toBe(Symbol.for('react.memo'));
+
+  render(<AppLikeHarness />);
+  await waitFor(() => expect(screen.getByTestId('note')).toHaveTextContent('Body text 0.'));
+
+  // 1. 10 unrelated parent state updates -> 100% React.memo bailout on Sidebar/NotebookNavigator and NoteView!
+  const sbMsBefore = sidebarActualMs;
+  const nvMsBefore = noteViewActualMs;
+  for (let i = 0; i < 10; i += 1) {
+    fireEvent.click(screen.getByTestId('unrelated-bump'));
+  }
+  expect(screen.getByTestId('unrelated-bump')).toHaveTextContent('Tick 10');
+  expect(sidebarActualMs - sbMsBefore).toBeLessThan(process.env.CI ? 5 : 1);
+  expect(noteViewActualMs - nvMsBefore).toBeLessThan(process.env.CI ? 5 : 1);
+
+  const harnessAfterTicks = harnessRenders;
+  const nvBase = noteViewCommits;
+  const hostBase = hostCommits;
+
+  // 2. Clicking < / > in Calendar navigates months locally -> updates ONLY docked Calendar, 0 re-renders of parent/NoteView!
+  const beforeMonth = screen.getByTestId('calendar-month').textContent;
+  fireEvent.click(screen.getByTestId('calendar-prev'));
+  fireEvent.click(screen.getByTestId('calendar-prev'));
+  fireEvent.click(screen.getByTestId('calendar-next'));
+  expect(screen.getByTestId('calendar-month').textContent).not.toBe(beforeMonth);
+  expect(harnessRenders).toBe(harnessAfterTicks);
+  expect(noteViewCommits).toBe(nvBase);
+  const sbAfterCalendar = sidebarCommits;
+
+  // 3. Opening and closing HoverNotePopover via HoverNoteHost -> re-renders ONLY HoverNoteHost, 0 re-renders of parent/Sidebar/NoteView!
+  const trigger = screen.getByTestId('trigger-hover-peek');
+  trigger.focus();
+  fireEvent.click(trigger);
+  await waitFor(() => expect(document.querySelector('[data-hover-popover-depth]')).toBeTruthy());
+  expect(hostCommits).toBeGreaterThan(hostBase);
+  expect(harnessRenders).toBe(harnessAfterTicks);
+  expect(sidebarCommits).toBe(sbAfterCalendar);
+  expect(noteViewCommits).toBe(nvBase);
+
+  fireEvent.click(screen.getByTestId('close-hover-peek'));
+  await waitFor(() => expect(document.querySelector('[data-hover-popover-depth]')).toBeNull());
+  expect(harnessRenders).toBe(harnessAfterTicks);
+  expect(sidebarCommits).toBe(sbAfterCalendar);
+  expect(noteViewCommits).toBe(nvBase);
+
+  // 4. countTreeFolders matches countFolders(buildTree(...)) identically so hidden classic buildTree can be skipped safely.
+  const folderFiles: VaultFile[] = [
+    { path: 'A/B/One.md', kind: 'note' },
+    { path: 'A/OnlyImg/pic.png', kind: 'image' },
+    { path: 'Root.md', kind: 'note' },
+  ];
+  const emptyFolders = ['A/B', 'A/OnlyImg', 'Empty/Nested'];
+  expect(countTreeFolders(folderFiles, emptyFolders)).toBe(countFolders(buildTree(folderFiles, emptyFolders)));
+  expect(countTreeFolders(folderFiles, emptyFolders, 'A/OnlyImg/pic.png')).toBe(
+    countFolders(buildTree(folderFiles, emptyFolders, 'A/OnlyImg/pic.png')),
+  );
 });
