@@ -11,7 +11,9 @@ import type { CalendarEvent, CalendarEventChange } from '../../lib/api';
 import { allDayOn, calendarFor, parseTaskUrl, planText, planTimes, plansOn, taskUrl, type PlanBlock, type TaskLink } from '../../lib/plans';
 import { rollup, type DayEntry } from '../../lib/rollup';
 import { calendarDay, calendarDayStart, calendarQueryRange, systemCalendarZone } from '../../lib/calendarZone';
+import { allowMacCalendars, calendarAccessActionLabel, isBlockedCalendarAccess } from '../../lib/calendarPermission';
 import { CalendarSources } from './CalendarSources';
+import { reason } from './useNoteWriter';
 import { CalendarZonePicker } from './CalendarZonePicker';
 import { useNow } from './useNow';
 import { DEFAULT_HOURS, shownHours, type Hours } from '../../lib/schedule';
@@ -74,6 +76,10 @@ interface Props {
   onChooseCalendar: (category: string, calendar: string) => void;
   /** Why the last change didn't reach its note, if it didn't. */
   warning?: string;
+  permissionDismissed?: boolean;
+  hidePermissionBanner?: boolean;
+  onDismissPermission?: () => void;
+  onClearPermissionDismissed?: () => void;
 }
 
 type Mode = 'week' | 'day';
@@ -104,7 +110,7 @@ function occurrenceDay(event: CalendarEvent, zone: string) {
  * Calendar, never minutes in the note. The note's time blocks aren't drawn: they are the timer's
  * record, and the minutes are what counts.
  */
-export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled: configuredTimer = true, periodicEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, planCalendars, onChooseCalendar, warning }: Props) {
+export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled: configuredTimer = true, periodicEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, planCalendars, onChooseCalendar, warning, permissionDismissed, hidePermissionBanner = false, onDismissPermission, onClearPermissionDismissed }: Props) {
   const timerEnabled = periodicEnabled && configuredTimer;
   const toneOf = useTaskColor();
   const display = usePluginDisplay('calendar');
@@ -125,6 +131,8 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
   }
   useEffect(() => { if (focusDate?.token === seenFocus && focusDate !== undefined) onFocusDate?.(); }, [focusDate, seenFocus, onFocusDate]);
   const [sources, setSources] = useState<HTMLElement>();
+  const [localPermissionDismissed, setLocalPermissionDismissed] = useState(false);
+  const [requestingAccess, setRequestingAccess] = useState(false);
   const [details, setDetails] = useState<{ panel: 'activity' | 'start' | 'end'; trigger: HTMLElement }>();
   const [early, setEarly] = useState(false);
   const [late, setLate] = useState(false);
@@ -463,7 +471,7 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
         {timerEnabled && <TimerCard timeZone={zone} timer={timer} tasks={todayTasks} categories={categories} key={todayKey} onStart={(choice) => onStartTimer(now, choice)} />}
       </div>
 
-      {sources && <CalendarSources trigger={sources} onClose={() => setSources(undefined)} onChange={plans.refresh} onManageCategories={sources.closest('form') ? undefined : onManageCategories} />}
+      {sources && <CalendarSources trigger={sources} onClose={() => setSources(undefined)} onChange={plans.refresh} onManageCategories={sources.closest('form') ? undefined : onManageCategories} onClearPermissionDismissed={() => { setLocalPermissionDismissed(false); onClearPermissionDismissed?.(); }} />}
       {details?.panel === 'activity' && <CalendarActivity mode={mode} title={title} totals={summary} events={plans.access ? events : undefined}
         returnFocus={details.trigger} onClose={() => setDetails(undefined)} onOpenWeek={weekPath && onOpenLinkedNote ? () => onOpenLinkedNote(weekPath) : undefined} />}
       {details && details.panel !== 'activity' && onSaveDayHours && <CalendarDayHours value={dayHours} focus={details.panel}
@@ -471,6 +479,44 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
           await onSaveDayHours(next);
           setEarly(false); setLate(false);
         }} />}
+
+      {isBlockedCalendarAccess(plans.access) && !(permissionDismissed ?? localPermissionDismissed) && !hidePermissionBanner && (
+        <div className="cal-permission-bar" role="status" data-testid="cal-permission-bar">
+          <span>Calendar access is off.</span>
+          <button
+            type="button"
+            className="nav-chip is-action"
+            disabled={requestingAccess}
+            onClick={() => void (async () => {
+              if (requestingAccess) return;
+              setRequestingAccess(true);
+              setLocalPermissionDismissed(false);
+              onClearPermissionDismissed?.();
+              try {
+                await allowMacCalendars(plans.access);
+                plans.refresh();
+              } catch (err) {
+                setTimeError(reason(err));
+              } finally {
+                setRequestingAccess(false);
+              }
+            })()}
+          >
+            {calendarAccessActionLabel(plans.access)}
+          </button>
+          <button
+            type="button"
+            className="quiet-chip"
+            disabled={requestingAccess}
+            onClick={() => {
+              if (onDismissPermission) onDismissPermission();
+              else setLocalPermissionDismissed(true);
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className={periodicEnabled && single ? 'cal-main is-day' : 'cal-main'}>
         <TimeGrid

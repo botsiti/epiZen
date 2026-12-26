@@ -21,7 +21,14 @@ import type { TimerApi } from './useTimer';
 // Apple Calendar, in memory: two calendars and the events made in the test.
 const disconnected = new Set<string>();
 const calendar = vi.hoisted(() => {
-  const state: { offline: boolean; access: CalendarAccess; calendars: CalendarInfo[]; events: CalendarEvent[] } = {
+  const state: {
+    offline: boolean;
+    access: CalendarAccess;
+    calendars: CalendarInfo[];
+    events: CalendarEvent[];
+    requestAccess: ReturnType<typeof vi.fn<() => Promise<CalendarAccess>>>;
+    openSettings: ReturnType<typeof vi.fn<(accounts?: boolean) => Promise<void>>>;
+  } = {
     offline: false,
     access: 'allowed',
     calendars: [
@@ -31,6 +38,8 @@ const calendar = vi.hoisted(() => {
       { id: 'holidays', title: 'Holidays', color: '#e0707f', writable: false, default: false },
     ],
     events: [],
+    requestAccess: vi.fn<() => Promise<CalendarAccess>>(),
+    openSettings: vi.fn<(accounts?: boolean) => Promise<void>>(),
   };
   return state;
 });
@@ -47,7 +56,8 @@ vi.mock(import('../../lib/api'), async (original) => ({
     else disconnected.add(id);
     return Promise.resolve();
   },
-  requestCalendarAccess: () => Promise.resolve((calendar.access = 'allowed')),
+  requestCalendarAccess: () => calendar.requestAccess(),
+  openCalendarSettings: (accounts?: boolean) => calendar.openSettings(accounts),
   listCalendars: (localOnly = false) => Promise.resolve(localOnly ? [{ id: 'epizen:personal', title: 'Personal', source: 'Epizen', color: '#8fbcaa', writable: true, default: false }] : calendar.calendars.filter((c) => !disconnected.has(c.id))),
   calendarCatalog: () => Promise.resolve(calendar.calendars),
   calendarEvents: (from: number, to: number, localOnly = false) => calendar.offline && !localOnly
@@ -79,6 +89,8 @@ beforeEach(() => {
   calendar.access = 'allowed';
   calendar.offline = false;
   calendar.events = [];
+  calendar.requestAccess.mockReset().mockImplementation(() => Promise.resolve((calendar.access = 'allowed')));
+  calendar.openSettings.mockReset().mockResolvedValue(undefined);
 });
 
 // A day of last week, so it is never today.
@@ -323,8 +335,32 @@ describe('the calendar', () => {
     await waitFor(() => expect(calendar.events[0]?.calendar).toBe('epizen:personal'));
     expect(calendar.access).toBe('unknown');
     await userEvent.click(screen.getByTestId('cal-sources'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Choose Mac calendars…' }));
+    await userEvent.click(await within(screen.getByRole('dialog', { name: 'Calendars' })).findByRole('button', { name: 'Allow calendars' }));
     await waitFor(() => expect(calendar.access).toBe('allowed'));
+  });
+
+  it('shows a quiet inline permission bar when calendar access is off and supports dismiss and denied settings flow', async () => {
+    calendar.access = 'unknown';
+    const { column } = setup();
+    const bar = await screen.findByTestId('cal-permission-bar');
+    expect(bar).toHaveTextContent('Calendar access is off.');
+    expect(within(bar).getByRole('button', { name: 'Allow calendars' })).toBeInTheDocument();
+    await userEvent.click(within(bar).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByTestId('cal-permission-bar')).not.toBeInTheDocument();
+
+    // Denied state opens System Settings directly (never calling requestCalendarAccess) and auto-refreshes on focus.
+    calendar.access = 'denied';
+    calendar.events = [{ id: 'synced', calendar: 'home', title: 'Team review', start: at(DAY, 10 * 60), end: at(DAY, 11 * 60), allDay: false, writable: true }];
+    await userEvent.click(screen.getByTestId('cal-sources'));
+    const sourcesDialog = screen.getByRole('dialog', { name: 'Calendars' });
+    await userEvent.click(await within(sourcesDialog).findByRole('button', { name: 'Open Calendar Settings' }));
+    expect(calendar.openSettings).toHaveBeenCalledWith(false);
+    expect(calendar.requestAccess).not.toHaveBeenCalled();
+
+    calendar.access = 'allowed';
+    fireEvent.focus(window);
+    expect(await within(column).findByTestId('cal-plan')).toHaveTextContent('Team review');
+    expect(screen.queryByTestId('cal-permission-bar')).not.toBeInTheDocument();
   });
 
   it('shows events that finish syncing after connecting, and removes them on disconnect', async () => {

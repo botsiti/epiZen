@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
-import { listCalendars, type CalendarInfo } from '../../lib/api';
+import { useCallback, useEffect, useState } from 'react';
+import { calendarAccess, listCalendars, type CalendarAccess, type CalendarInfo } from '../../lib/api';
+import { allowMacCalendars, calendarAccessActionLabel, isBlockedCalendarAccess } from '../../lib/calendarPermission';
 import { calendarOnlySource, type DailyCalendarImport, type ImportCalendar } from '../../lib/dailyCalendarImport';
 import { LOCAL_CALENDAR } from '../../lib/calendarSources';
 import { textIdentity } from '../../lib/text';
+import { useCalendarChanges } from '../calendar/useCalendarChanges';
 import { useTaskColor } from '../CategoryColors';
 import { Select } from '../Select';
 import './calendarImportPreferences.css';
@@ -10,24 +12,54 @@ import './calendarImportPreferences.css';
 export function CalendarImportPreferences({ value, categories, onChange }: {
   value: DailyCalendarImport; categories: string[]; onChange: (value: DailyCalendarImport) => void;
 }) {
+  const [access, setAccess] = useState<CalendarAccess>();
   const [calendars, setCalendars] = useState<CalendarInfo[]>();
   const [problem, setProblem] = useState<string>();
+  const [requestingAccess, setRequestingAccess] = useState(false);
   const [revision, setRevision] = useState(0);
   const color = useTaskColor();
+  const reload = useCallback(() => setRevision((i) => i + 1), []);
+  useCalendarChanges(reload);
   useEffect(() => {
     let current = true;
-    const refresh = () => setRevision((i) => i + 1);
-    void listCalendars().then((items) => { if (current) { setCalendars(items); setProblem(undefined); } },
-      (error: unknown) => { if (current) setProblem(String(error)); });
-    window.addEventListener('focus', refresh);
-    return () => { current = false; window.removeEventListener('focus', refresh); };
+    void Promise.all([calendarAccess().catch(() => undefined), listCalendars()]).then(
+      ([permission, items]) => {
+        if (current) {
+          setAccess(permission);
+          setCalendars(items);
+          setProblem(undefined);
+        }
+      },
+      (error: unknown) => { if (current) setProblem(String(error)); },
+    );
+    return () => { current = false; };
   }, [revision]);
+  const permissionBlocked = isBlockedCalendarAccess(access);
+  const handleAllowCalendars = async () => {
+    if (requestingAccess) return;
+    setRequestingAccess(true);
+    try {
+      const result = await allowMacCalendars(access);
+      setAccess(result.access);
+      setRevision((i) => i + 1);
+    } catch (error) {
+      setProblem(String(error));
+    } finally {
+      setRequestingAccess(false);
+    }
+  };
   const choose = (rule: ImportCalendar) =>
     onChange({ ...value, calendars: [...value.calendars.filter((c) => c.id !== rule.id), rule] });
   const remove = (id: string) => onChange({ ...value, calendars: value.calendars.filter((c) => c.id !== id) });
   return <section className="daily-calendar-import" aria-label="Daily note tasks">
     <h3>Daily note tasks</h3>
     <p>Import events as tasks when a daily note is created. Choose Calendar only to keep scheduled blocks out of daily notes.</p>
+    {permissionBlocked && <div className="import-permission-notice" role="status" data-testid="import-permission-notice">
+      <span>Calendar access is off in macOS.</span>
+      <button type="button" className="nav-chip is-action" disabled={requestingAccess} onClick={() => void handleAllowCalendars()}>
+        {calendarAccessActionLabel(access)}
+      </button>
+    </div>}
     {problem ? <div role="status">Calendars couldn’t be loaded. <button type="button" className="quiet-button" onClick={() => setRevision((i) => i + 1)}>Retry</button></div>
       : !calendars ? <p role="status">Loading calendars…</p> : !calendars.length && <p>No connected calendars.</p>}
     {calendars?.map((calendar) => {
@@ -63,7 +95,9 @@ export function CalendarImportPreferences({ value, categories, onChange }: {
       </div>;
     })}
     {calendars && value.calendars.filter((rule) => !calendars.some((c) => c.id === rule.id)).map((rule) =>
-      <div key={rule.id} className="import-source-toggle"><span>{rule.name || 'Unavailable calendar'}</span><button className="quiet-button" type="button" onClick={() => remove(rule.id)}>Remove</button></div>)}
+      permissionBlocked && rule.id !== LOCAL_CALENDAR
+        ? <div key={rule.id} className="import-source-toggle import-source-waiting"><span>{rule.name || 'Mac calendar'}</span><small>Waiting for macOS calendar access</small></div>
+        : <div key={rule.id} className="import-source-toggle"><span>{rule.name || 'Unavailable calendar'}</span><button className="quiet-button" type="button" onClick={() => remove(rule.id)}>Remove</button></div>)}
     <details className="import-exclusions calendar-only-categories">
       <summary>Calendar-only categories <span>{value.calendarOnlyCategories?.length || 'None'}</span></summary>
       <p>Plans in these categories stay in Calendar. Existing tasks in these categories are hidden from daily task lists.</p>

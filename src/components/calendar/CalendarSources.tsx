@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { calendarAccess, calendarCatalog, connectCalendar, listCalendars, openCalendarSettings, requestCalendarAccess, type CalendarAccess, type CalendarInfo } from '../../lib/api';
+import { calendarAccess, calendarCatalog, connectCalendar, listCalendars, openCalendarSettings, type CalendarAccess, type CalendarInfo } from '../../lib/api';
+import { allowMacCalendars, calendarAccessActionLabel } from '../../lib/calendarPermission';
 import { LOCAL_CALENDAR } from '../../lib/calendarSources';
 import { CalendarDialog } from './CalendarDetails';
 import { useCalendarChanges } from './useCalendarChanges';
@@ -11,8 +12,12 @@ interface Sources {
   enabled: Set<string>;
 }
 
-export function CalendarSources({ trigger, onClose, onChange, onManageCategories }: {
-  trigger: HTMLElement; onClose: () => void; onChange: () => void; onManageCategories?: () => void;
+export function CalendarSources({ trigger, onClose, onChange, onManageCategories, onClearPermissionDismissed }: {
+  trigger: HTMLElement;
+  onClose: () => void;
+  onChange: () => void;
+  onManageCategories?: () => void;
+  onClearPermissionDismissed?: () => void;
 }) {
   const [sources, setSources] = useState<Sources>();
   const [error, setError] = useState<string>();
@@ -57,10 +62,10 @@ export function CalendarSources({ trigger, onClose, onChange, onManageCategories
     {!sources && !error && <p role="status">Loading calendars…</p>}
     {sources && sources.access !== 'allowed' && <button type="button" className="nav-chip is-action" disabled={busy}
       onClick={() => void apply(async () => {
-        const permission = await requestCalendarAccess();
-        if (sources.access === 'denied' && permission === 'denied') await openCalendarSettings();
+        onClearPermissionDismissed?.();
+        await allowMacCalendars(sources.access);
       })}>
-      {sources.access === 'denied' ? 'Allow access in System Settings…' : 'Choose Mac calendars…'}
+      {calendarAccessActionLabel(sources.access)}
     </button>}
     {sources?.access === 'allowed' && !accounts.size && <p>No account calendars available.</p>}
     {Array.from(accounts, ([id, calendars]) => <fieldset className="cal-source-group" key={id} disabled={busy}>

@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
-import type { CalendarEvent, NoteEdit, Settings } from './lib/api';
+import type { CalendarAccess, CalendarEvent, NoteEdit, Settings } from './lib/api';
 import { builtInPeriodicText, DEFAULT_PERIODIC } from './lib/periodic';
 import { newHabit } from './lib/habits';
 import { encodeSnapshotFrame } from './lib/snapshotFrame';
@@ -15,7 +15,15 @@ const previous = '2026-11-25.md';
 const target = 'Calendar/2026/days 2026/26.11.2026.md';
 const command = (key: string, shiftKey = false) => fireEvent.keyDown(window, { key, metaKey: true, shiftKey });
 
-function workspace(extraNotes: [string, string][] = [], focus = false, calendar?: { events: () => CalendarEvent[] }, calendarTimeZone?: string, language = false, autoCreateDaily?: boolean) {
+interface CalendarMock {
+  events: () => CalendarEvent[];
+  access?: () => CalendarAccess;
+  requestAccess?: () => CalendarAccess;
+  openSettings?: (accounts?: boolean) => void;
+  dailyCalendarImport?: { calendars: { id: string; name: string; category: string | null; recurringOnly?: boolean }[]; excluded: string[] };
+}
+
+function workspace(extraNotes: [string, string][] = [], focus = false, calendar?: CalendarMock, calendarTimeZone?: string, language = false, autoCreateDaily?: boolean) {
   const notes = new Map([
     [previous, builtInPeriodicText('day', new Date(2026, 10, 25)) + 'Searchable journal passage.\n'],
     ['Notes/Projects/Idea.md', 'A distinct line from the notebook.'],
@@ -25,7 +33,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
     const habit = newHabit(name!, '2026-01-01', id!);
     notes.set(habit.path, habit.text);
   }
-  const settings: Settings = { calendarTimeZone, leftSidebarOpen: false, vaults: { [root]: { complete: true, periodic: DEFAULT_PERIODIC, ...(autoCreateDaily !== undefined ? { autoCreateDaily } : {}), recognition: { preferred: { 'day:2026-11-25': previous } }, plugins: { language, periodic: true, habits: true, cbt: true, timer: focus || !!calendarTimeZone, calendar: !!calendar } } } };
+  const settings: Settings = { calendarTimeZone, leftSidebarOpen: false, vaults: { [root]: { complete: true, periodic: DEFAULT_PERIODIC, ...(autoCreateDaily !== undefined ? { autoCreateDaily } : {}), ...(calendar?.dailyCalendarImport ? { dailyCalendarImport: calendar.dailyCalendarImport } : {}), recognition: { preferred: { 'day:2026-11-25': previous } }, plugins: { language, periodic: true, habits: true, cbt: true, timer: focus || !!calendarTimeZone, calendar: !!calendar } } } };
   if (focus) {
     const now = Date.now();
     settings.timer = { prefs: { mode: 'stopwatch', minutes: 25, rest: 367 }, pending: [], session: {
@@ -58,6 +66,9 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
       case 'list_files': return [...notes.keys()].map((path) => ({ path, kind: 'note' }));
       case 'read_all_notes': return [...notes].map(([path, text]) => ({ path, text }));
       case 'list_folders': return ['Notes', 'Notes/Projects'];
+      case 'calendar_access': return calendar?.access ? calendar.access() : 'allowed';
+      case 'calendar_request_access': return calendar?.requestAccess ? calendar.requestAccess() : 'allowed';
+      case 'calendar_open_settings': calendar?.openSettings?.((args as { accounts?: boolean }).accounts); return;
       case 'calendar_list': return [{ id: 'sport', source: 'Apple', title: 'Sport', writable: false, color: '#66aa77', default: false }];
       case 'calendar_import_events': {
         expect((args as { calendarIds: string[] }).calendarIds).toEqual(['sport']);
@@ -647,4 +658,97 @@ it('creates only the new current day after multi-day sleep on wake and retries t
   } finally {
     vi.useRealTimers();
   }
+});
+
+
+it('shows one-click Allow calendars when access is unknown, imports today tasks on grant, and clears the banner', async () => {
+  const start = +new Date(2026, 10, 26, 10);
+  let status: CalendarAccess = 'unknown';
+  const requestAccess = vi.fn<() => CalendarAccess>(() => {
+    status = 'allowed';
+    return status;
+  });
+  const openSettings = vi.fn();
+  const events = vi.fn<() => CalendarEvent[]>(() => {
+    if (status !== 'allowed') throw new Error('Allow calendar access in macOS or change the daily-note calendar selection.');
+    return [{ id: 'weekly', calendar: 'sport', title: 'sport', notes: 'Morning swim', start, end: start + 3600000, recurring: true, allDay: false, writable: false }];
+  });
+  const { notes, user } = workspace([], false, {
+    events,
+    access: () => status,
+    requestAccess,
+    openSettings,
+    dailyCalendarImport: { calendars: [{ id: 'sport', name: 'Apple · Sport', category: 'sport' }], excluded: [] },
+  }, undefined, false, false);
+  await screen.findByTestId('markdown-home');
+  command('f', true);
+  await user.type(await screen.findByRole('searchbox', { name: 'Search in all files' }), 'content:"Searchable journal passage"{Enter}');
+  await waitFor(() => expect(screen.getByTestId('periodic')).toHaveAttribute('data-path', previous));
+  await user.click(screen.getByTestId('nav-next'));
+  await waitFor(() => expect(screen.getByTestId('periodic')).toHaveAttribute('data-path', target));
+
+  const banner = await screen.findByTestId('calendar-import-banner');
+  expect(banner).toHaveTextContent('Allow calendar access to show your calendars and import today’s tasks.');
+  expect(banner).not.toHaveTextContent('daily-note calendar selection');
+  expect(screen.queryByRole('button', { name: 'Retry import' })).not.toBeInTheDocument();
+
+  await user.click(within(banner).getByRole('button', { name: 'Allow calendars' }));
+  expect(requestAccess).toHaveBeenCalledOnce();
+  expect(openSettings).not.toHaveBeenCalled();
+  await waitFor(() => expect(notes.get(target)).toContain('- [ ] #daily/sport — Morning swim'));
+  await waitFor(() => expect(screen.queryByTestId('calendar-import-banner')).not.toBeInTheDocument());
+});
+
+it('opens Calendar Settings when denied, auto-imports on window focus, and persists permission dismissal across days', async () => {
+  const start = +new Date(2026, 10, 26, 10);
+  let status: CalendarAccess = 'denied';
+  const requestAccess = vi.fn<() => CalendarAccess>(() => status);
+  const openSettings = vi.fn();
+  const events = vi.fn<() => CalendarEvent[]>(() => {
+    if (status !== 'allowed') throw new Error('Allow calendar access in macOS or change the daily-note calendar selection.');
+    return [{ id: 'weekly', calendar: 'sport', title: 'sport', notes: 'Evening run', start, end: start + 3600000, recurring: true, allDay: false, writable: false }];
+  });
+  const { notes, settings, user } = workspace([], false, {
+    events,
+    access: () => status,
+    requestAccess,
+    openSettings,
+    dailyCalendarImport: { calendars: [{ id: 'sport', name: 'Apple · Sport', category: 'sport' }], excluded: [] },
+  }, undefined, false, false);
+  await screen.findByTestId('markdown-home');
+  command('f', true);
+  await user.type(await screen.findByRole('searchbox', { name: 'Search in all files' }), 'content:"Searchable journal passage"{Enter}');
+  await waitFor(() => expect(screen.getByTestId('periodic')).toHaveAttribute('data-path', previous));
+  await user.click(screen.getByTestId('nav-next'));
+  await waitFor(() => expect(screen.getByTestId('periodic')).toHaveAttribute('data-path', target));
+
+  const banner = await screen.findByTestId('calendar-import-banner');
+  expect(banner).toHaveTextContent('Calendar access is off in macOS.');
+  await user.click(within(banner).getByRole('button', { name: 'Open Calendar Settings' }));
+  expect(openSettings).toHaveBeenCalledWith(false);
+  expect(requestAccess).not.toHaveBeenCalled();
+
+  // Dismiss persists across subsequent daily notes.
+  await user.click(within(banner).getByRole('button', { name: 'Dismiss' }));
+  await waitFor(() => expect(screen.queryByTestId('calendar-import-banner')).not.toBeInTheDocument());
+  await waitFor(() => expect(settings.calendarPermissionDismissed).toBe(true));
+
+  await user.click(screen.getByTestId('nav-next'));
+  const nextPath = target.replace('26.11.', '27.11.');
+  await waitFor(() => expect(screen.getByTestId('periodic')).toHaveAttribute('data-path', nextPath));
+  expect(screen.queryByTestId('calendar-import-banner')).not.toBeInTheDocument();
+
+  // Once macOS access flips to allowed and the user refocuses, dismissal clears and tasks auto-import.
+  const nextStart = +new Date(2026, 10, 27, 10);
+  events.mockImplementation(() => {
+    if (status !== 'allowed') throw new Error('Allow calendar access in macOS or change the daily-note calendar selection.');
+    return [{ id: 'weekly-next', calendar: 'sport', title: 'sport', notes: 'Evening run', start: nextStart, end: nextStart + 3600000, recurring: true, allDay: false, writable: false }];
+  });
+  status = 'allowed';
+  act(() => {
+    window.dispatchEvent(new Event('focus'));
+  });
+  await waitFor(() => expect(notes.get(nextPath)).toContain('- [ ] #daily/sport — Evening run'));
+  await waitFor(() => expect(settings.calendarPermissionDismissed).toBe(false));
+  expect(screen.queryByTestId('calendar-import-banner')).not.toBeInTheDocument();
 });
