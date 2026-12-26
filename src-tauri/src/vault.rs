@@ -7,8 +7,8 @@
 //! over it whole and only while the note still holds what the app read. Deleting a note moves
 //! it to a unique hidden trash folder, with the same expected-content check.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -442,6 +442,22 @@ impl Vault {
             .map(|(file, real, _)| (file.path, real))
             .collect();
         Ok(read_verified_note_entries(&targets))
+    }
+
+    /// Reads Markdown notes in `walked` (excluding `exclude`) in a single parallel disk pass,
+    /// invoking `extract` on each read body while it is hot in CPU cache so cold startup never
+    /// walks or reads the vault twice.
+    pub(crate) fn read_notes_and_extract_from_walked<T: Send>(
+        walked: &[(VaultFile, PathBuf, Option<FileStamp>)],
+        exclude: &HashSet<&str>,
+        extract: impl Fn(&VaultFile, &str, FileStamp) -> T + Sync,
+    ) -> (Vec<NoteText>, Vec<T>) {
+        let targets: Vec<(&VaultFile, &PathBuf, Option<FileStamp>)> = walked
+            .iter()
+            .filter(|(file, _, _)| file.kind == FileKind::Note && !exclude.contains(file.path.as_str()))
+            .map(|(file, real, stamp)| (file, real, *stamp))
+            .collect();
+        read_and_extract_chunked(&targets, &extract)
     }
 
     pub fn snapshot(&self) -> Result<VaultSnapshot, VaultError> {
@@ -1073,7 +1089,7 @@ impl Vault {
             Err(VaultError::NotFound(_)) => return Ok(false),
             Err(err) => return Err(err),
         };
-        let mut file = open_no_follow_read(&real)?;
+        let (mut file, _) = open_no_follow_read(&real)?;
         let mut hasher = Sha256::new();
         let mut buf = [0u8; 64 * 1024];
         loop {
@@ -1223,15 +1239,16 @@ impl Vault {
     }
 
     /// Walks the canonical vault root without following symlinks, retaining each file's verified
-    /// real path so callers can open notes directly with `O_NOFOLLOW_ANY`. Top-level subdirectories
-    /// are walked in parallel across a bounded worker pool for large vaults.
+    /// real path and `FileStamp` so callers can open notes directly with `O_NOFOLLOW_ANY`.
+    /// Uses a work-stealing directory queue across bounded workers and parallelizes large flat
+    /// directories so every vault shape scales cleanly across cores.
     pub(crate) fn walk_with_paths(
         &self,
         collect_folders: bool,
     ) -> Result<WalkedEntries, VaultError> {
-        let mut files = Vec::new();
+        let mut root_raw_files: Vec<(String, FileKind, PathBuf, fs::DirEntry)> = Vec::new();
         let mut folders = Vec::new();
-        let mut subdirs: Vec<(PathBuf, String)> = Vec::new();
+        let mut subdirs: VecDeque<(PathBuf, String)> = VecDeque::new();
 
         for entry in fs::read_dir(&self.root)? {
             let Ok(entry) = entry else { continue };
@@ -1248,66 +1265,149 @@ impl Vault {
                 if collect_folders {
                     folders.push(name.clone());
                 }
-                subdirs.push((path, name));
+                subdirs.push_back((path, name));
             } else if file_type.is_file()
                 && let Some(kind) = kind_of(&path)
             {
-                let (file, stamp) = file_entry_from_dir(name, kind, &entry);
-                files.push((file, path, stamp));
+                root_raw_files.push((name, kind, path, entry));
             }
         }
 
-        let workers = if subdirs.len() < 2 {
-            1
-        } else {
-            std::thread::available_parallelism()
-                .map_or(1, usize::from)
-                .min(6)
-                .min(subdirs.len())
-        };
+        let max_workers = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(6);
 
-        if workers == 1 {
+        let mut files = stat_dir_entries_parallel(root_raw_files, max_workers);
+
+        if subdirs.is_empty() {
+            return Ok((files, folders));
+        }
+
+        if max_workers <= 1 {
             let mut folder_opt = if collect_folders { Some(&mut folders) } else { None };
-            for (dir, prefix) in subdirs {
+            while let Some((dir, prefix)) = subdirs.pop_front() {
                 let _ = walk_subdir(&dir, &prefix, &mut files, folder_opt.as_deref_mut());
             }
             return Ok((files, folders));
         }
 
-        let chunk_size = subdirs.len().div_ceil(workers);
+        // Work-stealing directory queue: workers push discovered child subdirs back into the queue
+        // so deep, uneven, or single-parent folder trees stay balanced across all cores.
+        let shared = (
+            Mutex::new((subdirs, 0usize)),
+            Condvar::new(),
+        );
+        let workers = max_workers;
+
         std::thread::scope(|scope| {
-            let mut jobs = Vec::with_capacity(workers);
-            for chunk in subdirs.chunks(chunk_size) {
+            let shared_ref = &shared;
+            let mut handles = Vec::with_capacity(workers);
+            for _ in 0..workers {
                 let handle = std::thread::Builder::new().spawn_scoped(scope, move || {
-                    let mut local_files = Vec::new();
-                    let mut local_folders = Vec::new();
-                    let mut folder_opt = if collect_folders { Some(&mut local_folders) } else { None };
-                    for (dir, prefix) in chunk {
-                        let _ = walk_subdir(dir, prefix, &mut local_files, folder_opt.as_deref_mut());
+                    let mut local_files: Vec<(VaultFile, PathBuf, Option<FileStamp>)> = Vec::new();
+                    let mut local_folders: Vec<String> = Vec::new();
+                    let mut local_raw: Vec<(String, FileKind, PathBuf, fs::DirEntry)> = Vec::new();
+                    loop {
+                        let work = {
+                            let (lock, cvar) = shared_ref;
+                            let mut state = lock.lock().unwrap_or_else(|p| p.into_inner());
+                            loop {
+                                if let Some(item) = state.0.pop_front() {
+                                    state.1 += 1;
+                                    break Some(item);
+                                }
+                                if state.1 == 0 {
+                                    cvar.notify_all();
+                                    break None;
+                                }
+                                state = cvar.wait(state).unwrap_or_else(|p| p.into_inner());
+                            }
+                        };
+                        let Some((dir, prefix)) = work else {
+                            break;
+                        };
+                        if let Ok(rd) = fs::read_dir(&dir) {
+                            let mut discovered_dirs: Vec<(PathBuf, String)> = Vec::new();
+                            local_raw.clear();
+                            for entry in rd {
+                                let Ok(entry) = entry else { continue };
+                                let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                                    continue;
+                                };
+                                if name.starts_with('.') {
+                                    continue;
+                                }
+                                let Ok(file_type) = entry.file_type() else { continue };
+                                let path = entry.path();
+                                let mut relative = String::with_capacity(prefix.len() + 1 + name.len());
+                                relative.push_str(&prefix);
+                                relative.push('/');
+                                relative.push_str(&name);
+                                if file_type.is_dir() {
+                                    if collect_folders {
+                                        local_folders.push(relative.clone());
+                                    }
+                                    discovered_dirs.push((path, relative));
+                                } else if file_type.is_file()
+                                    && let Some(kind) = kind_of(&path)
+                                {
+                                    local_raw.push((relative, kind, path, entry));
+                                }
+                            }
+                            if !discovered_dirs.is_empty() {
+                                let (lock, cvar) = shared_ref;
+                                let mut state = lock.lock().unwrap_or_else(|p| p.into_inner());
+                                for item in discovered_dirs {
+                                    state.0.push_back(item);
+                                }
+                                cvar.notify_all();
+                            }
+                            if local_raw.len() >= 256 {
+                                let drained = std::mem::take(&mut local_raw);
+                                local_files.extend(stat_dir_entries_parallel(drained, max_workers));
+                            } else {
+                                for (relative, kind, path, entry) in local_raw.drain(..) {
+                                    let (file, stamp) = file_entry_from_dir(relative, kind, &entry);
+                                    local_files.push((file, path, stamp));
+                                }
+                            }
+                        }
+                        {
+                            let (lock, cvar) = shared_ref;
+                            let mut state = lock.lock().unwrap_or_else(|p| p.into_inner());
+                            state.1 -= 1;
+                            if state.1 == 0 && state.0.is_empty() {
+                                cvar.notify_all();
+                            }
+                        }
                     }
                     (local_files, local_folders)
                 });
-                jobs.push((chunk, handle));
+                if let Ok(h) = handle {
+                    handles.push(h);
+                }
+            }
+            // If every worker failed to spawn, finish inline on the calling thread.
+            if handles.is_empty() {
+                let (lock, _) = shared_ref;
+                let remaining: Vec<_> = lock.lock().unwrap_or_else(|p| p.into_inner()).0.drain(..).collect();
+                let mut folder_opt = if collect_folders { Some(&mut folders) } else { None };
+                for (dir, prefix) in remaining {
+                    let _ = walk_subdir(&dir, &prefix, &mut files, folder_opt.as_deref_mut());
+                }
+                return Ok((files, folders));
             }
             let mut worker_panicked = false;
-            for (chunk, job) in jobs {
-                match job {
-                    Ok(worker) => match worker.join() {
-                        Ok((mut local_files, mut local_folders)) => {
-                            files.append(&mut local_files);
-                            if collect_folders {
-                                folders.append(&mut local_folders);
-                            }
+            for h in handles {
+                match h.join() {
+                    Ok((mut local_files, mut local_folders)) => {
+                        files.append(&mut local_files);
+                        if collect_folders {
+                            folders.append(&mut local_folders);
                         }
-                        Err(_) => {
-                            worker_panicked = true;
-                        }
-                    },
+                    }
                     Err(_) => {
-                        let mut folder_opt = if collect_folders { Some(&mut folders) } else { None };
-                        for (dir, prefix) in chunk {
-                            let _ = walk_subdir(dir, prefix, &mut files, folder_opt.as_deref_mut());
-                        }
+                        worker_panicked = true;
                     }
                 }
             }
@@ -1754,6 +1854,7 @@ fn system_time_to_stamp(t: std::time::SystemTime) -> (i64, u32) {
 pub(crate) type WalkedEntries = (Vec<(VaultFile, PathBuf, Option<FileStamp>)>, Vec<String>);
 
 pub const SNAPSHOT_FRAME_MAGIC: &[u8; 4] = b"EZB1";
+pub const SNAPSHOT_FRAME_MAGIC_V2: &[u8; 4] = b"EZB2";
 
 /// Compact length-prefixed binary framing for bulk snapshot/note transfers over Tauri IPC:
 /// `[4B magic "EZB1"][u32 meta_len][meta_json][u32 note_count]([u32 path_len][path_utf8][u32 text_len][text_utf8])*`
@@ -1774,6 +1875,92 @@ pub fn encode_snapshot_frame(meta_json: &[u8], notes: &[NoteText]) -> Vec<u8> {
         out.extend_from_slice(note.text.as_bytes());
     }
     out
+}
+
+/// Binary snapshot frame v2 carrying raw `EZN1` nav-index bytes alongside `meta_json` and `notes`,
+/// eliminating JSON serialization/deserialization of thousands of `NoteNavMeta` entries:
+/// `[4B magic "EZB2"][u32 meta_len][meta_json][u32 nav_len][nav_ezn1_bytes][u32 note_count]([u32 path_len][path_utf8][u32 text_len][text_utf8])*`
+pub fn encode_snapshot_frame_v2(meta_json: &[u8], nav_ezn1: &[u8], notes: &[NoteText]) -> Vec<u8> {
+    let notes_bytes: usize = notes
+        .iter()
+        .map(|n| 8 + n.path.len() + n.text.len())
+        .sum();
+    let mut out = Vec::with_capacity(
+        4 + 4 + meta_json.len() + 4 + nav_ezn1.len() + 4 + notes_bytes,
+    );
+    out.extend_from_slice(SNAPSHOT_FRAME_MAGIC_V2);
+    out.extend_from_slice(&(meta_json.len() as u32).to_le_bytes());
+    out.extend_from_slice(meta_json);
+    out.extend_from_slice(&(nav_ezn1.len() as u32).to_le_bytes());
+    out.extend_from_slice(nav_ezn1);
+    out.extend_from_slice(&(notes.len() as u32).to_le_bytes());
+    for note in notes {
+        out.extend_from_slice(&(note.path.len() as u32).to_le_bytes());
+        out.extend_from_slice(note.path.as_bytes());
+        out.extend_from_slice(&(note.text.len() as u32).to_le_bytes());
+        out.extend_from_slice(note.text.as_bytes());
+    }
+    out
+}
+
+fn stat_dir_entries_parallel(
+    raw: Vec<(String, FileKind, PathBuf, fs::DirEntry)>,
+    max_workers: usize,
+) -> Vec<(VaultFile, PathBuf, Option<FileStamp>)> {
+    if raw.len() < 256 || max_workers <= 1 {
+        return raw
+            .into_iter()
+            .map(|(rel, kind, path, entry)| {
+                let (file, stamp) = file_entry_from_dir(rel, kind, &entry);
+                (file, path, stamp)
+            })
+            .collect();
+    }
+    let workers = max_workers.min(raw.len() / 128).max(1);
+    if workers <= 1 {
+        return raw
+            .into_iter()
+            .map(|(rel, kind, path, entry)| {
+                let (file, stamp) = file_entry_from_dir(rel, kind, &entry);
+                (file, path, stamp)
+            })
+            .collect();
+    }
+    let chunk_size = raw.len().div_ceil(workers);
+    let mut chunks: Vec<Vec<(String, FileKind, PathBuf, fs::DirEntry)>> = Vec::with_capacity(workers);
+    let mut iter = raw.into_iter();
+    loop {
+        let chunk: Vec<_> = iter.by_ref().take(chunk_size).collect();
+        if chunk.is_empty() {
+            break;
+        }
+        chunks.push(chunk);
+    }
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = chunks
+            .into_iter()
+            .map(|chunk| {
+                std::thread::Builder::new().spawn_scoped(scope, move || {
+                    chunk
+                        .into_iter()
+                        .map(|(rel, kind, path, entry)| {
+                            let (file, stamp) = file_entry_from_dir(rel, kind, &entry);
+                            (file, path, stamp)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut out = Vec::new();
+        for job in jobs {
+            if let Ok(handle) = job
+                && let Ok(part) = handle.join()
+            {
+                out.extend(part);
+            }
+        }
+        out
+    })
 }
 
 fn file_entry_from_dir(
@@ -1838,8 +2025,9 @@ fn walk_subdir(
     Ok(())
 }
 
-/// Opens a regular file without following any symlink along its path (`O_NOFOLLOW_ANY` on macOS).
-pub(crate) fn open_no_follow_read(path: &Path) -> io::Result<fs::File> {
+/// Opens a regular file without following any symlink along its path (`O_NOFOLLOW_ANY` on macOS),
+/// returning both the file handle and its `fstat` metadata so callers never pay a duplicate `fstat`.
+pub(crate) fn open_no_follow_read(path: &Path) -> io::Result<(fs::File, fs::Metadata)> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(target_os = "macos")]
@@ -1853,19 +2041,84 @@ pub(crate) fn open_no_follow_read(path: &Path) -> io::Result<fs::File> {
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let file = options.open(path)?;
-    if !file.metadata()?.is_file() {
+    let meta = file.metadata()?;
+    if !meta.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
     }
-    Ok(file)
+    Ok((file, meta))
 }
 
 pub(crate) fn read_verified_note(path: &Path) -> Option<String> {
+    read_verified_note_with_stamp(path).map(|(text, _)| text)
+}
+
+pub(crate) fn read_verified_note_with_stamp(path: &Path) -> Option<(String, FileStamp)> {
     use std::io::Read;
-    let mut file = open_no_follow_read(path).ok()?;
-    let capacity = file.metadata().ok().map_or(0, |m| m.len().min(64 * 1024 * 1024) as usize);
+    let (mut file, meta) = open_no_follow_read(path).ok()?;
+    let stamp = FileStamp::from_metadata(&meta);
+    let capacity = meta.len().min(64 * 1024 * 1024) as usize;
     let mut text = String::with_capacity(capacity);
     file.read_to_string(&mut text).ok()?;
-    Some(text)
+    Some((text, stamp))
+}
+
+fn read_and_extract_chunked<T: Send>(
+    targets: &[(&VaultFile, &PathBuf, Option<FileStamp>)],
+    extract: &(impl Fn(&VaultFile, &str, FileStamp) -> T + Sync),
+) -> (Vec<NoteText>, Vec<T>) {
+    let run_chunk = |chunk: &[(&VaultFile, &PathBuf, Option<FileStamp>)]| -> (Vec<NoteText>, Vec<T>) {
+        let mut notes = Vec::with_capacity(chunk.len());
+        let mut extracted = Vec::with_capacity(chunk.len());
+        for (file, real, walked_stamp) in chunk {
+            let Some((text, live_stamp)) = read_verified_note_with_stamp(real) else {
+                continue;
+            };
+            let stamp = walked_stamp.unwrap_or(live_stamp);
+            let meta = extract(file, &text, stamp);
+            notes.push(NoteText {
+                path: file.path.clone(),
+                text,
+            });
+            extracted.push(meta);
+        }
+        (notes, extracted)
+    };
+
+    let budget = (targets.len() / 64).min(8);
+    let workers = if budget < 2 {
+        1
+    } else {
+        std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(budget)
+    };
+    if workers == 1 {
+        return run_chunk(targets);
+    }
+
+    std::thread::scope(|scope| {
+        let chunk_size = targets.len().div_ceil(workers);
+        let jobs: Vec<_> = targets
+            .chunks(chunk_size)
+            .map(|chunk| {
+                (
+                    chunk,
+                    std::thread::Builder::new().spawn_scoped(scope, move || run_chunk(chunk)),
+                )
+            })
+            .collect();
+        let mut all_notes = Vec::with_capacity(targets.len());
+        let mut all_extracted = Vec::with_capacity(targets.len());
+        for (chunk, job) in jobs {
+            let (mut n, mut e) = match job {
+                Ok(handle) => handle.join().unwrap_or_else(|_| run_chunk(chunk)),
+                Err(_) => run_chunk(chunk),
+            };
+            all_notes.append(&mut n);
+            all_extracted.append(&mut e);
+        }
+        (all_notes, all_extracted)
+    })
 }
 
 fn read_verified_note_entries(entries: &[(String, PathBuf)]) -> Vec<NoteText> {

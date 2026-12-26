@@ -159,7 +159,7 @@ import {
   createNote,
   createFolder,
   bootstrapWorkspace,
-  readVaultNotesBinary,
+  readVaultHydrationBinary,
   readVaultSnapshot,
   trashNote,
   type NoteEdit,
@@ -430,9 +430,10 @@ export function App() {
       setFiles(found);
       setFileMeta(new Map());
       setNavMetaSeed(
-        bootstrapped?.navIndex
-          ? new Map(bootstrapped.navIndex.map((entry) => [entry.path, entry] as const))
-          : new Map(),
+        bootstrapped?.navIndexMap
+          ?? (bootstrapped?.navIndex
+            ? new Map(bootstrapped.navIndex.map((entry) => [entry.path, entry] as const))
+            : new Map()),
       );
       setFolders(directories);
       setTexts(new Map(read.map((note) => [note.path, note.text])));
@@ -453,14 +454,24 @@ export function App() {
       setStatus(next);
       performance.mark?.('epizen:first-paint');
 
-      // Phase B: hydrate remaining note bodies in the background without blocking first paint.
+      // Phase B: hydrate remaining note bodies (and cold-start nav index in the same single pass).
       if (!hydrated && next.state === 'open') {
         const root = next.root;
         const alreadyLoaded = read.map((note) => note.path);
-        void readVaultNotesBinary(root, alreadyLoaded)
-          .then((remaining) => {
+        void readVaultHydrationBinary(root, alreadyLoaded)
+          .then(({ notes: remaining, navIndexMap }) => {
             if (cancelled || snapshotGenRef.current !== loadGen) return;
             startTransition(() => {
+              if (navIndexMap && navIndexMap.size > 0) {
+                setNavMetaSeed((prev) => {
+                  if (prev.size === 0) return navIndexMap;
+                  const merged = new Map(prev);
+                  for (const [k, v] of navIndexMap) {
+                    if (!merged.has(k)) merged.set(k, v);
+                  }
+                  return merged;
+                });
+              }
               if (remaining.length) {
                 setTexts((prev) => {
                   let changed = false;

@@ -154,6 +154,7 @@ impl From<&VaultState> for VaultStatus {
 pub(crate) type SharedVault = Arc<RwLock<VaultState>>;
 pub(crate) type Shared<'a> = State<'a, SharedVault>;
 pub(crate) type SharedSettings<'a> = State<'a, Arc<Settings>>;
+type SharedNavCache<'a> = State<'a, Arc<RwLock<vault_index::NavIndexMemCache>>>;
 pub(crate) type SharedAssistant<'a> = State<'a, Arc<assistant::Assistant>>;
 
 pub(crate) const MAIN_WINDOW_LABEL: &str = "main";
@@ -331,8 +332,6 @@ struct BootstrapMeta {
     files: Vec<VaultFile>,
     folders: Vec<String>,
     hydrated: bool,
-    #[serde(rename = "navIndex", skip_serializing_if = "Vec::is_empty")]
-    nav_index: Vec<NoteNavMeta>,
 }
 
 fn active_tab_note_paths(settings: &Map<String, Value>, root: &str, max_paths: usize) -> Vec<String> {
@@ -372,26 +371,48 @@ fn active_tab_note_paths(settings: &Map<String, Value>, root: &str, max_paths: u
 async fn bootstrap_workspace(
     state: Shared<'_>,
     settings: SharedSettings<'_>,
+    nav_cache: SharedNavCache<'_>,
 ) -> Result<Response, String> {
     let state = Arc::clone(&*state);
     let settings = Arc::clone(&*settings);
+    let nav_cache = Arc::clone(&*nav_cache);
     run_blocking_result(move || {
         let saved = settings.load();
         let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
         let status = VaultStatus::from(&*guard);
-        let (files, folders, notes, hydrated, nav_index) = match guard.vault() {
+        let (files, folders, notes, hydrated, nav_ezn1) = match guard.vault() {
             Ok(vault) => {
                 let root = vault.root();
-                let (walked, mut folders) = vault.walk_with_paths(true).map_err(|err| err.to_string())?;
+                // Capture cache generation strictly BEFORE walking the filesystem so any concurrent
+                // incremental edit or deletion landing after the walk is guaranteed to survive merge.
+                let scan_start_gen = vault_index::current_generation(vault, &settings, &nav_cache);
+                let (mut walked, mut folders) = vault.walk_with_paths(true).map_err(|err| err.to_string())?;
+                walked.sort_by(|a, b| a.0.path.cmp(&b.0.path));
                 folders.sort();
-                let mut files: Vec<VaultFile> = walked.iter().map(|(file, _, _)| file.clone()).collect();
-                files.sort_by(|a, b| a.path.cmp(&b.path));
-                let nav_index = vault_index::build_or_load_nav_index(vault, &settings, &walked, false)
-                    .unwrap_or_default();
+                let files: Vec<VaultFile> = walked.iter().map(|(file, _, _)| file.clone()).collect();
                 let note_count = files.iter().filter(|f| f.kind == vault::FileKind::Note).count();
                 if note_count <= 64 {
-                    let notes = vault.read_notes_excluding(&std::collections::HashSet::new()).map_err(|err| err.to_string())?;
-                    (files, folders, notes, true, nav_index)
+                    // Single-pass read + nav-index extraction for small vaults (zero double read).
+                    let empty = std::collections::HashSet::new();
+                    let (notes, extracted) =
+                        Vault::read_notes_and_extract_from_walked(&walked, &empty, |file, text, stamp| {
+                            let meta = vault_index::extract_note_nav_meta(
+                                &file.path,
+                                text,
+                                file.modified.unwrap_or_else(|| stamp.modified_ms()),
+                                file.size.unwrap_or(stamp.size),
+                            );
+                            vault_index::CachedNavEntry { stamp, meta }
+                        });
+                    let ezn1 = vault_index::store_hydrated_nav_entries(
+                        vault,
+                        &settings,
+                        &nav_cache,
+                        extracted,
+                        scan_start_gen,
+                        false,
+                    );
+                    (files, folders, notes, true, Some(ezn1))
                 } else {
                     let active_paths = active_tab_note_paths(&saved, &root, 8);
                     let notes = if active_paths.is_empty() {
@@ -399,14 +420,27 @@ async fn bootstrap_workspace(
                     } else {
                         vault.read_notes_batch(&active_paths, &[], &[]).map_err(|err| err.to_string())?
                     };
-                    (files, folders, notes, false, nav_index)
+                    let nav_ezn1 = match vault_index::bootstrap_nav_index_ezn1(
+                        vault,
+                        &settings,
+                        &nav_cache,
+                        &walked,
+                        &notes,
+                        scan_start_gen,
+                        256,
+                    ) {
+                        Ok(vault_index::BootstrapNav::Ready(bytes)) => Some(bytes),
+                        _ => None,
+                    };
+                    (files, folders, notes, false, nav_ezn1)
                 }
             }
-            Err(_) => (Vec::new(), Vec::new(), Vec::new(), true, Vec::new()),
+            Err(_) => (Vec::new(), Vec::new(), Vec::new(), true, None),
         };
-        let meta = serde_json::to_vec(&BootstrapMeta { status, settings: saved, files, folders, hydrated, nav_index })
+        let meta = serde_json::to_vec(&BootstrapMeta { status, settings: saved, files, folders, hydrated })
             .map_err(|err| err.to_string())?;
-        Ok(Response::new(vault::encode_snapshot_frame(&meta, &notes)))
+        let nav_slice = nav_ezn1.as_deref().map_or(&[][..], Vec::as_slice);
+        Ok(Response::new(vault::encode_snapshot_frame_v2(&meta, nav_slice, &notes)))
     })
     .await
 }
@@ -416,15 +450,19 @@ async fn read_vault_nav_index(
     window: tauri::WebviewWindow,
     state: Shared<'_>,
     settings: SharedSettings<'_>,
+    nav_cache: SharedNavCache<'_>,
     root: String,
-) -> Result<Vec<NoteNavMeta>, String> {
+) -> Result<Response, String> {
     require_main_window(&window)?;
     let state = Arc::clone(&*state);
     let settings = Arc::clone(&*settings);
+    let nav_cache = Arc::clone(&*nav_cache);
     run_blocking_result(move || {
         let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
         let vault = guard.vault_for_note(Some(&root))?;
-        vault_index::read_vault_nav_index(vault, &settings).map_err(|err| err.to_string())
+        let ezn1 = vault_index::read_vault_nav_index_ezn1(vault, &settings, &nav_cache)
+            .map_err(|err| err.to_string())?;
+        Ok(Response::new((*ezn1).clone()))
     })
     .await
 }
@@ -434,6 +472,7 @@ async fn update_nav_index_entries(
     window: tauri::WebviewWindow,
     state: Shared<'_>,
     settings: SharedSettings<'_>,
+    nav_cache: SharedNavCache<'_>,
     root: String,
     upserts: Vec<NoteNavMeta>,
     removed: Option<Vec<String>>,
@@ -441,11 +480,19 @@ async fn update_nav_index_entries(
     require_main_window(&window)?;
     let state = Arc::clone(&*state);
     let settings = Arc::clone(&*settings);
+    let nav_cache = Arc::clone(&*nav_cache);
     run_blocking_result(move || {
         let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
         let vault = guard.vault_for_note(Some(&root))?;
-        vault_index::update_nav_index_entries(vault, &settings, upserts, removed.unwrap_or_default())
-            .map_err(|err| err.to_string())
+        vault_index::update_nav_index_entries_cached(
+            vault,
+            &settings,
+            &nav_cache,
+            upserts,
+            removed.unwrap_or_default(),
+            false,
+        )
+        .map_err(|err| err.to_string())
     })
     .await
 }
@@ -454,18 +501,25 @@ async fn update_nav_index_entries(
 async fn read_vault_notes_binary(
     window: tauri::WebviewWindow,
     state: Shared<'_>,
+    settings: SharedSettings<'_>,
+    nav_cache: SharedNavCache<'_>,
     root: String,
     exclude: Option<Vec<String>>,
 ) -> Result<Response, String> {
     require_main_window(&window)?;
     let state = Arc::clone(&*state);
+    let settings = Arc::clone(&*settings);
+    let nav_cache = Arc::clone(&*nav_cache);
     run_blocking_result(move || {
         let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
         let vault = guard.vault_for_note(Some(&root))?;
         let exclude_list = exclude.unwrap_or_default();
         let excluded: std::collections::HashSet<&str> = exclude_list.iter().map(String::as_str).collect();
-        let notes = vault.read_notes_excluding(&excluded).map_err(|err| err.to_string())?;
-        Ok(Response::new(vault::encode_snapshot_frame(b"{}", &notes)))
+        let (notes, nav_ezn1) =
+            vault_index::hydrate_notes_and_nav_ezn1(vault, &settings, &nav_cache, &excluded)
+                .map_err(|err| err.to_string())?;
+        let nav_slice = nav_ezn1.as_deref().map_or(&[][..], Vec::as_slice);
+        Ok(Response::new(vault::encode_snapshot_frame_v2(b"{}", nav_slice, &notes)))
     })
     .await
 }
@@ -1264,6 +1318,7 @@ pub fn run() {
                 None => app.path().app_cache_dir()?.join("thumbs"),
             };
             app.manage(media::MediaCache::new(thumbs_dir));
+            app.manage(Arc::new(RwLock::new(vault_index::NavIndexMemCache::default())));
             app.manage(Arc::new(RwLock::new(state)));
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             quick_entry::install(app.handle(), &settings, background);

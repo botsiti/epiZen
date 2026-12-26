@@ -4,7 +4,9 @@
 //! no traversal, no escaping symlinks, image extensions only). Generated thumbnails live
 //! strictly outside the vault under `~/Library/Caches/dev.epizen.desktop/thumbs/`.
 
-use crate::{SharedVault, Vault, VaultError};
+use crate::{SharedVault, VaultError};
+#[cfg(test)]
+use crate::Vault;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
@@ -39,11 +41,14 @@ unsafe extern "C" {
 type SingleflightResult = Option<(Vec<u8>, bool)>;
 type SingleflightSlot = Arc<(Mutex<Option<SingleflightResult>>, Condvar)>;
 
+const TOUCH_MTIME_INTERVAL_SECS: u64 = 3600;
+
 pub struct MediaCache {
     dir: PathBuf,
     writes: AtomicU64,
     pruning: Arc<AtomicBool>,
     inflight: Mutex<HashMap<String, SingleflightSlot>>,
+    outside_cache: Mutex<HashMap<String, bool>>,
     max_files: usize,
     max_bytes: u64,
 }
@@ -84,8 +89,14 @@ fn ensure_private_cache_dir(dir: &Path) -> bool {
     true
 }
 
-fn touch_mtime(path: &Path) {
-    if let Ok(file) = fs::OpenOptions::new().write(true).open(path) {
+fn touch_mtime_if_stale(path: &Path, modified: Option<SystemTime>) {
+    let stale = match modified {
+        Some(ts) => SystemTime::now()
+            .duration_since(ts)
+            .is_ok_and(|age| age.as_secs() >= TOUCH_MTIME_INTERVAL_SECS),
+        None => true,
+    };
+    if stale && let Ok(file) = fs::OpenOptions::new().write(true).open(path) {
         let _ = file.set_modified(SystemTime::now());
     }
 }
@@ -132,6 +143,7 @@ impl MediaCache {
             writes: AtomicU64::new(0),
             pruning: Arc::new(AtomicBool::new(false)),
             inflight: Mutex::new(HashMap::new()),
+            outside_cache: Mutex::new(HashMap::new()),
             max_files: MAX_CACHE_FILES,
             max_bytes: MAX_CACHE_BYTES,
         }
@@ -144,32 +156,49 @@ impl MediaCache {
             writes: AtomicU64::new(0),
             pruning: Arc::new(AtomicBool::new(false)),
             inflight: Mutex::new(HashMap::new()),
+            outside_cache: Mutex::new(HashMap::new()),
             max_files,
             max_bytes,
         }
     }
 
     /// True only when the canonicalized cache directory is strictly outside the active vault root (ADR-0001).
+    /// Cached per vault root to avoid 2× `fs::canonicalize()` syscalls on every thumbnail hit.
     fn outside_vault(&self, vault_root: &str) -> bool {
-        let Some(cache_canon) = canonicalize_or_ancestor(&self.dir) else {
-            return false;
-        };
-        let Some(vault_canon) = canonicalize_or_ancestor(Path::new(vault_root)) else {
-            return false;
-        };
-        !cache_canon.starts_with(&vault_canon)
+        if let Some(&cached) = self
+            .outside_cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(vault_root)
+        {
+            return cached;
+        }
+        let result = (|| {
+            let cache_canon = canonicalize_or_ancestor(&self.dir)?;
+            let vault_canon = canonicalize_or_ancestor(Path::new(vault_root))?;
+            Some(!cache_canon.starts_with(&vault_canon))
+        })()
+        .unwrap_or(false);
+        self.outside_cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(vault_root.to_owned(), result);
+        result
     }
 
     fn read_cached(&self, key: &str) -> Option<(Vec<u8>, &'static str)> {
-        let jpg = self.dir.join(format!("{key}.jpg"));
-        if let Ok(bytes) = fs::read(&jpg) {
-            touch_mtime(&jpg);
-            return Some((bytes, "image/jpeg"));
-        }
-        let png = self.dir.join(format!("{key}.png"));
-        if let Ok(bytes) = fs::read(&png) {
-            touch_mtime(&png);
-            return Some((bytes, "image/png"));
+        for (ext, mime) in [("jpg", "image/jpeg"), ("png", "image/png")] {
+            let path = self.dir.join(format!("{key}.{ext}"));
+            let Ok(mut file) = fs::File::open(&path) else {
+                continue;
+            };
+            let meta = file.metadata().ok();
+            let capacity = meta.as_ref().map_or(0, |m| m.len().min(MAX_MEDIA_BYTES) as usize);
+            let mut bytes = Vec::with_capacity(capacity);
+            if file.read_to_end(&mut bytes).is_ok() {
+                touch_mtime_if_stale(&path, meta.and_then(|m| m.modified().ok()));
+                return Some((bytes, mime));
+            }
         }
         None
     }
@@ -454,6 +483,7 @@ fn cache_key(real: &Path, modified: SystemTime, size: u64, width: Option<u32>) -
     hex
 }
 
+#[cfg(test)]
 pub fn serve_media(
     vault: &Vault,
     cache: &MediaCache,
@@ -466,30 +496,32 @@ pub fn serve_media(
         Err(VaultError::InvalidPath(_) | VaultError::WrongKind(_)) => return error_response(403),
         Err(_) => return error_response(500),
     };
-    // Open once with O_NOFOLLOW_ANY and verify metadata, magic bytes, and payload from the same FD
-    // (eliminating the double-open TOCTOU window after Vault::image_path).
-    let mut file = match crate::vault::open_no_follow_read(&real) {
-        Ok(f) => f,
-        Err(_) => return error_response(404),
-    };
-    let Ok(meta) = file.metadata() else {
+    serve_resolved_media(&vault.root(), &real, cache, req, if_none_match)
+}
+
+fn serve_resolved_media(
+    vault_root: &str,
+    real: &Path,
+    cache: &MediaCache,
+    req: &MediaRequest,
+    if_none_match: Option<&str>,
+) -> MediaResponse {
+    // Cheap lstat first so `304 If-None-Match` and warm thumbnail cache hits skip opening the
+    // original vault file altogether (ETag/cache key includes canonical path, mtime nanos, size, width).
+    let Ok(stat_meta) = fs::symlink_metadata(real) else {
         return error_response(404);
     };
-    let modified = meta.modified().unwrap_or(UNIX_EPOCH);
-    let size = meta.len();
+    if stat_meta.file_type().is_symlink() || !stat_meta.is_file() {
+        return error_response(404);
+    }
+    let modified = stat_meta.modified().unwrap_or(UNIX_EPOCH);
+    let size = stat_meta.len();
     if size > MAX_MEDIA_BYTES {
         return error_response(413);
     }
-    let mime = mime_for_path(&real);
-    let (header, header_len) = match read_magic_prefix(&mut file) {
-        Ok(pair) => pair,
-        Err(_) => return error_response(404),
-    };
-    if !matches_raster_magic(mime, &header[..header_len]) {
-        return error_response(415);
-    }
-    let effective_width = req.width.filter(|_| supports_thumbnail(&real));
-    let key = cache_key(&real, modified, size, effective_width);
+    let mime = mime_for_path(real);
+    let effective_width = req.width.filter(|_| supports_thumbnail(real));
+    let key = cache_key(real, modified, size, effective_width);
     let etag = format!("\"{key}\"");
 
     if if_none_match.is_some_and(|tag| tag.trim() == etag) {
@@ -502,38 +534,60 @@ pub fn serve_media(
         };
     }
 
-    if let Some(max_px) = effective_width {
-        let can_disk_cache = cache.outside_vault(&vault.root());
-        if can_disk_cache && let Some((bytes, cached_mime)) = cache.read_cached(&key) {
-            return MediaResponse {
-                status: 200,
-                content_type: cached_mime,
-                etag: Some(etag),
-                cache_control: Some(IMMUTABLE_CACHE_CONTROL),
-                body: bytes,
-            };
-        }
-        if let Some((bytes, is_png)) = cache.render_singleflight(&key, || {
+    let can_disk_cache = effective_width.is_some() && cache.outside_vault(vault_root);
+    if effective_width.is_some()
+        && can_disk_cache
+        && let Some((bytes, cached_mime)) = cache.read_cached(&key)
+    {
+        return MediaResponse {
+            status: 200,
+            content_type: cached_mime,
+            etag: Some(etag),
+            cache_control: Some(IMMUTABLE_CACHE_CONTROL),
+            body: bytes,
+        };
+    }
+
+    // Cache miss or raw original request: open once with O_NOFOLLOW_ANY and verify magic bytes
+    // and payload from the same FD (eliminating the double-open TOCTOU window).
+    let (mut file, fd_meta) = match crate::vault::open_no_follow_read(real) {
+        Ok(pair) => pair,
+        Err(_) => return error_response(404),
+    };
+    let fd_size = fd_meta.len();
+    if fd_size > MAX_MEDIA_BYTES {
+        return error_response(413);
+    }
+    let (header, header_len) = match read_magic_prefix(&mut file) {
+        Ok(pair) => pair,
+        Err(_) => return error_response(404),
+    };
+    if !matches_raster_magic(mime, &header[..header_len]) {
+        return error_response(415);
+    }
+
+    if let Some(max_px) = effective_width
+        && let Some((bytes, is_png)) = cache.render_singleflight(&key, || {
             if can_disk_cache && let Some((cached, cached_mime)) = cache.read_cached(&key) {
                 return Some((cached, cached_mime == "image/png"));
             }
-            let rendered = render_native_thumbnail(&real, max_px)?;
+            let rendered = render_native_thumbnail(real, max_px)?;
             if can_disk_cache {
                 cache.store_cached(&key, &rendered.0, rendered.1);
             }
             Some(rendered)
-        }) {
-            return MediaResponse {
-                status: 200,
-                content_type: if is_png { "image/png" } else { "image/jpeg" },
-                etag: Some(etag),
-                cache_control: Some(IMMUTABLE_CACHE_CONTROL),
-                body: bytes,
-            };
-        }
+        })
+    {
+        return MediaResponse {
+            status: 200,
+            content_type: if is_png { "image/png" } else { "image/jpeg" },
+            etag: Some(etag),
+            cache_control: Some(IMMUTABLE_CACHE_CONTROL),
+            body: bytes,
+        };
     }
 
-    let mut bytes = Vec::with_capacity((size as usize).max(header_len));
+    let mut bytes = Vec::with_capacity((fd_size as usize).max(header_len));
     bytes.extend_from_slice(&header[..header_len]);
     let remaining_cap = MAX_MEDIA_BYTES.saturating_sub(header_len as u64) + 1;
     match file.take(remaining_cap).read_to_end(&mut bytes) {
@@ -581,10 +635,23 @@ pub fn handle_protocol_request(
         .and_then(|v| v.to_str().ok());
     let state = app.state::<SharedVault>();
     let cache = app.state::<MediaCache>();
-    let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let response = match guard.vault() {
-        Ok(vault) => serve_media(vault, &cache, &parsed, if_none_match),
-        Err(_) => error_response(404),
+    // Resolve canonical path under SharedVault::read(), then drop the lock immediately before
+    // any disk cache read or 45ms macOS ImageIO decode.
+    let resolved = {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match guard.vault() {
+            Ok(vault) => match vault.image_path(&parsed.path) {
+                Ok(real) => Ok((vault.root(), real)),
+                Err(VaultError::NotFound(_)) => Err(404),
+                Err(VaultError::InvalidPath(_) | VaultError::WrongKind(_)) => Err(403),
+                Err(_) => Err(500),
+            },
+            Err(_) => Err(404),
+        }
+    };
+    let response = match resolved {
+        Ok((vault_root, real)) => serve_resolved_media(&vault_root, &real, &cache, &parsed, if_none_match),
+        Err(status) => error_response(status),
     };
     build_http_response(response)
 }
