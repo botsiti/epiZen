@@ -1,4 +1,5 @@
 import type { NoteNavMeta, VaultFile } from '../api';
+import { EXPLICIT_CREATION_KEYS_LOWER, parseFrontmatterDateRaw } from '../noteCreation';
 
 const MAX_TITLE_CHARS = 160;
 const MAX_EXCERPT_CHARS = 220;
@@ -300,100 +301,6 @@ function parseFrontmatterEntries(header: string): [string, FmValue][] | undefine
   }
 
   return entries;
-}
-
-function isLeapYear(year: number): boolean {
-  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
-}
-
-function daysInMonth(year: number, month: number): number {
-  switch (month) {
-    case 1: case 3: case 5: case 7: case 8: case 10: case 12: return 31;
-    case 4: case 6: case 9: case 11: return 30;
-    case 2: return isLeapYear(year) ? 29 : 28;
-    default: return 0;
-  }
-}
-
-function daysFromCivil(year: number, month: number, day: number): number {
-  const y = year - (month <= 2 ? 1 : 0);
-  const era = Math.trunc((y >= 0 ? y : y - 399) / 400);
-  const yoe = y - era * 400;
-  const doy = Math.trunc((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
-  const doe = yoe * 365 + Math.trunc(yoe / 4) - Math.trunc(yoe / 100) + doy;
-  return era * 146_097 + doe - 719_468;
-}
-
-function parseFmDate(raw: string): { ms?: number; day: string } | undefined {
-  const s = raw.trim();
-  if (s.length < 10 || !/^\d{4}-\d{2}-\d{2}/.test(s)) return undefined;
-  const year = Number(s.slice(0, 4));
-  const month = Number(s.slice(5, 7));
-  const day = Number(s.slice(8, 10));
-  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return undefined;
-  if (year < 1900 || year > 2999 || month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) {
-    return undefined;
-  }
-  const dayStr = s.slice(0, 10);
-  if (s.length === 10) return { day: dayStr };
-  const sep = s[10];
-  if (sep !== 'T' && sep !== 't' && sep !== ' ') return undefined;
-  const rest = s.slice(11);
-  if (rest.length < 5 || rest[2] !== ':') return undefined;
-  if (!/^\d{2}:\d{2}/.test(rest)) return undefined;
-  const hour = Number(rest.slice(0, 2));
-  const minute = Number(rest.slice(3, 5));
-  if (hour > 23 || minute > 59) return undefined;
-  let cursor = 5;
-  let second = 0;
-  let millis = 0;
-  if (rest[cursor] === ':') {
-    const secStr = rest.slice(cursor + 1, cursor + 3);
-    if (!/^\d{2}$/.test(secStr)) return undefined;
-    second = Number(secStr);
-    if (second > 59) return undefined;
-    cursor += 3;
-    if (rest[cursor] === '.') {
-      cursor += 1;
-      const fracStart = cursor;
-      while (cursor < rest.length && rest.charCodeAt(cursor) >= 48 && rest.charCodeAt(cursor) <= 57) {
-        cursor += 1;
-      }
-      if (cursor === fracStart) return undefined;
-      const frac = rest.slice(fracStart, cursor);
-      let m = 0;
-      for (let idx = 0; idx < 3; idx += 1) {
-        m *= 10;
-        if (idx < frac.length) m += frac.charCodeAt(idx) - 48;
-      }
-      millis = m;
-    }
-  }
-  const tz = rest.slice(cursor);
-  if (!tz) return { day: dayStr };
-  let offsetMinutes = 0;
-  if (tz !== 'Z' && tz !== 'z') {
-    const sign = tz[0] === '+' ? 1 : tz[0] === '-' ? -1 : 0;
-    if (!sign) return undefined;
-    const digits = tz.slice(1);
-    let oh: number;
-    let om: number;
-    if (/^\d{2}:\d{2}$/.test(digits)) {
-      oh = Number(digits.slice(0, 2));
-      om = Number(digits.slice(3, 5));
-    } else if (/^\d{4}$/.test(digits)) {
-      oh = Number(digits.slice(0, 2));
-      om = Number(digits.slice(2, 4));
-    } else {
-      return undefined;
-    }
-    if (oh > 23 || om > 59) return undefined;
-    offsetMinutes = sign * (oh * 60 + om);
-  }
-
-  const days = daysFromCivil(year, month, day);
-  const secs = days * 86_400 + hour * 3_600 + minute * 60 + second - offsetMinutes * 60;
-  return { ms: secs * 1_000 + millis, day: dayStr };
 }
 
 function isExternalUrl(value: string): boolean {
@@ -929,13 +836,13 @@ export function extractNoteNavMeta(
 
   let fmCreatedMs: number | undefined;
   let fmCreatedDay: string | undefined;
-  const dateKeys = isPeriodic
-    ? ['createdat', 'created_at', 'created', 'addedat']
-    : ['createdat', 'created_at', 'created', 'addedat', 'date'];
+  const dateKeys: readonly string[] = isPeriodic
+    ? EXPLICIT_CREATION_KEYS_LOWER
+    : [...EXPLICIT_CREATION_KEYS_LOWER, 'date'];
   for (const candidateKey of dateKeys) {
     const found = fmEntries.find(([k]) => k.toLowerCase() === candidateKey);
     if (found && found[1].kind === 'scalar') {
-      const parsed = parseFmDate(found[1].value);
+      const parsed = parseFrontmatterDateRaw(found[1].value);
       if (parsed) {
         fmCreatedMs = parsed.ms;
         fmCreatedDay = parsed.day;

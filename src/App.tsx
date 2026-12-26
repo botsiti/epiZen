@@ -2545,23 +2545,14 @@ export function App() {
       }
     });
     if (!leftOpen) void updateSettings({ leftSidebarOpen: true }).catch(() => undefined);
-    requestAnimationFrame(() => sidebar.current?.filterNavigatorByDate?.(dayIso));
+    if (!sidebar.current?.filterNavigatorByDate?.(dayIso)) {
+      requestAnimationFrame(() => sidebar.current?.filterNavigatorByDate?.(dayIso));
+    }
   }, [leftOpen, minDualWindowWidth, navPrefs, saveNavPrefs, windowWidth]);
   const openPeriodicDayIso = useCallback((dayIso: string) => {
     const parsed = parseDate(dayIso, 'YYYY-MM-DD');
     if (parsed && plugins.periodic) openPeriodicOrSay('day', parsed);
   }, [openPeriodicOrSay, plugins.periodic]);
-  // Clean Wave 2 Day Creations handoff seam ("Browse in Navigator" -> @c:YYYY-MM-DD) without touching Calendar.tsx.
-  useEffect(() => {
-    const onFilterDateEvent = (event: Event) => {
-      const detail = (event as CustomEvent<{ dayIso?: string }>).detail;
-      if (detail?.dayIso && /^\d{4}-\d{2}-\d{2}$/.test(detail.dayIso)) {
-        filterNavigatorByDate(detail.dayIso);
-      }
-    };
-    window.addEventListener('epizen:navigator-filter-date', onFilterDateEvent);
-    return () => window.removeEventListener('epizen:navigator-filter-date', onFilterDateEvent);
-  }, [filterNavigatorByDate]);
   const onSidebarRevealInFinder = useCallback((path: string) => (vault ? revealFolder(vault, path) : Promise.resolve()), [vault]);
   const onSidebarNewBase = useCallback(
     (folder?: string) => go({ kind: 'new', item: 'base', folder: folder ?? creationFolder(preferences.fileDefaults, 'note', currentNote) }),
@@ -3289,6 +3280,7 @@ export function App() {
                     onOpenNote={openNote}
                     onOpenDay={(date, newTab) => openPeriodicOrSay('day', date, newTab)}
                     onAddCapture={plugins.periodic ? openQuickEntry : undefined}
+                    onBrowseInNavigator={filterNavigatorByDate}
                   />
                 </Suspense>
               </ErrorBoundary>
@@ -3631,7 +3623,9 @@ export function App() {
           navMeta,
           recentFiles: ws.recentFiles ?? [],
           todayIso: formatDate(now, 'YYYY-MM-DD'),
-          timeZone: calendarTimeZone,
+          timeZone: effectiveTimeZone,
+          periodicByPath: catalog.byPath,
+          isExcluded: isExcludedPath,
           prefs: navPrefs,
           effectiveMode: effectiveSidebarMode,
           onChangePrefs: saveNavPrefs,

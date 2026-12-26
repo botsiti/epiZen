@@ -70,9 +70,9 @@ describe('dayCreations index — provenance hierarchy & timestamps', () => {
     expect(d11.notes).toHaveLength(1);
     expect(d11.notes[0]).toMatchObject({ path: 'Notes/Priority.md', clock: '09:30', provenance: 'frontmatter' });
 
-    // creation_date with numeric offset preserves civil clock
+    // creation_date with numeric offset (+02:00) converts into active display zone (UTC -> 14:40)
     const d12 = index.hydrateDayCreations('2026-06-12');
-    expect(d12.notes[0]).toMatchObject({ path: 'Notes/CreationDate.md', clock: '16:40', provenance: 'frontmatter' });
+    expect(d12.notes[0]).toMatchObject({ path: 'Notes/CreationDate.md', clock: '14:40', provenance: 'frontmatter' });
 
     // date_created date-only never invents 00:00
     const d13 = index.hydrateDayCreations('2026-06-13');

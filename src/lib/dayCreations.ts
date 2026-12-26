@@ -1,5 +1,5 @@
 import type { VaultFile } from './api';
-import { calendarDayStart, calendarInstant, offsetMsInZone, systemCalendarZone } from './calendarZone';
+import { systemCalendarZone } from './calendarZone';
 import {
   noteExcerpt,
   parseCapturesSection,
@@ -8,8 +8,18 @@ import {
   type ActivityItem,
   type TimeProvenance,
 } from './dailyActivity';
-import { day, formatDate } from './dates';
+import { formatDate } from './dates';
 import { frontmatterHeader, parseNote } from './frontmatter';
+import {
+  BULK_BURST_WINDOW_MS,
+  DATE_ONLY_RE as DATE_ONLY,
+  OLDER_MTIME_TOLERANCE_MS,
+  epochToCivilInZone as epochToCivil,
+  parseCreationDateValue as parseFrontmatterCreationValue,
+  resolveCreationFromText,
+  type NoteCreationFact,
+  type NoteCreationProvenance,
+} from './noteCreation';
 import {
   allLibraryEntries,
   isScalarMirroredByLogs,
@@ -26,20 +36,11 @@ import { getFilesDelta, getTextMapDelta } from './vaultDelta';
 
 /** Minimum un-frontmattered file-birth notes within BULK_BURST_WINDOW_MS to auto-collapse as a bulk sync/clone. */
 export const BULK_BURST_MIN_COUNT = 25;
-/** Sliding window duration (2 minutes) for bulk-clone birth-time collision detection. */
-export const BULK_BURST_WINDOW_MS = 120_000;
-/** Minimum difference between modified and created to rescue an older mtime (e.g. cp -p / rsync -t). */
-export const OLDER_MTIME_TOLERANCE_MS = 2_000;
+export { BULK_BURST_WINDOW_MS, OLDER_MTIME_TOLERANCE_MS, parseFrontmatterCreationValue };
 /** Bounded LRU capacity for lazy per-day showcase hydration. */
 export const HYDRATION_LRU_LIMIT = 32;
 
-export type CreationProvenance =
-  | 'frontmatter'
-  | 'frontmatter-date'
-  | 'file-mtime-older'
-  | 'file-birth'
-  | 'file-mtime-fallback'
-  | 'date-only';
+export type CreationProvenance = NoteCreationProvenance;
 
 export interface DayBucketSummary {
   readonly dateIso: string;
@@ -133,274 +134,7 @@ export interface DayCreationsSnapshot {
   readonly hydrateDayCreations: (dayIso: string) => HydratedDayCreations;
 }
 
-const pad2 = (value: number) => (value < 10 ? `0${value}` : `${value}`);
-const pad4 = (value: number) => String(value).padStart(4, '0');
-
-function epochToCivil(epochMs: number, zone: string): { dayIso: string; clock: string } {
-  const shifted = new Date(epochMs + offsetMsInZone(epochMs, zone));
-  const year = shifted.getUTCFullYear();
-  const month = shifted.getUTCMonth() + 1;
-  const date = shifted.getUTCDate();
-  const hour = shifted.getUTCHours();
-  const minute = shifted.getUTCMinutes();
-  return {
-    dayIso: `${pad4(year)}-${pad2(month)}-${pad2(date)}`,
-    clock: `${pad2(hour)}:${pad2(minute)}`,
-  };
-}
-
-const EXPLICIT_CREATION_KEYS = ['createdAt', 'created_at', 'created', 'creation_date', 'date_created'] as const;
-const FM_EXPLICIT_HINT = /^[ \t]*(?:created(?:at|_at)?|creation_date|date_created)[ \t]*:/im;
-const FM_ANY_CREATION_HINT = /^[ \t]*(?:created(?:at|_at)?|creation_date|date_created|date)[ \t]*:/im;
-const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
-const LOCAL_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?$/;
 const CAPTURES_HEADING_HINT = /^###[ \t]+captures\b/im;
-
-function isValidCivilDate(year: number, month: number, date: number): boolean {
-  if (month < 1 || month > 12 || date < 1 || date > 31) return false;
-  const candidate = day(year, month - 1, date);
-  return candidate.getFullYear() === year && candidate.getMonth() === month - 1 && candidate.getDate() === date;
-}
-
-interface ParsedCreationValue {
-  readonly dayIso: string;
-  readonly timestamp?: number;
-  readonly iso?: string;
-  readonly clock?: string;
-  readonly hasClock: boolean;
-}
-
-const OFFSET_ISO = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?([+-]\d{2}:\d{2}|Z)$/;
-
-export function parseFrontmatterCreationValue(value: unknown, zone: string): ParsedCreationValue | undefined {
-  if (value instanceof Date) {
-    const ms = value.getTime();
-    if (!Number.isFinite(ms)) return undefined;
-    const civil = epochToCivil(ms, zone);
-    return {
-      dayIso: civil.dayIso,
-      timestamp: ms,
-      iso: value.toISOString(),
-      clock: civil.clock,
-      hasClock: true,
-    };
-  }
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  if (!trimmed) return undefined;
-
-  // 1. ISO timestamp with explicit offset or Z
-  const isoMatch = OFFSET_ISO.exec(trimmed);
-  if (isoMatch) {
-    const y = Number(isoMatch[1]);
-    const m = Number(isoMatch[2]);
-    const d = Number(isoMatch[3]);
-    const hour = Number(isoMatch[4]);
-    const minute = Number(isoMatch[5]);
-    const second = isoMatch[6] ? Number(isoMatch[6]) : 0;
-    const tz = isoMatch[7]!;
-    if (!isValidCivilDate(y, m, d) || hour > 23 || minute > 59 || second > 59) return undefined;
-    if (tz !== 'Z') {
-      const offH = Number(tz.slice(1, 3));
-      const offM = Number(tz.slice(4, 6));
-      if (offH > 23 || offM > 59) return undefined;
-    }
-    const epochMs = Date.parse(trimmed);
-    if (Number.isFinite(epochMs)) {
-      if (tz === 'Z') {
-        const civil = epochToCivil(epochMs, zone);
-        return {
-          dayIso: civil.dayIso,
-          timestamp: epochMs,
-          iso: trimmed,
-          clock: civil.clock,
-          hasClock: true,
-        };
-      }
-      return {
-        dayIso: `${isoMatch[1]!}-${isoMatch[2]!}-${isoMatch[3]!}`,
-        timestamp: epochMs,
-        iso: trimmed,
-        clock: `${isoMatch[4]!}:${isoMatch[5]!}`,
-        hasClock: true,
-      };
-    }
-  }
-
-  // 2. Local datetime without offset: YYYY-MM-DD HH:mm(:ss) or YYYY-MM-DDTHH:mm(:ss)
-  const localMatch = LOCAL_DATE_TIME.exec(trimmed);
-  if (localMatch) {
-    const y = Number(localMatch[1]);
-    const m = Number(localMatch[2]);
-    const d = Number(localMatch[3]);
-    const hour = Number(localMatch[4]);
-    const minute = Number(localMatch[5]);
-    const second = localMatch[6] ? Number(localMatch[6]) : 0;
-    if (!isValidCivilDate(y, m, d) || hour > 23 || minute > 59 || second > 59) return undefined;
-    const baseDate = day(y, m - 1, d);
-    let epochMs: number;
-    try {
-      epochMs = calendarInstant(baseDate, hour * 60 + minute, zone) + second * 1000;
-    } catch {
-      // Spring-forward nonexistent wall minute: fall back to civil day start + offset.
-      epochMs = calendarDayStart(baseDate, zone) + (hour * 60 + minute) * 60_000 + second * 1000;
-    }
-    return {
-      dayIso: `${localMatch[1]!}-${localMatch[2]!}-${localMatch[3]!}`,
-      timestamp: epochMs,
-      iso: trimmed,
-      clock: `${localMatch[4]!}:${localMatch[5]!}`,
-      hasClock: true,
-    };
-  }
-
-  // 3. Date-only YYYY-MM-DD (never synthesize a fake 00:00 clock)
-  const dateMatch = DATE_ONLY.exec(trimmed);
-  if (dateMatch) {
-    const y = Number(dateMatch[1]);
-    const m = Number(dateMatch[2]);
-    const d = Number(dateMatch[3]);
-    if (!isValidCivilDate(y, m, d)) return undefined;
-    return {
-      dayIso: trimmed,
-      hasClock: false,
-    };
-  }
-
-  return undefined;
-}
-
-interface NoteCreationFact {
-  readonly dayIso: string;
-  readonly timestamp?: number;
-  readonly iso?: string;
-  readonly clock?: string;
-  readonly provenance: CreationProvenance;
-  readonly provenanceLabel: string;
-  /** Eligible for sliding-window bulk-clone burst detection (un-frontmattered file-birth with |mtime - created| < 120s). */
-  readonly burstCandidate: boolean;
-  readonly burstTimestamp?: number;
-  readonly burstBucket?: number;
-}
-
-/**
- * Canonical provenance hierarchy for a note's creation date:
- * 1. Explicit frontmatter (`createdAt`, `created_at`, `created`, `creation_date`, `date_created`)
- * 2. Non-periodic & non-library frontmatter `date`
- * 3. Older-`mtime` rescue (`file.modified < file.created - 2000`, e.g. `cp -p` / `rsync -t`)
- * 4. APFS `file.created` (`file-birth`)
- * 5. `file.modified` fallback when `file.created` is unavailable
- */
-function resolveNoteCreation(
-  file: VaultFile,
-  noteText: string | undefined,
-  zone: string,
-  isPeriodic: boolean,
-  isLibrary: boolean,
-): NoteCreationFact | undefined {
-  if (noteText !== undefined) {
-    const fm = frontmatterHeader(noteText);
-    const hint = isPeriodic || isLibrary ? FM_EXPLICIT_HINT : FM_ANY_CREATION_HINT;
-    if (fm && hint.test(fm.header)) {
-      const { properties, error } = parseNote(noteText);
-      if (!error) {
-        const keys = Object.keys(properties);
-        // Priority 1: Explicit creation keys
-        for (const wanted of EXPLICIT_CREATION_KEYS) {
-          const wantedLower = wanted.toLowerCase();
-          const matchKey = keys.find((candidate) => candidate.toLowerCase() === wantedLower);
-          if (!matchKey) continue;
-          const parsed = parseFrontmatterCreationValue(properties[matchKey], zone);
-          if (!parsed) continue;
-          return {
-            dayIso: parsed.dayIso,
-            ...(parsed.timestamp !== undefined ? { timestamp: parsed.timestamp } : {}),
-            ...(parsed.iso !== undefined ? { iso: parsed.iso } : {}),
-            ...(parsed.clock !== undefined ? { clock: parsed.clock } : {}),
-            provenance: parsed.hasClock ? 'frontmatter' : 'date-only',
-            provenanceLabel: parsed.hasClock
-              ? `Note property (${matchKey})`
-              : `Note property (${matchKey}, time not recorded)`,
-            burstCandidate: false,
-          };
-        }
-
-        // Priority 2: Non-periodic & non-library frontmatter `date`
-        if (!isPeriodic && !isLibrary) {
-          const dateKey = keys.find((candidate) => candidate.toLowerCase() === 'date');
-          if (dateKey) {
-            const parsed = parseFrontmatterCreationValue(properties[dateKey], zone);
-            if (parsed) {
-              return {
-                dayIso: parsed.dayIso,
-                ...(parsed.timestamp !== undefined ? { timestamp: parsed.timestamp } : {}),
-                ...(parsed.iso !== undefined ? { iso: parsed.iso } : {}),
-                ...(parsed.clock !== undefined ? { clock: parsed.clock } : {}),
-                provenance: parsed.hasClock ? 'frontmatter-date' : 'date-only',
-                provenanceLabel: parsed.hasClock
-                  ? `Note property (${dateKey})`
-                  : `Note property (${dateKey}, time not recorded)`,
-                burstCandidate: false,
-              };
-            }
-          }
-        }
-      }
-    }
-  }
-
-  const hasCreated = file.created !== undefined && Number.isFinite(file.created);
-  const hasModified = file.modified !== undefined && Number.isFinite(file.modified);
-
-  // Priority 3: Older-mtime rescue (cp -p / rsync -t / archive extraction)
-  if (hasCreated && hasModified && file.modified! < file.created! - OLDER_MTIME_TOLERANCE_MS) {
-    const ms = file.modified!;
-    const civil = epochToCivil(ms, zone);
-    return {
-      dayIso: civil.dayIso,
-      timestamp: ms,
-      iso: new Date(ms).toISOString(),
-      clock: civil.clock,
-      provenance: 'file-mtime-older',
-      provenanceLabel: 'File modified (preserved older timestamp)',
-      burstCandidate: false,
-    };
-  }
-
-  // Priority 4: APFS / filesystem birth time
-  if (hasCreated) {
-    const ms = file.created!;
-    const civil = epochToCivil(ms, zone);
-    const burstCandidate = hasModified && Math.abs(file.modified! - ms) < BULK_BURST_WINDOW_MS;
-    return {
-      dayIso: civil.dayIso,
-      timestamp: ms,
-      iso: new Date(ms).toISOString(),
-      clock: civil.clock,
-      provenance: 'file-birth',
-      provenanceLabel: 'File created',
-      burstCandidate,
-      ...(burstCandidate ? { burstTimestamp: ms, burstBucket: Math.floor(ms / BULK_BURST_WINDOW_MS) } : {}),
-    };
-  }
-
-  // Priority 5: Filesystem mtime fallback when birth time is unavailable
-  if (hasModified) {
-    const ms = file.modified!;
-    const civil = epochToCivil(ms, zone);
-    return {
-      dayIso: civil.dayIso,
-      timestamp: ms,
-      iso: new Date(ms).toISOString(),
-      clock: civil.clock,
-      provenance: 'file-mtime-fallback',
-      provenanceLabel: 'File modified',
-      burstCandidate: false,
-    };
-  }
-
-  return undefined;
-}
 
 /** Strips fenced code blocks, inline code, and HTML comments for safe body inspection. */
 function maskCodeAndComments(body: string): string {
@@ -519,11 +253,11 @@ function buildLibraryItemsByDay(
   // 1. Determine Library addition day & clock (addedAt -> older-mtime rescue -> file.created)
   let added: { dayIso: string; timestamp: number; iso: string; clock: string; provenance: TimeProvenance; label: string } | undefined;
   if (entry.addedAt) {
-    const parsed = parseIsoTimestamp(entry.addedAt, zone);
-    if (parsed) {
+    const parsed = parseFrontmatterCreationValue(entry.addedAt, zone);
+    if (parsed && parsed.hasClock && parsed.timestamp !== undefined && parsed.clock !== undefined && parsed.iso !== undefined) {
       added = {
-        dayIso: parsed.day,
-        timestamp: parsed.epochMs,
+        dayIso: parsed.dayIso,
+        timestamp: parsed.timestamp,
         iso: parsed.iso,
         clock: parsed.clock,
         provenance: 'added-at',
@@ -1303,7 +1037,7 @@ export function createDayCreationsIndex() {
       const nextFact =
         excluded || isDaily || isLibrary
           ? undefined
-          : resolveNoteCreation(file, text, zone, isPeriodic, isLibraryFolder);
+          : resolveCreationFromText(file, text, zone, { isPeriodic, isLibrary: isLibraryFolder });
 
       // Remove old bucket/burst contributions if day or burst eligibility changed
       const oldFact = cached?.fact;
