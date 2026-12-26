@@ -10,6 +10,7 @@
     "dev": "vite",
     "build": "vite build",
     "build:e2e-web": "vite build --mode e2e",
+    "build:mac": "node scripts/build-macos-app.mjs",
     "tauri": "tauri",
     "lint": "eslint --cache --cache-location node_modules/.cache/eslint --cache-strategy content --concurrency auto --max-warnings 0 .",
     "typecheck": "node scripts/typecheck.mjs",
