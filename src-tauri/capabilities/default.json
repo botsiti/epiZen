@@ -36,6 +36,8 @@
     "allow-read-all-notes",
     "allow-read-notes-batch",
     "allow-bootstrap-workspace",
+    "allow-read-vault-nav-index",
+    "allow-update-nav-index-entries",
     "allow-read-vault-notes-binary",
     "allow-read-vault-snapshot",
     "allow-read-image",

@@ -9,17 +9,19 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::settings::Settings;
-use crate::vault::{self, FileKind, Vault, VaultError, VaultFile};
+use crate::vault::{self, FileKind, FileStamp, Vault, VaultError, VaultFile};
 
 const CACHE_MAGIC: &[u8; 4] = b"EZN1";
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_CACHE_ENTRIES: usize = 250_000;
+const MIN_ENCODED_ENTRY_BYTES: usize = 42;
 const MAX_TITLE_CHARS: usize = 160;
 const MAX_EXCERPT_CHARS: usize = 220;
 const EXCERPT_ACCUM_LIMIT: usize = 260;
@@ -27,9 +29,41 @@ const MAX_PROPS: usize = 24;
 const MAX_PROP_VALUE_CHARS: usize = 120;
 const MAX_PROP_LIST_ITEMS: usize = 8;
 
+/// Aligned with `vault.rs` and `media.rs` so extracted covers never 403/415.
 const IMAGE_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "heic",
+    "svg", "png", "jpg", "jpeg", "gif", "webp",
 ];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CachedNavEntry {
+    stamp: FileStamp,
+    meta: NoteNavMeta,
+}
+
+#[derive(Clone)]
+enum CacheDelta {
+    Upsert(Box<CachedNavEntry>),
+    Remove,
+}
+
+#[derive(Default)]
+struct CacheSyncState {
+    generation: u64,
+    /// Post-load mutations from `update_nav_index_entries`, keyed by note path.
+    mutations: HashMap<String, (u64, CacheDelta)>,
+}
+
+fn cache_lock_for(path: &Path) -> Arc<Mutex<CacheSyncState>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<CacheSyncState>>>>> = OnceLock::new();
+    let mut map = LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    Arc::clone(
+        map.entry(path.to_path_buf())
+            .or_insert_with(|| Arc::new(Mutex::new(CacheSyncState::default()))),
+    )
+}
 
 fn is_zero_u16(value: &u16) -> bool {
     *value == 0
@@ -73,40 +107,79 @@ pub fn cache_path_for(settings: &Settings, root: &str) -> io::Result<PathBuf> {
     Ok(dir.join(format!("nav-index-{hash:x}.bin")))
 }
 
-/// Loads cached summaries for `walked_notes`, extracts only missing or stale `(modified, size)`
+fn persist_snapshot_merged(
+    lock: &Arc<Mutex<CacheSyncState>>,
+    path: &Path,
+    root: &str,
+    mut snapshot: Vec<CachedNavEntry>,
+    start_gen: u64,
+) -> io::Result<()> {
+    let mut state = lock.lock().unwrap_or_else(|p| p.into_inner());
+    if state.generation > start_gen && !state.mutations.is_empty() {
+        let mut by_path: HashMap<String, CachedNavEntry> = snapshot
+            .into_iter()
+            .map(|entry| (entry.meta.path.clone(), entry))
+            .collect();
+        for (mut_path, (seq, delta)) in &state.mutations {
+            if *seq > start_gen {
+                match delta {
+                    CacheDelta::Upsert(entry) => {
+                        by_path.insert(mut_path.clone(), (**entry).clone());
+                    }
+                    CacheDelta::Remove => {
+                        by_path.remove(mut_path);
+                    }
+                }
+            }
+        }
+        snapshot = by_path.into_values().collect();
+        snapshot.sort_by(|a, b| a.meta.path.cmp(&b.meta.path));
+    }
+    let result = write_cache_file(path, root, &snapshot);
+    let current_gen = state.generation;
+    state.mutations.retain(|_, (seq, _)| *seq > current_gen);
+    result
+}
+
+/// Loads cached summaries for `walked_notes`, extracts only missing or stale `(mtime_secs, mtime_nanos, ino, size)`
 /// entries in parallel via `std::thread::scope`, and atomically persists the updated cache
 /// strictly outside the vault.
-pub fn build_or_load_nav_index(
+pub(crate) fn build_or_load_nav_index(
     vault: &Vault,
     settings: &Settings,
-    walked_notes: &[(VaultFile, PathBuf)],
+    walked_notes: &[(VaultFile, PathBuf, Option<FileStamp>)],
     persist_sync: bool,
 ) -> Result<Vec<NoteNavMeta>, VaultError> {
     let root = vault.root();
     let cache_path = cache_path_for(settings, &root).ok();
-    let cached_map = cache_path
-        .as_deref()
-        .and_then(|path| read_cache_file(path).ok())
-        .unwrap_or_default();
+    let cache_lock = cache_path.as_deref().map(cache_lock_for);
 
-    let mut hits: Vec<NoteNavMeta> = Vec::with_capacity(walked_notes.len());
-    let mut misses: Vec<(&VaultFile, &PathBuf)> = Vec::new();
+    let (start_gen, cached_map) = match (cache_path.as_deref(), cache_lock.as_ref()) {
+        (Some(path), Some(lock)) => {
+            let state = lock.lock().unwrap_or_else(|p| p.into_inner());
+            let map = read_cache_file(path).ok().unwrap_or_default();
+            (state.generation, map)
+        }
+        _ => (0, HashMap::new()),
+    };
+
+    let mut hits: Vec<CachedNavEntry> = Vec::with_capacity(walked_notes.len());
+    let mut misses: Vec<(&VaultFile, &PathBuf, Option<FileStamp>)> = Vec::new();
     let mut present_paths: HashSet<&str> = HashSet::with_capacity(walked_notes.len());
 
-    for (file, real) in walked_notes {
+    for (file, real, stamp) in walked_notes {
         if file.kind != FileKind::Note {
             continue;
         }
         present_paths.insert(file.path.as_str());
-        if let (Some(modified), Some(size)) = (file.modified, file.size)
+        if let Some(live_stamp) = *stamp
             && let Some(entry) = cached_map.get(file.path.as_str())
-            && entry.modified == modified
-            && entry.size == size
+            && entry.stamp == live_stamp
         {
             hits.push(entry.clone());
             continue;
         }
-        misses.push((file, real));
+        misses.push((file, real, *stamp));
     }
 
     let had_stale = cached_map.len() != present_paths.len()
@@ -114,27 +187,30 @@ pub fn build_or_load_nav_index(
     let dirty = !misses.is_empty() || had_stale;
 
     if !misses.is_empty() {
-        let extracted = extract_parallel(&misses);
+        let extracted = extract_parallel(&misses)?;
         hits.extend(extracted);
     }
 
-    hits.sort_by(|a, b| a.path.cmp(&b.path));
+    hits.sort_by(|a, b| a.meta.path.cmp(&b.meta.path));
 
-    if dirty && let Some(path) = cache_path {
+    if dirty
+        && let Some(path) = cache_path
+        && let Some(lock) = cache_lock
+    {
         if persist_sync {
-            let _ = write_cache_file(&path, &root, &hits);
+            let _ = persist_snapshot_merged(&lock, &path, &root, hits.clone(), start_gen);
         } else {
             let snapshot = hits.clone();
             let root_owned = root.clone();
             let _ = std::thread::Builder::new()
                 .name("epizen-nav-cache".into())
                 .spawn(move || {
-                    let _ = write_cache_file(&path, &root_owned, &snapshot);
+                    let _ = persist_snapshot_merged(&lock, &path, &root_owned, snapshot, start_gen);
                 });
         }
     }
 
-    Ok(hits)
+    Ok(hits.into_iter().map(|entry| entry.meta).collect())
 }
 
 /// Walks the vault once and builds/loads its `NoteNavMeta` summary index.
@@ -143,7 +219,9 @@ pub fn read_vault_nav_index(vault: &Vault, settings: &Settings) -> Result<Vec<No
     build_or_load_nav_index(vault, settings, &entries, true)
 }
 
-/// Incrementally upserts/removes entries in the outside-vault stamp cache without rescanning.
+/// Incrementally upserts/removes entries in the outside-vault stamp cache without rescanning,
+/// always stat-ing the real file on disk so Rust records the true filesystem stamp rather than
+/// trusting frontend wall-clock timestamps.
 pub fn update_nav_index_entries(
     vault: &Vault,
     settings: &Settings,
@@ -152,17 +230,18 @@ pub fn update_nav_index_entries(
 ) -> io::Result<()> {
     let root = vault.root();
     let path = cache_path_for(settings, &root)?;
-    let mut map = read_cache_file(&path).unwrap_or_default();
+    let lock = cache_lock_for(&path);
 
-    for del in removed {
-        if vault::plain_path(&del, FileKind::Note).is_ok() {
-            map.remove(&del);
-        }
-    }
+    let mut prepared_upserts: Vec<CachedNavEntry> = Vec::with_capacity(upserts.len());
     for mut entry in upserts {
         if vault::plain_path(&entry.path, FileKind::Note).is_err() {
             continue;
         }
+        let Ok(stamp) = vault.note_stamp(&entry.path) else {
+            continue;
+        };
+        entry.modified = stamp.modified_ms();
+        entry.size = stamp.size;
         if entry.excerpt.chars().count() > MAX_EXCERPT_CHARS {
             entry.excerpt = truncate_excerpt(&entry.excerpt);
         }
@@ -175,26 +254,62 @@ pub fn update_nav_index_entries(
         if entry.props.len() > MAX_PROPS {
             entry.props.truncate(MAX_PROPS);
         }
-        map.insert(entry.path.clone(), entry);
+        prepared_upserts.push(CachedNavEntry { stamp, meta: entry });
+    }
+    let valid_removed: Vec<String> = removed
+        .into_iter()
+        .filter(|del| vault::plain_path(del, FileKind::Note).is_ok())
+        .collect();
+
+    let mut state = lock.lock().unwrap_or_else(|p| p.into_inner());
+    state.generation = state.generation.saturating_add(1);
+    let seq = state.generation;
+    let mut map = read_cache_file(&path).unwrap_or_default();
+
+    for del in valid_removed {
+        map.remove(&del);
+        state.mutations.insert(del, (seq, CacheDelta::Remove));
+    }
+    for cached in prepared_upserts {
+        let key = cached.meta.path.clone();
+        map.insert(key.clone(), cached.clone());
+        state.mutations.insert(key, (seq, CacheDelta::Upsert(Box::new(cached))));
     }
 
-    let mut entries: Vec<NoteNavMeta> = map.into_values().collect();
-    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut entries: Vec<CachedNavEntry> = map.into_values().collect();
+    entries.sort_by(|a, b| a.meta.path.cmp(&b.meta.path));
     write_cache_file(&path, &root, &entries)
 }
 
-fn extract_parallel(misses: &[(&VaultFile, &PathBuf)]) -> Vec<NoteNavMeta> {
-    let extract_chunk = |chunk: &[(&VaultFile, &PathBuf)]| -> Vec<NoteNavMeta> {
+fn extract_parallel(
+    misses: &[(&VaultFile, &PathBuf, Option<FileStamp>)],
+) -> Result<Vec<CachedNavEntry>, VaultError> {
+    let extract_chunk = |chunk: &[(&VaultFile, &PathBuf, Option<FileStamp>)]| -> Vec<CachedNavEntry> {
         chunk
             .iter()
-            .filter_map(|(file, real)| {
+            .filter_map(|(file, real, stamp)| {
                 let text = vault::read_verified_note(real)?;
-                Some(extract_note_nav_meta(
+                let resolved_stamp = (*stamp).unwrap_or_else(|| {
+                    fs::metadata(real)
+                        .ok()
+                        .map(|m| FileStamp::from_metadata(&m))
+                        .unwrap_or(FileStamp {
+                            mtime_secs: 0,
+                            mtime_nanos: 0,
+                            ino: 0,
+                            size: text.len() as u64,
+                        })
+                });
+                let meta = extract_note_nav_meta(
                     &file.path,
                     &text,
-                    file.modified.unwrap_or(0),
-                    file.size.unwrap_or(text.len() as u64),
-                ))
+                    file.modified.unwrap_or_else(|| resolved_stamp.modified_ms()),
+                    file.size.unwrap_or(resolved_stamp.size),
+                );
+                Some(CachedNavEntry {
+                    stamp: resolved_stamp,
+                    meta,
+                })
             })
             .collect()
     };
@@ -209,7 +324,7 @@ fn extract_parallel(misses: &[(&VaultFile, &PathBuf)]) -> Vec<NoteNavMeta> {
     };
 
     if workers == 1 {
-        return extract_chunk(misses);
+        return Ok(extract_chunk(misses));
     }
 
     std::thread::scope(|scope| {
@@ -223,12 +338,21 @@ fn extract_parallel(misses: &[(&VaultFile, &PathBuf)]) -> Vec<NoteNavMeta> {
                 )
             })
             .collect();
-        jobs.into_iter()
-            .flat_map(|(chunk, job)| match job {
-                Ok(handle) => handle.join().expect("nav index extractor panicked"),
-                Err(_) => extract_chunk(chunk),
-            })
-            .collect()
+        let mut out = Vec::with_capacity(misses.len());
+        for (chunk, job) in jobs {
+            match job {
+                Ok(handle) => match handle.join() {
+                    Ok(extracted) => out.extend(extracted),
+                    Err(_) => {
+                        return Err(VaultError::Io(io::Error::other(
+                            "nav index extractor worker panicked",
+                        )));
+                    }
+                },
+                Err(_) => out.extend(extract_chunk(chunk)),
+            }
+        }
+        Ok(out)
     })
 }
 
@@ -621,7 +745,7 @@ fn parse_frontmatter_entries(header: &str) -> Option<Vec<(String, FmValue)>> {
         }
 
         if rest.starts_with('{') {
-            if !rest.ends_with('}') {
+            if !is_valid_flow_map(rest) {
                 return None;
             }
             i += 1;
@@ -649,12 +773,8 @@ fn parse_yaml_flow_list(raw: &str) -> Option<Vec<String>> {
     for ch in inner.chars() {
         if let Some(q) = quote {
             if q == '"' && escaped {
-                cur.push(match ch {
-                    'n' => '\n',
-                    't' => '\t',
-                    'r' => '\r',
-                    other => other,
-                });
+                cur.push('\\');
+                cur.push(ch);
                 escaped = false;
                 continue;
             }
@@ -689,6 +809,34 @@ fn parse_yaml_flow_list(raw: &str) -> Option<Vec<String>> {
         items.push(v);
     }
     Some(items)
+}
+
+fn is_valid_flow_map(trimmed: &str) -> bool {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut depth = 0usize;
+    for (idx, ch) in trimmed.char_indices() {
+        if let Some(q) = quote {
+            if q == '"' && escaped {
+                escaped = false;
+            } else if q == '"' && ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '{' {
+            depth += 1;
+        } else if ch == '}' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                let tail = trimmed[idx + 1..].trim();
+                return tail.is_empty() || tail.starts_with('#');
+            }
+        }
+    }
+    false
 }
 
 fn find_flow_list_end(trimmed: &str) -> Option<usize> {
@@ -824,6 +972,14 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+fn parse_ascii_digits(slice: &str) -> Option<u32> {
+    if !slice.is_empty() && slice.bytes().all(|b| b.is_ascii_digit()) {
+        slice.parse().ok()
+    } else {
+        None
+    }
+}
+
 /// Parses ISO-8601 / civil date scalar from frontmatter.
 /// Returns `(Option<epoch_ms>, "YYYY-MM-DD")`.
 fn parse_fm_date(raw: &str) -> Option<(Option<i64>, String)> {
@@ -835,13 +991,13 @@ fn parse_fm_date(raw: &str) -> Option<(Option<i64>, String)> {
     if b[4] != b'-' || b[7] != b'-' {
         return None;
     }
-    let year: i32 = s.get(0..4)?.parse().ok()?;
-    let month: u32 = s.get(5..7)?.parse().ok()?;
-    let day: u32 = s.get(8..10)?.parse().ok()?;
+    let year: i32 = parse_ascii_digits(s.get(0..4)?)? as i32;
+    let month: u32 = parse_ascii_digits(s.get(5..7)?)?;
+    let day: u32 = parse_ascii_digits(s.get(8..10)?)?;
     if !(1900..=2999).contains(&year) || !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
         return None;
     }
-    let day_str = s[0..10].to_owned();
+    let day_str = s.get(0..10)?.to_owned();
     if s.len() == 10 {
         return Some((None, day_str));
     }
@@ -849,12 +1005,12 @@ fn parse_fm_date(raw: &str) -> Option<(Option<i64>, String)> {
     if sep != b'T' && sep != b't' && sep != b' ' {
         return None;
     }
-    let rest = &s[11..];
+    let rest = s.get(11..)?;
     if rest.len() < 5 || rest.as_bytes()[2] != b':' {
         return None;
     }
-    let hour: u32 = rest.get(0..2)?.parse().ok()?;
-    let minute: u32 = rest.get(3..5)?.parse().ok()?;
+    let hour: u32 = parse_ascii_digits(rest.get(0..2)?)?;
+    let minute: u32 = parse_ascii_digits(rest.get(3..5)?)?;
     if hour > 23 || minute > 59 {
         return None;
     }
@@ -862,7 +1018,7 @@ fn parse_fm_date(raw: &str) -> Option<(Option<i64>, String)> {
     let mut second: u32 = 0;
     let mut millis: u32 = 0;
     if rest.as_bytes().get(cursor) == Some(&b':') {
-        second = rest.get(cursor + 1..cursor + 3)?.parse().ok()?;
+        second = parse_ascii_digits(rest.get(cursor + 1..cursor + 3)?)?;
         if second > 59 {
             return None;
         }
@@ -876,7 +1032,7 @@ fn parse_fm_date(raw: &str) -> Option<(Option<i64>, String)> {
             if cursor == frac_start {
                 return None;
             }
-            let frac = &rest[frac_start..cursor];
+            let frac = rest.get(frac_start..cursor)?;
             let mut m = 0u32;
             for idx in 0..3 {
                 m *= 10;
@@ -887,7 +1043,7 @@ fn parse_fm_date(raw: &str) -> Option<(Option<i64>, String)> {
             millis = m;
         }
     }
-    let tz = &rest[cursor..];
+    let tz = rest.get(cursor..)?;
     if tz.is_empty() {
         return Some((None, day_str));
     }
@@ -899,18 +1055,24 @@ fn parse_fm_date(raw: &str) -> Option<(Option<i64>, String)> {
             Some(b'-') => -1i64,
             _ => return None,
         };
-        let tz_digits = &tz[1..];
-        let (oh, om): (i64, i64) = if tz_digits.len() == 5 && tz_digits.as_bytes()[2] == b':' {
-            (tz_digits[0..2].parse().ok()?, tz_digits[3..5].parse().ok()?)
+        let tz_digits = tz.get(1..)?;
+        let (oh, om): (u32, u32) = if tz_digits.len() == 5 && tz_digits.as_bytes()[2] == b':' {
+            (
+                parse_ascii_digits(tz_digits.get(0..2)?)?,
+                parse_ascii_digits(tz_digits.get(3..5)?)?,
+            )
         } else if tz_digits.len() == 4 {
-            (tz_digits[0..2].parse().ok()?, tz_digits[2..4].parse().ok()?)
+            (
+                parse_ascii_digits(tz_digits.get(0..2)?)?,
+                parse_ascii_digits(tz_digits.get(2..4)?)?,
+            )
         } else {
             return None;
         };
         if oh > 23 || om > 59 {
             return None;
         }
-        sign * (oh * 60 + om)
+        sign * (i64::from(oh) * 60 + i64::from(om))
     };
 
     let days = days_from_civil(year, month, day);
@@ -1014,12 +1176,29 @@ fn is_closing_fence(line: &str, f_char: char, f_len: usize) -> bool {
     count >= f_len && trimmed[count..].bytes().all(|b| b == b' ' || b == b'\t')
 }
 
+fn has_closing_backticks(bytes: &[u8], start: usize, ticks: usize) -> bool {
+    let mut j = start;
+    while j < bytes.len() {
+        if bytes[j] == b'`' {
+            let run = bytes[j..].iter().take_while(|&&b| b == b'`').count();
+            if run == ticks {
+                return true;
+            }
+            j += run;
+        } else {
+            j += 1;
+        }
+    }
+    false
+}
+
 fn strip_comments_line(line: &str, in_html: &mut bool, in_obs: &mut bool) -> String {
     if !*in_html && !*in_obs && !line.contains("<!--") && !line.contains("%%") {
         return line.to_owned();
     }
     let mut out = String::with_capacity(line.len());
     let mut i = 0;
+    let mut in_code: usize = 0;
     let bytes = line.as_bytes();
     while i < bytes.len() {
         if *in_html {
@@ -1038,6 +1217,25 @@ fn strip_comments_line(line: &str, in_html: &mut bool, in_obs: &mut bool) -> Str
             } else {
                 i += next_char_len(line, i);
             }
+            continue;
+        }
+        if bytes[i] == b'`' {
+            let ticks = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+            if in_code == 0 {
+                if has_closing_backticks(bytes, i + ticks, ticks) {
+                    in_code = ticks;
+                }
+            } else if in_code == ticks {
+                in_code = 0;
+            }
+            out.push_str(&line[i..i + ticks]);
+            i += ticks;
+            continue;
+        }
+        if in_code > 0 {
+            let len = next_char_len(line, i);
+            out.push_str(&line[i..i + len]);
+            i += len;
             continue;
         }
         if line[i..].starts_with("<!--") {
@@ -1297,7 +1495,7 @@ fn wikilink_label(inner: &str) -> String {
 fn target_stem(target: &str) -> String {
     let no_hash = target.split('#').next().unwrap_or(target).trim();
     let base = no_hash.rsplit('/').next().unwrap_or(no_hash).trim();
-    if base.len() >= 3 && base[base.len() - 3..].eq_ignore_ascii_case(".md") {
+    if base.len() >= 3 && base.as_bytes()[base.len() - 3..].eq_ignore_ascii_case(b".md") {
         base[..base.len() - 3].to_owned()
     } else {
         base.to_owned()
@@ -1483,13 +1681,17 @@ fn truncate_excerpt(raw: &str) -> String {
 
 // --- Binary stamp cache codec (magic "EZN1", little-endian, bounds-checked) ---
 
-fn encode_cache(entries: &[NoteNavMeta]) -> Vec<u8> {
-    let mut buf = Vec::with_capacity(12 + entries.len() * 192);
+fn encode_cache(entries: &[CachedNavEntry]) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(12 + entries.len() * 212);
     buf.extend_from_slice(CACHE_MAGIC);
     buf.extend_from_slice(&CACHE_VERSION.to_le_bytes());
     buf.extend_from_slice(&(entries.len() as u32).to_le_bytes());
-    for e in entries {
+    for entry in entries {
+        let e = &entry.meta;
         write_str(&mut buf, &e.path);
+        buf.extend_from_slice(&entry.stamp.mtime_secs.to_le_bytes());
+        buf.extend_from_slice(&entry.stamp.mtime_nanos.to_le_bytes());
+        buf.extend_from_slice(&entry.stamp.ino.to_le_bytes());
         buf.extend_from_slice(&e.modified.to_le_bytes());
         buf.extend_from_slice(&e.size.to_le_bytes());
         write_opt_str(&mut buf, e.title.as_deref());
@@ -1519,7 +1721,7 @@ fn encode_cache(entries: &[NoteNavMeta]) -> Vec<u8> {
     buf
 }
 
-fn decode_cache(bytes: &[u8]) -> Option<HashMap<String, NoteNavMeta>> {
+fn decode_cache(bytes: &[u8]) -> Option<HashMap<String, CachedNavEntry>> {
     if bytes.len() < 12 || &bytes[0..4] != CACHE_MAGIC {
         return None;
     }
@@ -1532,9 +1734,12 @@ fn decode_cache(bytes: &[u8]) -> Option<HashMap<String, NoteNavMeta>> {
     if count > MAX_CACHE_ENTRIES {
         return None;
     }
-    let mut map = HashMap::with_capacity(count);
+    let mut map = HashMap::with_capacity(count.min(bytes.len() / MIN_ENCODED_ENTRY_BYTES));
     for _ in 0..count {
         let path = read_str(bytes, &mut cursor)?;
+        let mtime_secs = read_i64(bytes, &mut cursor)?;
+        let mtime_nanos = read_u32(bytes, &mut cursor)?;
+        let ino = read_u64(bytes, &mut cursor)?;
         let modified = read_u64(bytes, &mut cursor)?;
         let size = read_u64(bytes, &mut cursor)?;
         let title = read_opt_str(bytes, &mut cursor)?;
@@ -1551,7 +1756,7 @@ fn decode_cache(bytes: &[u8]) -> Option<HashMap<String, NoteNavMeta>> {
         if tag_count > 10_000 {
             return None;
         }
-        let mut tags = Vec::with_capacity(tag_count);
+        let mut tags = Vec::with_capacity(tag_count.min(bytes.len().saturating_sub(cursor) / 4));
         for _ in 0..tag_count {
             tags.push(read_str(bytes, &mut cursor)?);
         }
@@ -1560,7 +1765,7 @@ fn decode_cache(bytes: &[u8]) -> Option<HashMap<String, NoteNavMeta>> {
         if prop_count > 1_000 {
             return None;
         }
-        let mut props = Vec::with_capacity(prop_count);
+        let mut props = Vec::with_capacity(prop_count.min(bytes.len().saturating_sub(cursor) / 8));
         for _ in 0..prop_count {
             let k = read_str(bytes, &mut cursor)?;
             let v = read_str(bytes, &mut cursor)?;
@@ -1568,22 +1773,31 @@ fn decode_cache(bytes: &[u8]) -> Option<HashMap<String, NoteNavMeta>> {
         }
         let tasks_total = read_u16(bytes, &mut cursor)?;
         let tasks_open = read_u16(bytes, &mut cursor)?;
+        let stamp = FileStamp {
+            mtime_secs,
+            mtime_nanos,
+            ino,
+            size,
+        };
         map.insert(
             path.clone(),
-            NoteNavMeta {
-                path,
-                modified,
-                size,
-                title,
-                fm_created_ms,
-                fm_created_day,
-                excerpt,
-                raw_cover,
-                tags,
-                fm_tag_count,
-                props,
-                tasks_total,
-                tasks_open,
+            CachedNavEntry {
+                stamp,
+                meta: NoteNavMeta {
+                    path,
+                    modified,
+                    size,
+                    title,
+                    fm_created_ms,
+                    fm_created_day,
+                    excerpt,
+                    raw_cover,
+                    tags,
+                    fm_tag_count,
+                    props,
+                    tasks_total,
+                    tasks_open,
+                },
             },
         );
     }
@@ -1615,33 +1829,38 @@ fn read_u8(bytes: &[u8], cursor: &mut usize) -> Option<u8> {
 }
 
 fn read_u16(bytes: &[u8], cursor: &mut usize) -> Option<u16> {
-    let slice: [u8; 2] = bytes.get(*cursor..*cursor + 2)?.try_into().ok()?;
-    *cursor += 2;
+    let end = cursor.checked_add(2)?;
+    let slice: [u8; 2] = bytes.get(*cursor..end)?.try_into().ok()?;
+    *cursor = end;
     Some(u16::from_le_bytes(slice))
 }
 
 fn read_u32(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
-    let slice: [u8; 4] = bytes.get(*cursor..*cursor + 4)?.try_into().ok()?;
-    *cursor += 4;
+    let end = cursor.checked_add(4)?;
+    let slice: [u8; 4] = bytes.get(*cursor..end)?.try_into().ok()?;
+    *cursor = end;
     Some(u32::from_le_bytes(slice))
 }
 
 fn read_u64(bytes: &[u8], cursor: &mut usize) -> Option<u64> {
-    let slice: [u8; 8] = bytes.get(*cursor..*cursor + 8)?.try_into().ok()?;
-    *cursor += 8;
+    let end = cursor.checked_add(8)?;
+    let slice: [u8; 8] = bytes.get(*cursor..end)?.try_into().ok()?;
+    *cursor = end;
     Some(u64::from_le_bytes(slice))
 }
 
 fn read_i64(bytes: &[u8], cursor: &mut usize) -> Option<i64> {
-    let slice: [u8; 8] = bytes.get(*cursor..*cursor + 8)?.try_into().ok()?;
-    *cursor += 8;
+    let end = cursor.checked_add(8)?;
+    let slice: [u8; 8] = bytes.get(*cursor..end)?.try_into().ok()?;
+    *cursor = end;
     Some(i64::from_le_bytes(slice))
 }
 
 fn read_str(bytes: &[u8], cursor: &mut usize) -> Option<String> {
     let len = read_u32(bytes, cursor)? as usize;
-    let slice = bytes.get(*cursor..*cursor + len)?;
-    *cursor += len;
+    let end = cursor.checked_add(len)?;
+    let slice = bytes.get(*cursor..end)?;
+    *cursor = end;
     std::str::from_utf8(slice).ok().map(str::to_owned)
 }
 
@@ -1653,7 +1872,7 @@ fn read_opt_str(bytes: &[u8], cursor: &mut usize) -> Option<Option<String>> {
     }
 }
 
-fn read_cache_file(path: &Path) -> io::Result<HashMap<String, NoteNavMeta>> {
+fn read_cache_file(path: &Path) -> io::Result<HashMap<String, CachedNavEntry>> {
     let meta = fs::symlink_metadata(path)?;
     if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_CACHE_BYTES {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid nav index cache"));
@@ -1668,7 +1887,7 @@ fn read_cache_file(path: &Path) -> io::Result<HashMap<String, NoteNavMeta>> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "corrupt nav index cache"))
 }
 
-fn write_cache_file(path: &Path, vault_root: &str, entries: &[NoteNavMeta]) -> io::Result<()> {
+fn write_cache_file(path: &Path, vault_root: &str, entries: &[CachedNavEntry]) -> io::Result<()> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("Invalid nav index cache location."))?;
@@ -1853,7 +2072,7 @@ mod tests {
         custom.excerpt = "Custom live update".to_owned();
         update_nav_index_entries(&vault, &good_settings, vec![custom.clone()], vec![]).unwrap();
         let cached = read_cache_file(&cache_file).unwrap();
-        assert_eq!(cached.get("Alpha.md").unwrap().excerpt, "Custom live update");
+        assert_eq!(cached.get("Alpha.md").unwrap().meta.excerpt, "Custom live update");
 
         update_nav_index_entries(&vault, &good_settings, vec![], vec!["Alpha.md".to_owned()]).unwrap();
         let cached_after = read_cache_file(&cache_file).unwrap();
@@ -1934,5 +2153,172 @@ mod tests {
             warm_ms < warm_budget_ms,
             "warm 10k cache validation took {warm_ms}ms (cold {cold_ms}ms, budget {warm_budget_ms}ms)"
         );
+    }
+
+    #[test]
+    fn extract_note_nav_meta_handles_multibyte_utf8_wikilinks() {
+        let note = "See [[Привет]], [[🔥]], [[Café!]], [[日本語a]], [[Привет.MD]], and [[Заметки#Раздел|Алиас]].";
+        let meta = extract_note_nav_meta("Utf8.md", note, 1, note.len() as u64);
+        assert_eq!(
+            meta.excerpt,
+            "See Привет, 🔥, Café!, 日本語a, Привет, and Алиас."
+        );
+    }
+
+    #[test]
+    fn parse_fm_date_rejects_multibyte_and_signed_garbage_without_panicking() {
+        for bad in [
+            "2026-08-01T10:00+🔥",
+            "2026-08-01T10:00+中a",
+            "2026-08-01T10:00-aéa",
+            "2026-08-01T10:00+-5:-3",
+            "2026-+5-+1",
+            "2026-08-01T+1:00Z",
+        ] {
+            assert_eq!(parse_fm_date(bad), None, "expected None for {bad}");
+        }
+        assert_eq!(
+            parse_fm_date("2026-08-01T10:00+02:30"),
+            Some((Some(1_785_569_400_000), "2026-08-01".to_owned()))
+        );
+    }
+
+    #[test]
+    fn handles_inline_code_comments_escaped_flow_list_flow_map_comment_and_cover_extensions() {
+        let note = concat!(
+            "---\n",
+            "title: \"Quote Test\"\n",
+            "meta: {a: 1, b: \"x#y\"} # trailing flow map comment\n",
+            "tags: [\"alpha\", \"a\\\"b\", \"beta/sub\"]\n",
+            "---\n",
+            "Use `<!--` and `%%` inside code spans without swallowing the note.\n",
+            "![[unsupported.avif]]\n",
+            "![[unsupported.heic]]\n",
+            "![[supported.webp]]\n",
+            "- [ ] Visible task #kept\n",
+        );
+        let meta = extract_note_nav_meta("Edge.md", note, 1, note.len() as u64);
+        assert_eq!(meta.title.as_deref(), Some("Quote Test"));
+        assert!(meta.tags.contains(&"alpha".to_owned()));
+        assert!(meta.tags.contains(&"beta/sub".to_owned()));
+        assert!(meta.tags.contains(&"kept".to_owned()));
+        assert_eq!(meta.raw_cover.as_deref(), Some("supported.webp"));
+        assert_eq!(meta.tasks_total, 1);
+        assert_eq!(meta.tasks_open, 1);
+        assert!(meta.excerpt.contains("without swallowing the note."));
+    }
+
+    #[test]
+    fn decode_cache_rejects_crafted_huge_count_without_oom() {
+        let mut crafted = Vec::new();
+        crafted.extend_from_slice(CACHE_MAGIC);
+        crafted.extend_from_slice(&CACHE_VERSION.to_le_bytes());
+        crafted.extend_from_slice(&(250_000u32).to_le_bytes());
+        assert!(decode_cache(&crafted).is_none());
+    }
+
+    #[test]
+    fn detects_same_ms_equal_size_edit_via_inode_and_real_disk_stamp_hits_warm() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = dir.path().join("vault");
+        let cfg_dir = dir.path().join("cfg");
+        fs::create_dir_all(&vault_dir).unwrap();
+        let note_path = vault_dir.join("Task.md");
+        fs::write(&note_path, "- [ ] Toggle me\n").unwrap();
+        let fixed_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_750_000_000);
+        {
+            let f = fs::File::options().write(true).open(&note_path).unwrap();
+            f.set_modified(fixed_time).unwrap();
+        }
+
+        let vault = Vault::open(&vault_dir).unwrap();
+        let settings = Settings::new(&cfg_dir);
+        let first = read_vault_nav_index(&vault, &settings).unwrap();
+        assert_eq!(first[0].tasks_open, 1);
+
+        // Equal-size edit via Vault::write_note (RENAME_SWAP changes inode), then clamp mtime back
+        // to the exact same timestamp to simulate same-ms / coarse-FS modification.
+        vault
+            .write_note("Task.md", "- [x] Toggle me\n", "- [ ] Toggle me\n")
+            .unwrap();
+        {
+            let f = fs::File::options().write(true).open(&note_path).unwrap();
+            f.set_modified(fixed_time).unwrap();
+        }
+
+        let second = read_vault_nav_index(&vault, &settings).unwrap();
+        assert_eq!(second[0].tasks_open, 0);
+
+        // Passing a bogus JS Date.now() timestamp to update_nav_index_entries must still record
+        // the real filesystem stamp so the subsequent load is a 100% cache hit.
+        let mut custom = second[0].clone();
+        custom.modified = 9_999_999_999_999;
+        custom.size = 999_999;
+        custom.excerpt = "Stamped from disk".to_owned();
+        update_nav_index_entries(&vault, &settings, vec![custom], vec![]).unwrap();
+
+        let third = read_vault_nav_index(&vault, &settings).unwrap();
+        assert_eq!(third[0].excerpt, "Stamped from disk");
+        assert_eq!(third[0].size, "- [x] Toggle me\n".len() as u64);
+    }
+
+    #[test]
+    fn concurrent_background_persist_and_incremental_updates_never_lose_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = dir.path().join("vault");
+        let cfg_dir = dir.path().join("cfg");
+        fs::create_dir_all(&vault_dir).unwrap();
+        for i in 0..500usize {
+            fs::write(
+                vault_dir.join(format!("Note-{i:04}.md")),
+                format!("# Note {i}\nBody {i}\n"),
+            )
+            .unwrap();
+        }
+        let vault = Arc::new(Vault::open(&vault_dir).unwrap());
+        let settings = Arc::new(Settings::new(&cfg_dir));
+        let (walked, _) = vault.walk_with_paths(false).unwrap();
+
+        // Trigger async background persist on cold cache (no cache file yet).
+        let _ = build_or_load_nav_index(&vault, &settings, &walked, false).unwrap();
+
+        // Concurrently fire 8 incremental update_nav_index_entries threads immediately.
+        let mut handles = Vec::new();
+        for t in 0..8usize {
+            let v = Arc::clone(&vault);
+            let s = Arc::clone(&settings);
+            handles.push(std::thread::spawn(move || {
+                let path = format!("Note-{t:04}.md");
+                let mut meta = extract_note_nav_meta(&path, &format!("# Note {t}\nUpdated {t}"), 0, 0);
+                meta.excerpt = format!("Live thread update {t}");
+                update_nav_index_entries(&v, &s, vec![meta], vec![]).unwrap();
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        // Wait briefly for the detached background writer to settle, then verify all 500 entries
+        // and all 8 incremental updates survived in the cache file.
+        let cache_file = cache_path_for(&settings, &vault.root()).unwrap();
+        let mut final_map = HashMap::new();
+        for _ in 0..50 {
+            if let Ok(map) = read_cache_file(&cache_file)
+                && map.len() == 500
+            {
+                final_map = map;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(final_map.len(), 500, "cold-start cache must retain all 500 entries");
+        for t in 0..8usize {
+            let key = format!("Note-{t:04}.md");
+            assert_eq!(
+                final_map.get(&key).map(|e| e.meta.excerpt.as_str()),
+                Some(format!("Live thread update {t}").as_str()),
+                "incremental update for {key} was lost"
+            );
+        }
     }
 }

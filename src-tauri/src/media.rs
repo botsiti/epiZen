@@ -394,14 +394,17 @@ fn matches_raster_magic(mime: &str, header: &[u8]) -> bool {
     }
 }
 
-fn verify_image_magic(path: &Path, mime: &str) -> Result<bool, std::io::Error> {
-    if mime == "image/svg+xml" {
-        return Ok(true);
-    }
-    let mut file = fs::File::open(path)?;
+fn read_magic_prefix(file: &mut fs::File) -> std::io::Result<([u8; 16], usize)> {
     let mut header = [0u8; 16];
-    let n = file.read(&mut header)?;
-    Ok(matches_raster_magic(mime, &header[..n]))
+    let mut filled = 0;
+    while filled < header.len() {
+        let n = file.read(&mut header[filled..])?;
+        if n == 0 {
+            break;
+        }
+        filled += n;
+    }
+    Ok((header, filled))
 }
 
 #[cfg(target_os = "macos")]
@@ -463,7 +466,13 @@ pub fn serve_media(
         Err(VaultError::InvalidPath(_) | VaultError::WrongKind(_)) => return error_response(403),
         Err(_) => return error_response(500),
     };
-    let Ok(meta) = fs::metadata(&real) else {
+    // Open once with O_NOFOLLOW_ANY and verify metadata, magic bytes, and payload from the same FD
+    // (eliminating the double-open TOCTOU window after Vault::image_path).
+    let mut file = match crate::vault::open_no_follow_read(&real) {
+        Ok(f) => f,
+        Err(_) => return error_response(404),
+    };
+    let Ok(meta) = file.metadata() else {
         return error_response(404);
     };
     let modified = meta.modified().unwrap_or(UNIX_EPOCH);
@@ -472,10 +481,12 @@ pub fn serve_media(
         return error_response(413);
     }
     let mime = mime_for_path(&real);
-    match verify_image_magic(&real, mime) {
-        Ok(true) => {}
-        Ok(false) => return error_response(415),
+    let (header, header_len) = match read_magic_prefix(&mut file) {
+        Ok(pair) => pair,
         Err(_) => return error_response(404),
+    };
+    if !matches_raster_magic(mime, &header[..header_len]) {
+        return error_response(415);
     }
     let effective_width = req.width.filter(|_| supports_thumbnail(&real));
     let key = cache_key(&real, modified, size, effective_width);
@@ -522,8 +533,11 @@ pub fn serve_media(
         }
     }
 
-    match fs::read(&real) {
-        Ok(bytes) => {
+    let mut bytes = Vec::with_capacity((size as usize).max(header_len));
+    bytes.extend_from_slice(&header[..header_len]);
+    let remaining_cap = MAX_MEDIA_BYTES.saturating_sub(header_len as u64) + 1;
+    match file.take(remaining_cap).read_to_end(&mut bytes) {
+        Ok(_) => {
             if bytes.len() as u64 > MAX_MEDIA_BYTES {
                 return error_response(413);
             }
@@ -793,5 +807,21 @@ mod tests {
             assert_eq!(res, Some((b"\xFF\xD8\xFFok".to_vec(), false)));
         }
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn single_fd_read_serves_exact_full_payload_without_dropping_magic_header() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let cache_dir = tempfile::tempdir().unwrap();
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(b"0123456789abcdef-exact-payload-tail");
+        fs::write(vault_dir.path().join("sample.png"), &png).unwrap();
+
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let cache = MediaCache::new(cache_dir.path().to_path_buf());
+        let resp = serve_media(&vault, &cache, &MediaRequest { path: "sample.png".into(), width: None }, None);
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.content_type, "image/png");
+        assert_eq!(resp.body, png);
     }
 }

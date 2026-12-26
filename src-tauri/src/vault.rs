@@ -256,9 +256,19 @@ impl Vault {
     /// `.trash`, `.git`) and symlinks are skipped.
     pub fn list_files(&self) -> Result<Vec<VaultFile>, VaultError> {
         let (entries, _) = self.walk_with_paths(false)?;
-        let mut files: Vec<VaultFile> = entries.into_iter().map(|(file, _)| file).collect();
+        let mut files: Vec<VaultFile> = entries.into_iter().map(|(file, _, _)| file).collect();
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(files)
+    }
+
+    /// Returns the live filesystem stamp (`mtime_secs`, `mtime_nanos`, `ino`, `size`) for an
+    /// existing non-symlink Markdown note inside the vault.
+    pub(crate) fn note_stamp(&self, path: &str) -> Result<FileStamp, VaultError> {
+        let relative = plain_path(path, FileKind::Note)?;
+        self.reject_symlinks(relative, path)?;
+        let real = self.resolve(path, FileKind::Note)?;
+        let meta = fs::metadata(&real)?;
+        Ok(FileStamp::from_metadata(&meta))
     }
 
     pub fn read_note(&self, path: &str) -> Result<String, VaultError> {
@@ -415,7 +425,7 @@ impl Vault {
     /// Fast parallel listing of all vault files and folders without reading note bodies.
     pub fn list_files_and_folders(&self) -> Result<(Vec<VaultFile>, Vec<String>), VaultError> {
         let (entries, mut folders) = self.walk_with_paths(true)?;
-        let mut files: Vec<VaultFile> = entries.into_iter().map(|(file, _)| file).collect();
+        let mut files: Vec<VaultFile> = entries.into_iter().map(|(file, _, _)| file).collect();
         files.sort_by(|a, b| a.path.cmp(&b.path));
         folders.sort();
         Ok((files, folders))
@@ -428,8 +438,8 @@ impl Vault {
         entries.sort_by(|a, b| a.0.path.cmp(&b.0.path));
         let targets: Vec<(String, PathBuf)> = entries
             .into_iter()
-            .filter(|(file, _)| file.kind == FileKind::Note && !exclude.contains(file.path.as_str()))
-            .map(|(file, real)| (file.path, real))
+            .filter(|(file, _, _)| file.kind == FileKind::Note && !exclude.contains(file.path.as_str()))
+            .map(|(file, real, _)| (file.path, real))
             .collect();
         Ok(read_verified_note_entries(&targets))
     }
@@ -440,11 +450,11 @@ impl Vault {
         folders.sort();
         let note_targets: Vec<(String, PathBuf)> = entries
             .iter()
-            .filter(|(file, _)| file.kind == FileKind::Note)
-            .map(|(file, real)| (file.path.clone(), real.clone()))
+            .filter(|(file, _, _)| file.kind == FileKind::Note)
+            .map(|(file, real, _)| (file.path.clone(), real.clone()))
             .collect();
         let notes = read_verified_note_entries(&note_targets);
-        let files = entries.into_iter().map(|(file, _)| file).collect();
+        let files = entries.into_iter().map(|(file, _, _)| file).collect();
         Ok(VaultSnapshot { files, folders, notes })
     }
 
@@ -534,15 +544,10 @@ impl Vault {
         expected: &str,
         before_move: impl FnOnce(),
     ) -> Result<String, VaultError> {
-        let real = self.resolve(path, FileKind::Note)?;
+        let relative = plain_path(path, FileKind::Note)?;
         // Never delete the target of an alias, including an alias to another note in the vault.
-        let mut checked = self.root.clone();
-        for part in plain_path(path, FileKind::Note)?.components() {
-            checked.push(part);
-            if fs::symlink_metadata(&checked)?.file_type().is_symlink() {
-                return Err(VaultError::InvalidPath(path.to_owned()));
-            }
-        }
+        self.reject_symlinks(relative, path)?;
+        let real = self.resolve(path, FileKind::Note)?;
         if fs::read(&real)? != expected.as_bytes() {
             return Err(VaultError::Changed(path.to_owned()));
         }
@@ -633,16 +638,10 @@ impl Vault {
         expected: &str,
         before_move: impl FnOnce(),
     ) -> Result<(), VaultError> {
-        let source = self.resolve(path, FileKind::Note)?;
         let from = plain_path(path, FileKind::Note)?;
+        self.reject_symlinks(from, path)?;
+        let source = self.resolve(path, FileKind::Note)?;
         let target = self.rename_target(path, destination)?;
-        let mut checked = self.root.clone();
-        for part in from.components() {
-            checked.push(part);
-            if fs::symlink_metadata(&checked)?.file_type().is_symlink() {
-                return Err(VaultError::InvalidPath(path.to_owned()));
-            }
-        }
         if fs::read(&source)? != expected.as_bytes() {
             return Err(VaultError::Changed(path.to_owned()));
         }
@@ -764,16 +763,19 @@ impl Vault {
         let mut seen = std::collections::HashSet::new();
         let mut resolved: Vec<PathBuf> = Vec::with_capacity(edits.len());
         for edit in edits {
+            let edit_rel = plain_path(&edit.path, FileKind::Note)?;
+            self.reject_symlinks(edit_rel, &edit.path)?;
             let real = self.resolve(&edit.path, FileKind::Note)?;
             if !seen.insert(real.clone()) || (real == source && (Some(edit.path.as_str()) != allowed_source_edit || edit.expected != expected)) {
                 return Err(VaultError::InvalidPath(edit.path.clone()));
             }
-            let mut checked = self.root.clone();
-            for part in plain_path(&edit.path, FileKind::Note)?.components() {
-                checked.push(part);
-                if fs::symlink_metadata(&checked)?.file_type().is_symlink() { return Err(VaultError::InvalidPath(edit.path.clone())); }
-            }
             if fs::read(&real)? != edit.expected.as_bytes() { return Err(VaultError::Changed(edit.path.clone())); }
+            if edit.text != edit.expected && fs::metadata(&real)?.permissions().readonly() {
+                return Err(VaultError::Io(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "note is read-only",
+                )));
+            }
             resolved.push(real);
         }
 
@@ -786,36 +788,44 @@ impl Vault {
                     .min(6)
                     .min(edits.len());
                 let chunk_size = edits.len().div_ceil(workers);
+                let stage_chunk = |edit_chunk: &[NoteEdit], real_chunk: &[PathBuf]| -> Vec<io::Result<Option<PathBuf>>> {
+                    edit_chunk
+                        .iter()
+                        .zip(real_chunk.iter())
+                        .map(|(edit, real)| {
+                            if edit.text == edit.expected {
+                                return Ok(None);
+                            }
+                            let (temp, mut file) = create_temp(real)?;
+                            let res = (|| {
+                                file.write_all(edit.text.as_bytes())?;
+                                copy_metadata(real, &temp, &file)?;
+                                barrier_sync(&file)
+                            })();
+                            if let Err(err) = res {
+                                drop(file);
+                                let _ = fs::remove_file(&temp);
+                                return Err(err);
+                            }
+                            Ok(Some(temp))
+                        })
+                        .collect()
+                };
                 let mut jobs = Vec::with_capacity(workers);
                 for (edit_chunk, real_chunk) in edits.chunks(chunk_size).zip(resolved.chunks(chunk_size)) {
-                    let handle = std::thread::Builder::new().spawn_scoped(scope, move || {
-                        edit_chunk
-                            .iter()
-                            .zip(real_chunk.iter())
-                            .map(|(edit, real)| {
-                                if edit.text == edit.expected {
-                                    return Ok(None);
-                                }
-                                let (temp, mut file) = create_temp(real)?;
-                                let res = (|| {
-                                    file.write_all(edit.text.as_bytes())?;
-                                    copy_metadata(real, &temp, &file)?;
-                                    barrier_sync(&file)
-                                })();
-                                if let Err(err) = res {
-                                    drop(file);
-                                    let _ = fs::remove_file(&temp);
-                                    return Err(err);
-                                }
-                                Ok(Some(temp))
-                            })
-                            .collect::<Vec<_>>()
-                    });
-                    jobs.push(handle);
+                    let handle = std::thread::Builder::new()
+                        .spawn_scoped(scope, move || stage_chunk(edit_chunk, real_chunk));
+                    jobs.push((edit_chunk, real_chunk, handle));
                 }
                 let mut out = Vec::with_capacity(edits.len());
-                for job in jobs {
-                    out.extend(job.expect("stage worker spawn").join().expect("stage worker panicked"));
+                for (edit_chunk, real_chunk, job) in jobs {
+                    match job {
+                        Ok(worker) => match worker.join() {
+                            Ok(chunk_res) => out.extend(chunk_res),
+                            Err(_) => out.push(Err(io::Error::other("stage worker panicked"))),
+                        },
+                        Err(_) => out.extend(stage_chunk(edit_chunk, real_chunk)),
+                    }
                 }
                 out
             });
@@ -1150,12 +1160,20 @@ impl Vault {
         mut before: impl FnMut(Step),
     ) -> Result<(), VaultError> {
         let changed = || VaultError::Changed(path.to_owned());
+        let relative = plain_path(path, kind)?;
+        self.reject_symlinks(relative, path)?;
         let real = self.resolve(path, kind)?;
         if fs::read(&real)? != expected.as_bytes() {
             return Err(changed());
         }
         if text == expected {
             return Ok(());
+        }
+        if fs::metadata(&real)?.permissions().readonly() {
+            return Err(VaultError::Io(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "note is read-only",
+            )));
         }
         // Only a file this call creates is ever removed.
         let (temp, mut file) = create_temp(&real)?;
@@ -1216,7 +1234,7 @@ impl Vault {
         let mut subdirs: Vec<(PathBuf, String)> = Vec::new();
 
         for entry in fs::read_dir(&self.root)? {
-            let entry = entry?;
+            let Ok(entry) = entry else { continue };
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
@@ -1224,7 +1242,7 @@ impl Vault {
                 continue;
             }
             // `DirEntry::file_type` does not follow symlinks, so links are neither dirs nor files.
-            let file_type = entry.file_type()?;
+            let Ok(file_type) = entry.file_type() else { continue };
             let path = entry.path();
             if file_type.is_dir() {
                 if collect_folders {
@@ -1234,7 +1252,8 @@ impl Vault {
             } else if file_type.is_file()
                 && let Some(kind) = kind_of(&path)
             {
-                files.push((file_entry_from_dir(name, kind, &entry), path));
+                let (file, stamp) = file_entry_from_dir(name, kind, &entry);
+                files.push((file, path, stamp));
             }
         }
 
@@ -1270,15 +1289,20 @@ impl Vault {
                 });
                 jobs.push((chunk, handle));
             }
+            let mut worker_panicked = false;
             for (chunk, job) in jobs {
                 match job {
-                    Ok(worker) => {
-                        let (mut local_files, mut local_folders) = worker.join().expect("vault walker panicked");
-                        files.append(&mut local_files);
-                        if collect_folders {
-                            folders.append(&mut local_folders);
+                    Ok(worker) => match worker.join() {
+                        Ok((mut local_files, mut local_folders)) => {
+                            files.append(&mut local_files);
+                            if collect_folders {
+                                folders.append(&mut local_folders);
+                            }
                         }
-                    }
+                        Err(_) => {
+                            worker_panicked = true;
+                        }
+                    },
                     Err(_) => {
                         let mut folder_opt = if collect_folders { Some(&mut folders) } else { None };
                         for (dir, prefix) in chunk {
@@ -1287,8 +1311,11 @@ impl Vault {
                     }
                 }
             }
-        });
-        Ok((files, folders))
+            if worker_panicked {
+                return Err(VaultError::Io(io::Error::other("vault walker panicked")));
+            }
+            Ok((files, folders))
+        })
     }
 
 
@@ -1300,6 +1327,25 @@ impl Vault {
             .map(|part| part.as_os_str().to_str())
             .collect();
         Some(parts?.join("/"))
+    }
+
+    /// Refuses any symlink component along `relative` inside the vault (including in-vault aliases).
+    fn reject_symlinks(&self, relative: &Path, display: &str) -> Result<(), VaultError> {
+        let mut checked = self.root.clone();
+        for part in relative.components() {
+            checked.push(part);
+            let meta = match fs::symlink_metadata(&checked) {
+                Ok(meta) => meta,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    return Err(VaultError::NotFound(display.to_owned()));
+                }
+                Err(err) => return Err(err.into()),
+            };
+            if meta.file_type().is_symlink() {
+                return Err(VaultError::InvalidPath(display.to_owned()));
+            }
+        }
+        Ok(())
     }
 
     /// Turns a vault-relative path from the frontend into a real file inside the vault.
@@ -1344,10 +1390,15 @@ impl Vault {
 /// A name that exists already (left by a crash) is passed over, never opened or removed.
 fn create_temp(real: &Path) -> io::Result<(PathBuf, fs::File)> {
     static SAVES: AtomicU64 = AtomicU64::new(0);
-    let name = real
+    let raw_name = real
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let mut base_end = raw_name.len().min(180);
+    while base_end > 0 && !raw_name.is_char_boundary(base_end) {
+        base_end -= 1;
+    }
+    let name = &raw_name[..base_end];
     loop {
         let save = SAVES.fetch_add(1, Ordering::Relaxed);
         let temp = real.with_file_name(format!(".{name}.epizen-{}-{save}.tmp", std::process::id()));
@@ -1364,9 +1415,16 @@ fn create_temp(real: &Path) -> io::Result<(PathBuf, fs::File)> {
 }
 
 /// What a note keeps across a save besides its text: extended attributes, creation date and
-/// permissions, in that order, since a read-only mode would refuse the attributes. An attribute
-/// the system won't let us set is skipped rather than failing the save.
+/// permissions, in that order. Read-only files are refused before swapping; unsupported
+/// creation-time or xattr updates are skipped rather than failing the save.
 fn copy_metadata(from: &Path, to: &Path, file: &fs::File) -> io::Result<()> {
+    let metadata = fs::metadata(from)?;
+    if metadata.permissions().readonly() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "note is read-only",
+        ));
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Ok(names) = xattr::list(from) {
         for name in names {
@@ -1377,11 +1435,21 @@ fn copy_metadata(from: &Path, to: &Path, file: &fs::File) -> io::Result<()> {
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]
     let _ = to;
-    let metadata = fs::metadata(from)?;
     #[cfg(target_os = "macos")]
     if let Ok(created) = metadata.created() {
         use std::os::macos::fs::FileTimesExt;
-        file.set_times(fs::FileTimes::new().set_created(created))?;
+        if let Err(err) = file.set_times(fs::FileTimes::new().set_created(created)) {
+            let ignorable = matches!(
+                err.kind(),
+                io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied
+            ) || matches!(
+                err.raw_os_error(),
+                Some(libc::ENOTSUP | libc::EPERM | libc::EOPNOTSUPP)
+            );
+            if !ignorable {
+                return Err(err);
+            }
+        }
     }
     file.set_permissions(metadata.permissions())
 }
@@ -1627,7 +1695,63 @@ fn kind_of(path: &Path) -> Option<FileKind> {
 }
 
 
-pub(crate) type WalkedEntries = (Vec<(VaultFile, PathBuf)>, Vec<String>);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct FileStamp {
+    pub mtime_secs: i64,
+    pub mtime_nanos: u32,
+    pub ino: u64,
+    pub size: u64,
+}
+
+impl FileStamp {
+    pub(crate) fn from_metadata(meta: &fs::Metadata) -> Self {
+        let (mtime_secs, mtime_nanos) = meta
+            .modified()
+            .ok()
+            .map(system_time_to_stamp)
+            .unwrap_or((0, 0));
+        #[cfg(unix)]
+        let ino = {
+            use std::os::unix::fs::MetadataExt;
+            meta.ino()
+        };
+        #[cfg(not(unix))]
+        let ino = 0;
+        Self {
+            mtime_secs,
+            mtime_nanos,
+            ino,
+            size: meta.len(),
+        }
+    }
+
+    pub(crate) fn modified_ms(&self) -> u64 {
+        if self.mtime_secs < 0 {
+            return 0;
+        }
+        (self.mtime_secs as u64)
+            .saturating_mul(1_000)
+            .saturating_add(u64::from(self.mtime_nanos / 1_000_000))
+    }
+}
+
+fn system_time_to_stamp(t: std::time::SystemTime) -> (i64, u32) {
+    match t.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => (d.as_secs().min(i64::MAX as u64) as i64, d.subsec_nanos()),
+        Err(err) => {
+            let d = err.duration();
+            let secs = d.as_secs().min(i64::MAX as u64) as i64;
+            let nanos = d.subsec_nanos();
+            if nanos == 0 {
+                (-secs, 0)
+            } else {
+                (-secs - 1, 1_000_000_000 - nanos)
+            }
+        }
+    }
+}
+
+pub(crate) type WalkedEntries = (Vec<(VaultFile, PathBuf, Option<FileStamp>)>, Vec<String>);
 
 pub const SNAPSHOT_FRAME_MAGIC: &[u8; 4] = b"EZB1";
 
@@ -1652,35 +1776,41 @@ pub fn encode_snapshot_frame(meta_json: &[u8], notes: &[NoteText]) -> Vec<u8> {
     out
 }
 
-fn file_entry_from_dir(relative: String, kind: FileKind, entry: &fs::DirEntry) -> VaultFile {
+fn file_entry_from_dir(
+    relative: String,
+    kind: FileKind,
+    entry: &fs::DirEntry,
+) -> (VaultFile, Option<FileStamp>) {
     let metadata = entry.metadata().ok();
     let millis = |time: std::io::Result<std::time::SystemTime>| {
         time.ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis().try_into().ok()
     };
-    VaultFile {
+    let stamp = metadata.as_ref().map(FileStamp::from_metadata);
+    let file = VaultFile {
         path: relative,
         kind,
         created: metadata.as_ref().and_then(|m| millis(m.created())),
         modified: metadata.as_ref().and_then(|m| millis(m.modified())),
         size: metadata.as_ref().map(|m| m.len()),
-    }
+    };
+    (file, stamp)
 }
 
 fn walk_subdir(
     dir: &Path,
     prefix: &str,
-    files: &mut Vec<(VaultFile, PathBuf)>,
+    files: &mut Vec<(VaultFile, PathBuf, Option<FileStamp>)>,
     mut folders: Option<&mut Vec<String>>,
 ) -> Result<(), VaultError> {
     for entry in fs::read_dir(dir)? {
-        let entry = entry?;
+        let Ok(entry) = entry else { continue };
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
         if name.starts_with('.') {
             continue;
         }
-        let file_type = entry.file_type()?;
+        let Ok(file_type) = entry.file_type() else { continue };
         let path = entry.path();
         let relative = if prefix.is_empty() {
             name
@@ -1701,7 +1831,8 @@ fn walk_subdir(
         } else if file_type.is_file()
             && let Some(kind) = kind_of(&path)
         {
-            files.push((file_entry_from_dir(relative, kind, &entry), path));
+            let (file, stamp) = file_entry_from_dir(relative, kind, &entry);
+            files.push((file, path, stamp));
         }
     }
     Ok(())
@@ -2580,26 +2711,68 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "theirs, again");
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     #[test]
-    fn a_read_only_note_keeps_its_extended_attributes() {
+    fn a_read_only_note_is_refused_with_permission_denied() {
         use std::os::unix::fs::PermissionsExt;
         let (dir, vault) = vault_with(&[("locked.md", "a")]);
         let path = dir.path().join("locked.md");
-        xattr::set(&path, "com.apple.metadata:kMDItemFinderComment", b"keep").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
-        vault.write_note("locked.md", "b", "a").unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "b");
+        let res = vault.write_note("locked.md", "b", "a");
+        match res {
+            Err(VaultError::Io(err)) => assert_eq!(err.kind(), io::ErrorKind::PermissionDenied),
+            other => panic!("expected PermissionDenied on 0o444 note, got {other:?}"),
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), "a");
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o444
         );
-        assert_eq!(
-            xattr::get(&path, "com.apple.metadata:kMDItemFinderComment")
-                .unwrap()
-                .as_deref(),
-            Some(&b"keep"[..])
-        );
+        // Restore writable perms so tempdir cleanup always succeeds cleanly.
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o644));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_note_refuses_in_vault_symlink_target() {
+        let (dir, vault) = vault_with(&[("Target.md", "old")]);
+        let target = dir.path().join("Target.md");
+        let alias = dir.path().join("Alias.md");
+        std::os::unix::fs::symlink(&target, &alias).unwrap();
+        assert!(matches!(
+            vault.write_note("Alias.md", "new", "old"),
+            Err(VaultError::InvalidPath(_))
+        ));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "old");
+    }
+
+    #[test]
+    fn write_note_handles_long_multibyte_utf8_filename_without_enametoolong() {
+        // 115 Cyrillic chars (230 bytes) + ".md" = 233 bytes (< 255 NAME_MAX),
+        // which would exceed NAME_MAX if create_temp did not truncate on a char boundary.
+        let stem = "Ж".repeat(115);
+        let rel = format!("{stem}.md");
+        let (dir, vault) = vault_with(&[(rel.as_str(), "v1")]);
+        vault.write_note(&rel, "v2", "v1").unwrap();
+        assert_eq!(fs::read_to_string(dir.path().join(&rel)).unwrap(), "v2");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn walk_with_paths_preserves_siblings_when_subdir_is_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, vault) = vault_with(&[
+            ("Notes/Alpha.md", "a"),
+            ("Notes/Blocked/Secret.md", "s"),
+            ("Notes/Zulu.md", "z"),
+        ]);
+        let blocked = dir.path().join("Notes/Blocked");
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+        let (entries, _) = vault.walk_with_paths(true).unwrap();
+        let _ = fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755));
+        let paths: Vec<&str> = entries.iter().map(|(f, _, _)| f.path.as_str()).collect();
+        assert!(paths.contains(&"Notes/Alpha.md"), "missing Alpha.md: {paths:?}");
+        assert!(paths.contains(&"Notes/Zulu.md"), "missing Zulu.md: {paths:?}");
     }
 
     #[test]

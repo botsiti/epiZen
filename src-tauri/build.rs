@@ -88,6 +88,8 @@ fn main() {
         "read_all_notes",
         "read_notes_batch",
         "bootstrap_workspace",
+        "read_vault_nav_index",
+        "update_nav_index_entries",
         "read_vault_notes_binary",
         "read_vault_snapshot",
         "read_image",

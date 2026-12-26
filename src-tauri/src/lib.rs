@@ -384,7 +384,7 @@ async fn bootstrap_workspace(
                 let root = vault.root();
                 let (walked, mut folders) = vault.walk_with_paths(true).map_err(|err| err.to_string())?;
                 folders.sort();
-                let mut files: Vec<VaultFile> = walked.iter().map(|(file, _)| file.clone()).collect();
+                let mut files: Vec<VaultFile> = walked.iter().map(|(file, _, _)| file.clone()).collect();
                 files.sort_by(|a, b| a.path.cmp(&b.path));
                 let nav_index = vault_index::build_or_load_nav_index(vault, &settings, &walked, false)
                     .unwrap_or_default();
@@ -1623,6 +1623,8 @@ mod raw_ipc_tests {
             "write_note",
             "write_note_scoped",
             "read_all_notes",
+            "read_vault_nav_index",
+            "update_nav_index_entries",
             "read_vault_snapshot",
             "create_note",
             "trash_note",
@@ -1666,5 +1668,47 @@ mod raw_ipc_tests {
             assert!(csp.contains(directive), "missing CSP directive: {directive}");
         }
         assert!(conf["app"]["security"]["devCsp"].as_str().is_some());
+    }
+
+    #[test]
+    fn every_registered_command_has_build_manifest_and_main_capability_acl() {
+        let build_rs = include_str!("../build.rs");
+        let default_cap = include_str!("../capabilities/default.json");
+        let lib_rs = include_str!("lib.rs");
+
+        let mut rest = lib_rs.split("#[cfg(test)]").next().unwrap_or(lib_rs);
+        let mut registered: Vec<String> = Vec::new();
+        while let Some(pos) = rest.find("tauri::generate_handler![") {
+            let after = &rest[pos + "tauri::generate_handler![".len()..];
+            let Some(end) = after.find("];") else { break };
+            let block = &after[..end];
+            for token in block.split(',') {
+                let trimmed = token.trim();
+                if trimmed.is_empty() || trimmed.starts_with("//") {
+                    continue;
+                }
+                let cmd = trimmed.rsplit("::").next().unwrap_or(trimmed).trim();
+                if !cmd.is_empty() && !registered.iter().any(|existing| existing == cmd) {
+                    registered.push(cmd.to_owned());
+                }
+            }
+            rest = &after[end + 2..];
+        }
+
+        assert!(registered.iter().any(|c| c == "read_vault_nav_index"));
+        assert!(registered.iter().any(|c| c == "update_nav_index_entries"));
+
+        for cmd in &registered {
+            let quoted = format!("\"{cmd}\"");
+            assert!(
+                build_rs.contains(&quoted),
+                "command `{cmd}` missing from APP_COMMANDS in src-tauri/build.rs"
+            );
+            let allow = format!("\"allow-{}\"", cmd.replace('_', "-"));
+            assert!(
+                default_cap.contains(&allow),
+                "permission {allow} missing from src-tauri/capabilities/default.json"
+            );
+        }
     }
 }
