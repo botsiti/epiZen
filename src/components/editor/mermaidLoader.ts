@@ -1,4 +1,5 @@
-import createDOMPurify from 'dompurify';
+type CreateDomPurify = (typeof import('dompurify'))['default'];
+type DomPurifyInstance = ReturnType<CreateDomPurify>;
 
 export interface MermaidRuntime {
   initialize: (config: Record<string, unknown>) => void;
@@ -85,30 +86,41 @@ const FORBIDDEN_SVG_TAGS = [
 const DIRECTIVE_RE = /%%\{[\s\S]*?\}%%/g;
 const URI_ATTRS = new Set(['href', 'xlink:href', 'src', 'action', 'formaction']);
 
-let purifierInstance: ReturnType<typeof createDOMPurify> | undefined;
+let purifierInstance: DomPurifyInstance | undefined;
+let purifierPromise: Promise<DomPurifyInstance> | undefined;
 
-function getSvgPurifier() {
-  if (!purifierInstance) {
-    if (typeof window === 'undefined') {
-      throw new Error('SVG sanitization requires a DOM window.');
-    }
-    const instance = createDOMPurify(window);
-    instance.addHook('uponSanitizeAttribute', (_node, data) => {
-      const name = data.attrName.toLowerCase();
-      if (name.startsWith('on')) {
-        data.keepAttr = false;
-        return;
-      }
-      if (URI_ATTRS.has(name)) {
-        const val = data.attrValue.trim();
-        if (!val.startsWith('#') || /javascript:/i.test(val)) {
-          data.keepAttr = false;
+async function loadSvgPurifier(): Promise<DomPurifyInstance> {
+  if (purifierInstance) return purifierInstance;
+  if (!purifierPromise) {
+    purifierPromise = import('dompurify')
+      .then((mod) => {
+        if (typeof window === 'undefined') {
+          throw new Error('SVG sanitization requires a DOM window.');
         }
-      }
-    });
-    purifierInstance = instance;
+        const createDOMPurify = mod.default;
+        const instance = createDOMPurify(window);
+        instance.addHook('uponSanitizeAttribute', (_node, data) => {
+          const name = data.attrName.toLowerCase();
+          if (name.startsWith('on')) {
+            data.keepAttr = false;
+            return;
+          }
+          if (URI_ATTRS.has(name)) {
+            const val = data.attrValue.trim();
+            if (!val.startsWith('#') || /javascript:/i.test(val)) {
+              data.keepAttr = false;
+            }
+          }
+        });
+        purifierInstance = instance;
+        return instance;
+      })
+      .catch((err: unknown) => {
+        purifierPromise = undefined;
+        throw err;
+      });
   }
-  return purifierInstance;
+  return purifierPromise;
 }
 
 /**
@@ -124,8 +136,8 @@ export function stripMermaidDirectives(source: string): string {
  * Guarantees no `<script>`, `<foreignObject>`, `<style>`, animation elements,
  * `on*` handlers, or non-fragment `href`/`xlink:href` survive.
  */
-export function sanitizeMermaidSvg(rawSvg: string): string {
-  const purifier = getSvgPurifier();
+export async function sanitizeMermaidSvg(rawSvg: string): Promise<string> {
+  const purifier = await loadSvgPurifier();
   const clean = purifier.sanitize(rawSvg, {
     USE_PROFILES: { svg: true },
     FORBID_TAGS: FORBIDDEN_SVG_TAGS,
@@ -194,7 +206,7 @@ export function peekCachedMermaidSvg(source: string): string | undefined {
  * Keeps `mermaid` out of the initial startup entry bundle.
  */
 async function defaultLoadMermaid(): Promise<MermaidRuntime> {
-  const mod = await import('mermaid');
+  const [mod] = await Promise.all([import('mermaid'), loadSvgPurifier()]);
   const runtime = (mod.default ?? mod) as unknown as MermaidRuntime;
   runtime.initialize(MERMAID_CONFIG);
   return runtime;
@@ -258,7 +270,7 @@ export async function renderMermaidDiagram(
       if (!result || typeof result.svg !== 'string' || !result.svg.trim()) {
         throw new Error('Mermaid did not return SVG output.');
       }
-      const safeSvg = sanitizeMermaidSvg(result.svg);
+      const safeSvg = await sanitizeMermaidSvg(result.svg);
       setCachedSvg(cacheKey, safeSvg);
       return { svg: safeSvg };
     } finally {

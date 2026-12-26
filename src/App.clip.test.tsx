@@ -188,7 +188,9 @@ describe('App epizen://clip integration', () => {
 
     // Clicking "Open Library" shows the newly created book immediately via live VaultIndex update
     await user.click(screen.getByTestId('capture-toast-open'));
-    await waitFor(() => expect(screen.getByText('Frank Herbert')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('library')).toHaveAttribute('data-tab', 'book'));
+    expect(screen.getByTestId('library-card')).toHaveTextContent('Dune');
+    expect(screen.getByText(/Frank Herbert/)).toBeInTheDocument();
   });
 
   it('drains cold-start pending clips and writes nothing when discarded', async () => {

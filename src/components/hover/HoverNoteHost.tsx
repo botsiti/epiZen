@@ -1,10 +1,10 @@
-import { memo, useCallback, useImperativeHandle, type Ref } from 'react';
+import { lazy, memo, Suspense, useCallback, useImperativeHandle, type Ref } from 'react';
 import type { VaultFile } from '../../lib/api';
 import type { LinkTarget } from '../../lib/completion';
 import type { EditorPreferences } from '../../lib/editorPreferences';
 import type { HeadingIndex, NoteHeading } from '../../lib/headingLinks';
 import type { PendingEditorHandoff } from '../editor/useNoteEditorSession';
-import { HoverNotePopover } from './HoverNotePopover';
+const HoverNotePopover = lazy(() => import('./HoverNotePopover').then((m) => ({ default: m.HoverNotePopover })));
 import { useHoverNoteController } from './useHoverNoteController';
 
 export interface HoverNoteHostHandle {
@@ -120,7 +120,7 @@ export const HoverNoteHost = memo(function HoverNoteHost({
   if (stack.length === 0) return null;
 
   return (
-    <>
+    <Suspense fallback={null}>
       {stack.map((entry) => (
         <HoverNotePopover
           key={entry.id}
@@ -146,6 +146,6 @@ export const HoverNoteHost = memo(function HoverNoteHost({
           onMouseLeave={notifyPopoverMouseLeave}
         />
       ))}
-    </>
+    </Suspense>
   );
 });

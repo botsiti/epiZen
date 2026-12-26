@@ -1,7 +1,9 @@
-import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { syntaxTree } from '@codemirror/language';
-import { Facet, StateEffect, StateField, type ChangeDesc, type EditorState, type Text, type Transaction } from '@codemirror/state';
+import { markdownKeymap, markdownLanguage, pasteURLAsLink } from '@codemirror/lang-markdown';
+import { Language, LanguageSupport, syntaxTree } from '@codemirror/language';
+import { Facet, Prec, StateEffect, StateField, type ChangeDesc, type EditorState, type Text, type Transaction } from '@codemirror/state';
+import { keymap } from '@codemirror/view';
 import type { SyntaxNode, Tree } from '@lezer/common';
+import type { MarkdownParser } from '@lezer/markdown';
 import { frontmatterHeader, parseNote, type Properties } from '../../lib/frontmatter';
 import { externalSyncAnnotation, previewJumpAnnotation } from './editorSync';
 import { findGfmTables, type GfmTable } from '../../lib/gfmTables';
@@ -79,9 +81,9 @@ export const previewConfigFacet = Facet.define<Partial<LivePreviewConfig>, LiveP
 const highlightDelimiter = { resolve: 'Highlight', mark: 'HighlightMark' };
 
 /** Shared CodeMirror Markdown language with Obsidian highlight, wikilink, and wiki-embed inline nodes. */
-export const noteMarkdown = markdown({
-  base: markdownLanguage,
-  extensions: [{
+const noteMarkdownLanguage = new Language(
+  markdownLanguage.data,
+  (markdownLanguage.parser as unknown as MarkdownParser).configure([{
     defineNodes: [{ name: 'Highlight' }, { name: 'HighlightMark' }, { name: 'WikiLink' }, { name: 'WikiEmbed' }],
     parseInline: [
       {
@@ -117,8 +119,15 @@ export const noteMarkdown = markdown({
         },
       },
     ],
-  }],
-});
+  }]),
+  [],
+  'markdown',
+);
+
+export const noteMarkdown = new LanguageSupport(noteMarkdownLanguage, [
+  Prec.high(keymap.of(markdownKeymap)),
+  pasteURLAsLink,
+]);
 
 const bodyReparseLanguage = noteMarkdown.language;
 
