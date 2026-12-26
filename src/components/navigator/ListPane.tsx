@@ -1,0 +1,269 @@
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react';
+import { GROUP_HEADER_HEIGHT } from '../../lib/navigator/grouping';
+import type { NavigatorDensity, NavigatorListRow } from '../../lib/navigator/types';
+import {
+  buildPrefixSums,
+  computeVirtualRange,
+  scrollIndexSafely,
+  type PrefixLayout,
+  type ScrollIntentQueue,
+} from '../../lib/navigator/virtualWindow';
+import { NoteCard } from './NoteCard';
+
+export interface ListPaneProps {
+  rows: readonly NavigatorListRow[];
+  indexVersion: number;
+  selectedPath?: string;
+  focusedPath?: string;
+  density: NavigatorDensity;
+  showFolderInCard: boolean;
+  todayIso: string;
+  timeZone?: string;
+  sortByCreated: boolean;
+  canMove: boolean;
+  filterQuery: string;
+  onClearFilter: () => void;
+  onEscalateFullSearch?: (query: string) => void;
+  onToggleGroup: (groupKey: string) => void;
+  onOpenPeriodicDay?: (dayIso: string) => void;
+  onOpenNote: (path: string, newTab: boolean) => void;
+  onNoteMenu: (path: string, x: number, y: number) => void;
+  onDragStart?: (event: DragEvent<HTMLElement>, path: string) => void;
+  onClickTag?: (tag: string, appendToFilter: boolean) => void;
+  onFocusCard?: (path: string) => void;
+  onPeekHoverStart?: (path: string, rect: DOMRect, metaKey: boolean) => void;
+  onPeekHoverEnd?: (path: string) => void;
+  listScrollRef?: RefObject<HTMLDivElement | null>;
+  intentQueue?: ScrollIntentQueue;
+  onKeyDown?: (event: KeyboardEvent<HTMLDivElement>, layout: PrefixLayout) => void;
+  onFocusPane?: () => void;
+}
+
+const SCROLL_IDLE_MS = 140;
+
+export const ListPane = memo(function ListPane({
+  rows,
+  indexVersion,
+  selectedPath,
+  focusedPath,
+  density,
+  showFolderInCard,
+  todayIso,
+  timeZone,
+  sortByCreated,
+  canMove,
+  filterQuery,
+  onClearFilter,
+  onEscalateFullSearch,
+  onToggleGroup,
+  onOpenPeriodicDay,
+  onOpenNote,
+  onNoteMenu,
+  onDragStart,
+  onClickTag,
+  onFocusCard,
+  onPeekHoverStart,
+  onPeekHoverEnd,
+  listScrollRef,
+  intentQueue,
+  onKeyDown,
+  onFocusPane,
+}: ListPaneProps) {
+  const internalRef = useRef<HTMLDivElement>(null);
+  const scrollRef = listScrollRef ?? internalRef;
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(640);
+  const [isScrolling, setIsScrolling] = useState(false);
+  const scrollIdleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const layout = useMemo(() => buildPrefixSums(rows.map((r) => r.height)), [rows]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (el.clientHeight > 0) setViewportHeight(el.clientHeight);
+    let raf = 0;
+    const onScroll = () => {
+      setIsScrolling(true);
+      if (scrollIdleTimer.current !== null) clearTimeout(scrollIdleTimer.current);
+      scrollIdleTimer.current = setTimeout(() => {
+        scrollIdleTimer.current = null;
+        setIsScrolling(false);
+      }, SCROLL_IDLE_MS);
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        setScrollTop(el.scrollTop);
+      });
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        if (el.clientHeight > 0) setViewportHeight(el.clientHeight);
+      });
+      ro.observe(el);
+    }
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      ro?.disconnect();
+      if (raf) cancelAnimationFrame(raf);
+      if (scrollIdleTimer.current !== null) clearTimeout(scrollIdleTimer.current);
+    };
+  }, [scrollRef]);
+
+  // Drain version-gated scroll intents whenever the projected row list version advances.
+  useEffect(() => {
+    if (!intentQueue) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const resolved = intentQueue.consume(indexVersion, (key) => rows.findIndex((r) => r.key === key));
+    if (!resolved) return;
+    const viewH = el.clientHeight > 0 ? el.clientHeight : viewportHeight;
+    const nextTop = scrollIndexSafely(layout, resolved.index, el.scrollTop, viewH, GROUP_HEADER_HEIGHT, resolved.align);
+    el.scrollTop = nextTop;
+    setScrollTop(nextTop);
+  }, [intentQueue, indexVersion, layout, rows, scrollRef, viewportHeight]);
+
+  const range = useMemo(
+    () => computeVirtualRange(layout, scrollTop, viewportHeight, 6),
+    [layout, scrollTop, viewportHeight],
+  );
+  const visibleRows = useMemo(
+    () => rows.slice(range.start, range.end),
+    [rows, range.start, range.end],
+  );
+
+  const activeSelection = focusedPath ?? selectedPath;
+
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      onKeyDown?.(event, layout);
+    },
+    [onKeyDown, layout],
+  );
+
+  return (
+    <div
+      ref={scrollRef}
+      className="nav-list-scroll"
+      role="listbox"
+      aria-label="Notes"
+      data-scroll-root="true"
+      data-testid="nav-list-pane"
+      tabIndex={0}
+      onFocusCapture={onFocusPane}
+      onKeyDown={handleKeyDown}
+    >
+      {rows.length === 0 ? (
+        <div className="nav-empty" data-testid="nav-list-empty">
+          <p>{filterQuery.trim() ? 'No notes match this filter.' : 'No notes in this view.'}</p>
+          {filterQuery.trim() && (
+            <>
+              <button type="button" className="nav-escalate-btn" onClick={onClearFilter}>
+                Clear filter
+              </button>
+              {onEscalateFullSearch && (
+                <button
+                  type="button"
+                  className="nav-escalate-btn"
+                  onClick={() => onEscalateFullSearch(filterQuery.trim())}
+                  data-testid="nav-escalate-search"
+                >
+                  Search full text for “{filterQuery.trim()}” (⇧⌘F)
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      ) : (
+        <>
+          {range.topSpacer > 0 && <div style={{ height: `${range.topSpacer}px` }} aria-hidden="true" />}
+
+          {visibleRows.map((row) => {
+            if (row.kind === 'header') {
+              return (
+                <div
+                  key={row.key}
+                  className="nav-group-header"
+                  role="presentation"
+                  data-testid={`nav-group-${row.key}`}
+                >
+                  <button
+                    type="button"
+                    className="nav-group-toggle"
+                    aria-expanded={!row.collapsed}
+                    onClick={() => onToggleGroup(row.key)}
+                  >
+                    <span className={row.collapsed ? 'chevron' : 'chevron is-open'} aria-hidden="true" />
+                    <span className="nav-group-label">{row.label}</span>
+                  </button>
+                  {row.periodicDayIso && onOpenPeriodicDay && (
+                    <button
+                      type="button"
+                      className="nav-group-day-link"
+                      title={`Open daily note for ${row.periodicDayIso}`}
+                      onClick={() => onOpenPeriodicDay(row.periodicDayIso!)}
+                      data-testid={`nav-group-day-${row.periodicDayIso}`}
+                    >
+                      Daily
+                    </button>
+                  )}
+                  <span className="nav-group-count">{row.count}</span>
+                </div>
+              );
+            }
+
+            return (
+              <NoteCard
+                key={row.key}
+                item={row.item}
+                height={row.height}
+                selected={row.item.path === activeSelection}
+                density={density}
+                showFolder={showFolderInCard}
+                todayIso={todayIso}
+                timeZone={timeZone}
+                sortByCreated={sortByCreated}
+                isScrolling={isScrolling}
+                canMove={canMove}
+                onOpenNote={onOpenNote}
+                onNoteMenu={onNoteMenu}
+                onDragStart={onDragStart}
+                onClickTag={onClickTag}
+                onFocusCard={onFocusCard}
+                onPeekHoverStart={onPeekHoverStart}
+                onPeekHoverEnd={onPeekHoverEnd}
+              />
+            );
+          })}
+
+          {range.bottomSpacer > 0 && <div style={{ height: `${range.bottomSpacer}px` }} aria-hidden="true" />}
+
+          {filterQuery.trim() && onEscalateFullSearch && (
+            <div className="nav-list-foot-search">
+              <button
+                type="button"
+                className="nav-escalate-btn"
+                onClick={() => onEscalateFullSearch(filterQuery.trim())}
+                data-testid="nav-escalate-search-foot"
+              >
+                Search full text for “{filterQuery.trim()}” (⇧⌘F)
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+});
