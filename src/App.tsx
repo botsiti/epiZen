@@ -235,6 +235,7 @@ import {
 } from './lib/periodic';
 import { artPaths, changeQuest, setQuestProgress, toggleQuest, type Quest, type QuestChange } from './lib/quests';
 import type { DayEntry } from './lib/rollup';
+import { broadcastExternalSync, getLiveEditors } from './lib/editorRegistry';
 import { flushAll, hasActiveNoteDraft, isAlreadyExistsError, isNotePathBusy, isVaultOperationActive, runBackgroundWrite, runExclusiveVaultOperation, serializeByPath, trackSave, whenPathQueuesIdle, whenSaved } from './lib/saving';
 import {
   activate,
@@ -606,6 +607,7 @@ export function App() {
     frontNote,
     resolveVaultLink,
   });
+  const closeAllHoverPopovers = hoverController.closeAll;
   const recoveryTabIdForPath = useCallback(
     (targetPath: string): number | undefined => {
       const norm = targetPath.normalize('NFC').toLowerCase();
@@ -902,13 +904,17 @@ export function App() {
           if (next === current) return undefined;
           await writeNoteScoped(vault, path, next, current);
           noteSaved(path, next);
+          broadcastExternalSync(vault, path, next, undefined, { previousBaseline: current });
           setEditError(undefined);
           return undefined;
         } catch (err) {
           const problem = err instanceof Error ? err.message : String(err);
           setEditError(`${failed}: ${problem}`);
           const fresh = vault ? await readNote(path, vault).catch(() => undefined) : undefined;
-          if (fresh !== undefined) noteSaved(path, fresh);
+          if (typeof fresh === 'string') {
+            noteSaved(path, fresh);
+            broadcastExternalSync(vault, path, fresh);
+          }
           return problem;
         }
       }),
@@ -1006,6 +1012,8 @@ export function App() {
       return await runExclusiveVaultOperation(
         undefined,
         async () => {
+          const hoverClosed = await closeAllHoverPopovers({ restoreFocus: false });
+          if (!hoverClosed) throw new Error('Save or recover your unsaved changes before switching vaults.');
           const unsaved = await flushAll();
           if (unsaved.length) throw new Error('Save or recover your unsaved changes before switching vaults.');
           await whenPathQueuesIdle();
@@ -1041,7 +1049,7 @@ export function App() {
     } finally {
       fileOperation.current = false;
     }
-  }, [vault, ws.tabs, reset, resetExplorer]);
+  }, [vault, ws.tabs, reset, resetExplorer, closeAllHoverPopovers]);
 
   // Add in the library already emitted an incremental file/cover delta via `onDelta`; just open it.
   const mediaCreated = useCallback(
@@ -1530,10 +1538,14 @@ export function App() {
     let cancelled = false;
     const syncToday = () => {
       if (document.visibilityState === 'hidden' || editing.current === todayPath) return;
+      if (getLiveEditors(vault, todayPath).some((entry) => entry.isDirty() || entry.isBusyOrFailed())) return;
       void whenSaved()
         .then(() => readNote(todayPath, vault))
         .then((fresh) => {
-          if (!cancelled && typeof fresh === 'string' && fresh !== knownTodayText) noteSaved(todayPath, fresh);
+          if (cancelled || typeof fresh !== 'string') return;
+          if (getLiveEditors(vault, todayPath).some((entry) => entry.isDirty() || entry.isBusyOrFailed())) return;
+          if (fresh !== knownTodayText) noteSaved(todayPath, fresh);
+          broadcastExternalSync(vault, todayPath, fresh);
         })
         .catch(() => undefined);
     };
@@ -1552,7 +1564,7 @@ export function App() {
       if (!vault) throw new Error('no vault is open');
       if (block.task.vault !== vault) throw new Error('it was timed in another vault');
       const target = block.task.path;
-      if (target === editing.current) throw new Error('its note is open in the editor; it goes in when you switch to reading mode');
+      if (target === editing.current || hasActiveNoteDraft(target)) throw new Error('its note is open in the editor; it goes in when you switch to reading mode');
       await changeNote(target, (text) => addBlock(text, findTask(text, block.task), block.start, block.end));
     },
     [changeNote, vault],
@@ -1616,6 +1628,11 @@ export function App() {
     };
     if (!vault || fileOperation.current) throw new Error('Wait for the current file action to finish.');
     fileOperation.current = true;
+    const hoverClosed = await closeAllHoverPopovers({ restoreFocus: false });
+    if (!hoverClosed) {
+      fileOperation.current = false;
+      throw new Error('Save or recover the unsaved notes before changing files.');
+    }
     setFileBusy(true);
     const resumeTimerWrites = await timer.holdWrites();
     try {
@@ -1710,7 +1727,7 @@ export function App() {
       try { flushSync(() => setFileBusy(false)); }
       finally { resumeTimerWrites(); }
     }
-  }, [vault, dailyNaming, locations, timer, catalog, update, go, refresh, removeVaultFile, upsertVaultFile, revealExplorerFolder]);
+  }, [vault, dailyNaming, locations, timer, catalog, update, go, refresh, removeVaultFile, upsertVaultFile, revealExplorerFolder, closeAllHoverPopovers]);
   const moveFromExplorer = (path: string, folder: string) => {
     if (fileOperation.current) return;
     setFileActionError(undefined);

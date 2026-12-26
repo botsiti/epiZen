@@ -211,10 +211,11 @@ export function NoteView(props: ViewProps) {
           settled?.(problem);
           if (failed !== undefined) setChangeError(`${failed}: ${problem}. The note is shown as it is now.`);
           const fresh = await readNote(path, vaultRoot).catch(() => undefined);
-          if (fresh !== undefined) {
+          if (typeof fresh === 'string') {
             latest.current = fresh;
             setNote({ path, text: fresh });
             if (knownRef.current !== undefined && fresh !== knownRef.current) onSaved(path, fresh);
+            broadcastExternalSync(vaultRoot, path, fresh);
           }
           return path;
         }
@@ -391,7 +392,7 @@ export function NoteView(props: ViewProps) {
     whenPathSaved(vaultRoot, path)
       .then(() => readNote(path, vaultRoot))
       .then((text) => {
-        if (cancelled) return;
+        if (cancelled || typeof text !== 'string') return;
         if (getLiveEditors(vaultRoot, path).some((entry) => entry.isDirty() || entry.isBusyOrFailed())) return;
         latest.current = text;
         setNote((prev) => (prev.path === path && prev.text === text && prev.error === undefined ? prev : { path, text }));
@@ -418,13 +419,18 @@ export function NoteView(props: ViewProps) {
     let cancelled = false;
     const syncExternal = () => {
       if (document.visibilityState === 'hidden') return;
+      if (getLiveEditors(vaultRoot, path).some((entry) => entry.isDirty() || entry.isBusyOrFailed())) return;
       void whenSaved()
         .then(() => readNote(path, vaultRoot))
         .then((text) => {
-          if (cancelled || text === latest.current) return;
-          latest.current = text;
+          if (cancelled || typeof text !== 'string') return;
+          if (getLiveEditors(vaultRoot, path).some((entry) => entry.isDirty() || entry.isBusyOrFailed())) return;
+          if (text !== latest.current) {
+            latest.current = text;
             setNote({ path, text });
-          onSavedRef.current(path, text);
+            onSavedRef.current(path, text);
+          }
+          broadcastExternalSync(vaultRoot, path, text);
         })
         .catch(() => undefined);
     };

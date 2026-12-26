@@ -12,7 +12,7 @@ import { Compartment, EditorState, StateEffect, StateField, type Extension } fro
 import { Decoration, type DecorationSet, EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { createPortal } from 'react-dom';
-import { externalSyncAnnotation, findSourceLinkAtCoords } from './editor/editorSync';
+import { externalSyncAnnotation, findSourceLinkAtCoords, previewJumpAnnotation } from './editor/editorSync';
 import { selectionMenu } from './editor/formatMenu';
 import {
   EditorContextMenu,
@@ -79,6 +79,8 @@ interface Props {
   previewRevision?: unknown;
   /** Scroll smoothly to a matching heading in the document. */
   scrollToHeading?: HeadingJump;
+  /** Keep Live Preview syntax folded on programmatic heading/block jumps (used for unpinned hover previews). */
+  preservePreviewOnJump?: boolean;
   /** More CodeMirror extensions. */
   extensions?: Extension[];
   /** What an empty editor shows. */
@@ -236,7 +238,7 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ editorRef, path, autoFocus = true, searchLocation, scrollToHeading, formatting, live = false, documentMode = 'note', passive = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, blockSource, resolvePreviewLink, resolvePreviewAsset, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
+export function Editor({ editorRef, path, autoFocus = true, searchLocation, scrollToHeading, preservePreviewOnJump = false, formatting, live = false, documentMode = 'note', passive = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, blockSource, resolvePreviewLink, resolvePreviewAsset, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
@@ -268,6 +270,52 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
     previewLinkResolver.current = resolvePreviewLink;
     previewAssetResolver.current = resolvePreviewAsset;
   }, [onChange, onDirty, linkTargets, headingsFor, blockSource, resolvePreviewLink, resolvePreviewAsset]);
+
+  const consumedJumpRef = useRef<number | undefined>(undefined);
+  const pendingJumpRef = useRef<HeadingJump | undefined>(scrollToHeading);
+  const preservePreviewJumpRef = useRef(preservePreviewOnJump);
+  const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    pendingJumpRef.current = scrollToHeading;
+    preservePreviewJumpRef.current = preservePreviewOnJump;
+  }, [scrollToHeading, preservePreviewOnJump]);
+
+  const applyHeadingJump = useCallback((view: EditorView, jump: HeadingJump) => {
+    if (consumedJumpRef.current === jump.token) return;
+    const docText = view.state.doc.toString();
+    let targetFrom: number | undefined;
+    let targetTo: number | undefined;
+    if (jump.blockId) {
+      const match = findBlockMatch(docText, jump.blockId);
+      if (match.status === 'found') {
+        targetFrom = Math.min(match.block.from, view.state.doc.length);
+        targetTo = Math.min(match.block.to, view.state.doc.length);
+      }
+    } else if (jump.heading) {
+      const matched = findHeadingMatch(extractHeadings(docText), jump.heading);
+      if (matched) {
+        const line = view.state.doc.line(Math.min(matched.line, view.state.doc.lines));
+        targetFrom = line.from;
+        targetTo = line.to;
+      }
+    }
+    if (targetFrom === undefined || targetTo === undefined) return;
+    consumedJumpRef.current = jump.token;
+    view.dispatch({
+      selection: { anchor: targetFrom },
+      effects: [
+        EditorView.scrollIntoView(targetFrom, { y: 'start', yMargin: 24 }),
+        setJumpHighlight.of({ from: targetFrom, to: targetTo }),
+      ],
+      ...(preservePreviewJumpRef.current ? { annotations: previewJumpAnnotation.of(true) } : {}),
+    });
+    clearTimeout(jumpTimerRef.current);
+    jumpTimerRef.current = setTimeout(() => {
+      if (editor.current === view) view.dispatch({ effects: setJumpHighlight.of(null) });
+    }, 1600);
+  }, []);
+  const applyHeadingJumpRef = useRef(applyHeadingJump);
+  useEffect(() => { applyHeadingJumpRef.current = applyHeadingJump; }, [applyHeadingJump]);
 
   // Built once per mount: the parent remounts the editor (with `key`) to show another note.
   const setup = useRef({ initial, lineSeparator, extensions, empty, documentMode, passive, autoFocus, path });
@@ -320,7 +368,17 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
           theme,
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return;
-            if (update.transactions.every((tr) => tr.annotation(externalSyncAnnotation))) return;
+            if (update.transactions.every((tr) => tr.annotation(externalSyncAnnotation))) {
+              const pendingJump = pendingJumpRef.current;
+              if (pendingJump && consumedJumpRef.current !== pendingJump.token) {
+                queueMicrotask(() => {
+                  if (editor.current === update.view && pendingJumpRef.current === pendingJump) {
+                    applyHeadingJumpRef.current(update.view, pendingJump);
+                  }
+                });
+              }
+              return;
+            }
             if (reportDirty.current) {
               const docState = update.state.doc;
               reportDirty.current(() => {
@@ -343,7 +401,7 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
     readyRef.current?.(view);
     setWorkspace(view.dom.closest('.workspace'));
     menu.current = selectionMenu();
-    return () => { readyRef.current?.(null); menu.current?.close(); menu.current = undefined; editor.current = null; view.destroy(); };
+    return () => { clearTimeout(jumpTimerRef.current); readyRef.current?.(null); menu.current?.close(); menu.current = undefined; editor.current = null; view.destroy(); };
   }, []);
 
   useEffect(() => {
@@ -359,42 +417,11 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
     editor.current?.dispatch({ effects: livePreviewRefreshEffect.of(undefined) });
   }, [previewRevision]);
 
-  const consumedJumpRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     const view = editor.current;
     if (!scrollToHeading || !view) return;
-    if (consumedJumpRef.current === scrollToHeading.token) return;
-    const docText = view.state.doc.toString();
-    let targetFrom: number | undefined;
-    let targetTo: number | undefined;
-    if (scrollToHeading.blockId) {
-      const match = findBlockMatch(docText, scrollToHeading.blockId);
-      if (match.status === 'found') {
-        targetFrom = Math.min(match.block.from, view.state.doc.length);
-        targetTo = Math.min(match.block.to, view.state.doc.length);
-      }
-    } else if (scrollToHeading.heading) {
-      const matched = findHeadingMatch(extractHeadings(docText), scrollToHeading.heading);
-      if (matched) {
-        const line = view.state.doc.line(Math.min(matched.line, view.state.doc.lines));
-        targetFrom = line.from;
-        targetTo = line.to;
-      }
-    }
-    if (targetFrom === undefined || targetTo === undefined) return;
-    consumedJumpRef.current = scrollToHeading.token;
-    view.dispatch({
-      selection: { anchor: targetFrom },
-      effects: [
-        EditorView.scrollIntoView(targetFrom, { y: 'start', yMargin: 24 }),
-        setJumpHighlight.of({ from: targetFrom, to: targetTo }),
-      ],
-    });
-    const timer = setTimeout(() => {
-      if (editor.current === view) view.dispatch({ effects: setJumpHighlight.of(null) });
-    }, 1600);
-    return () => clearTimeout(timer);
-  }, [scrollToHeading]);
+    applyHeadingJump(view, scrollToHeading);
+  }, [applyHeadingJump, scrollToHeading]);
   useEffect(() => {
     const view = editor.current;
     if (!searchLocation || !view) return;

@@ -3,6 +3,7 @@ import { syntaxTree } from '@codemirror/language';
 import { Facet, StateEffect, StateField, type ChangeDesc, type EditorState, type Text, type Transaction } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 import { frontmatterHeader, parseNote, type Properties } from '../../lib/frontmatter';
+import { externalSyncAnnotation, previewJumpAnnotation } from './editorSync';
 import { findGfmTables, type GfmTable } from '../../lib/gfmTables';
 import { parseCalloutMarker, type CalloutMarker } from '../../lib/markdown';
 import type { FragmentKind } from '../../lib/wikilinkSyntax';
@@ -509,8 +510,7 @@ export function computeActiveBlockKey(
   if (
     untouched &&
     state.selection.ranges.length === 1 &&
-    state.selection.main.empty &&
-    state.selection.main.head === 0
+    state.selection.main.empty
   ) {
     return '';
   }
@@ -1202,6 +1202,10 @@ export const initialCaretUntouchedField = StateField.define<boolean>({
     return state.selection.ranges.length === 1 && state.selection.main.empty && state.selection.main.head === 0;
   },
   update(value, tr) {
+    if (tr.annotation(previewJumpAnnotation)) {
+      return tr.state.selection.ranges.length === 1 && tr.state.selection.main.empty;
+    }
+    if (tr.annotation(externalSyncAnnotation)) return value;
     if (!value) return false;
     if (tr.docChanged || tr.selection) return false;
     return value;
@@ -1246,8 +1250,7 @@ export function isRangeActive(
   if (
     untouched &&
     state.selection.ranges.length === 1 &&
-    state.selection.main.empty &&
-    state.selection.main.head === 0
+    state.selection.main.empty
   ) {
     return false;
   }

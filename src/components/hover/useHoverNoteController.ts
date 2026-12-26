@@ -37,6 +37,8 @@ export interface HoverPopoverEntry {
   autoFocus: boolean;
   returnFocus: HoverReturnFocus;
   anchorElement: Element | null;
+  /** True for Source-mode CodeMirror hits where anchor hit-testing must use `anchorRect` instead of `.cm-editor.contains()`. */
+  anchorHitByRect?: boolean;
 }
 
 export interface PopoverFlushHandle {
@@ -74,6 +76,7 @@ interface ResolvedCandidate {
   placementHint: 'below' | 'side-right' | 'side-left';
   sourceDepth: 0 | 1 | 2;
   anchorElement: Element | null;
+  anchorHitByRect?: boolean;
 }
 
 function normPath(path: string): string {
@@ -168,6 +171,53 @@ function adjustRailRect(el: Element, rect: HoverAnchorRect, hint: 'below' | 'sid
   return rect;
 }
 
+function isPointInRect(x: number, y: number, rect: HoverAnchorRect, pad: number): boolean {
+  if (rect.width <= 0 && rect.height <= 0) return false;
+  return x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad;
+}
+
+function clamp01(value: number): number {
+  return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+/**
+ * Safe pointer corridor hull between an anchor rect (e.g. a sidebar row or inline link) and its
+ * open floating popover, preventing premature unpinned dismissal while gliding across the rail gap.
+ */
+function isPointInCorridor(x: number, y: number, anchor: HoverAnchorRect, pop: HoverAnchorRect): boolean {
+  if ((anchor.width <= 0 && anchor.height <= 0) || (pop.width <= 0 && pop.height <= 0)) return false;
+  const pad = 12;
+  if (pop.left >= anchor.right - pad) {
+    if (x < anchor.left - pad || x > pop.right + pad) return false;
+    const t = clamp01((x - anchor.left) / Math.max(1, pop.left - anchor.left));
+    const minY = anchor.top + (pop.top - anchor.top) * t - pad;
+    const maxY = anchor.bottom + (pop.bottom - anchor.bottom) * t + pad;
+    return y >= minY && y <= maxY;
+  }
+  if (pop.right <= anchor.left + pad) {
+    if (x < pop.left - pad || x > anchor.right + pad) return false;
+    const t = clamp01((anchor.right - x) / Math.max(1, anchor.right - pop.right));
+    const minY = anchor.top + (pop.top - anchor.top) * t - pad;
+    const maxY = anchor.bottom + (pop.bottom - anchor.bottom) * t + pad;
+    return y >= minY && y <= maxY;
+  }
+  if (pop.top >= anchor.bottom - pad) {
+    if (y < anchor.top - pad || y > pop.bottom + pad) return false;
+    const t = clamp01((y - anchor.top) / Math.max(1, pop.top - anchor.top));
+    const minX = anchor.left + (pop.left - anchor.left) * t - pad;
+    const maxX = anchor.right + (pop.right - anchor.right) * t + pad;
+    return x >= minX && x <= maxX;
+  }
+  if (pop.bottom <= anchor.top + pad) {
+    if (y < pop.top - pad || y > anchor.bottom + pad) return false;
+    const t = clamp01((anchor.bottom - y) / Math.max(1, anchor.bottom - pop.bottom));
+    const minX = anchor.left + (pop.left - anchor.left) * t - pad;
+    const maxX = anchor.right + (pop.right - anchor.right) * t + pad;
+    return x >= minX && x <= maxX;
+  }
+  return false;
+}
+
 function isInsidePopoverOrTooltip(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   return (
@@ -191,6 +241,30 @@ export function useHoverNoteController({
     root: vaultRoot,
     entries: [],
   });
+  const [sessionGate, setSessionGate] = useState<{ enabled: boolean; root: string | undefined }>({
+    enabled,
+    root: vaultRoot,
+  });
+  if (sessionGate.enabled !== enabled || sessionGate.root !== vaultRoot) {
+    setSessionGate({ enabled, root: vaultRoot });
+    if (!enabled || sessionGate.root !== vaultRoot) {
+      if (stackState.entries.length > 0 || stackState.root !== vaultRoot) {
+        setStackState({ root: vaultRoot, entries: [] });
+      }
+    }
+  }
+  const handlesRef = useRef<Map<number, PopoverFlushHandle>>(new Map());
+  const pinnedIdsRef = useRef<Set<number>>(new Set());
+  const opGenRef = useRef(0);
+  const nextIdRef = useRef(1);
+  const jumpTokenRef = useRef(1);
+  const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const armedKeyRef = useRef<string | undefined>(undefined);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const metaHeldRef = useRef(false);
+  const lastPointerRef = useRef<{ x: number; y: number; target: Element | null } | null>(null);
+  const stashedTitlesRef = useRef<Map<HTMLElement, string>>(new Map());
+
   const livePathSet = useMemo(() => new Set(files.map((file) => normPath(file.path))), [files]);
   const stack = useMemo<HoverPopoverEntry[]>(() => {
     if (!enabled || stackState.root !== vaultRoot) return [];
@@ -202,6 +276,11 @@ export function useHoverNoteController({
       setStackState((prev) => {
         const base = prev.root === vaultRoot ? prev.entries : [];
         const next = typeof updater === 'function' ? updater(base) : updater;
+        const livePinned = new Set<number>();
+        for (const entry of next) {
+          if (entry.pinned) livePinned.add(entry.id);
+        }
+        pinnedIdsRef.current = livePinned;
         return { root: vaultRoot, entries: next };
       });
     },
@@ -217,16 +296,6 @@ export function useHoverNoteController({
   useEffect(() => {
     latestRef.current = { enabled, vaultRoot, files, frontNote, resolveVaultLink };
   }, [enabled, vaultRoot, files, frontNote, resolveVaultLink]);
-
-  const handlesRef = useRef<Map<number, PopoverFlushHandle>>(new Map());
-  const nextIdRef = useRef(1);
-  const jumpTokenRef = useRef(1);
-  const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const armedKeyRef = useRef<string | undefined>(undefined);
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const metaHeldRef = useRef(false);
-  const lastPointerRef = useRef<{ x: number; y: number; target: Element | null } | null>(null);
-  const stashedTitlesRef = useRef<Map<HTMLElement, string>>(new Map());
 
   const cancelArm = useCallback(() => {
     if (armTimerRef.current !== undefined) {
@@ -268,6 +337,15 @@ export function useHoverNoteController({
 
   const pinPopover = useCallback((id: number) => {
     cancelCloseTimer();
+    const cur = stackRef.current;
+    const curIdx = cur.findIndex((entry) => entry.id === id);
+    if (curIdx >= 0) {
+      for (let i = 0; i <= curIdx; i += 1) {
+        pinnedIdsRef.current.add(cur[i]!.id);
+      }
+    } else {
+      pinnedIdsRef.current.add(id);
+    }
     setStack((prev) => {
       const idx = prev.findIndex((entry) => entry.id === id);
       if (idx < 0) return prev;
@@ -289,21 +367,35 @@ export function useHoverNoteController({
     return handle.flushAndCheck();
   }, []);
 
-  const closeById = useCallback(async (id: number, restoreFocus = false): Promise<boolean> => {
+  const closeById = useCallback(async (
+    id: number,
+    restoreFocus = false,
+    options?: { onlyIfUnpinned?: boolean },
+  ): Promise<boolean> => {
     const entry = stackRef.current.find((item) => item.id === id);
     if (!entry) return true;
+    if (options?.onlyIfUnpinned && (entry.pinned || pinnedIdsRef.current.has(id))) return false;
+    if (!options?.onlyIfUnpinned) opGenRef.current += 1;
+    const expectedRoot = latestRef.current.vaultRoot;
     const ok = await flushEntry(id);
     if (!ok) {
       // Keep the popover pinned open with its inline error banner so unsaved text is never lost.
       pinPopover(id);
       return false;
     }
-    setStack((prev) => prev.filter((item) => item.id !== id));
-    if (restoreFocus) restoreReturnFocus(entry.returnFocus);
+    if (options?.onlyIfUnpinned && pinnedIdsRef.current.has(id)) return false;
+    setStack((prev) => {
+      const current = prev.find((item) => item.id === id);
+      if (!current) return prev;
+      if (options?.onlyIfUnpinned && current.pinned) return prev;
+      return prev.filter((item) => item.id !== id);
+    });
+    if (restoreFocus && latestRef.current.vaultRoot === expectedRoot) restoreReturnFocus(entry.returnFocus);
     return true;
   }, [flushEntry, pinPopover, setStack]);
 
   const closeTopmost = useCallback(async (restoreFocus = true): Promise<boolean> => {
+    opGenRef.current += 1;
     cancelArm();
     cancelCloseTimer();
     const current = stackRef.current;
@@ -313,6 +405,7 @@ export function useHoverNoteController({
   }, [cancelArm, cancelCloseTimer, closeById]);
 
   const closeAll = useCallback(async (options?: { skipId?: number; restoreFocus?: boolean }): Promise<boolean> => {
+    opGenRef.current += 1;
     cancelArm();
     cancelCloseTimer();
     const current = [...stackRef.current].reverse();
@@ -333,15 +426,15 @@ export function useHoverNoteController({
 
   const scheduleUnpinnedClose = useCallback(() => {
     cancelCloseTimer();
-    const hasUnpinned = stackRef.current.some((entry) => !entry.pinned);
+    const hasUnpinned = stackRef.current.some((entry) => !entry.pinned && !pinnedIdsRef.current.has(entry.id));
     if (!hasUnpinned) return;
     closeTimerRef.current = setTimeout(() => {
       closeTimerRef.current = undefined;
       void (async () => {
         const current = [...stackRef.current].reverse();
         for (const entry of current) {
-          if (entry.pinned) break;
-          const ok = await closeById(entry.id, false);
+          if (entry.pinned || pinnedIdsRef.current.has(entry.id)) break;
+          const ok = await closeById(entry.id, false, { onlyIfUnpinned: true });
           if (!ok) break;
         }
       })();
@@ -355,6 +448,7 @@ export function useHoverNoteController({
   ): ResolvedCandidate | null => {
     const { enabled: active, frontNote: activeNote, resolveVaultLink: resolveLink } = latestRef.current;
     if (!active || !target || isModalBlocking()) return null;
+    if (target.closest('[data-suppress-hover="true"], [data-nav-tag]')) return null;
 
     const sourceDepth = sourceDepthForElement(target);
     const linkEl = target.closest<HTMLElement>('[data-wikilink], [data-hover-note]');
@@ -363,6 +457,7 @@ export function useHoverNoteController({
     let anchorRect: HoverAnchorRect | undefined;
     let placementHint: 'below' | 'side-right' | 'side-left' = 'below';
     let anchorElement: Element | null = null;
+    let anchorHitByRect = false;
 
     if (linkEl) {
       anchorElement = linkEl;
@@ -386,7 +481,8 @@ export function useHoverNoteController({
           rawTarget = hit.target;
           anchorRect = snapshotRect(hit.rect ?? cmEditor.getBoundingClientRect());
           placementHint = 'below';
-          anchorElement = cmEditor;
+          anchorElement = null;
+          anchorHitByRect = true;
         }
       }
     }
@@ -407,6 +503,7 @@ export function useHoverNoteController({
       placementHint,
       sourceDepth,
       anchorElement,
+      anchorHitByRect,
     };
   }, []);
 
@@ -415,12 +512,15 @@ export function useHoverNoteController({
     options: { pinned: boolean; autoFocus: boolean; returnFocus: HoverReturnFocus },
   ): Promise<boolean> => {
     cancelCloseTimer();
+    const gen = ++opGenRef.current;
+    const expectedRoot = latestRef.current.vaultRoot;
     const current = stackRef.current;
 
     // Cycle guard: if the target note is already open in the stack, jump/scroll in place instead of duplicating.
     const existing = current.find((entry) => normPath(entry.path) === normPath(candidate.path));
     if (existing && (candidate.sourceDepth >= 1 || existing.depth === 1)) {
       if (candidate.heading || candidate.blockId || options.pinned) {
+        if (options.pinned) pinnedIdsRef.current.add(existing.id);
         jumpTokenRef.current += 1;
         const nextToken = jumpTokenRef.current;
         setStack((prev) =>
@@ -451,6 +551,13 @@ export function useHoverNoteController({
           pinPopover(item.id);
           return false;
         }
+        if (
+          gen !== opGenRef.current
+          || !latestRef.current.enabled
+          || latestRef.current.vaultRoot !== expectedRoot
+        ) {
+          return false;
+        }
       }
       const id = nextIdRef.current++;
       jumpTokenRef.current += 1;
@@ -469,7 +576,9 @@ export function useHoverNoteController({
         autoFocus: options.autoFocus,
         returnFocus: options.returnFocus,
         anchorElement: candidate.anchorElement,
+        anchorHitByRect: candidate.anchorHitByRect,
       };
+      if (options.pinned) pinnedIdsRef.current.add(id);
       setStack([entry]);
       return true;
     }
@@ -480,6 +589,13 @@ export function useHoverNoteController({
       const ok = await flushEntry(existingL2.id);
       if (!ok) {
         pinPopover(existingL2.id);
+        return false;
+      }
+      if (
+        gen !== opGenRef.current
+        || !latestRef.current.enabled
+        || latestRef.current.vaultRoot !== expectedRoot
+      ) {
         return false;
       }
     }
@@ -500,7 +616,9 @@ export function useHoverNoteController({
       autoFocus: options.autoFocus,
       returnFocus: options.returnFocus,
       anchorElement: candidate.anchorElement,
+      anchorHitByRect: candidate.anchorHitByRect,
     };
+    if (options.pinned) pinnedIdsRef.current.add(id);
     setStack((prev) => {
       const l1 = prev.find((item) => item.depth === 1);
       return l1 ? [l1, entry] : [{ ...entry, depth: 1 }];
@@ -539,7 +657,7 @@ export function useHoverNoteController({
     const { enabled: active, frontNote: activeNote, resolveVaultLink: resolveLink } = latestRef.current;
     if (!active || isModalBlocking()) return false;
     const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (!activeEl) return false;
+    if (!activeEl || activeEl.closest('[data-suppress-hover="true"], [data-nav-tag]')) return false;
 
     const returnFocus = captureReturnFocus();
     const sourceDepth = sourceDepthForElement(activeEl);
@@ -548,6 +666,7 @@ export function useHoverNoteController({
     let anchorRect: HoverAnchorRect | undefined;
     let placementHint: 'below' | 'side-right' | 'side-left' = 'below';
     let anchorElement: Element | null = activeEl;
+    let anchorHitByRect = false;
 
     const cmEditor = activeEl.closest<HTMLElement>('.cm-editor');
     const cmView = cmEditor ? EditorView.findFromDOM(cmEditor) : null;
@@ -558,7 +677,8 @@ export function useHoverNoteController({
         rawTarget = hit.target;
         anchorRect = snapshotRect(hit.rect ?? cmEditor.getBoundingClientRect());
         placementHint = 'below';
-        anchorElement = cmEditor;
+        anchorElement = null;
+        anchorHitByRect = true;
       }
     }
     if (!rawTarget) {
@@ -594,18 +714,44 @@ export function useHoverNoteController({
         placementHint,
         sourceDepth,
         anchorElement,
+        anchorHitByRect,
       },
       { pinned: true, autoFocus: true, returnFocus },
     );
     return true;
   }, [cancelArm, openCandidate]);
 
-  // Cancel pending timers and restore stashed titles when disabled or vault changes.
+  // Cancel pending timers, invalidate in-flight async flushes, restore stashed titles, and clear
+  // ref trackers whenever disabled or vault changes (stack entries are cleared via sessionGate above).
   useEffect(() => {
+    opGenRef.current += 1;
     cancelArm();
     cancelCloseTimer();
     restoreAllTitles();
+    lastPointerRef.current = null;
+    if (!enabled) pinnedIdsRef.current.clear();
   }, [enabled, vaultRoot, cancelArm, cancelCloseTimer, restoreAllTitles]);
+
+  // Prune clean pinned popovers whose backing note disappeared externally while enabled.
+  useEffect(() => {
+    if (!enabled) return;
+    const hasMissingCleanPinned = stackRef.current.some(
+      (entry) =>
+        entry.pinned
+        && !livePathSet.has(normPath(entry.path))
+        && !handlesRef.current.get(entry.id)?.isDirtyOrFailed(),
+    );
+    if (!hasMissingCleanPinned) return;
+    queueMicrotask(() => {
+      setStack((prev) =>
+        prev.filter(
+          (entry) =>
+            livePathSet.has(normPath(entry.path))
+            || (entry.pinned && Boolean(handlesRef.current.get(entry.id)?.isDirtyOrFailed())),
+        ),
+      );
+    });
+  }, [enabled, livePathSet, setStack]);
 
   // Global event delegation: pointermove, mousedown/pointerdown, wheel, Meta keydown/keyup, Escape, blur.
   useEffect(() => {
@@ -615,15 +761,16 @@ export function useHoverNoteController({
       if (!target) return false;
       if (isInsidePopoverOrTooltip(target)) return true;
       for (const entry of stackRef.current) {
-        if (entry.anchorElement && entry.anchorElement.isConnected && entry.anchorElement.contains(target)) {
+        if (entry.anchorHitByRect) {
+          if (isPointInRect(x, y, entry.anchorRect, 6)) return true;
+        } else if (entry.anchorElement && entry.anchorElement.isConnected && entry.anchorElement.contains(target)) {
           return true;
         }
         const popEl = handlesRef.current.get(entry.id)?.getElement();
         if (popEl) {
-          const r = popEl.getBoundingClientRect();
-          if (x >= r.left - 10 && x <= r.right + 10 && y >= r.top - 10 && y <= r.bottom + 10) {
-            return true;
-          }
+          const r = snapshotRect(popEl.getBoundingClientRect());
+          if (isPointInRect(x, y, r, 10)) return true;
+          if (isPointInCorridor(x, y, entry.anchorRect, r)) return true;
         }
       }
       return false;
@@ -660,8 +807,11 @@ export function useHoverNoteController({
         metaHeldRef.current = true;
         if (!event.repeat && lastPointerRef.current) {
           const { x, y, target } = lastPointerRef.current;
-          if (target?.isConnected) {
-            const candidate = resolveCandidate(target, x, y);
+          const liveTarget = typeof document.elementFromPoint === 'function'
+            ? document.elementFromPoint(x, y)
+            : target;
+          if (liveTarget?.isConnected) {
+            const candidate = resolveCandidate(liveTarget, x, y);
             if (candidate) {
               stashTitle(candidate.anchorElement);
               armCandidate(candidate);
@@ -716,6 +866,7 @@ export function useHoverNoteController({
 
     const onWheel = (event: WheelEvent) => {
       cancelArm();
+      lastPointerRef.current = null;
       const target = event.target instanceof Element ? event.target : null;
       if (target && target.closest('[data-hover-popover-depth]')) return;
       if (stackRef.current.some((entry) => !entry.pinned)) {
@@ -723,8 +874,17 @@ export function useHoverNoteController({
       }
     };
 
+    const onDocumentMouseLeave = () => {
+      lastPointerRef.current = null;
+      cancelArm();
+      if (stackRef.current.some((entry) => !entry.pinned)) {
+        scheduleUnpinnedClose();
+      }
+    };
+
     const onWindowBlur = () => {
       metaHeldRef.current = false;
+      lastPointerRef.current = null;
       cancelArm();
       restoreAllTitles();
     };
@@ -734,6 +894,7 @@ export function useHoverNoteController({
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('mousedown', onMouseDown, true);
     window.addEventListener('wheel', onWheel, { passive: true, capture: true });
+    document.addEventListener('mouseleave', onDocumentMouseLeave);
     window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('mousemove', onMouseMove, true);
@@ -741,6 +902,7 @@ export function useHoverNoteController({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('mousedown', onMouseDown, true);
       window.removeEventListener('wheel', onWheel, true);
+      document.removeEventListener('mouseleave', onDocumentMouseLeave);
       window.removeEventListener('blur', onWindowBlur);
       cancelArm();
       cancelCloseTimer();

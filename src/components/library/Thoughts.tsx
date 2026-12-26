@@ -7,7 +7,7 @@ import type { LinkTarget } from '../../lib/completion';
 import { extractHeadings, type HeadingIndex, type NoteHeading } from '../../lib/headingLinks';
 import { bodyWithoutCover, type KindSpec } from '../../lib/library';
 import type { WikilinkMatch } from '../../lib/links';
-import { registerLiveEditor } from '../../lib/editorRegistry';
+import { flushLiveEditors, registerLiveEditor, type RegisteredEditor } from '../../lib/editorRegistry';
 import { createBlockPickerSource, createNoteLinkAdapters } from '../../lib/noteLinkAdapters';
 import { flushBeforeClose, registerNoteDraft, trackSave } from '../../lib/saving';
 import { lineEnding } from '../../lib/text';
@@ -262,6 +262,7 @@ function ThoughtsEditor({
   onFlush,
   onDone,
 }: EditorProps) {
+  const [syncedDoc, setSyncedDoc] = useState<{ fullText: string; lead: string }>({ fullText, lead });
   const leadRef = useRef(lead);
   const owned = useCallback((text: string) => (text ? leadRef.current + text : ''), []);
   const [draft, setDraft] = useState(initial);
@@ -270,6 +271,7 @@ function ThoughtsEditor({
   const latest = useRef(initial);
   const fullTextRef = useRef(fullText);
   const cmViewRef = useRef<EditorView | null>(null);
+  const registryEntryRef = useRef<RegisteredEditor | undefined>(undefined);
   const savingRef = useRef(false);
   const initialHeadings = useRef<readonly NoteHeading[]>(extractHeadings(fullText));
   const queue = useRef(Promise.resolve());
@@ -315,7 +317,7 @@ function ThoughtsEditor({
   const settleHeadings = useCallback((): Promise<void> => {
     if (failure.current !== undefined) return Promise.resolve();
     const before = initialHeadings.current;
-    const savedFull = composeThoughtsOverlay(fullTextRef.current, saved.current, lead);
+    const savedFull = composeThoughtsOverlay(fullTextRef.current, saved.current, leadRef.current);
     const after = extractHeadings(savedFull);
     initialHeadings.current = after;
     if (
@@ -326,7 +328,7 @@ function ThoughtsEditor({
     }
     const result = report.current.onHeadingSettled?.(path, before, after);
     return result ? Promise.resolve(result) : Promise.resolve();
-  }, [path, lead]);
+  }, [path]);
 
   const save = useCallback(() => {
     queue.current = queue.current.then(async () => {
@@ -412,41 +414,52 @@ function ThoughtsEditor({
 
   // Register ThoughtsEditor as a slice owner so external mutations never clobber it and clean
   // slices stay synchronized when a sibling hover editor writes to the same media note.
-  useEffect(
-    () =>
-      registerLiveEditor({
-        root: vaultRoot,
-        path,
-        role: 'thoughts-slice',
-        isSlice: true,
-        getSnapshot: () => composeThoughtsOverlay(fullTextRef.current, latest.current, leadRef.current),
-        isDirty: () => latest.current !== saved.current,
-        isBusyOrFailed: () => failure.current !== undefined || savingRef.current,
-        applyRawInsert: () => false,
-        applyExternalSync: (nextFullText) => {
-          if (failure.current !== undefined || savingRef.current || latest.current !== saved.current) return false;
-          fullTextRef.current = nextFullText;
-          initialHeadings.current = extractHeadings(nextFullText);
-          const nextParts = splitThoughts(nextFullText);
-          if (nextParts.thoughts === latest.current) return true;
-          const hadLead = leadRef.current !== '';
-          saved.current = nextParts.thoughts;
-          latest.current = nextParts.thoughts;
-          leadRef.current = nextParts.thoughts ? '' : firstThoughtLead(nextFullText);
-          if (mounted.current) setDraft(nextParts.thoughts);
-          const view = cmViewRef.current;
-          if (view) applyExternalSyncToView(view, nextParts.thoughts, separator);
-          // If unfocused or lead semantics changed while clean, exit slice edit back to MediaPage reading view.
-          if (mounted.current && (!view?.hasFocus || (hadLead && nextParts.thoughts !== ''))) {
-            report.current.onDone();
-          }
-          return true;
-        },
-        flushSave: () => flush(),
-      }),
-    [vaultRoot, path, separator, flush],
-  );
+  useEffect(() => {
+    const entry: RegisteredEditor = {
+      root: vaultRoot,
+      path,
+      role: 'thoughts-slice',
+      isSlice: true,
+      getSnapshot: () => composeThoughtsOverlay(fullTextRef.current, latest.current, leadRef.current),
+      isDirty: () => latest.current !== saved.current,
+      isBusyOrFailed: () => failure.current !== undefined || savingRef.current,
+      hasFailure: () => failure.current !== undefined,
+      applyRawInsert: () => false,
+      applyExternalSync: (nextFullText) => {
+        if (failure.current !== undefined || savingRef.current || latest.current !== saved.current) return false;
+        fullTextRef.current = nextFullText;
+        initialHeadings.current = extractHeadings(nextFullText);
+        const nextParts = splitThoughts(nextFullText);
+        if (nextParts.thoughts === latest.current) return true;
+        const hadLead = leadRef.current !== '';
+        saved.current = nextParts.thoughts;
+        latest.current = nextParts.thoughts;
+        const nextLead = nextParts.thoughts ? '' : firstThoughtLead(nextFullText);
+        leadRef.current = nextLead;
+        if (mounted.current) {
+          setSyncedDoc({ fullText: nextFullText, lead: nextLead });
+          setDraft(nextParts.thoughts);
+        }
+        const view = cmViewRef.current;
+        if (view) applyExternalSyncToView(view, nextParts.thoughts, separator);
+        // If unfocused or lead semantics changed while clean, exit slice edit back to MediaPage reading view.
+        if (mounted.current && (!view?.hasFocus || (hadLead && nextParts.thoughts !== ''))) {
+          report.current.onDone();
+        }
+        return true;
+      },
+      flushSave: () => flush(),
+    };
+    registryEntryRef.current = entry;
+    const unregister = registerLiveEditor(entry);
+    return () => {
+      unregister();
+      if (registryEntryRef.current === entry) registryEntryRef.current = undefined;
+    };
+  }, [vaultRoot, path, separator, flush]);
 
+  const effectiveFullText = syncedDoc.fullText;
+  const effectiveLead = syncedDoc.lead;
   const { headingsFor, resolvePreviewLink, resolvePreviewAsset } = useMemo(
     () =>
       createNoteLinkAdapters({
@@ -455,9 +468,9 @@ function ThoughtsEditor({
         files,
         headings,
         texts,
-        overlaySelfDoc: (sliceDoc) => composeThoughtsOverlay(fullText, sliceDoc, lead),
+        overlaySelfDoc: (sliceDoc) => composeThoughtsOverlay(effectiveFullText, sliceDoc, effectiveLead),
       }),
-    [path, vaultRoot, files, headings, texts, fullText, lead],
+    [path, vaultRoot, files, headings, texts, effectiveFullText, effectiveLead],
   );
 
   const blockSource = useMemo(
@@ -469,9 +482,9 @@ function ThoughtsEditor({
         files,
         texts,
         overlaySelfDoc: (sliceDoc) => {
-          const parts = splitThoughts(fullText);
-          const overlaid = composeThoughtsOverlay(fullText, sliceDoc, lead);
-          const sliceStartRaw = parts.properties.length + parts.links.length + (sliceDoc ? lead.length : 0);
+          const parts = splitThoughts(effectiveFullText);
+          const overlaid = composeThoughtsOverlay(effectiveFullText, sliceDoc, effectiveLead);
+          const sliceStartRaw = parts.properties.length + parts.links.length + (sliceDoc ? effectiveLead.length : 0);
           return {
             fullText: overlaid,
             sliceStartRaw,
@@ -485,7 +498,7 @@ function ThoughtsEditor({
         },
         onNotice: (message) => setBlockNotice(message),
       }),
-    [path, vaultRoot, separator, files, texts, fullText, lead, onExternalNoteUpdated],
+    [path, vaultRoot, separator, files, texts, effectiveFullText, effectiveLead, onExternalNoteUpdated],
   );
 
   const label = { idle: '', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];
@@ -525,7 +538,13 @@ function ThoughtsEditor({
           <button type="button" className="quiet-button" onClick={() => setBlockNotice(undefined)}>Dismiss</button>
         </p>
       )}
-      <div className="media-thoughts-editor" ref={box}>
+      <div
+        className="media-thoughts-editor"
+        ref={box}
+        onFocusCapture={() => {
+          void flushLiveEditors(vaultRoot, path, { exclude: registryEntryRef.current, dirtyOnly: true });
+        }}
+      >
         <Editor
           path={path}
           onViewReady={(view) => { cmViewRef.current = view; }}
