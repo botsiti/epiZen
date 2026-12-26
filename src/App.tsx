@@ -32,13 +32,16 @@ import { isTauri } from '@tauri-apps/api/core';
 import { applyAppearance, calendarAccess, onBreakResponse, takeBreakResponse, updateNavIndexEntries, type BreakResponse, type NoteNavMeta } from './lib/api';
 import { createNavMetaIndex, extractNoteNavMeta } from './lib/navigator/extractMeta';
 import {
+  addNavigatorShortcut,
   clampWidth,
   LEFT_WIDTH_LIMITS,
   navigatorPreferences,
   navigatorPreferencesPatch,
   relocateNavigatorNotePath,
   removeNavigatorNotePath,
+  removeNavigatorShortcut,
   sidebarWidthForMode,
+  togglePinnedNote,
 } from './lib/navigator/preferences';
 import type { NavigatorPreferences, SidebarMode } from './lib/navigator/types';
 import { calendarAccessActionLabel } from './lib/calendarPermission';
@@ -1098,6 +1101,7 @@ export function App() {
     });
     if (!leftOpen) void updateSettings({ leftSidebarOpen: true }).catch(() => undefined);
     if (command === 'folder') sidebar.current?.newFolder();
+    else if (command === 'reveal' && currentNote && effectiveSidebarMode !== 'classic') sidebar.current?.revealInNavigator?.(currentNote);
     else sidebar.current?.focusFiles(command === 'reveal');
   };
   const newNote = useCallback(() => go({ kind: 'new', folder: creationFolder(preferences.fileDefaults, 'note', currentNote) }), [go, preferences.fileDefaults, currentNote]);
@@ -1439,6 +1443,22 @@ export function App() {
       setLeftOpen(true);
       const selection = window.getSelection()?.toString();
       setFinder({ mode: 'search', initialQuery: selection ? 'content:' + JSON.stringify(selection) : undefined }); },
+    toggleNavigatorMode: () => {
+      const nextMode: SidebarMode = navPrefs.mode === 'classic' ? 'single' : navPrefs.mode === 'single' ? 'dual' : 'classic';
+      setLeftOpen(true);
+      handleChangeSidebarMode(nextMode);
+    },
+    focusNavigatorFilter: () => {
+      flushSync(() => {
+        setLeftOpen(true);
+        setFinder(undefined);
+        if (navPrefs.mode === 'classic') {
+          saveNavPrefs({ ...navPrefs, mode: windowWidth >= minDualWindowWidth ? 'dual' : 'single' });
+        }
+      });
+      if (!leftOpen) void updateSettings({ leftSidebarOpen: true }).catch(() => undefined);
+      requestAnimationFrame(() => sidebar.current?.focusNavigatorFilter?.());
+    },
     collapseFolders: explorer.collapseAll,
     newNote,
     settings: () => { if (view.kind !== 'settings') go({ kind: 'settings' }); },
@@ -1561,12 +1581,13 @@ export function App() {
           )
         : next.categoryCalendars;
       const patch = vaultPreferencesPatch(latest, status.root, changedPeriodicLocations(vaultPreferences(latest, status.root).periodic, periodic, next.periodic), next.recognition ?? recognition, next.fileDefaults, next.autoCreateDaily);
+      const navPatch = next.navigator ? navigatorPreferencesPatch({ ...latest, ...patch }, status.root, next.navigator) : {};
       const pluginPatch = next.plugins
-        ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, next.plugins, next.homeSections ?? homeSections, next.features.checkIns, next.pluginDisplay, next.calendarImport, next.language ?? languageSettings, next.synthesis ?? synthesisSettings, resolvedCategoryCalendars)
+        ? pluginPreferencesPatch({ ...latest, ...patch, ...navPatch }, status.root, next.plugins, next.homeSections ?? homeSections, next.features.checkIns, next.pluginDisplay, next.calendarImport, next.language ?? languageSettings, next.synthesis ?? synthesisSettings, resolvedCategoryCalendars)
         : next.language || next.synthesis || resolvedCategoryCalendars !== undefined
-          ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, configuredPlugins, homeSections, undefined, undefined, undefined, next.language, next.synthesis, resolvedCategoryCalendars)
+          ? pluginPreferencesPatch({ ...latest, ...patch, ...navPatch }, status.root, configuredPlugins, homeSections, undefined, undefined, undefined, next.language, next.synthesis, resolvedCategoryCalendars)
           : {};
-      setSettings(await updateSettings({ ...patch, ...pluginPatch, ...(next.capture ? { capture: next.capture } : {}), ...(next.editor ? { editor: next.editor } : {}), ...(next.calendarTimeZone !== undefined ? { calendarTimeZone: next.calendarTimeZone } : {}), ...(!preferences.complete && settings.libraryFilters === undefined ? { libraryFilters: DEFAULT_FILTERS } : {}), librarySources: next.sources, ...(next.albumStorefront ? { albumStorefront: next.albumStorefront } : {}), lifetimeYears: next.lifetimeYears, birthDate: next.birthDate.trim() || null, podcasts: next.podcasts, periodicFeatures: next.features }));
+      setSettings(await updateSettings({ ...patch, ...navPatch, ...pluginPatch, ...(next.capture ? { capture: next.capture } : {}), ...(next.editor ? { editor: next.editor } : {}), ...(next.calendarTimeZone !== undefined ? { calendarTimeZone: next.calendarTimeZone } : {}), ...(!preferences.complete && settings.libraryFilters === undefined ? { libraryFilters: DEFAULT_FILTERS } : {}), librarySources: next.sources, ...(next.albumStorefront ? { albumStorefront: next.albumStorefront } : {}), lifetimeYears: next.lifetimeYears, birthDate: next.birthDate.trim() || null, podcasts: next.podcasts, periodicFeatures: next.features }));
     },
     [settings, status, periodic, recognition, homeSections, languageSettings, synthesisSettings, configuredPlugins, plugins.timer, preferences.complete, saveRewards, rewardDocument, dailyFacts.categories],
   );
@@ -2476,7 +2497,17 @@ export function App() {
     const parsed = parseDate(dayIso, 'YYYY-MM-DD');
     if (parsed && plugins.periodic) openPeriodicOrSay('day', parsed);
   }, [openPeriodicOrSay, plugins.periodic]);
-  void filterNavigatorByDate;
+  // Clean Wave 2 Day Creations handoff seam ("Browse in Navigator" -> @c:YYYY-MM-DD) without touching Calendar.tsx.
+  useEffect(() => {
+    const onFilterDateEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ dayIso?: string }>).detail;
+      if (detail?.dayIso && /^\d{4}-\d{2}-\d{2}$/.test(detail.dayIso)) {
+        filterNavigatorByDate(detail.dayIso);
+      }
+    };
+    window.addEventListener('epizen:navigator-filter-date', onFilterDateEvent);
+    return () => window.removeEventListener('epizen:navigator-filter-date', onFilterDateEvent);
+  }, [filterNavigatorByDate]);
   const onSidebarRevealInFinder = useCallback((path: string) => (vault ? revealFolder(vault, path) : Promise.resolve()), [vault]);
   const onSidebarNewBase = useCallback(
     (folder?: string) => go({ kind: 'new', item: 'base', folder: folder ?? creationFolder(preferences.fileDefaults, 'note', currentNote) }),
@@ -3263,7 +3294,7 @@ export function App() {
                   onOpenStatistics={plugins.statistics ? () => go({ kind: 'statistics' }) : undefined}
                 />
               )}
-              capture={capturePrefs} wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} categoryCalendars={categoryCalendars} planCalendars={planCalendars} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} />} synthesisAssistant={{ value: reviewSettings, onSave: saveReviewSettings }} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} synthesis={synthesisSettings} sources={sources} albumStorefront={storefront} fileDefaults={preferences.fileDefaults} periodic={periodic} autoCreateDaily={preferences.autoCreateDaily} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
+              capture={capturePrefs} wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} categoryCalendars={categoryCalendars} planCalendars={planCalendars} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} />} synthesisAssistant={{ value: reviewSettings, onSave: saveReviewSettings }} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} synthesis={synthesisSettings} sources={sources} albumStorefront={storefront} fileDefaults={preferences.fileDefaults} navigatorPrefs={navPrefs} periodic={periodic} autoCreateDaily={preferences.autoCreateDaily} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
             {view.kind === 'problem' && <Problem title={view.title} message={view.message} onBack={back} />}
             </PluginRoute></Suspense>
           </Fragment>
@@ -3587,6 +3618,23 @@ export function App() {
       {noteMenu && <NoteMenu {...noteMenu} fileActions={!noteMenu.node || noteMenu.node.kind === 'note'}
         navigation={[
           ...(noteMenu.node ? [{ label: noteMenu.node.kind === 'missing' ? 'Open unresolved link…' : noteMenu.node.kind === 'tag' ? 'Filter by tag' : 'Open in new tab', run: () => openNode(noteMenu.node!, true) }] : []),
+          ...(!noteMenu.node || noteMenu.node.kind === 'note' ? [
+            {
+              label: navPrefs.pinnedNotes.includes(noteMenu.path) ? 'Unpin note' : 'Pin note',
+              run: () => saveNavPrefs(togglePinnedNote(navPrefs, noteMenu.path)),
+            },
+            {
+              label: navPrefs.shortcuts.some((s) => s.kind === 'note' && s.path === noteMenu.path) ? 'Remove from Shortcuts' : 'Add to Shortcuts',
+              run: () => {
+                const exists = navPrefs.shortcuts.some((s) => s.kind === 'note' && s.path === noteMenu.path);
+                saveNavPrefs(
+                  exists
+                    ? removeNavigatorShortcut(navPrefs, { kind: 'note', path: noteMenu.path })
+                    : addNavigatorShortcut(navPrefs, { kind: 'note', path: noteMenu.path }),
+                );
+              },
+            },
+          ] : []),
           ...(plugins.graph && (!noteMenu.node || noteMenu.node.kind === 'note') ? [{ label: 'Open local graph', run: () => openLocal(noteMenu.path) }] : []),
         ]} onClose={() => setNoteMenu(undefined)} onPick={(action) => chooseNoteAction(noteMenu.path, action)} />}
       {noteAction && <NoteActionDialog key={`${noteAction.action}:${noteAction.path}`} {...noteAction} folders={folders} updateLinks={preferences.fileDefaults.updateLinks} onClose={() => setNoteAction(undefined)} onRun={runNoteAction} />}

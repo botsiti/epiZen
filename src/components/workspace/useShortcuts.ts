@@ -3,12 +3,14 @@ import { onMenu, type MenuItemId } from '../../lib/api';
 import { DEFAULT_FILE_KEYS, FILE_COMMANDS, fileChord, keyOf, type FileKeys, type FileCommand } from './fileShortcuts';
 import { SHORTCUTS, type ShortcutAction } from './shortcuts';
 
-export interface ShortcutActions extends Record<Exclude<ShortcutAction, 'commands' | 'neighborhood' | 'editNote' | 'peekLink' | 'inlineSynthesis'> | FileCommand, () => void> {
+export interface ShortcutActions extends Record<Exclude<ShortcutAction, 'commands' | 'neighborhood' | 'editNote' | 'peekLink' | 'inlineSynthesis' | 'toggleNavigatorMode' | 'focusNavigatorFilter'> | FileCommand, () => void> {
   commands?: () => void;
   neighborhood?: () => void;
   editNote?: () => void;
   peekLink?: () => void;
   inlineSynthesis?: () => void;
+  toggleNavigatorMode?: () => void;
+  focusNavigatorFilter?: () => void;
   graph?: () => void;
   localGraph?: () => void;
   back: () => void;

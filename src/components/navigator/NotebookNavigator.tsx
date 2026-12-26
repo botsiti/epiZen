@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type KeyboardEvent,
   type ReactNode,
   type Ref,
 } from 'react';
@@ -29,7 +28,7 @@ import type {
   NavigatorShortcut,
   SidebarMode,
 } from '../../lib/navigator/types';
-import { ScrollIntentQueue, type PrefixLayout } from '../../lib/navigator/virtualWindow';
+import { ScrollIntentQueue } from '../../lib/navigator/virtualWindow';
 import type { PluginSettings } from '../../lib/plugins';
 import type { View } from '../../lib/tabs';
 import { PreferenceIcon } from '../settings/icons';
@@ -39,9 +38,18 @@ import { PluginShortcuts, type PluginDestination } from '../workspace/PluginShor
 import { useNoteDrag } from '../workspace/useNoteDrag';
 import { ListPane } from './ListPane';
 import { ModeSwitcher } from './ModeSwitcher';
-import { NavigationPane, type NavFlatRow } from './NavigationPane';
+import { NavigationPane } from './NavigationPane';
 import { NavigatorHeader } from './NavigatorHeader';
+import { useNavigatorKeyboard } from './useNavigatorKeyboard';
 import './navigator.css';
+
+export interface NotePeekRequest {
+  path: string;
+  anchorRect: DOMRect;
+  source: 'navigator-card';
+}
+
+const PEEK_DWELL_MS = 220;
 
 type Open = (newTab: boolean) => void;
 
@@ -102,20 +110,9 @@ export interface NotebookNavigatorProps {
   onResizeSidebar?: (nextWidth: number) => void;
   onResetSidebarWidth?: () => void;
   onNudgeSidebarWidth?: (deltaPx: number) => void;
-  onPeekHoverStart?: (path: string, rect: DOMRect, metaKey: boolean) => void;
-  onPeekHoverEnd?: (path: string) => void;
-  /** Optional keyboard controller override wired in Commit 4. */
-  onNavKeyDown?: (event: KeyboardEvent<HTMLDivElement>, rows: readonly NavFlatRow[]) => void;
-  onListKeyDown?: (event: KeyboardEvent<HTMLDivElement>, layout: PrefixLayout) => void;
-  onFilterKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
-  focusedPath?: string;
-  onFocusCard?: (path: string) => void;
-  externalFilterQuery?: string;
-  onExternalFilterConsumed?: () => void;
+  onNotePeekRequest?: (request: NotePeekRequest) => void;
   onSelectNoteAction?: (path: string, action: 'rename' | 'delete') => void;
   onFocusEditor?: () => void;
-  activePaneOverride?: 'nav' | 'list';
-  onActivePaneChange?: (pane: 'nav' | 'list') => void;
 }
 
 export const NotebookNavigator = memo(function NotebookNavigator({
@@ -157,15 +154,9 @@ export const NotebookNavigator = memo(function NotebookNavigator({
   onResizeSidebar,
   onResetSidebarWidth,
   onNudgeSidebarWidth,
-  onPeekHoverStart,
-  onPeekHoverEnd,
-  onNavKeyDown,
-  onListKeyDown,
-  onFilterKeyDown,
-  focusedPath,
-  onFocusCard,
-  activePaneOverride,
-  onActivePaneChange,
+  onNotePeekRequest,
+  onSelectNoteAction,
+  onFocusEditor,
 }: NotebookNavigatorProps) {
   const [scope, setScope] = useState<NavigatorScope>({ kind: 'all' });
   const [singlePaneView, setSinglePaneView] = useState<'nav' | 'list'>('list');
@@ -173,17 +164,10 @@ export const NotebookNavigator = memo(function NotebookNavigator({
   const [filterQuery, setFilterQuery] = useState('');
   const deferredQuery = useDeferredValue(filterQuery);
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
-  const [internalActivePane, setInternalActivePane] = useState<'nav' | 'list'>('list');
-  const activePane = activePaneOverride ?? internalActivePane;
-  const setActivePane = useCallback(
-    (pane: 'nav' | 'list') => {
-      setInternalActivePane(pane);
-      onActivePaneChange?.(pane);
-    },
-    [onActivePaneChange],
-  );
+  const [activePane, setActivePane] = useState<'nav' | 'list'>('list');
 
   const [folderMenu, setFolderMenu] = useState<{ path: string; x: number; y: number; trigger: HTMLButtonElement }>();
+  const [tagMenu, setTagMenu] = useState<{ tag: string; x: number; y: number; trigger: HTMLButtonElement }>();
   const [feedback, setFeedback] = useState<{ text: string; failed?: boolean }>();
   const [splitting, setSplitting] = useState(false);
   const [resizingOuter, setResizingOuter] = useState(false);
@@ -193,6 +177,8 @@ export const NotebookNavigator = memo(function NotebookNavigator({
   const navScrollRef = useRef<HTMLDivElement>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
   const intentQueueRef = useRef<ScrollIntentQueue>(new ScrollIntentQueue());
+  const hoveredCardRef = useRef<{ path: string; rect: DOMRect } | null>(null);
+  const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const drag = useNoteDrag(onMoveNote);
 
@@ -362,6 +348,84 @@ export const NotebookNavigator = memo(function NotebookNavigator({
     },
     [onChangePrefs, prefs],
   );
+
+  const cancelPeekTimer = useCallback(() => {
+    if (peekTimerRef.current !== null) {
+      clearTimeout(peekTimerRef.current);
+      peekTimerRef.current = null;
+    }
+  }, []);
+
+  const schedulePeek = useCallback(
+    (path: string, rect: DOMRect) => {
+      if (!onNotePeekRequest || drag.dragged) return;
+      cancelPeekTimer();
+      peekTimerRef.current = setTimeout(() => {
+        peekTimerRef.current = null;
+        if (hoveredCardRef.current?.path === path) {
+          onNotePeekRequest({ path, anchorRect: rect, source: 'navigator-card' });
+        }
+      }, PEEK_DWELL_MS);
+    },
+    [cancelPeekTimer, drag.dragged, onNotePeekRequest],
+  );
+
+  const handlePeekHoverStart = useCallback(
+    (path: string, rect: DOMRect, metaKey: boolean) => {
+      hoveredCardRef.current = { path, rect };
+      if (metaKey) schedulePeek(path, rect);
+    },
+    [schedulePeek],
+  );
+
+  const handlePeekHoverEnd = useCallback(
+    (path: string) => {
+      if (hoveredCardRef.current?.path === path) hoveredCardRef.current = null;
+      cancelPeekTimer();
+    },
+    [cancelPeekTimer],
+  );
+
+  useEffect(() => {
+    if (!onNotePeekRequest) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Meta' && hoveredCardRef.current) {
+        schedulePeek(hoveredCardRef.current.path, hoveredCardRef.current.rect);
+      }
+    };
+    const onKeyUp = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Meta') cancelPeekTimer();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      cancelPeekTimer();
+    };
+  }, [cancelPeekTimer, onNotePeekRequest, schedulePeek]);
+
+  const keyboard = useNavigatorKeyboard({
+    effectiveMode,
+    rows,
+    selectedPath: selected,
+    filterOpen,
+    filterQuery,
+    setFilterQuery,
+    setFilterOpen,
+    setSinglePaneView,
+    setActivePane,
+    filterInputRef,
+    navScrollRef,
+    listScrollRef,
+    onSelectScope: handleSelectScope,
+    onToggleFolder: handleToggleFolder,
+    onToggleTag: handleToggleTag,
+    onRemoveShortcut: handleRemoveShortcut,
+    onOpenNote,
+    onSelectNoteAction,
+    onFocusEditor,
+  });
 
   useImperativeHandle(
     ref,
@@ -547,7 +611,7 @@ export const NotebookNavigator = memo(function NotebookNavigator({
         filterQuery={filterQuery}
         onChangeFilterQuery={setFilterQuery}
         filterInputRef={filterInputRef}
-        onFilterKeyDown={onFilterKeyDown}
+        onFilterKeyDown={keyboard.onFilterKeyDown}
         onNewNote={onNewNote}
         onSaveQueryShortcut={handleSaveQueryShortcut}
       />
@@ -556,7 +620,8 @@ export const NotebookNavigator = memo(function NotebookNavigator({
         rows={rows}
         indexVersion={indexVersion}
         selectedPath={selected}
-        focusedPath={focusedPath}
+        focusedPath={keyboard.focusedPath}
+        focusRequest={keyboard.focusRequest}
         density={prefs.density}
         showFolderInCard={showFolderInCard}
         todayIso={todayIso}
@@ -572,12 +637,12 @@ export const NotebookNavigator = memo(function NotebookNavigator({
         onNoteMenu={onNoteMenu}
         onDragStart={drag.start}
         onClickTag={handleClickCardTag}
-        onFocusCard={onFocusCard}
-        onPeekHoverStart={onPeekHoverStart}
-        onPeekHoverEnd={onPeekHoverEnd}
+        onFocusCard={keyboard.setFocusedPath}
+        onPeekHoverStart={onNotePeekRequest ? handlePeekHoverStart : undefined}
+        onPeekHoverEnd={onNotePeekRequest ? handlePeekHoverEnd : undefined}
         listScrollRef={listScrollRef}
         intentQueue={intentQueueRef.current}
-        onKeyDown={onListKeyDown}
+        onKeyDown={keyboard.onListKeyDown}
         onFocusPane={() => setActivePane('list')}
       />
     </>
@@ -603,6 +668,7 @@ export const NotebookNavigator = memo(function NotebookNavigator({
       onToggleSection={handleToggleSection}
       onRemoveShortcut={handleRemoveShortcut}
       onFolderMenu={(path, x, y, trigger) => { setFeedback(undefined); setFolderMenu({ path, x, y, trigger }); }}
+      onTagMenu={(tag, x, y, trigger) => { setFeedback(undefined); setTagMenu({ tag, x, y, trigger }); }}
       drag={drag}
       calendar={calendar}
       calendarMonthLabel={calendarMonthLabel}
@@ -624,7 +690,7 @@ export const NotebookNavigator = memo(function NotebookNavigator({
       }
       isSplitting={splitting}
       navScrollRef={navScrollRef}
-      onKeyDown={onNavKeyDown}
+      onKeyDown={keyboard.onNavKeyDown}
       onFocusPane={() => setActivePane('nav')}
     />
   );
@@ -704,6 +770,33 @@ export const NotebookNavigator = memo(function NotebookNavigator({
             returnFocus={folderMenu.trigger}
             testId="folder-menu"
             groups={folderMenuGroups(folderMenu)}
+          />
+        )}
+
+        {tagMenu && (
+          <FileMenu
+            label={`#${tagMenu.tag}`}
+            x={tagMenu.x}
+            y={tagMenu.y}
+            onClose={() => setTagMenu(undefined)}
+            returnFocus={tagMenu.trigger}
+            testId="nav-tag-menu"
+            groups={[[
+              { label: `Filter by #${tagMenu.tag}`, run: () => handleAppendTagFilter(tagMenu.tag) },
+              {
+                label: prefs.shortcuts.some((s) => s.kind === 'tag' && s.tag.toLowerCase() === tagMenu.tag.toLowerCase())
+                  ? 'Remove from Shortcuts'
+                  : 'Add to Shortcuts',
+                run: () => {
+                  const exists = prefs.shortcuts.some((s) => s.kind === 'tag' && s.tag.toLowerCase() === tagMenu.tag.toLowerCase());
+                  onChangePrefs(
+                    exists
+                      ? removeNavigatorShortcut(prefs, { kind: 'tag', tag: tagMenu.tag })
+                      : addNavigatorShortcut(prefs, { kind: 'tag', tag: tagMenu.tag }),
+                  );
+                },
+              },
+            ]]}
           />
         )}
 

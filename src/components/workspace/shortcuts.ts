@@ -4,6 +4,8 @@ import { MARKDOWN_KEYS } from './markdownKeys';
 export const SHORTCUTS = [
   { action: 'collapseFolders', label: 'Collapse all folders', key: '3', control: true, keys: '⌃3' },
   { action: 'toggleLeftSidebar', label: 'Toggle left sidebar', key: '7', keys: '⌘7' },
+  { action: 'toggleNavigatorMode', label: 'Toggle Navigator mode', key: 'e', alt: true, keys: '⌥⌘E' },
+  { action: 'focusNavigatorFilter', label: 'Focus Navigator filter', key: 'f', alt: true, keys: '⌥⌘F' },
   { action: 'toggleRightSidebar', label: 'Toggle right sidebar', key: '9', keys: '⌘9' },
   { action: 'toggleRightSidebar', label: 'Toggle right sidebar (alternate)', key: 'b', alt: true, keys: '⌥⌘B' },
   { action: 'newNote', label: 'New note', key: 'n', keys: '⌘N' },
@@ -32,7 +34,7 @@ export interface ShortcutReferenceItem {
 }
 
 const shortcutGroup: Record<ShortcutAction, string> = {
-  collapseFolders: 'Workspace', toggleLeftSidebar: 'Workspace', toggleRightSidebar: 'Workspace',
+  collapseFolders: 'Workspace', toggleLeftSidebar: 'Workspace', toggleNavigatorMode: 'Workspace', focusNavigatorFilter: 'Navigation', toggleRightSidebar: 'Workspace',
   commands: 'Workspace', neighborhood: 'Navigation', newNote: 'Workspace', settings: 'Navigation', home: 'Navigation', library: 'Navigation', today: 'Navigation',
   newTab: 'Tabs', closeTab: 'Tabs', closeOthers: 'Tabs', editNote: 'Markdown', peekLink: 'Markdown', inlineSynthesis: 'Markdown',
 };
