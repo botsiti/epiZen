@@ -6,6 +6,7 @@ import { parseNote } from '../../lib/frontmatter';
 import type { Habit } from '../../lib/habits';
 import { MobileEditorToolbar } from './MobileEditorToolbar';
 import { MobileShell } from './MobileShell';
+import { setVaultImageProtocolMode, setVaultImageScope } from '../useVaultImage';
 import type { MobilePeriod } from './MobilePeriodicView';
 import {
   computeMobileHabits,
@@ -93,6 +94,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  setVaultImageProtocolMode('auto');
+  setVaultImageScope(undefined);
   cleanup();
 });
 
@@ -326,6 +329,79 @@ describe('MobileShell', () => {
       '# Guide\n\nEdit 3',
       '# Guide\n\nEdit 1 and 2',
     );
+  });
+
+  it('supports nested folder/tag drill-down, sort picker, stripped previews, and cover-only thumbnails in MobileNotesBrowser', () => {
+    setVaultImageProtocolMode('protocol');
+    setVaultImageScope('/mobile-vault');
+    const nowMs = Date.UTC(2026, 11, 26, 12, 0, 0);
+    const files: VaultFile[] = [
+      { path: 'Projects/epiZen/Design.md', kind: 'note', created: nowMs, modified: nowMs, size: 120 },
+      { path: 'Projects/Overview.md', kind: 'note', created: nowMs - 86_400_000, modified: nowMs - 86_400_000, size: 80 },
+      { path: 'Notes/Plain.md', kind: 'note', created: nowMs - 172_800_000, modified: nowMs - 172_800_000, size: 50 },
+      { path: 'Projects/epiZen/cover.png', kind: 'image', modified: 1735224000000 },
+    ];
+    const texts = new Map<string, string>([
+      ['Projects/epiZen/Design.md', '---\ntags: [ui/mobile]\n---\n![[cover.png]]\nTouch-first calm navigator cards.\n- [ ] Verify 44pt targets\n'],
+      ['Projects/Overview.md', '---\ntags: [planning]\n---\nProject roadmap overview.\n'],
+      ['Notes/Plain.md', 'Plain note without thumbnail or tags.\n'],
+    ]);
+    const { resolvePeriodicPath } = buildFixture();
+
+    render(
+      <MobileShell
+        vaultName="Epizen Vault"
+        isNativeMobile
+        files={files}
+        folders={['Projects', 'Projects/epiZen', 'Notes']}
+        texts={texts}
+        habits={[]}
+        linkTargets={[]}
+        resolvePeriodicPath={resolvePeriodicPath}
+        onSavePeriodicNote={vi.fn()}
+        onSaveNote={vi.fn()}
+        onCreateNote={vi.fn()}
+        onOpenModuleView={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('mobile-tab-notes'));
+
+    // Cover thumbnail appears ONLY on Design.md with w=112&m=<modified>, never empty placeholder on Plain.md
+    const thumbs = screen.getAllByTestId('mobile-note-thumb');
+    expect(thumbs).toHaveLength(1);
+    expect(thumbs[0]!.getAttribute('src')).toMatch(/\?w=112&v=\d+&m=1735224000000$/);
+    expect(screen.getByText(/Touch-first calm navigator cards\./)).toBeVisible();
+
+    // Nested folder drill-down: Projects -> Projects/epiZen -> up to Projects
+    fireEvent.click(screen.getByTestId('mobile-folder-pill-Projects'));
+    expect(screen.getByTestId('mobile-note-item-Design')).toBeVisible();
+    expect(screen.getByTestId('mobile-note-item-Overview')).toBeVisible();
+    expect(screen.queryByTestId('mobile-note-item-Plain')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('mobile-folder-pill-Projects/epiZen'));
+    expect(screen.getByTestId('mobile-note-item-Design')).toBeVisible();
+    expect(screen.queryByTestId('mobile-note-item-Overview')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('mobile-folder-up'));
+    expect(screen.getByTestId('mobile-note-item-Overview')).toBeVisible();
+
+    // Tag browsing: switch to #Tags pills and drill into #ui -> #ui/mobile
+    fireEvent.click(screen.getByTestId('mobile-pill-all'));
+    fireEvent.click(screen.getByTestId('mobile-toggle-tags'));
+    fireEvent.click(screen.getByTestId('mobile-tag-pill-ui'));
+    expect(screen.getByTestId('mobile-note-item-Design')).toBeVisible();
+    expect(screen.queryByTestId('mobile-note-item-Plain')).toBeNull();
+
+    // Sort picker switches to Title A-Z
+    fireEvent.click(screen.getByTestId('mobile-pill-all'));
+    fireEvent.change(screen.getByTestId('mobile-notes-sort'), { target: { value: 'title-asc' } });
+    const renderedTitles = screen.getAllByTestId(/^mobile-note-item-/).map((el) => el.getAttribute('data-testid'));
+    expect(renderedTitles).toEqual([
+      'mobile-note-item-Design',
+      'mobile-note-item-Overview',
+      'mobile-note-item-Plain',
+    ]);
   });
 
   it('flushes unsaved periodic summary draft when switching tabs', async () => {

@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import type { VaultFile, VaultStatus } from '../../lib/api';
+import type { NoteNavMeta, VaultFile, VaultStatus } from '../../lib/api';
 import { appendCaptureToNote } from '../../lib/capture';
 import type { LinkTarget } from '../../lib/completion';
 import { formatDate } from '../../lib/dates';
@@ -21,7 +21,12 @@ export interface MobileShellProps {
   vaultRoot?: string;
   isNativeMobile: boolean;
   files: VaultFile[];
+  folders?: readonly string[];
   texts: ReadonlyMap<string, string>;
+  navMeta?: ReadonlyMap<string, NoteNavMeta>;
+  timeZone?: string;
+  preferFrontmatterTitle?: boolean;
+  frontmatterTagsOnly?: boolean;
   habits: MobileHabitItem[];
   linkTargets: LinkTarget[];
   resolvePeriodicPath: (period: MobilePeriod, date: Date) => string;
@@ -54,7 +59,12 @@ export function MobileShell({
   vaultRoot,
   isNativeMobile,
   files,
+  folders,
   texts,
+  navMeta,
+  timeZone,
+  preferFrontmatterTitle,
+  frontmatterTagsOnly,
   habits,
   linkTargets,
   resolvePeriodicPath,
@@ -204,7 +214,13 @@ export function MobileShell({
         ) : (
           <MobileNotesBrowser
             files={files}
+            folders={folders}
             texts={texts}
+            navMeta={navMeta}
+            todayIso={formatDate(todayDate, 'YYYY-MM-DD')}
+            timeZone={timeZone}
+            preferFrontmatterTitle={preferFrontmatterTitle}
+            frontmatterTagsOnly={frontmatterTagsOnly}
             activeNotePath={activeNotePath}
             linkTargets={linkTargets}
             onSelectNote={setActiveNotePath}

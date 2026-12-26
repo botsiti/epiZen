@@ -3414,8 +3414,13 @@ export function App() {
           <MobileShell
             vaultName={status.name}
             isNativeMobile={mobileMode.isNativeMobile}
-            files={files}
+            files={filesWithMeta}
+            folders={folders}
             texts={texts}
+            navMeta={navMeta}
+            timeZone={calendarTimeZone}
+            preferFrontmatterTitle={navPrefs.preferFrontmatterTitle}
+            frontmatterTagsOnly={navPrefs.frontmatterTagsOnly}
             habits={mobileHabits}
             linkTargets={linkTargets}
             resolvePeriodicPath={resolveMobilePeriodicPath}
