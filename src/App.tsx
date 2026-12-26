@@ -67,8 +67,7 @@ import { CalendarTimerBridge, FocusTimerSettingsBridge, SidebarTimerPill, TimerB
 const GraphView = lazy(() => import('./components/GraphView').then((m) => ({ default: m.GraphView })));
 import { NewNote } from './components/NewNote';
 import { NoteView, type PendingEditorHandoff } from './components/NoteView';
-import { HoverNotePopover } from './components/hover/HoverNotePopover';
-import { useHoverNoteController } from './components/hover/useHoverNoteController';
+import { HoverNoteHost, type HoverNoteHostHandle } from './components/hover/HoverNoteHost';
 const BaseDocument = lazy(() => import('./components/bases/BaseDocument').then((m) => ({ default: m.BaseDocument })));
 import { AttachmentView } from './components/bases/AttachmentView';
 import { NewBase } from './components/bases/NewBase';
@@ -203,7 +202,7 @@ import {
   type VaultStatus,
 } from './lib/api';
 import { defaultTaskColor } from './lib/categories';
-import { addDays, formatDate, parseDate, startOfMonth, today, sameDay } from './lib/dates';
+import { addDays, formatDate, parseDate, today, sameDay } from './lib/dates';
 import { parseDay, taskLabel } from './lib/day';
 import { createDailyNoteReader, overlayDayProse } from './lib/dailyNoteIndex';
 import { addTask } from './lib/edits';
@@ -277,12 +276,16 @@ import {
 import { checkToday, useToday, useTodayCheckTick } from './lib/useToday';
 import { autoDailyDecision } from './lib/autoDaily';
 import type { TrayDestination } from './lib/tray';
-import { buildTree, countFolders } from './lib/tree';
+import { buildTree, countFolders, countTreeFolders, type TreeNode } from './lib/tree';
 
 const EMPTY_TRIAGE_ITEMS: readonly TriageItem[] = [];
 const EMPTY_BACKLINKS: Backlink[] = [];
 const EMPTY_GENRES: string[] = [];
 const EMPTY_TAGS: string[] = [];
+const EMPTY_STRINGS: readonly string[] = [];
+const EMPTY_TREE: TreeNode[] = [];
+const EMPTY_TEXTS: ReadonlyMap<string, string> = new Map();
+const AGENT_STATUS_EL = <AgentStatus />;
 
 export function App() {
   const mobileMode = useMobileMode();
@@ -379,7 +382,8 @@ export function App() {
   const [hydrationFailedGen, setHydrationFailedGen] = useState<{ root: string; gen: number } | undefined>(undefined);
   // Every note's text, for links, backlinks and the graph. Saves and new notes keep it current.
   const [texts, setTexts] = useState<ReadonlyMap<string, string>>(new Map());
-  const [month, setMonth] = useState(() => startOfMonth(today()));
+  // Staged idle yielding for non-visible Phase B background indexes on large vaults (>250 notes).
+  const [backgroundHydrateStage, setBackgroundHydrateStage] = useState(0);
   const tab = activeTab(ws);
   const view = currentView(tab);
   const main = useRef<HTMLElement>(null);
@@ -450,6 +454,7 @@ export function App() {
       setNeighborhood(undefined);
       setLeftOpen(stored.leftSidebarOpen !== false);
       setSetup((previous) => previous === 'create' ? 'create' : undefined);
+      setBackgroundHydrateStage(0);
       if (hydrated && next.state === 'open') {
         setHydratedVault({ root: next.root, gen: loadGen });
         setHydrationFailedGen(undefined);
@@ -575,8 +580,36 @@ export function App() {
     return () => void stop.then((unlisten) => unlisten());
   }, []);
 
+  useEffect(() => {
+    if (!hydratedVault || texts.size <= 250 || backgroundHydrateStage >= 2) return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const advance = () => {
+      startTransition(() => {
+        setBackgroundHydrateStage((stage) => (stage < 2 ? stage + 1 : stage));
+      });
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(advance, { timeout: 120 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = setTimeout(advance, 16);
+    return () => clearTimeout(timer);
+  }, [hydratedVault, texts.size, backgroundHydrateStage]);
+
   const revealedFile = view.kind === 'note' && view.path === revealedPath ? revealedPath : undefined;
-  const tree = useMemo(() => buildTree(files, folders, revealedFile), [files, folders, revealedFile]);
+  const navPrefs = useMemo(() => navigatorPreferences(settings, vault ?? ''), [settings, vault]);
+  // Responsive fold: Dual-Pane folds to Single-Pane when `.main` would shrink below 520px
+  // (<1040px without right sidebar, <1312px with right sidebar) without overwriting saved pref.
+  const minDualWindowWidth = right.open ? 1312 : 1040;
+  const effectiveSidebarMode: SidebarMode =
+    navPrefs.mode === 'dual' && windowWidth < minDualWindowWidth ? 'single' : navPrefs.mode;
+  const tree = useMemo(
+    () => (effectiveSidebarMode === 'classic' ? buildTree(files, folders, revealedFile) : EMPTY_TREE),
+    [effectiveSidebarMode, files, folders, revealedFile],
+  );
   const fileKeys = useMemo(() => readFileKeys(settings.fileKeys), [settings.fileKeys]);
   const notes = useMemo(() => files.filter((file) => file.kind === 'note').map((file) => file.path.replace(/\.md$/i, '')), [files]);
   const dailyNaming = status?.state === 'open' ? status.dailyNaming : undefined;
@@ -641,14 +674,12 @@ export function App() {
     if (valid && valid !== viewSection) setRequestedSettingsSection(valid);
   }, [go]);
   const frontNote = notePath(view);
-  const hoverController = useHoverNoteController({
-    enabled: status?.state === 'open' && !setup && !fileBusy && !mobileMode.isMobileShell,
-    vaultRoot: vault,
-    files,
-    frontNote,
-    resolveVaultLink,
-  });
-  const closeAllHoverPopovers = hoverController.closeAll;
+  const hoverHostRef = useRef<HoverNoteHostHandle>(null);
+  const closeAllHoverPopovers = useCallback(
+    (options?: { skipId?: number; restoreFocus?: boolean }) =>
+      hoverHostRef.current?.closeAll(options) ?? Promise.resolve(true),
+    [],
+  );
   const recoveryTabIdForPath = useCallback(
     (targetPath: string): number | undefined => {
       const norm = targetPath.normalize('NFC').toLowerCase();
@@ -662,12 +693,15 @@ export function App() {
   const showLocal = plugins.graph && !!frontNote && right.open && !right.closed.includes('graph');
   const showGraph = plugins.graph && view.kind === 'graph';
   const graphVisible = showGraph || showLocal;
+  const linksHydrateReady =
+    texts.size <= 250 || backgroundHydrateStage >= 1 || graphVisible || right.open || Boolean(neighborhood) || view.kind === 'triage';
+  const linksTexts = linksHydrateReady ? texts : EMPTY_TEXTS;
   const readLinks = useMemo(() => createLinkIndex(), []);
-  const links = useMemo(() => readLinks(texts, files, graphVisible, resolveVaultLink), [readLinks, texts, files, graphVisible, resolveVaultLink]);
+  const links = useMemo(() => readLinks(linksTexts, files, graphVisible, resolveVaultLink), [readLinks, linksTexts, files, graphVisible, resolveVaultLink]);
   const readHeadings = useMemo(() => createHeadingIndex(), []);
   const headings = useMemo(() => readHeadings(texts), [readHeadings, texts]);
   const readRelationships = useMemo(() => createRelationshipIndex(), []);
-  const relationships = useMemo(() => readRelationships(texts, files, resolveVaultLink), [readRelationships, texts, files, resolveVaultLink]);
+  const relationships = useMemo(() => readRelationships(linksTexts, files, resolveVaultLink), [readRelationships, linksTexts, files, resolveVaultLink]);
   const graph = useMemo(() => graphVisible ? buildVaultGraph(files, texts, links) : undefined, [files, texts, links, graphVisible]);
   const graphPrefs = useGraphPreferences(vault, settings);
   const center = view.kind === 'graph' ? view.center : undefined;
@@ -741,7 +775,6 @@ export function App() {
     () => readNavMetaIndex(filesWithMeta, texts, navMetaSeed),
     [readNavMetaIndex, filesWithMeta, texts, navMetaSeed],
   );
-  const navPrefs = useMemo(() => navigatorPreferences(settings, vault ?? ''), [settings, vault]);
   const saveNavPrefs = useCallback(
     (next: NavigatorPreferences) => {
       if (!vault) return;
@@ -751,11 +784,6 @@ export function App() {
     },
     [vault],
   );
-  // Responsive fold: Dual-Pane folds to Single-Pane when `.main` would shrink below 520px
-  // (<1040px without right sidebar, <1312px with right sidebar) without overwriting saved pref.
-  const minDualWindowWidth = right.open ? 1312 : 1040;
-  const effectiveSidebarMode: SidebarMode =
-    navPrefs.mode === 'dual' && windowWidth < minDualWindowWidth ? 'single' : navPrefs.mode;
   const activeLeftWidth = sidebarWidthForMode(navPrefs, effectiveSidebarMode);
 
   // Keep imperative drag-preview CSS variable synchronized whenever mode/auto-fold/prefs change.
@@ -817,10 +845,19 @@ export function App() {
   const shownGraph = useGraphProjection(showGraph ? graph : undefined, graphPrefs.views[graphMode], center, inheritedExclusions);
   const local = useGraphProjection(showLocal ? graph : undefined, graphPrefs.views.local, frontNote, inheritedExclusions);
   const openNote = useCallback((path: string, newTab?: boolean) => go({ kind: 'note', path }, newTab), [go]);
+  const libraryHydrateReady =
+    texts.size <= 250
+    || backgroundHydrateStage >= 2
+    || view.kind === 'library'
+    || view.kind === 'home'
+    || view.kind === 'day-creations'
+    || view.kind === 'calendar'
+    || (view.kind === 'note' && (catalog.byPath.has(view.path) || Boolean(kindOfPath(view.path))));
+  const libraryTexts = libraryHydrateReady ? texts : EMPTY_TEXTS;
   const readMedia = useMemo(() => createMediaIndex(), []);
-  const shelves = useMemo(() => readMedia(texts, files, plugins.library, resolveVaultLink), [readMedia, texts, files, plugins.library, resolveVaultLink]);
+  const shelves = useMemo(() => readMedia(libraryTexts, files, plugins.library, resolveVaultLink), [readMedia, libraryTexts, files, plugins.library, resolveVaultLink]);
   const readLibrary = useMemo(() => createLibraryIndex(), []);
-  const library = useMemo(() => readLibrary(texts, files, plugins.library, resolveVaultLink), [readLibrary, texts, files, plugins.library, resolveVaultLink]);
+  const library = useMemo(() => readLibrary(libraryTexts, files, plugins.library, resolveVaultLink), [readLibrary, libraryTexts, files, plugins.library, resolveVaultLink]);
   const openLibrary = useCallback((tab: LibraryTab, newTab?: boolean) => go({ kind: 'library', tab }, newTab), [go]);
   // The library remembers its tab in its place in its tab's history, so coming back finds it again.
   const setLibraryTab = useCallback(
@@ -843,8 +880,19 @@ export function App() {
     () => ({ date: now, path: periodicNotes.get(periodKey('day', now)), name: noteTitle(periodicPath('day', now, periodic)) }),
     [now, periodic, periodicNotes],
   );
+  const secondaryHydrateReady =
+    texts.size <= 250
+    || backgroundHydrateStage >= 2
+    || view.kind === 'habits'
+    || view.kind === 'quests'
+    || view.kind === 'home'
+    || view.kind === 'statistics'
+    || view.kind === 'summaries'
+    || view.kind === 'calendar'
+    || (view.kind === 'note' && catalog.byPath.has(view.path));
+  const secondaryTexts = secondaryHydrateReady ? texts : EMPTY_TEXTS;
   const readHabits = useMemo(() => createHabitCatalogIndex(), []);
-  const habitCatalog = useMemo(() => readHabits(texts, plugins.habits), [readHabits, texts, plugins.habits]);
+  const habitCatalog = useMemo(() => readHabits(secondaryTexts, plugins.habits), [readHabits, secondaryTexts, plugins.habits]);
   const readDailyNotes = useMemo(() => createDailyNoteReader(), []);
   const dailyFacts = useMemo(() => readDailyNotes(plugins.periodic ? vault : undefined, catalog, texts), [readDailyNotes, plugins.periodic, vault, catalog, texts]);
   const { recordedDays } = dailyFacts;
@@ -892,7 +940,7 @@ export function App() {
   }, [periodicNotes, texts, catalog]);
   // Weekly quests from weekly notes, monthly ones from monthly notes, mythic ones from Custom Quests.md.
   const readQuests = useMemo(() => createQuestIndex(), []);
-  const quests = useMemo(() => readQuests(periodicNotes, texts, files, plugins.quests, rewards), [readQuests, periodicNotes, texts, files, plugins.quests, rewards]);
+  const quests = useMemo(() => readQuests(periodicNotes, secondaryTexts, files, plugins.quests, rewards), [readQuests, periodicNotes, secondaryTexts, files, plugins.quests, rewards]);
   const images = useMemo(() => new Set(files.filter((file) => file.kind === 'image').map((file) => file.path)), [files]);
   const art = useCallback((quest: Quest) => artPaths(quest).find((path) => images.has(path)), [images]);
   // A cross-day move keeps one task in its original daily note. Never import it again.
@@ -1143,10 +1191,13 @@ export function App() {
   const explorer = useExplorer(tree, view.kind === 'note' ? view.path : undefined);
   const resetExplorer = explorer.reset;
   const revealExplorerFolder = explorer.reveal;
-  const toggleLeft = () => {
-    setLeftOpen(!leftOpen);
-    void updateSettings({ leftSidebarOpen: !leftOpen }).catch(() => undefined);
-  };
+  const toggleLeft = useCallback(() => {
+    setLeftOpen((prev) => {
+      const next = !prev;
+      void updateSettings({ leftSidebarOpen: next }).catch(() => undefined);
+      return next;
+    });
+  }, []);
   const showFiles = (command: 'show' | 'reveal' | 'folder') => {
     if (command === 'reveal' && !currentNote) return;
     flushSync(() => {
@@ -1163,11 +1214,11 @@ export function App() {
     else sidebar.current?.focusFiles(command === 'reveal');
   };
   const newNote = useCallback(() => go({ kind: 'new', folder: creationFolder(preferences.fileDefaults, 'note', currentNote) }), [go, preferences.fileDefaults, currentNote]);
-  const createExplorerFolder = async (path: string) => {
+  const createExplorerFolder = useCallback(async (path: string) => {
     if (!vault) throw new Error('The open vault is unavailable.');
     await createFolder(path, vault);
     upsertVaultFolder(path);
-  };
+  }, [vault, upsertVaultFolder]);
 
   const openVaultManager = useCallback((create = false, recent?: string) => {
     if (fileOperation.current || document.querySelector('[aria-modal="true"]')) return;
@@ -1464,7 +1515,7 @@ export function App() {
       else { changeRight({ open: true, closed: right.closed.filter((panel) => panel !== 'graph') }); }
     },
     editNote: view.kind === 'triage' ? undefined : () => { if (view.kind === 'note' && /\.md$/i.test(view.path)) setEditing(tab.id, !editingNote); },
-    peekLink: () => { hoverController.openFromKeyboard(); },
+    peekLink: () => { hoverHostRef.current?.openFromKeyboard(); },
     inlineSynthesis: plugins.synthesis ? () => {
       if (view.kind !== 'note' || !/\.md$/i.test(view.path)) return;
       if (synthesisTarget?.path === view.path) {
@@ -2579,9 +2630,9 @@ export function App() {
   );
   const homeStats = useMemo(() => ({
     notes: files.filter((file) => file.kind === 'note').length,
-    folders: countFolders(tree),
+    folders: effectiveSidebarMode === 'classic' ? countFolders(tree) : countTreeFolders(files, folders, revealedFile),
     images: files.filter((file) => file.kind === 'image').length,
-  }), [files, tree]);
+  }), [effectiveSidebarMode, files, folders, revealedFile, tree]);
   const allLibrary = useMemo(() => [...library.values()].flat(), [library]);
   const activePeriodicWithFocus = useMemo((): PeriodicSpec | undefined => {
     if (!periodicPage || view.kind !== 'note') return undefined;
@@ -3007,6 +3058,159 @@ export function App() {
     [go, now, openPeriodicOrSay],
   );
 
+  const onFocusEditor = useCallback(() => { main.current?.focus(); }, []);
+  const onSidebarSelectNoteAction = useCallback(
+    (path: string, action: 'rename' | 'delete') => chooseNoteAction(path, action),
+    [chooseNoteAction],
+  );
+  const calendarMonthLabel = useMemo(() => formatDate(now, 'MMMM YYYY'), [now]);
+  const sidebarTimerEl = useMemo(
+    () => (plugins.timer ? <SidebarTimerPill onOpen={onOpenTimerScreen} /> : undefined),
+    [plugins.timer, onOpenTimerScreen],
+  );
+  const sidebarCalendarEl = useMemo(
+    () =>
+      plugins.periodic ? (
+        <Calendar
+          calendarEnabled={plugins.calendar}
+          has={calendarHas}
+          selected={calendarSelected}
+          onOpen={openPeriodicOrSay}
+          onOpenCalendar={onSidebarCalendar}
+          dayCreations={dayCreations}
+          onOpenNote={openNote}
+          onOpenCreations={openDayCreations}
+        />
+      ) : undefined,
+    [plugins.periodic, plugins.calendar, calendarHas, calendarSelected, openPeriodicOrSay, onSidebarCalendar, dayCreations, openNote, openDayCreations],
+  );
+  const sidebarNavigatorProps = useMemo(
+    () => ({
+      files: filesWithMeta,
+      folders,
+      navMeta,
+      recentFiles: ws.recentFiles ?? EMPTY_STRINGS,
+      todayIso,
+      timeZone: effectiveTimeZone,
+      periodicByPath: catalog.byPath,
+      isExcluded: isExcludedPath,
+      resolveLink: resolveVaultLink,
+      prefs: navPrefs,
+      effectiveMode: effectiveSidebarMode,
+      onChangePrefs: saveNavPrefs,
+      onChangeMode: handleChangeSidebarMode,
+      onPreviewSidebarWidth: handlePreviewSidebarWidth,
+      onResizeSidebar: handleResizeSidebar,
+      onResetSidebarWidth: handleResetSidebarWidth,
+      onNudgeSidebarWidth: handleNudgeSidebarWidth,
+      onOpenPeriodicDay: plugins.periodic ? openPeriodicDayIso : undefined,
+      calendarMonthLabel,
+      onSelectNoteAction: onSidebarSelectNoteAction,
+      onFocusEditor,
+    }),
+    [
+      filesWithMeta,
+      folders,
+      navMeta,
+      ws.recentFiles,
+      todayIso,
+      effectiveTimeZone,
+      catalog.byPath,
+      isExcludedPath,
+      resolveVaultLink,
+      navPrefs,
+      effectiveSidebarMode,
+      saveNavPrefs,
+      handleChangeSidebarMode,
+      handlePreviewSidebarWidth,
+      handleResizeSidebar,
+      handleResetSidebarWidth,
+      handleNudgeSidebarWidth,
+      plugins.periodic,
+      openPeriodicDayIso,
+      calendarMonthLabel,
+      onSidebarSelectNoteAction,
+      onFocusEditor,
+    ],
+  );
+  const allDestinations = useMemo<PluginDestination[]>(
+    () => [
+      ['calendar', onSidebarCalendar],
+      ['library', onSidebarLibrary],
+      ['quests', onSidebarQuests],
+      ['habits', onSidebarHabits],
+      ['statistics', onSidebarStatistics],
+      ['graph', onSidebarGraph],
+    ],
+    [onSidebarCalendar, onSidebarLibrary, onSidebarQuests, onSidebarHabits, onSidebarStatistics, onSidebarGraph],
+  );
+  const rightDestinations = useMemo(
+    () => allDestinations.filter(([id]) => plugins[id] && pluginDisplay[id].placement === 'right'),
+    [allDestinations, plugins, pluginDisplay],
+  );
+  const rightSidebarShortcuts = useMemo(
+    () => <PluginShortcuts destinations={rightDestinations} current={view.kind} />,
+    [rightDestinations, view.kind],
+  );
+
+  // Stabilized callbacks & objects for memoized <NoteView>
+  const noteViewOnImageAdded = useCallback((path: string) => upsertVaultFile({ path, kind: 'image' }), [upsertVaultFile]);
+  const noteViewOnOpenConnections = useCallback(
+    () => changeRight({ ...right, open: true, closed: right.closed.filter((id) => id !== 'relationships' && id !== 'backlinks') }),
+    [changeRight, right],
+  );
+  const noteViewScrollToHeading = useMemo(
+    () => (headingJump && headingJump.root === vault && headingJump.path === currentNote
+      ? { heading: headingJump.heading, blockId: headingJump.blockId, token: headingJump.token }
+      : undefined),
+    [headingJump, vault, currentNote],
+  );
+  const noteViewOnEditingChange = useCallback((editing: boolean) => setEditing(tab.id, editing), [setEditing, tab.id]);
+  const noteViewOnRename = useCallback(() => {
+    if (currentNote) chooseNoteAction(currentNote, 'rename');
+  }, [chooseNoteAction, currentNote]);
+  const noteViewOnRenameInline = useCallback(
+    (name: string) => (currentNote ? runNoteAction('rename', currentNote, name) : Promise.resolve()),
+    [runNoteAction, currentNote],
+  );
+  const noteViewOnManageHabits = useCallback(() => go({ kind: 'habits' }), [go]);
+  const noteViewOnMeasureHabit = useCallback(
+    (date: Date, habit: Parameters<typeof habitActions.onMeasure>[1], expected: Parameters<typeof habitActions.onMeasure>[2], value: Parameters<typeof habitActions.onMeasure>[3]) =>
+      habitActions.onMeasure(date, habit, expected, value, currentNote),
+    [habitActions, currentNote],
+  );
+  const noteViewOnHabitToggle = useCallback(
+    async (date: Date, id: string, expected: boolean) => {
+      const habit = habitCatalog.habits.find((h) => h.id === id);
+      if (!habit) throw new Error('This habit is no longer available. Reopen Habits.');
+      await habitActions.onComplete(date, habit, expected, !expected, currentNote);
+    },
+    [habitCatalog.habits, habitActions, currentNote],
+  );
+  const noteViewOnStartTimer = useCallback(
+    (choice: Parameters<typeof startTimer>[1], how?: Parameters<typeof startTimer>[2]) => {
+      if (periodicPage && currentNote) void startTimer(periodicPage.date, choice, how, currentNote);
+    },
+    [periodicPage, currentNote, startTimer],
+  );
+  const noteViewOnTaskChanged = useCallback(
+    (change: Parameters<typeof taskChanged>[0]) => { void taskChanged(change); },
+    [taskChanged],
+  );
+  const hoverOnFocusRecoveryTab = useCallback((tabId: number) => update((prev) => activate(prev, tabId)), [update]);
+  const hoverOnUnsaved = useCallback(
+    (path: string, draft: string, message: string) => update((prev) => openTab(prev, { kind: 'unsaved', path, text: draft, message })),
+    [update],
+  );
+  const hoverOnPromote = useCallback(
+    (handoff: PendingEditorHandoff, newTab: boolean) => {
+      setPendingEditorHandoff(handoff);
+      go({ kind: 'note', path: handoff.path, ...(handoff.wasEditing ? { editing: true } : {}) }, newTab);
+    },
+    [go],
+  );
+  const hoverOnOpenImage = useCallback((path: string, newTab: boolean) => go({ kind: 'note', path }, newTab), [go]);
+
   if (!status) return null;
   const vaultPanel = vaultManager && <VaultManager current={vault} startCreating={vaultManager.create} requestedRoot={vaultManager.recent}
     onRun={switchVault} onClose={() => showVaultManager(undefined)} />;
@@ -3024,15 +3228,7 @@ export function App() {
     <VaultSetup key={status.root} name={status.name} create={setup === 'create'} periodic={periodic} recognition={recognition} files={files} texts={texts} folders={folders} onSave={finishSetup} onSkip={() => finishSetup(periodic, recognition)} />
   </ErrorBoundary>{vaultPanel}</>;
 
-  const destinations: PluginDestination[] = [
-    ['calendar', (newTab) => go({ kind: 'calendar' }, newTab)],
-    ['library', (newTab) => openLibrary('all', newTab)],
-    ['quests', (newTab) => go({ kind: 'quests' }, newTab)],
-    ['habits', (newTab) => go({ kind: 'habits' }, newTab)],
-    ['statistics', (newTab) => go({ kind: 'statistics' }, newTab)],
-    ['graph', (newTab) => go({ kind: 'graph' }, newTab)],
-  ];
-  const rightDestinations = destinations.filter(([id]) => plugins[id] && pluginDisplay[id].placement === 'right');
+  const destinations = allDestinations;
   const pluginCommands: Partial<Record<PluginId, () => void>> = {
     home: () => go(HOME),
     bases: () => go({ kind: 'new', item: 'base', folder: creationFolder(preferences.fileDefaults, 'note', currentNote) }),
@@ -3191,12 +3387,12 @@ export function App() {
                 expenseAttachmentFolder={attachmentLocation(preferences.fileDefaults, view.path)}
                 editingMode={editorPrefs.editingMode} editingToolbar={plugins.editingToolbar}
                 basesEnabled={plugins.bases}
-                onImageAdded={(path) => upsertVaultFile({ path, kind: 'image' })}
+                onImageAdded={noteViewOnImageAdded}
                 files={files}
                 headings={headings}
                 texts={texts}
                 onOpenLink={openLink}
-                onOpenConnections={() => changeRight({ ...right, open: true, closed: right.closed.filter((id) => id !== 'relationships' && id !== 'backlinks') })}
+                onOpenConnections={noteViewOnOpenConnections}
                 onOpenSynthesis={plugins.synthesis && synthesisSettings.showCornerIcon ? openInlineSynthesis : undefined}
                 synthesisActive={plugins.synthesis && activeSynthesisTarget?.path === view.path}
                 editorRef={noteEditorRef}
@@ -3204,10 +3400,10 @@ export function App() {
                 onConsumeHandoff={consumePendingEditorHandoff}
                 editing={editingNote}
                 searchLocation={searchJump?.root === status.root && searchJump.path === view.path ? searchJump.location : undefined}
-                scrollToHeading={headingJump?.root === status.root && headingJump.path === view.path ? { heading: headingJump.heading, blockId: headingJump.blockId, token: headingJump.token } : undefined}
-                onEditingChange={(editing) => setEditing(tab.id, editing)}
-                onRename={() => chooseNoteAction(view.path, 'rename')}
-                onRenameInline={(name) => runNoteAction('rename', view.path, name)}
+                scrollToHeading={noteViewScrollToHeading}
+                onEditingChange={noteViewOnEditingChange}
+                onRename={noteViewOnRename}
+                onRenameInline={noteViewOnRenameInline}
                 onSaved={noteSaved}
                 onExternalNoteUpdated={noteSaved}
                 onHeadingSettled={handleHeadingSettled}
@@ -3222,21 +3418,17 @@ export function App() {
                 periodic={activePeriodicWithFocus}
                 media={mediaPage}
                 genreSuggestions={genreSuggestions}
-                onManageHabits={() => go({ kind: 'habits' })}
-                onMeasureHabit={(date, habit, expected, value) => habitActions.onMeasure(date, habit, expected, value, view.path)}
-                onHabitToggle={async (date, id, expected) => {
-                  const habit = habitCatalog.habits.find((h) => h.id === id);
-                  if (!habit) throw new Error('This habit is no longer available. Reopen Habits.');
-                  await habitActions.onComplete(date, habit, expected, !expected, view.path);
-                }}
+                onManageHabits={noteViewOnManageHabits}
+                onMeasureHabit={noteViewOnMeasureHabit}
+                onHabitToggle={noteViewOnHabitToggle}
                 onQuestToggle={onQuestToggle}
                 onQuestProgress={onQuestProgress}
                 onQuestChange={onQuestChange}
                 onOpenNote={openNote}
                 onOpenPeriod={openPeriodicOrSay}
-                onStartTimer={(choice, how) => periodicPage && void startTimer(periodicPage.date, choice, how, view.path)}
+                onStartTimer={noteViewOnStartTimer}
                 focusControls={plugins.timer ? focusControls : undefined}
-                onTaskChanged={(change) => void taskChanged(change)}
+                onTaskChanged={noteViewOnTaskChanged}
                 onDeleteDailyTask={deleteDailyTask}
                 known={texts.get(view.path)}
               />}
@@ -3603,48 +3795,13 @@ export function App() {
         onTriage={onSidebarTriage}
         triageCount={triageItems.length}
         onNoteMenu={onSidebarNoteMenu}
-        timer={plugins.timer && <SidebarTimerPill onOpen={onOpenTimerScreen} />}
-        calendar={
-          plugins.periodic && <Calendar
-            calendarEnabled={plugins.calendar}
-            month={month}
-            onMonthChange={setMonth}
-            has={calendarHas}
-            selected={calendarSelected}
-            onOpen={openPeriodicOrSay}
-            onOpenCalendar={onSidebarCalendar}
-            dayCreations={dayCreations}
-            onOpenNote={openNote}
-            onOpenCreations={openDayCreations}
-          />
-        }
-        navigator={{
-          files: filesWithMeta,
-          folders,
-          navMeta,
-          recentFiles: ws.recentFiles ?? [],
-          todayIso: formatDate(now, 'YYYY-MM-DD'),
-          timeZone: effectiveTimeZone,
-          periodicByPath: catalog.byPath,
-          isExcluded: isExcludedPath,
-          resolveLink: resolveVaultLink,
-          prefs: navPrefs,
-          effectiveMode: effectiveSidebarMode,
-          onChangePrefs: saveNavPrefs,
-          onChangeMode: handleChangeSidebarMode,
-          onPreviewSidebarWidth: handlePreviewSidebarWidth,
-          onResizeSidebar: handleResizeSidebar,
-          onResetSidebarWidth: handleResetSidebarWidth,
-          onNudgeSidebarWidth: handleNudgeSidebarWidth,
-          onOpenPeriodicDay: plugins.periodic ? openPeriodicDayIso : undefined,
-          calendarMonthLabel: formatDate(month, 'MMMM YYYY'),
-          onSelectNoteAction: (path, action) => chooseNoteAction(path, action),
-          onFocusEditor: () => { main.current?.focus(); },
-        }}
+        timer={sidebarTimerEl}
+        calendar={sidebarCalendarEl}
+        navigator={sidebarNavigatorProps}
       />}
       <div className="workspace" ref={workspaceRef}>
         <TabBar
-          agentStatus={<AgentStatus />}
+          agentStatus={AGENT_STATUS_EL}
           ws={ws}
           onActivate={onTabActivate}
           onClose={onTabClose}
@@ -3694,46 +3851,28 @@ export function App() {
           ...(plugins.graph && (!noteMenu.node || noteMenu.node.kind === 'note') ? [{ label: 'Open local graph', run: () => openLocal(noteMenu.path) }] : []),
         ]} onClose={() => setNoteMenu(undefined)} onPick={(action) => chooseNoteAction(noteMenu.path, action)} />}
       {noteAction && <NoteActionDialog key={`${noteAction.action}:${noteAction.path}`} {...noteAction} folders={folders} updateLinks={preferences.fileDefaults.updateLinks} onClose={() => setNoteAction(undefined)} onRun={runNoteAction} />}
-      {hoverController.stack.map((entry) => (
-        <HoverNotePopover
-          key={entry.id}
-          entry={entry}
-          vaultRoot={status.root}
-          files={files}
-          headings={headings}
-          texts={texts}
-          linkTargets={linkTargets}
-          editingMode={editorPrefs.editingMode}
-          recoveryTabId={recoveryTabIdForPath(entry.path)}
-          onFocusRecoveryTab={(tabId) => {
-            void hoverController.closeAll({ restoreFocus: false });
-            update((prev) => activate(prev, tabId));
-          }}
-          onSaved={noteSaved}
-          onExternalNoteUpdated={noteSaved}
-          onHeadingSettled={handleHeadingSettled}
-          onUnsaved={(path, draft, message) => update((prev) => openTab(prev, { kind: 'unsaved', path, text: draft, message }))}
-          onOpenLink={(target, fromPath, newTab) => {
-            void hoverController.closeAll({ restoreFocus: false });
-            openLink(target, fromPath, newTab);
-          }}
-          onPromote={(id, handoff, newTab) => {
-            setPendingEditorHandoff(handoff);
-            void hoverController.closeAll({ skipId: id, restoreFocus: false });
-            go({ kind: 'note', path: handoff.path, ...(handoff.wasEditing ? { editing: true } : {}) }, newTab);
-          }}
-          onOpenImage={(id, path, newTab) => {
-            void hoverController.closeAll({ skipId: id, restoreFocus: false });
-            go({ kind: 'note', path }, newTab);
-          }}
-          onPin={hoverController.pinPopover}
-          onRegisterHandle={hoverController.registerHandle}
-          onMouseEnter={hoverController.notifyPopoverMouseEnter}
-          onMouseLeave={hoverController.notifyPopoverMouseLeave}
-        />
-      ))}
+      <HoverNoteHost
+        ref={hoverHostRef}
+        enabled={status.state === 'open' && !setup && !fileBusy && !mobileMode.isMobileShell}
+        vaultRoot={status.root}
+        files={files}
+        frontNote={frontNote}
+        resolveVaultLink={resolveVaultLink}
+        headings={headings}
+        texts={texts}
+        linkTargets={linkTargets}
+        editingMode={editorPrefs.editingMode}
+        recoveryTabIdForPath={recoveryTabIdForPath}
+        onFocusRecoveryTab={hoverOnFocusRecoveryTab}
+        onSaved={noteSaved}
+        onHeadingSettled={handleHeadingSettled}
+        onUnsaved={hoverOnUnsaved}
+        onOpenLink={openLink}
+        onPromote={hoverOnPromote}
+        onOpenImage={hoverOnOpenImage}
+      />
       {right.open && (
-        <RightSidebar shortcuts={<PluginShortcuts destinations={rightDestinations} current={view.kind} />}
+        <RightSidebar shortcuts={rightSidebarShortcuts}
           graphEnabled={plugins.graph}
           note={frontNote}
           backlinks={activeBacklinks}

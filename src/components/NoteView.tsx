@@ -1,7 +1,7 @@
 import type { VaultDelta } from '../lib/vaultDelta';
 import { hasPeriodicDashboard } from '../lib/periodic';
 import { setMediaLists } from '../lib/mediaProperties';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import * as vaultApi from '../lib/api';
 import { readNote, saveExpensePhoto, writeNote, type VaultFile } from '../lib/api';
 import type { LinkTarget } from '../lib/completion';
@@ -136,7 +136,7 @@ interface ViewProps extends NoteProps {
 }
 
 /** Loads a note from the vault and shows it, or edits it. */
-export function NoteView(props: ViewProps) {
+export const NoteView = memo(function NoteView(props: ViewProps) {
   const { path, files, onOpenLink, editing, onEditingChange, onSaved, onUnsaved, linkTargets, periodic, media, onOpenNote, onOpenPeriod, known, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onRefreshVault, onOpenSettings } = props;
   const { onDeleteDailyTask, onAddCapture, focusControls, onNoteAction, pendingHandoff, onConsumeHandoff } = props;
   const matchingHandoff = pendingHandoff && pendingHandoff.path === path && (pendingHandoff.root ?? '') === (vaultRoot ?? '')
@@ -660,7 +660,7 @@ export function NoteView(props: ViewProps) {
     }
   }
   return plainNote;
-}
+});
 
 interface EditorProps extends NoteProps {
   onRename: () => void;
