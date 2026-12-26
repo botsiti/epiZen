@@ -155,13 +155,15 @@ impl CalendarWorkspace {
     }
 
     pub fn ask(&self) -> Result<Access, String> {
-        if self.access() != Access::Allowed {
+        let before = self.access();
+        let after = self.system.request_access();
+        if before == Access::Unknown && after == Access::Allowed {
             self.change(|doc| {
                 doc.connected.get_or_insert_with(BTreeSet::new);
                 Ok(())
             })?;
         }
-        Ok(self.system.request_access())
+        Ok(after)
     }
 
     pub fn local_events(&self, from: i64, to: i64) -> Result<Vec<Event>, String> {
@@ -513,5 +515,123 @@ mod tests {
         fs::write(&path, b"damaged").unwrap();
         assert!(hub.create(&plan(LOCAL)).is_err());
         assert_eq!(fs::read(path).unwrap(), b"damaged");
+    }
+
+    struct DecliningCalendars(Mutex<Access>);
+
+    impl Calendars for DecliningCalendars {
+        fn access(&self) -> Access {
+            *self.0.lock().unwrap()
+        }
+        fn request_access(&self) -> Access {
+            let mut access = self.0.lock().unwrap();
+            *access = Access::Denied;
+            *access
+        }
+        fn calendars(&self) -> Result<Vec<CalendarInfo>, String> {
+            Err("denied".into())
+        }
+        fn events(&self, _from: i64, _to: i64) -> Result<Vec<Event>, String> {
+            Err("denied".into())
+        }
+        fn create(&self, _event: &NewEvent) -> Result<Event, String> {
+            Err("denied".into())
+        }
+        fn update(&self, _at: &Occurrence, _change: &EventChange) -> Result<Event, String> {
+            Err("denied".into())
+        }
+        fn delete(&self, _at: &Occurrence) -> Result<(), String> {
+            Err("denied".into())
+        }
+    }
+
+    #[test]
+    fn denied_ask_does_not_wipe_existing_or_default_calendar_selection() {
+        // Default None selection stays None when ask() is called while Denied.
+        let default_dir = tempfile::tempdir().unwrap();
+        let denied_default = CalendarWorkspace::new(
+            Box::new(MemoryCalendars::new(
+                Access::Denied,
+                MemoryCalendars::demo().calendars().unwrap(),
+                vec![],
+            )),
+            default_dir.path().into(),
+        );
+        assert_eq!(denied_default.ask().unwrap(), Access::Denied);
+        assert_eq!(denied_default.read().unwrap().connected, None);
+        let reopened_default = CalendarWorkspace::new(
+            Box::new(MemoryCalendars::demo()),
+            default_dir.path().into(),
+        );
+        assert!(reopened_default.calendars().unwrap().iter().any(|c| c.id == "work"));
+
+        // Existing explicit selection stays intact across Denied ask() and subsequent re-grant.
+        let selected_dir = tempfile::tempdir().unwrap();
+        let allowed = CalendarWorkspace::new(
+            Box::new(MemoryCalendars::demo()),
+            selected_dir.path().into(),
+        );
+        allowed.connect("home", false).unwrap();
+        allowed.connect("holidays", false).unwrap();
+        assert_eq!(
+            allowed.read().unwrap().connected,
+            Some(BTreeSet::from(["work".to_owned()]))
+        );
+
+        let denied = CalendarWorkspace::new(
+            Box::new(MemoryCalendars::new(
+                Access::Denied,
+                MemoryCalendars::demo().calendars().unwrap(),
+                vec![],
+            )),
+            selected_dir.path().into(),
+        );
+        assert_eq!(denied.ask().unwrap(), Access::Denied);
+        assert_eq!(
+            denied.read().unwrap().connected,
+            Some(BTreeSet::from(["work".to_owned()]))
+        );
+
+        let regranted = CalendarWorkspace::new(
+            Box::new(MemoryCalendars::demo()),
+            selected_dir.path().into(),
+        );
+        let ids: BTreeSet<_> = regranted
+            .calendars()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(ids, BTreeSet::from([LOCAL.to_owned(), "work".to_owned()]));
+    }
+
+    #[test]
+    fn declined_unknown_ask_does_not_overwrite_connected() {
+        // Declining an initial prompt leaves default None untouched.
+        let default_dir = tempfile::tempdir().unwrap();
+        let hub_default = CalendarWorkspace::new(
+            Box::new(DecliningCalendars(Mutex::new(Access::Unknown))),
+            default_dir.path().into(),
+        );
+        assert_eq!(hub_default.ask().unwrap(), Access::Denied);
+        assert_eq!(hub_default.read().unwrap().connected, None);
+
+        // Declining a prompt also leaves an existing explicit selection untouched.
+        let selected_dir = tempfile::tempdir().unwrap();
+        let seed = CalendarWorkspace::new(
+            Box::new(MemoryCalendars::demo()),
+            selected_dir.path().into(),
+        );
+        seed.connect("home", false).unwrap();
+        seed.connect("holidays", false).unwrap();
+        let hub_selected = CalendarWorkspace::new(
+            Box::new(DecliningCalendars(Mutex::new(Access::Unknown))),
+            selected_dir.path().into(),
+        );
+        assert_eq!(hub_selected.ask().unwrap(), Access::Denied);
+        assert_eq!(
+            hub_selected.read().unwrap().connected,
+            Some(BTreeSet::from(["work".to_owned()]))
+        );
     }
 }

@@ -977,9 +977,13 @@ async fn calendar_access(calendar: Calendar<'_>) -> Result<Access, String> {
 
 /// Shows the system's prompt the first time, and waits for the answer.
 #[tauri::command]
-async fn calendar_request_access(calendar: Calendar<'_>) -> Result<Access, String> {
+async fn calendar_request_access(app: tauri::AppHandle, calendar: Calendar<'_>) -> Result<Access, String> {
     let calendar = Arc::clone(&*calendar);
-    run_blocking_result(move || calendar.ask()).await
+    let access = run_blocking_result(move || calendar.ask()).await?;
+    if access == Access::Allowed {
+        let _ = app.emit("epizen://calendar-changed", ());
+    }
+    Ok(access)
 }
 
 #[tauri::command]
