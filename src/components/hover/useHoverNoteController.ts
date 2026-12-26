@@ -826,7 +826,7 @@ export function useHoverNoteController({
         // Let CodeMirror autocomplete or EditorContextMenu consume Escape first.
         if (document.querySelector('.cm-tooltip-autocomplete, [data-testid="editor-context-menu"]')) return;
         event.preventDefault();
-        event.stopPropagation();
+        event.stopImmediatePropagation();
         void closeTopmost(true);
         return;
       }

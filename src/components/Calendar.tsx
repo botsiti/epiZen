@@ -51,7 +51,7 @@ export function Calendar({
     (dateIso: string) => {
       if (!dayCreations) return false;
       const summary = dayCreations.getSummary(dateIso);
-      return Boolean(summary && (summary.total > 0 || summary.hasDailyNote));
+      return Boolean(summary && (summary.total > 0 || summary.hasDailyNote || summary.bulkImportedNotes > 0));
     },
     [dayCreations],
   );
@@ -123,8 +123,9 @@ export function Calendar({
                   const dateIso = formatDate(date, 'YYYY-MM-DD');
                   const summary = dayCreations?.getSummary(dateIso);
                   const creationCount = summary?.total ?? 0;
+                  const bulkOnlyCount = creationCount === 0 ? (summary?.bulkImportedNotes ?? 0) : 0;
                   const hasNote = has('day', date);
-                  const suppressTooltip = Boolean(dayCreations && (creationCount > 0 || summary?.hasDailyNote));
+                  const suppressTooltip = Boolean(dayCreations && (creationCount > 0 || summary?.hasDailyNote || bulkOnlyCount > 0));
                   return (
                     <td key={date.getTime()}>
                       <button
@@ -136,8 +137,10 @@ export function Calendar({
                           hasNote && 'has-note',
                           creationCount > 0 && 'has-creations',
                           creationCount >= 4 && 'has-rich-creations',
+                          bulkOnlyCount > 0 && 'has-bulk-creations',
                           isSelected('day', date) && 'is-selected',
                         )}
+                        data-bulk-count={bulkOnlyCount > 0 ? bulkOnlyCount : undefined}
                         onClick={(event) => {
                           event.preventDefault();
                           hover.dismiss();

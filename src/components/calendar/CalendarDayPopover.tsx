@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef, type MouseEvent as ReactMouseEvent } from 'react';
 import { openExternalUrl } from '../../lib/api';
 import type { ActivityItem } from '../../lib/dailyActivity';
 import type {
@@ -26,7 +26,7 @@ interface Props {
   placement: 'right' | 'below';
   hydrated: HydratedDayCreations;
   onMouseEnter: () => void;
-  onMouseLeave: () => void;
+  onMouseLeave: (event?: ReactMouseEvent<HTMLDivElement>) => void;
   onClose: () => void;
   onOpenNote?: (path: string, newTab?: boolean) => void;
   onOpenDay?: (date: Date, newTab?: boolean) => void;
@@ -129,7 +129,9 @@ export function CalendarDayPopover({
     ? `${summary.total} created`
     : summary.hasDailyNote
       ? 'Daily note'
-      : '';
+      : summary.bulkImportedNotes > 0
+        ? `${summary.bulkImportedNotes} synced`
+        : '';
 
   useLayoutEffect(() => {
     const node = cardRef.current;
@@ -356,19 +358,25 @@ export function CalendarDayPopover({
         </div>
 
         {summary.bulkImportedNotes > 0 && summary.total === 0 && (
-          <p className="cal-pop-bulk-note">
+          <p className="cal-pop-bulk-note" data-testid="calendar-popover-bulk-note">
             {summary.bulkImportedNotes} synced notes hidden
           </p>
         )}
 
-        {summary.total > 0 && onOpenCreations && (
+        {(summary.total > 0 || summary.bulkImportedNotes > 0) && onOpenCreations && (
           <button
             type="button"
             className="cal-pop-footer"
             data-testid="calendar-popover-view-all"
             {...openClicks((newTab) => openCreationsAndClose(newTab))}
           >
-            <span>{summary.total > MAX_PREVIEW_ROWS ? `View all ${summary.total} from this day` : 'View all from this day'}</span>
+            <span>
+              {summary.total > MAX_PREVIEW_ROWS
+                ? `View all ${summary.total} from this day`
+                : summary.total > 0
+                  ? 'View all from this day'
+                  : `View ${summary.bulkImportedNotes} synced notes`}
+            </span>
             <kbd className="cal-pop-hint">⌘⇧Click</kbd>
           </button>
         )}

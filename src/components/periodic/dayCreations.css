@@ -179,6 +179,7 @@
   color: var(--text);
   text-align: left;
   cursor: pointer;
+  contain: layout style paint;
   transition: transform var(--dur-fast) var(--ease-press), border-color var(--dur-fast) var(--ease-press);
 }
 

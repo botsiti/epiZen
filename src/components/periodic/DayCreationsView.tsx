@@ -310,7 +310,19 @@ export function DayCreationsView({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (activeLightbox || isTypingTarget(event.target)) return;
+      if (
+        event.defaultPrevented
+        || activeLightbox
+        || isTypingTarget(event.target)
+        || document.querySelector('[aria-modal="true"], [data-recording-shortcut="true"], [data-hover-popover-depth]')
+      ) {
+        return;
+      }
+      const container = rootRef.current;
+      const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (activeEl && activeEl !== document.body && container && !container.contains(activeEl)) {
+        return;
+      }
 
       // ⌥← / ⌥→ jump across active days
       if (event.altKey && !event.metaKey && !event.ctrlKey) {

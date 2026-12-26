@@ -7,6 +7,7 @@ import {
   createDayCreationsIndex,
   extractFeaturedImage,
   extractNoteTags,
+  parseFrontmatterCreationValue,
 } from './dayCreations';
 import { day } from './dates';
 import { linkResolver } from './links';
@@ -432,5 +433,20 @@ A thoughtful architectural sketch exploring light and shadow #systems.
 
     const snap = createDayCreationsIndex()({ files, texts, periodicByPath, timeZone: 'UTC' });
     expect(snap.getSummary('2026-06-17')).toMatchObject({ hasDailyNote: true, notes: 0, captures: 1, total: 1 });
+  });
+
+  it('rejects impossible civil dates in OFFSET_ISO frontmatter timestamps instead of rolling over to March', () => {
+    expect(parseFrontmatterCreationValue('2026-02-31T10:00:00+02:00', 'UTC')).toBeUndefined();
+    expect(parseFrontmatterCreationValue('2026-02-29T10:00:00Z', 'UTC')).toBeUndefined();
+    expect(parseFrontmatterCreationValue('2024-02-29T10:00:00Z', 'UTC')).toMatchObject({ dayIso: '2024-02-29', clock: '10:00' });
+    expect(parseFrontmatterCreationValue('2026-06-17T25:00:00Z', 'UTC')).toBeUndefined();
+    expect(parseFrontmatterCreationValue('2026-06-17T10:00:00+25:00', 'UTC')).toBeUndefined();
+
+    // End-to-end: note with invalid `createdAt: 2026-02-31T10:00:00+02:00` falls back to file.created, never March 3.
+    const files: VaultFile[] = [noteFile('Notes/BadDate.md', Date.UTC(2026, 5, 17, 9, 0))];
+    const texts = new Map([['Notes/BadDate.md', '---\ncreatedAt: 2026-02-31T10:00:00+02:00\n---\nBody.\n']]);
+    const snap = createDayCreationsIndex()({ files, texts, timeZone: 'UTC' });
+    expect(snap.getSummary('2026-03-03')).toBeUndefined();
+    expect(snap.getSummary('2026-06-17')).toMatchObject({ notes: 1, total: 1 });
   });
 });

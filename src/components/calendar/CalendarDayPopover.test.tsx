@@ -6,11 +6,17 @@ import { day } from '../../lib/dates';
 import { linkResolver } from '../../lib/links';
 import { DEFAULT_PERIODIC, periodicCatalog } from '../../lib/periodic';
 import { createLibraryIndex } from '../../lib/vaultIndex';
+import { Calendar } from '../Calendar';
+import { HoverNotePopover } from '../hover/HoverNotePopover';
+import { HOVER_INTENT_DELAY_MS, useHoverNoteController } from '../hover/useHoverNoteController';
 import { CalendarDayPopover } from './CalendarDayPopover';
 import { TimeGrid } from './TimeGrid';
-import { HOVER_OPEN_DELAY_MS } from './useCalendarDayHover';
+import { HOVER_CLOSE_GRACE_MS, HOVER_OPEN_DELAY_MS } from './useCalendarDayHover';
 
 vi.mock('../../lib/api', () => ({
+  readNote: vi.fn(() => Promise.resolve('# Field Notes\n\nBody text.')),
+  writeNote: vi.fn(() => Promise.resolve()),
+  writeNoteScoped: vi.fn(() => Promise.resolve()),
   readImage: vi.fn(() => Promise.resolve(new ArrayBuffer(0))),
   openExternalUrl: vi.fn(() => Promise.resolve()),
 }));
@@ -209,6 +215,140 @@ describe('CalendarDayPopover', () => {
       fireEvent.click(head, { altKey: true });
       expect(onOpenCreations).toHaveBeenCalledTimes(2);
       expect(onOpenCreations).toHaveBeenLastCalledWith('2026-06-17', false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps CalendarDayPopover open while hovering child HoverNotePopover and peels Escape strictly LIFO', async () => {
+    vi.useFakeTimers();
+    try {
+      const files: VaultFile[] = [note('Notes/Field Notes.md', Date.UTC(2026, 5, 17, 11, 0))];
+      const texts = new Map([['Notes/Field Notes.md', '# Field Notes\n\nBody text.']]);
+      const resolve = linkResolver(files);
+      const snapshot = createDayCreationsIndex()({ files, texts, timeZone: 'UTC' });
+
+      function StackedPopoversHarness() {
+        const hoverController = useHoverNoteController({
+          enabled: true,
+          vaultRoot: '/vault',
+          files,
+          frontNote: undefined,
+          resolveVaultLink: resolve,
+        });
+        return (
+          <div>
+            <Calendar
+              month={day(2026, 5, 1)}
+              onMonthChange={vi.fn()}
+              has={() => false}
+              onOpen={vi.fn()}
+              onOpenCalendar={vi.fn()}
+              dayCreations={snapshot}
+              onOpenNote={vi.fn()}
+              onOpenCreations={vi.fn()}
+            />
+            {hoverController.stack.map((entry) => (
+              <HoverNotePopover
+                key={entry.id}
+                entry={entry}
+                vaultRoot="/vault"
+                files={files}
+                texts={texts}
+                linkTargets={[]}
+                onSaved={vi.fn()}
+                onUnsaved={vi.fn()}
+                onOpenLink={vi.fn()}
+                onPromote={vi.fn()}
+                onOpenImage={vi.fn()}
+                onPin={hoverController.pinPopover}
+                onRegisterHandle={hoverController.registerHandle}
+                onMouseEnter={hoverController.notifyPopoverMouseEnter}
+                onMouseLeave={hoverController.notifyPopoverMouseLeave}
+              />
+            ))}
+          </div>
+        );
+      }
+
+      render(<StackedPopoversHarness />);
+
+      // 1. Hover June 17 cell -> CalendarDayPopover opens.
+      const dayCell = document.querySelector<HTMLElement>('[data-testid="calendar-day"][data-date="2026-06-17"]')!;
+      fireEvent.mouseEnter(dayCell);
+      await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_OPEN_DELAY_MS + 10); });
+      const dayPop = screen.getByTestId('calendar-day-popover');
+      const row = screen.getByTestId('calendar-popover-row');
+
+      // 2. ⌘+Hover the row inside CalendarDayPopover -> HoverNotePopover opens above it.
+      fireEvent.mouseMove(row, { metaKey: true, clientX: 160, clientY: 160 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_INTENT_DELAY_MS + 10); });
+      const notePop = screen.getByTestId('hover-note-popover');
+      expect(notePop).toBeVisible();
+
+      // 3. Move pointer out of CalendarDayPopover into HoverNotePopover -> CalendarDayPopover stays open past grace!
+      fireEvent.mouseLeave(dayPop, { relatedTarget: notePop });
+      await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_CLOSE_GRACE_MS + 100); });
+      expect(screen.getByTestId('calendar-day-popover')).toBeVisible();
+      expect(screen.getByTestId('hover-note-popover')).toBeVisible();
+
+      // 4. First Escape closes ONLY HoverNotePopover; CalendarDayPopover remains open!
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'Escape' });
+        await Promise.resolve();
+      });
+      expect(screen.queryByTestId('hover-note-popover')).toBeNull();
+      expect(screen.getByTestId('calendar-day-popover')).toBeVisible();
+
+      // 5. Second Escape closes CalendarDayPopover cleanly.
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'Escape' });
+        await Promise.resolve();
+      });
+      expect(screen.queryByTestId('calendar-day-popover')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows subtle bulk-imported cue on mini-calendar cells and popover when bulkImportedNotes > 0 and total === 0', async () => {
+    vi.useFakeTimers();
+    try {
+      const burstStart = Date.UTC(2026, 5, 17, 6, 0, 0);
+      const files: VaultFile[] = [];
+      const texts = new Map<string, string>();
+      for (let i = 0; i < 28; i += 1) {
+        const path = `Imported/Note ${i}.md`;
+        files.push(note(path, burstStart + i * 500));
+        texts.set(path, `# Imported ${i}`);
+      }
+      const snapshot = createDayCreationsIndex()({ files, texts, timeZone: 'UTC' });
+      const onOpenCreations = vi.fn();
+
+      render(
+        <Calendar
+          month={day(2026, 5, 1)}
+          onMonthChange={vi.fn()}
+          has={() => false}
+          onOpen={vi.fn()}
+          onOpenCalendar={vi.fn()}
+          dayCreations={snapshot}
+          onOpenNote={vi.fn()}
+          onOpenCreations={onOpenCreations}
+        />,
+      );
+
+      const cell = document.querySelector<HTMLElement>('[data-testid="calendar-day"][data-date="2026-06-17"]')!;
+      expect(cell).toHaveClass('has-bulk-creations');
+      expect(cell).not.toHaveClass('has-creations');
+      expect(cell).toHaveAttribute('data-bulk-count', '28');
+
+      fireEvent.mouseEnter(cell);
+      await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_OPEN_DELAY_MS + 10); });
+      expect(screen.getByTestId('calendar-day-popover')).toHaveTextContent('28 synced');
+      expect(screen.getByTestId('calendar-popover-bulk-note')).toHaveTextContent('28 synced notes hidden');
+      fireEvent.click(screen.getByTestId('calendar-popover-view-all'));
+      expect(onOpenCreations).toHaveBeenCalledWith('2026-06-17', false);
     } finally {
       vi.useRealTimers();
     }
