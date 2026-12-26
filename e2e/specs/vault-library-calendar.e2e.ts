@@ -753,7 +753,7 @@ describe('the demo vault (library, calendar and tray)', () => {
     await clickInPage('[data-testid="block-popover"] [data-testid="pick-category"][data-category="sport"]');
     await expect($('[data-testid="block-popover"] [data-testid="pick-new"]')).toBeFocused();
     // No calendar is called sport, so the plan goes to the default one.
-    await expect($('[data-testid="plan-calendar"]')).toHaveValue('home');
+    await expect($('[data-testid="plan-calendar"]')).toHaveAttribute('data-value', 'home');
     await browser.execute(() => document.querySelector('[data-testid="block-popover"]')?.scrollIntoView({ block: 'center' }));
     await screenshot('46-calendar-new-block');
     await $('[data-testid="block-save"]').click();

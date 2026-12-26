@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { snapshotVault, diffSnapshots } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
-import { clickAs, clickInPage, prepareWindow, pressCommand, reloadWindow, screenshot, scrollIntoView } from '../support';
+import { clickAs, clickInPage, prepareWindow, pressCommand, reloadWindow, screenshot, scrollIntoView, selectOption } from '../support';
 
 const root = join(dirname(vaultCopy()), 'preferences-vault');
 async function select(css: string, value: string) {
@@ -350,7 +350,7 @@ describe('focused preferences and file creation', () => {
     });
     const pop = $('[data-testid="block-popover"]');
     await pop.$('[data-testid="pick-new"]').setValue('Evening stretch');
-    await select('[data-testid="plan-calendar"]', 'home');
+    await selectOption('[data-testid="plan-calendar"]', 'home');
     await expect(pop).toHaveText(expect.stringContaining('Saves in Calendar only.'));
     await pop.$('[data-testid="block-save"]').click();
     await expect($('[data-testid="cal-plan"][title*="Evening stretch"]')).toBeDisplayed();

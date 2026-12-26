@@ -4,7 +4,9 @@ import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 import { flushAll, whenSaved } from '../../lib/saving';
 import { AutosaveRecovery } from '../useAutosave';
+import type { CalendarEvent } from '../../lib/api';
 import { parseDay, type DayTask, type TimeBlock } from '../../lib/day';
+import { EventCalendarField } from './EventFields';
 import { EditEvent, EditTask } from './TaskDialogs';
 
 const event = { id: 'meeting', calendar: 'demo', title: 'Review', start: 0, end: 3600000, allDay: false, writable: true };
@@ -197,4 +199,105 @@ it('lets the user recover a task whose logged minutes exceed 1440 down into 0..1
   expect(screen.getByText(/Exceeds 24h/)).toBeVisible();
   fireEvent.click(screen.getByTestId('edit-task-reset-minutes'));
   await waitFor(() => expect(save).toHaveBeenCalledWith({ words: 'Runaway task', category: 'code', minutes: 0 }, undefined));
+});
+
+it('renders the Calendar switcher in EditTask with read-only and recurring guardrails and category move suggestion', async () => {
+  const user = userEvent.setup();
+  const calendars = [
+    { id: 'home', title: 'Home', source: 'iCloud', color: '#5b8def', writable: true, default: true },
+    { id: 'sport', title: 'Sport', source: 'iCloud', color: '#86d8ac', writable: true, default: false },
+    { id: 'holidays', title: 'Holidays', source: 'Subscribed', color: '#e0707f', writable: false, default: false },
+  ];
+  const task = parseDay('### Tasks\n- [ ] #daily/code — Build switcher\n').tasks[0]!;
+  const onMove = vi.fn<(calendarId: string) => Promise<CalendarEvent>>().mockResolvedValue({ ...event, calendar: 'sport' });
+
+  function Harness() {
+    const [current, setCurrent] = useState({ ...event, calendar: 'home' });
+    const [suggested, setSuggested] = useState<string>();
+    return (
+      <EditTask
+        task={task}
+        categories={['code', 'sport']}
+        onCancel={vi.fn()}
+        onSave={vi.fn()}
+        onCategoryChange={setSuggested}
+        calendarField={
+          <EventCalendarField
+            event={current}
+            calendars={calendars}
+            onMove={async (next) => {
+              const moved = await onMove(next);
+              setCurrent(moved);
+              return moved;
+            }}
+            suggestedCategory={suggested}
+            suggestedCalendar={suggested === 'sport' ? calendars[1] : undefined}
+          />
+        }
+      />
+    );
+  }
+
+  const { unmount } = render(<Harness />);
+  const calTrigger = screen.getByTestId('edit-event-calendar');
+  expect(calTrigger).toHaveAttribute('data-value', 'home');
+  expect(calTrigger).toHaveTextContent('iCloud · Home');
+  expect(screen.queryByTestId('edit-calendar-suggestion')).toBeNull();
+
+  // Changing category updates task without auto-moving, showing the one-click Move suggestion.
+  await user.click(screen.getByRole('radio', { name: 'sport' }));
+  expect(onMove).not.toHaveBeenCalled();
+  expect(screen.getByTestId('edit-calendar-suggestion')).toHaveTextContent('Default for sport is iCloud · Sport');
+  await user.click(screen.getByTestId('edit-calendar-move-suggested'));
+  await waitFor(() => expect(onMove).toHaveBeenCalledWith('sport'));
+  expect(screen.getByTestId('edit-event-calendar')).toHaveAttribute('data-value', 'sport');
+  expect(screen.queryByTestId('edit-calendar-suggestion')).toBeNull();
+  unmount();
+
+  // Read-only calendar disables switcher with clear hint.
+  const ro = render(
+    <EditEvent
+      event={{ ...event, calendar: 'holidays', writable: false }}
+      when="Today"
+      onSave={vi.fn()}
+      onCancel={vi.fn()}
+      calendarField={
+        <EventCalendarField
+          event={{ ...event, calendar: 'holidays', writable: false }}
+          calendars={calendars}
+          onMove={vi.fn()}
+        />
+      }
+    />,
+  );
+  expect(screen.getByTestId('edit-event-calendar')).toBeDisabled();
+  expect(screen.getByTestId('edit-calendar-hint')).toHaveTextContent('Read-only calendar');
+  ro.unmount();
+
+  // Recurring event disables switcher with exact guardrail hint and uses custom Select for scope.
+  const saveRecurring = vi.fn().mockResolvedValue(undefined);
+  render(
+    <EditEvent
+      event={{ ...event, calendar: 'home', recurring: true, canEditFuture: true }}
+      when="Today"
+      onSave={saveRecurring}
+      onCancel={vi.fn()}
+      calendarField={
+        <EventCalendarField
+          event={{ ...event, calendar: 'home', recurring: true }}
+          calendars={calendars}
+          onMove={vi.fn()}
+        />
+      }
+    />,
+  );
+  expect(screen.getByTestId('edit-event-calendar')).toBeDisabled();
+  expect(screen.getByTestId('edit-calendar-hint')).toHaveTextContent('Repeating events stay on their current calendar.');
+  const scopeTrigger = screen.getByRole('combobox', { name: 'Apply title and description to' });
+  expect(scopeTrigger).toHaveAttribute('data-value', 'one');
+  await user.click(scopeTrigger);
+  await user.click(screen.getByRole('option', { name: 'This and future occurrences' }));
+  expect(scopeTrigger).toHaveAttribute('data-value', 'future');
+  fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Series title' } });
+  await waitFor(() => expect(saveRecurring).toHaveBeenCalledWith({ title: 'Series title', notes: undefined }, true));
 });

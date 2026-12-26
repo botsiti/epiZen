@@ -1,8 +1,10 @@
-import { useState } from 'react';
-import type { CalendarEvent, CalendarEventChange } from '../../lib/api';
+import { useId, useState } from 'react';
+import type { CalendarEvent, CalendarEventChange, CalendarInfo } from '../../lib/api';
 import { calendarDayStart, calendarInstant, calendarMoment, systemCalendarZone } from '../../lib/calendarZone';
 import { parseDate } from '../../lib/dates';
 import { trackSave } from '../../lib/saving';
+import { calendarLabel } from '../../lib/plans';
+import { Select, type SelectOption } from '../Select';
 import { reason } from './useNoteWriter';
 
 interface EventTimes { start: string; end: string }
@@ -57,6 +59,96 @@ export function EventTimingFields({ event, zone, onSave }: { event: CalendarEven
   </div>;
 }
 
+
+export function EventCalendarField({
+  event,
+  calendars,
+  onMove,
+  suggestedCategory,
+  suggestedCalendar,
+}: {
+  event: CalendarEvent;
+  calendars: CalendarInfo[];
+  onMove: (calendarId: string) => Promise<CalendarEvent>;
+  suggestedCategory?: string;
+  suggestedCalendar?: CalendarInfo;
+}) {
+  const selectId = useId();
+  const [moving, setMoving] = useState(false);
+  const [error, setError] = useState<string>();
+  const current = calendars.find((one) => one.id === event.calendar);
+  const writable = calendars.filter((one) => one.writable);
+  const readOnly = !event.writable;
+  const recurring = Boolean(event.recurring);
+  const disabled = moving || readOnly || recurring || writable.length === 0;
+
+  const options: SelectOption[] = writable.map((one) => ({
+    value: one.id,
+    label: calendarLabel(one),
+    dotColor: one.color,
+  }));
+  if (!options.some((option) => option.value === event.calendar)) {
+    options.unshift({
+      value: event.calendar,
+      label: current ? calendarLabel(current) : event.calendar,
+      dotColor: current?.color,
+      disabled: true,
+    });
+  }
+
+  const moveTo = async (nextCalendar: string) => {
+    if (disabled || nextCalendar === event.calendar) return;
+    setMoving(true);
+    setError(undefined);
+    try {
+      const write = onMove(nextCalendar);
+      void trackSave(write.then(() => undefined, () => event.title));
+      await write;
+    } catch (err) {
+      setError(reason(err));
+    } finally {
+      setMoving(false);
+    }
+  };
+
+  const hint = readOnly
+    ? 'Read-only calendar'
+    : recurring
+      ? 'Repeating events stay on their current calendar.'
+      : undefined;
+  const showSuggestion = !readOnly && !recurring && suggestedCategory && suggestedCalendar && suggestedCalendar.id !== event.calendar;
+
+  return (
+    <div className="cal-calendar-field" data-testid="edit-calendar-field">
+      <label htmlFor={selectId}>Calendar</label>
+      <Select
+        id={selectId}
+        aria-label="Calendar"
+        value={event.calendar}
+        disabled={disabled}
+        options={options}
+        onChange={(next) => void moveTo(next)}
+        data-testid="edit-event-calendar"
+      />
+      {hint && <p className="cal-editor-meta" data-testid="edit-calendar-hint">{hint}</p>}
+      {showSuggestion && (
+        <div className="cal-calendar-suggestion" data-testid="edit-calendar-suggestion">
+          <span>Default for {suggestedCategory} is {calendarLabel(suggestedCalendar)}</span>
+          <button
+            type="button"
+            className="quiet-chip"
+            disabled={moving}
+            onClick={() => void moveTo(suggestedCalendar.id)}
+            data-testid="edit-calendar-move-suggested"
+          >
+            {moving ? 'Moving…' : `Move to ${calendarLabel(suggestedCalendar)}`}
+          </button>
+        </div>
+      )}
+      {error && <p className="cal-editor-meta is-error" role="alert">{error}</p>}
+    </div>
+  );
+}
 
 export interface FirstCheckIn { done?: boolean; minutes?: number; step?: string }
 

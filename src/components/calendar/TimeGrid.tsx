@@ -7,6 +7,8 @@ import { calendarHourLabel, clip, dragged, drawn, lanes, snapDown, type DragEdge
 import { planText, type PlanBlock } from '../../lib/plans';
 import type { Session } from '../../lib/timer';
 import { FocusMenu, type FocusHow } from './FocusMenu';
+import { calendarLabel } from '../../lib/plans';
+import { Select } from '../Select';
 import { TaskPicker } from './TaskPicker';
 import type { DayTaskRef, TaskChoice } from './types';
 import { useEscape } from './useEscape';
@@ -619,10 +621,14 @@ function NewPlan({
   onSave: (choice: TaskChoice, calendar: string) => void;
 }) {
   const [choice, setChoice] = useState<TaskChoice>();
+  const [previewCategory, setPreviewCategory] = useState<string | undefined>(() =>
+    eventOnly ? undefined : tasks.length === 0 ? (categories[0] ?? 'code') : undefined,
+  );
   const [picked, setPicked] = useState<string>();
   useEscape(onCancel);
+  const activeCategory = choice?.category ?? previewCategory;
   const writable = plans.calendars.filter((one) => one.writable);
-  const calendar = picked ? writable.find((one) => one.id === picked) : calendarFor(choice?.category);
+  const calendar = picked ? writable.find((one) => one.id === picked) : calendarFor(activeCategory);
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     if (choice && calendar) onSave(choice, calendar.id);
@@ -636,14 +642,23 @@ function NewPlan({
         onChange={(event) => {
           const words = event.target.value.trim();
           setChoice(words ? { kind: 'new', words, category: '' } : undefined);
-        }} /> : <TaskPicker tasks={tasks} categories={categories} value={choice} onChange={setChoice} onSubmit={() => submit()} autoFocus />}
+        }} /> : <TaskPicker tasks={tasks} categories={categories} value={choice} onChange={setChoice} onCategoryPreview={setPreviewCategory} onSubmit={() => submit()} autoFocus />}
       <div className="plan-calendar">
         <label htmlFor="new-plan-calendar">Calendar</label>
-        <i aria-hidden="true" style={{ background: calendar?.color }} />
-        <select id="new-plan-calendar" value={calendar?.id ?? ''} onChange={(event) => setPicked(event.target.value)} data-testid="plan-calendar">
-          {!calendar && <option value="">{picked ? 'Choose another calendar' : 'Choose calendar'}</option>}
-          {writable.map((one) => <option key={one.id} value={one.id}>{one.source ? `${one.source} · ` : ''}{one.title}</option>)}
-        </select>
+        <Select
+          id="new-plan-calendar"
+          aria-label="Calendar"
+          compact
+          value={calendar?.id ?? ''}
+          placeholder={picked ? 'Choose another calendar' : 'Choose calendar'}
+          onChange={(next) => setPicked(next)}
+          options={writable.map((one) => ({
+            value: one.id,
+            label: calendarLabel(one),
+            dotColor: one.color,
+          }))}
+          data-testid="plan-calendar"
+        />
         <button className="plan-manage" type="button" aria-label="Manage calendars" title="Manage calendars" aria-haspopup="dialog"
           onClick={(event) => onManageCalendars(event.currentTarget)}>…</button>
       </div>

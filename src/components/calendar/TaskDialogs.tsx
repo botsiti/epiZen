@@ -14,6 +14,7 @@ import {
 } from 'react';
 import type { CalendarEvent } from '../../lib/api';
 import { useTaskColor } from '../CategoryColors';
+import { Select } from '../Select';
 import { clock, formatMinutes, formatTimeBlock, type DaySubtask, type DayTask, type TimeBlock } from '../../lib/day';
 import { flushBeforeClose, trackSave } from '../../lib/saving';
 import { focusIdOf, newTaskLabel, type TaskEdit } from '../../lib/timeblocks';
@@ -558,6 +559,8 @@ export function EditTask({
   onDeleteTask,
   onRemoveFromCalendar,
   timing,
+  calendarField,
+  onCategoryChange,
   onEditSource,
 }: {
   task: DayTask;
@@ -576,6 +579,8 @@ export function EditTask({
   onDeleteTask?: () => Promise<void>;
   onRemoveFromCalendar?: () => Promise<void>;
   timing?: ReactNode;
+  calendarField?: ReactNode;
+  onCategoryChange?: (category: string) => void;
   onEditSource?: () => void;
 }) {
   const toneOf = useTaskColor();
@@ -783,6 +788,7 @@ export function EditTask({
   return (
     <CalendarEditor kind="task" when={when} onCancel={onCancel} autosave={autosave} invalid={invalid} deleteConfig={deleteConfig} closeRef={closeButtonRef}>
       {timing}
+      {calendarField}
       {onEditSource && <button type="button" className="quiet-chip" disabled={autosave.saving || invalid} onClick={() => {
         void autosave.flush().then((failed) => { if (!failed) onEditSource(); });
       }}>Edit calendar event…</button>}
@@ -937,6 +943,7 @@ export function EditTask({
             onClick={() => {
               setChosen(name);
               commit({ done, words, category: name, minutesText: minutes }, true);
+              onCategoryChange?.(name);
             }}
             data-testid="edit-task-category"
             data-category={name}
@@ -1186,6 +1193,7 @@ export function EditEvent({
   onSave,
   onDelete,
   timing,
+  calendarField,
   tracking,
 }: {
   event: CalendarEvent;
@@ -1194,6 +1202,7 @@ export function EditEvent({
   onSave: (fields: { title?: string; notes?: string }, future?: boolean) => Promise<unknown>;
   onDelete?: (future?: boolean) => Promise<void>;
   timing?: ReactNode;
+  calendarField?: ReactNode;
   tracking?: ReactNode;
 }) {
   const initialBase: EventBaseline = { title: event.title, notes: event.notes ?? '' };
@@ -1289,14 +1298,21 @@ export function EditEvent({
         />
       </label>
       {timing}
+      {calendarField}
       {event.writable && event.canEditFuture && <div className="cal-event-scope">
-        <label className="cal-editor-field">Apply title and description to
-          <select value={future ? 'future' : 'one'} onChange={(e) => setFuture(e.target.value === 'future')}>
-            <option value="one">This occurrence</option><option value="future">This and future occurrences</option>
-          </select>
-        </label>
+        <label className="cal-editor-field" htmlFor="edit-event-scope">Apply title and description to</label>
+        <Select
+          id="edit-event-scope"
+          aria-label="Apply title and description to"
+          value={future ? 'future' : 'one'}
+          onChange={(next) => setFuture(next === 'future')}
+          options={[
+            { value: 'one', label: 'This occurrence' },
+            { value: 'future', label: 'This and future occurrences' },
+          ]}
+        />
       </div>}
-      {!event.writable && <p className="cal-editor-meta">Read-only calendar</p>}
+      {!event.writable && !calendarField && <p className="cal-editor-meta">Read-only calendar</p>}
       {tracking}
     </CalendarEditor>
   );

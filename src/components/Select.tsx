@@ -15,6 +15,7 @@ export interface SelectOption<T extends string = string> {
   value: T;
   label: string;
   disabled?: boolean;
+  dotColor?: string;
 }
 
 export interface SelectProps<T extends string = string> {
@@ -34,6 +35,7 @@ export interface SelectProps<T extends string = string> {
   compact?: boolean;
   portalContainer?: HTMLElement | null;
   'data-testid'?: string;
+  'data-initial-focus'?: '';
 }
 
 interface MenuGeometry {
@@ -147,6 +149,7 @@ export function Select<T extends string = string>({
   compact = false,
   portalContainer,
   'data-testid': testId,
+  'data-initial-focus': initialFocus,
 }: SelectProps<T>) {
   const autoId = useId();
   const listboxId = `${autoId}-listbox`;
@@ -447,6 +450,7 @@ export function Select<T extends string = string>({
         disabled={disabled}
         data-value={value}
         data-testid={testId}
+        data-initial-focus={initialFocus}
         className={`epizen-select-trigger${compact ? ' is-compact' : ''}${className ? ` ${className}` : ''}`}
         onClick={() => {
           if (isDisabled()) return;
@@ -455,6 +459,9 @@ export function Select<T extends string = string>({
         }}
         onKeyDown={handleTriggerKeyDown}
       >
+        {selectedOption?.dotColor && (
+          <span className="epizen-select-dot" aria-hidden="true" style={{ backgroundColor: selectedOption.dotColor }} />
+        )}
         <span className="epizen-select-label">{triggerLabel}</span>
         <svg className="epizen-select-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
           <path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
@@ -494,6 +501,9 @@ export function Select<T extends string = string>({
                   }}
                   onClick={() => commitIndex(index)}
                 >
+                  {option.dotColor && (
+                    <span className="epizen-select-dot" aria-hidden="true" style={{ backgroundColor: option.dotColor }} />
+                  )}
                   <span className="epizen-select-option-label">{option.label}</span>
                   {isSelected && (
                     <svg className="epizen-select-check" width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
