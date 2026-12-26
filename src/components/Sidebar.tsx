@@ -16,7 +16,7 @@ import { FileMenu, type FileMenuAction } from './workspace/FileMenu';
 import { InlineFolder } from './workspace/InlineFolder';
 import { useNoteDrag } from './workspace/useNoteDrag';
 import { ModeSwitcher } from './navigator/ModeSwitcher';
-import { NotebookNavigator, type NotebookNavigatorHandle } from './navigator/NotebookNavigator';
+import { NotebookNavigator, type NotebookNavigatorHandle, type NotePeekRequest } from './navigator/NotebookNavigator';
 
 /** Opens a view; `newTab` for a ⌘-click or a middle click. */
 type Open = (newTab: boolean) => void;
@@ -45,8 +45,7 @@ export interface SidebarNavigatorProps {
   onNudgeSidebarWidth: (deltaPx: number) => void;
   onOpenPeriodicDay?: (dayIso: string) => void;
   calendarMonthLabel?: string;
-  onPeekHoverStart?: (path: string, rect: DOMRect, metaKey: boolean) => void;
-  onPeekHoverEnd?: (path: string) => void;
+  onNotePeekRequest?: (request: NotePeekRequest) => void;
   onSelectNoteAction?: (path: string, action: 'rename' | 'delete') => void;
   onFocusEditor?: () => void;
 }
@@ -384,8 +383,7 @@ export const Sidebar = memo(function Sidebar(props: Props) {
         onResizeSidebar={nav.onResizeSidebar}
         onResetSidebarWidth={nav.onResetSidebarWidth}
         onNudgeSidebarWidth={nav.onNudgeSidebarWidth}
-        onPeekHoverStart={nav.onPeekHoverStart}
-        onPeekHoverEnd={nav.onPeekHoverEnd}
+        onNotePeekRequest={nav.onNotePeekRequest}
         onSelectNoteAction={nav.onSelectNoteAction}
         onFocusEditor={nav.onFocusEditor}
       />

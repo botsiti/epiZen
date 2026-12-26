@@ -181,4 +181,17 @@ describe('ShortcutReference hotkey capture filter', () => {
     expect(screen.getByText('Peek link in floating editor')).toBeVisible();
     expect(screen.queryByText('Show commands')).toBeNull();
   });
+
+  it('lists configurable Toggle Navigator mode and Focus Navigator filter hotkeys and filters them by chord', async () => {
+    const user = userEvent.setup();
+    render(<ShortcutReference fileKeys={DEFAULT_FILE_KEYS} />);
+
+    expect(screen.getByText('Toggle Navigator mode')).toBeVisible();
+    expect(screen.getByText('Focus Navigator filter')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Filter by hotkey' }));
+    fireEvent.keyDown(window, { key: 'f', code: 'KeyF', altKey: true, metaKey: true });
+    expect(screen.getByText('Focus Navigator filter')).toBeVisible();
+    expect(screen.queryByText('Toggle Navigator mode')).toBeNull();
+  });
 });

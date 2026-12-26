@@ -53,6 +53,7 @@ export interface NavigationPaneProps {
   onToggleSection: (sectionId: string) => void;
   onRemoveShortcut: (shortcut: NavigatorShortcut) => void;
   onFolderMenu?: (path: string, x: number, y: number, trigger: HTMLButtonElement) => void;
+  onTagMenu?: (tag: string, x: number, y: number, trigger: HTMLButtonElement) => void;
   drag: ReturnType<typeof useNoteDrag>;
   calendar?: ReactNode;
   calendarMonthLabel?: string;
@@ -98,6 +99,7 @@ export const NavigationPane = memo(function NavigationPane({
   onToggleSection,
   onRemoveShortcut,
   onFolderMenu,
+  onTagMenu,
   drag,
   calendar,
   calendarMonthLabel,
@@ -409,6 +411,10 @@ export const NavigationPane = memo(function NavigationPane({
                   onSelectScope({ kind: 'tag', tag: row.node.tag });
                 }
               }}
+              onContextMenu={onTagMenu ? (event) => {
+                event.preventDefault();
+                onTagMenu(row.node.tag, event.clientX, event.clientY, event.currentTarget);
+              } : undefined}
             >
               {row.hasChildren ? (
                 <span

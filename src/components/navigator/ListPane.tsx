@@ -25,6 +25,7 @@ export interface ListPaneProps {
   indexVersion: number;
   selectedPath?: string;
   focusedPath?: string;
+  focusRequest?: { path: string; token: number };
   density: NavigatorDensity;
   showFolderInCard: boolean;
   todayIso: string;
@@ -56,6 +57,7 @@ export const ListPane = memo(function ListPane({
   indexVersion,
   selectedPath,
   focusedPath,
+  focusRequest,
   density,
   showFolderInCard,
   todayIso,
@@ -85,6 +87,7 @@ export const ListPane = memo(function ListPane({
   const [viewportHeight, setViewportHeight] = useState(640);
   const [isScrolling, setIsScrolling] = useState(false);
   const scrollIdleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const appliedFocusTokenRef = useRef(0);
 
   const layout = useMemo(() => buildPrefixSums(rows.map((r) => r.height)), [rows]);
 
@@ -143,6 +146,16 @@ export const ListPane = memo(function ListPane({
     () => rows.slice(range.start, range.end),
     [rows, range.start, range.end],
   );
+
+  // Retain keyboard focus across virtual window jumps once the target card DOM node mounts.
+  useEffect(() => {
+    if (!focusRequest || focusRequest.token <= appliedFocusTokenRef.current) return;
+    const node = scrollRef.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(focusRequest.path)}"]`);
+    if (node) {
+      appliedFocusTokenRef.current = focusRequest.token;
+      node.focus({ preventScroll: true });
+    }
+  }, [focusRequest, range, scrollRef]);
 
   const activeSelection = focusedPath ?? selectedPath;
 

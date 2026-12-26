@@ -35,6 +35,8 @@ import type { FileKeys } from '../workspace/fileShortcuts';
 import { ShortcutReference } from '../workspace/ShortcutReference';
 import { DEFAULT_SOURCES, DEFAULT_STOREFRONT, type AlbumStorefront, type LibrarySources } from '../../lib/librarySources';
 import { DEFAULT_FILE_PREFERENCES, folderProblem, type FilePreferences } from '../../lib/filePreferences';
+import { DEFAULT_NAVIGATOR_PREFERENCES } from '../../lib/navigator/preferences';
+import type { NavigatorPreferences } from '../../lib/navigator/types';
 import { SettingRow } from './SettingRow';
 import { DailyImport } from './DailyImport';
 import { ALL_PLUGINS, DEFAULT_HOME_SECTIONS, DEFAULT_LANGUAGE_SETTINGS, DEFAULT_SYNTHESIS_SETTINGS, checkInSettings, effectivePlugins, normalizeLanguageSettings, normalizeSynthesisSettings, setPlugin, type PluginConfiguration, type PluginSettings, type HomeSections, type LanguageSettings, type SynthesisSettings as SynthesisPreferences } from '../../lib/plugins';
@@ -68,6 +70,7 @@ export interface SettingsDraft {
   sources: LibrarySources;
   albumStorefront?: AlbumStorefront;
   fileDefaults: FilePreferences;
+  navigator?: NavigatorPreferences;
 }
 interface Props {
   capture?: CapturePreferences;
@@ -107,13 +110,14 @@ interface Props {
   sources?: LibrarySources;
   albumStorefront?: AlbumStorefront;
   fileDefaults?: FilePreferences;
+  navigatorPrefs?: NavigatorPreferences;
   recognition?: PeriodicRecognition;
   files?: VaultFile[];
   texts?: ReadonlyMap<string, string>;
   onSave: (settings: SettingsDraft) => Promise<void>;
 }
 
-export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, categoryCalendars, planCalendars, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, synthesisAssistant, periodic, autoCreateDaily = true, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, synthesis, sources = DEFAULT_SOURCES, albumStorefront = DEFAULT_STOREFRONT, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
+export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, categoryCalendars, planCalendars, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, synthesisAssistant, periodic, autoCreateDaily = true, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, synthesis, sources = DEFAULT_SOURCES, albumStorefront = DEFAULT_STOREFRONT, fileDefaults = DEFAULT_FILE_PREFERENCES, navigatorPrefs, files = [], texts = new Map(), onSave }: Props) {
   const id = useId();
   const heading = useRef<HTMLElement>(null);
   const [section, setSection] = useState<Section>(initialSection ?? (plugins ? 'plugins' : 'periodic'));
@@ -140,6 +144,8 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
   const [storefrontDraft, setStorefrontDraft] = useState<AlbumStorefront>(albumStorefront);
   const [appearanceDraft, setAppearanceDraft] = useState<Appearance>();
   const [fileDraft, setFileDraft] = useState(fileDefaults);
+  const [navDraft, setNavDraft] = useState<NavigatorPreferences>();
+  const navValue = navDraft ?? navigatorPrefs ?? DEFAULT_NAVIGATOR_PREFERENCES;
   const [saving, setSaving] = useState(false);
   const [state, setState] = useState<{ saved?: boolean; error?: string }>({});
   const initialRules = useMemo(() => rewardDocument && rewardDate ? editQuestPreferences(rewardDocument.value, rewardDocument.revision, rewardDate, observedTags) : undefined, [rewardDocument, rewardDate, observedTags]);
@@ -187,11 +193,11 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
       const nextFeatures = plugins ? { ...featureDraft, habits: pluginDraft.enabled.habits, thoughtRecords: pluginDraft.enabled.cbt, checkIns: { ...pluginDraft.checks, enabled: pluginDraft.enabled.checkins } } : featureDraft;
       const nextLanguage = normalizeLanguageSettings(pluginDraft.language);
       const nextSynthesis = normalizeSynthesisSettings(pluginDraft.synthesis);
-      await onSave({ ...(captureDraft ? { capture: captureDraft } : {}), ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(categoryCalendarsDraft !== undefined ? { categoryCalendars: categoryCalendarsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage, synthesis: nextSynthesis } : { ...(language ? { language: nextLanguage } : {}), ...(synthesis ? { synthesis: nextSynthesis } : {}) }), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, autoCreateDaily: autoDailyDraft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
+      await onSave({ ...(captureDraft ? { capture: captureDraft } : {}), ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(categoryCalendarsDraft !== undefined ? { categoryCalendars: categoryCalendarsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage, synthesis: nextSynthesis } : { ...(language ? { language: nextLanguage } : {}), ...(synthesis ? { synthesis: nextSynthesis } : {}) }), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, autoCreateDaily: autoDailyDraft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft, ...(navDraft ? { navigator: navDraft } : {}) });
       if (rewards) deferredRewardsRef.current = false;
       if (revisionRef.current === startedRevision) {
         if (!keepBlankCategory) setRulesDraft(undefined);
-        setCaptureDraft(undefined); setEditorDraft(undefined); setZoneDraft(undefined); setImportsDraft(undefined); setCategoryCalendarsDraft(undefined); setState({ saved: true });
+        setCaptureDraft(undefined); setEditorDraft(undefined); setZoneDraft(undefined); setImportsDraft(undefined); setCategoryCalendarsDraft(undefined); setNavDraft(undefined); setState({ saved: true });
       }
     } catch (error) { setState({ error: String(error) }); return 'Settings'; }
     finally { setSaving(false); }
@@ -371,6 +377,45 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
             onSources={(next) => { setSourceDraft(next); changed(); }} onStorefront={(next) => { setStorefrontDraft(next); changed(); }} onPodcasts={(next) => { setPodcastDraft(next); changed(); }} />}
           {section === 'files' && <>
             <FileLocationPreferences value={fileDraft} folders={folders} onChange={(next) => { setFileDraft(next); changed(); }} />
+            <section className="pref-group" data-testid="settings-navigator">
+              <div className="pref-group-caption"><h3>Notebook Navigator</h3><p>Card display and tag indexing for this vault. Stored outside the vault in app settings.</p></div>
+              <div>
+                <SettingRow
+                  title="Prefer frontmatter title in Navigator cards"
+                  description="Shows a note’s frontmatter title property when present instead of its filename."
+                >
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="preference-switch"
+                    aria-label="Prefer frontmatter title in Navigator cards"
+                    data-testid="settings-nav-fm-title"
+                    checked={navValue.preferFrontmatterTitle}
+                    onChange={(event) => {
+                      setNavDraft({ ...navValue, preferFrontmatterTitle: event.target.checked });
+                      changed();
+                    }}
+                  />
+                </SettingRow>
+                <SettingRow
+                  title="Frontmatter tags only"
+                  description="Exclude inline #tags from the Navigator tag tree and card footers."
+                >
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="preference-switch"
+                    aria-label="Frontmatter tags only"
+                    data-testid="settings-nav-fm-tags"
+                    checked={navValue.frontmatterTagsOnly}
+                    onChange={(event) => {
+                      setNavDraft({ ...navValue, frontmatterTagsOnly: event.target.checked });
+                      changed();
+                    }}
+                  />
+                </SettingRow>
+              </div>
+            </section>
             <section className="pref-group" data-testid="settings-captures">
               <div className="pref-group-caption"><h3>Captures</h3><p>Link metadata fetched only when you save a capture.</p></div>
               <div>
