@@ -7,7 +7,7 @@ import { clearParsedNoteCache } from './frontmatter';
 import { buildLinkIndex, createLinkIndex } from './linkIndex';
 import { linkResolver } from './links';
 import { DEFAULT_PERIODIC, periodicCatalog } from './periodic';
-import { createLibraryIndex, createMediaIndex, createPeriodicCatalog } from './vaultIndex';
+import { createDayCreationsIndex, createLibraryIndex, createMediaIndex, createPeriodicCatalog } from './vaultIndex';
 
 function buildSyntheticVault(count: number) {
   const files: VaultFile[] = [];
@@ -171,5 +171,110 @@ describe('5,000-note synthetic vault scale performance', () => {
     const pTexts2 = new Map(pTexts1).set('2026-06-16.md', '---\nperiod: day\ndate: 2026-06-16\n---\n');
     expect(incPeriodic(pFiles2, DEFAULT_PERIODIC, pTexts2)).toEqual(periodicCatalog(pFiles2, DEFAULT_PERIODIC, pTexts2));
     expect(incPeriodic(pFiles1, DEFAULT_PERIODIC, pTexts1)).toEqual(periodicCatalog(pFiles1, DEFAULT_PERIODIC, pTexts1));
+  });
+
+  it('keeps createDayCreationsIndex cold build, single-note delta, and 42-day grid lookup fast at 5,000-note scale', () => {
+    clearParsedNoteCache();
+    const { files, texts } = buildSyntheticVault(5_000);
+    const resolve = linkResolver(files);
+    const readPeriodic = createPeriodicCatalog();
+    const periodic = readPeriodic(files, DEFAULT_PERIODIC, texts);
+    const readLibrary = createLibraryIndex();
+    const library = readLibrary(texts, files, true, resolve);
+
+    // Warm up JIT once on a separate instance before measuring cold build.
+    const warmup = createDayCreationsIndex();
+    warmup({
+      files,
+      texts,
+      periodicByPath: periodic.byPath,
+      periodicIndex: periodic.index,
+      library,
+      libraryEnabled: true,
+      resolveLink: resolve,
+      timeZone: 'America/New_York',
+    });
+
+    const coldBudgetMs = process.env.CI ? 50 : 15;
+    const deltaBudgetMs = process.env.CI ? 15 : 2;
+    const lookupBudgetMs = process.env.CI ? 3 : 0.5;
+
+    let coldMs = Number.POSITIVE_INFINITY;
+    let reader = createDayCreationsIndex();
+    let snapshot = reader({
+      files,
+      texts,
+      periodicByPath: periodic.byPath,
+      periodicIndex: periodic.index,
+      library,
+      libraryEnabled: true,
+      resolveLink: resolve,
+      timeZone: 'America/New_York',
+    });
+    for (let run = 0; run < 3; run += 1) {
+      const freshReader = createDayCreationsIndex();
+      const start = performance.now();
+      const snap = freshReader({
+        files,
+        texts,
+        periodicByPath: periodic.byPath,
+        periodicIndex: periodic.index,
+        library,
+        libraryEnabled: true,
+        resolveLink: resolve,
+        timeZone: 'America/New_York',
+      });
+      const elapsed = performance.now() - start;
+      if (elapsed < coldMs) {
+        coldMs = elapsed;
+        reader = freshReader;
+        snapshot = snap;
+      }
+    }
+    expect(snapshot.getSummary('2026-06-15')?.notes).toBe(1);
+    expect(coldMs).toBeLessThan(coldBudgetMs);
+
+    // 42-day mini-calendar month summary lookup must be O(1) per cell.
+    const monthDays = Array.from({ length: 42 }, (_, idx) => {
+      const d = new Date(Date.UTC(2026, 4, 25 + idx));
+      return d.toISOString().slice(0, 10);
+    });
+    let lookupMs = Number.POSITIVE_INFINITY;
+    let totalFound = 0;
+    for (let run = 0; run < 5; run += 1) {
+      let found = 0;
+      const start = performance.now();
+      for (const iso of monthDays) {
+        found += snapshot.getSummary(iso)?.total ?? 0;
+      }
+      lookupMs = Math.min(lookupMs, performance.now() - start);
+      totalFound = found;
+    }
+    expect(totalFound).toBeGreaterThanOrEqual(1);
+    expect(lookupMs).toBeLessThan(lookupBudgetMs);
+
+    // Single-note edit delta on 5,000-note vault.
+    const editedPath = 'Notes/Note 4999.md';
+    let deltaMs = Number.POSITIVE_INFINITY;
+    for (let run = 0; run < 5; run += 1) {
+      const editedTexts = new Map(texts).set(
+        editedPath,
+        `---\ntags: [topic-19, updated-${run}]\n---\nUpdated body text ${run}.\n`,
+      );
+      const start = performance.now();
+      const next = reader({
+        files,
+        texts: editedTexts,
+        periodicByPath: periodic.byPath,
+        periodicIndex: periodic.index,
+        library,
+        libraryEnabled: true,
+        resolveLink: resolve,
+        timeZone: 'America/New_York',
+      });
+      deltaMs = Math.min(deltaMs, performance.now() - start);
+      expect(next.getSummary('2026-06-15')?.notes).toBe(1);
+    }
+    expect(deltaMs).toBeLessThan(deltaBudgetMs);
   });
 });
