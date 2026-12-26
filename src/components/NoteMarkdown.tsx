@@ -1,6 +1,6 @@
 import { SearchVaultContext } from './workspace/searchContext';
 import { EmbeddedSearch } from './workspace/EmbeddedSearch';
-import { createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { createContext, lazy, memo, startTransition, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { VaultFile } from '../lib/api';
@@ -41,6 +41,199 @@ function resolveLink(target: string, files: VaultFile[], from: string) {
 
 const remarkPlugins = [remarkGfm, remarkCallouts, remarkHighlights, remarkWikilinks, remarkBlockIds];
 
+/** Notes above this line threshold use section-chunked progressive rendering. */
+const CHUNK_LINE_THRESHOLD = 500;
+/** Target lines per Markdown section chunk (~1.5–2 viewports on desktop). */
+const TARGET_CHUNK_LINES = 70;
+/** Chunks painted synchronously on initial mount (covers initial viewport immediately). */
+const INITIAL_CHUNK_COUNT = 1;
+/** Additional chunks hydrated per background transition slice. */
+const HYDRATE_BATCH_SIZE = 4;
+
+const FOOTNOTE_DEF_RE = /^[ \t]{0,3}\[\^[^\]\s]+\]:/m;
+const LINK_REF_DEF_LINE_RE = /^[ \t]{0,3}\[(?!\^)[^\]\n]+\]:[ \t]*\S/;
+const ATX_HEADING_LINE_RE = /^[ ]{0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/;
+const FENCE_OPEN_RE = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/;
+
+interface MarkdownSectionChunk {
+  readonly index: number;
+  readonly markdown: string;
+  readonly startOffset: number;
+  readonly lineCount: number;
+}
+
+function exceedsLineCount(text: string, limit: number): boolean {
+  let lines = 1;
+  let pos = text.indexOf('\n');
+  while (pos >= 0) {
+    lines += 1;
+    if (lines > limit) return true;
+    pos = text.indexOf('\n', pos + 1);
+  }
+  return false;
+}
+
+/**
+ * Splits a long Markdown body (>500 lines) cleanly at top-level blank/heading boundaries outside
+ * fenced code blocks, math blocks, HTML comments, blockquotes, and GFM tables. Returns `null`
+ * for short notes or notes with cross-document GFM footnote definitions so single-pass renders unchanged.
+ */
+function splitMarkdownSections(body: string, targetLines = TARGET_CHUNK_LINES): MarkdownSectionChunk[] | null {
+  if (!exceedsLineCount(body, CHUNK_LINE_THRESHOLD)) return null;
+  if (FOOTNOTE_DEF_RE.test(body)) return null;
+
+  const len = body.length;
+  const lineStarts: number[] = [];
+  const lineEnds: number[] = [];
+  const rawLines: string[] = [];
+  let pos = 0;
+  while (pos <= len) {
+    const nl = body.indexOf('\n', pos);
+    const end = nl < 0 ? len : nl;
+    const contentEnd = end > pos && body.charCodeAt(end - 1) === 13 ? end - 1 : end;
+    lineStarts.push(pos);
+    lineEnds.push(nl < 0 ? len : nl + 1);
+    rawLines.push(body.slice(pos, contentEnd));
+    if (nl < 0) break;
+    pos = nl + 1;
+  }
+
+  const refDefs: string[] = [];
+  const splitIndices: number[] = [0];
+  let chunkStartLine = 0;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let inMathBlock = false;
+  let inHtmlComment = false;
+  const minHeadingSplitLines = Math.max(30, Math.floor(targetLines * 0.5));
+
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const line = rawLines[i]!;
+    const trimmed = line.trim();
+
+    if (fenceChar) {
+      const close = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1]![0] === fenceChar && close[1]!.length >= fenceLen) {
+        fenceChar = '';
+        fenceLen = 0;
+      }
+      continue;
+    }
+
+    if (inHtmlComment) {
+      if (line.includes('-->')) inHtmlComment = false;
+      continue;
+    }
+
+    if (inMathBlock) {
+      if (/^[ ]{0,3}\$\$[ \t]*$/.test(line)) inMathBlock = false;
+      continue;
+    }
+
+    const fenceOpen = FENCE_OPEN_RE.exec(line);
+    if (fenceOpen && !(fenceOpen[1]![0] === '`' && fenceOpen[2]!.includes('`'))) {
+      fenceChar = fenceOpen[1]![0]!;
+      fenceLen = fenceOpen[1]!.length;
+      continue;
+    }
+
+    if (line.includes('<!--') && !line.includes('-->')) {
+      inHtmlComment = true;
+      continue;
+    }
+
+    if (/^[ ]{0,3}\$\$[ \t]*$/.test(line)) {
+      inMathBlock = true;
+      continue;
+    }
+
+    if (LINK_REF_DEF_LINE_RE.test(line)) {
+      refDefs.push(line);
+    }
+
+    const linesInChunk = i - chunkStartLine;
+    if (linesInChunk === 0) continue;
+
+    // Prefer splitting cleanly right before a top-level ATX heading once past half-chunk size.
+    if (linesInChunk >= minHeadingSplitLines && ATX_HEADING_LINE_RE.test(line)) {
+      splitIndices.push(i);
+      chunkStartLine = i;
+      continue;
+    }
+
+    // Otherwise split right after a blank line once chunk reaches target size (never mid-table/blockquote).
+    if (linesInChunk >= targetLines && trimmed === '' && i + 1 < rawLines.length) {
+      const nextTrimmed = rawLines[i + 1]!.trim();
+      if (nextTrimmed && !nextTrimmed.startsWith('>') && !nextTrimmed.startsWith('|')) {
+        splitIndices.push(i + 1);
+        chunkStartLine = i + 1;
+      }
+    }
+  }
+
+  if (splitIndices.length <= 1) return null;
+
+  const refBlock = refDefs.length > 0 ? `\n\n${refDefs.join('\n')}` : '';
+  const chunks: MarkdownSectionChunk[] = [];
+  for (let c = 0; c < splitIndices.length; c += 1) {
+    const startLine = splitIndices[c]!;
+    const endLine = c + 1 < splitIndices.length ? splitIndices[c + 1]! : rawLines.length;
+    const startOffset = lineStarts[startLine]!;
+    const endOffset = endLine < rawLines.length ? lineStarts[endLine]! : len;
+    const slice = body.slice(startOffset, endOffset);
+    chunks.push({
+      index: c,
+      markdown: refBlock ? `${slice}${refBlock}` : slice,
+      startOffset,
+      lineCount: endLine - startLine,
+    });
+  }
+  return chunks;
+}
+
+function findJumpTargetChunk(chunks: readonly MarkdownSectionChunk[] | null, jump: HeadingJump | undefined): number {
+  if (!chunks || !jump) return -1;
+  if (jump.blockId) {
+    const needle = `^${jump.blockId.trim().toLowerCase()}`;
+    if (needle.length <= 1) return -1;
+    for (let i = 0; i < chunks.length; i += 1) {
+      const lower = chunks[i]!.markdown.toLowerCase();
+      let at = lower.indexOf(needle);
+      while (at >= 0) {
+        const after = lower[at + needle.length];
+        if (!after || /[\s\r\n]/.test(after)) return i;
+        at = lower.indexOf(needle, at + needle.length);
+      }
+    }
+    return -1;
+  }
+  if (jump.heading) {
+    const wantedText = jump.heading.trim().toLowerCase();
+    const wantedKey = headingLinkKey(jump.heading);
+    let looseMatch = -1;
+    for (let i = 0; i < chunks.length; i += 1) {
+      const text = chunks[i]!.markdown;
+      if (!text.includes('#')) continue;
+      let pos = 0;
+      while (pos < text.length) {
+        const nl = text.indexOf('\n', pos);
+        const end = nl < 0 ? text.length : nl;
+        const line = text.slice(pos, end > pos && text.charCodeAt(end - 1) === 13 ? end - 1 : end);
+        const match = ATX_HEADING_LINE_RE.exec(line);
+        if (match) {
+          const headingText = match[2]!.replace(/[ \t]+\^[A-Za-z0-9-]+$/, '').trim();
+          if (headingText.toLowerCase() === wantedText) return i;
+          if (looseMatch < 0 && wantedKey && headingLinkKey(headingText) === wantedKey) looseMatch = i;
+        }
+        if (nl < 0) break;
+        pos = nl + 1;
+      }
+    }
+    return looseMatch;
+  }
+  return -1;
+}
+
 export interface HeadingJump {
   heading?: string;
   blockId?: string;
@@ -58,11 +251,13 @@ interface Props {
   onRecoverBase?: (path: string, draft: string, problem: string) => void;
 }
 const Context = createContext<Props | undefined>(undefined);
+const ChunkOffsetContext = createContext<number>(0);
 const useNote = () => useContext(Context)!;
 // Stable component types are essential: metadata refreshes must not remount an unsaved Base editor.
 const components: Components = {
   pre: function MarkdownPre({ node, children }) {
     const { path, body, onOpenLink, onChangeBase, onRecoverBase } = useNote();
+    const chunkOffset = useContext(ChunkOffsetContext);
     const bases = useBases();
     const enabled = bases?.enabled !== false;
     const searchVault = useContext(SearchVaultContext);
@@ -80,7 +275,7 @@ const components: Components = {
       const source = code.children.filter((child) => child.type === 'text').map((child) => child.value).join('').replace(/\n$/, '');
       // epiBase's legacy compatibility is for TABLE queries; other Dataview blocks stay inert.
       if (language === 'dataview' && !/^\s*table\s/i.test(source)) return <pre>{children}</pre>;
-      const occurrence = baseBlockOccurrence(body, source, node?.position?.start.offset ?? 0);
+      const occurrence = baseBlockOccurrence(body, source, chunkOffset + (node?.position?.start.offset ?? 0));
       return <ErrorBoundary label="This table"><BaseBlock source={source} language={language} path={path} onOpenLink={onOpenLink} onSaveSource={language === 'base' && onChangeBase ? (before, after) => onChangeBase(before, after, occurrence) : undefined} onRecover={(draft, problem) => (onRecoverBase ?? bases?.onRecover)?.(path, draft, `Unsaved embedded Base YAML. ${problem}`)} /></ErrorBoundary>;
     }
     return <pre>{children}</pre>;
@@ -164,6 +359,19 @@ const components: Components = {
     return <EmbedLink target={embed.target} found={Boolean(file)} onOpen={(newTab) => onOpenLink(embed.target, path, newTab)} />;
   },
 };
+
+const MarkdownChunk = memo(function MarkdownChunk({ markdown, startOffset }: { markdown: string; startOffset: number }) {
+  return (
+    <div className="note-md-chunk">
+      <ChunkOffsetContext.Provider value={startOffset}>
+        <Markdown remarkPlugins={remarkPlugins} urlTransform={urlTransform} components={components}>
+          {markdown}
+        </Markdown>
+      </ChunkOffsetContext.Provider>
+    </div>
+  );
+});
+
 export const NoteMarkdown = memo(function NoteMarkdown({ path, body, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const consumedJumpRef = useRef<number | undefined>(undefined);
@@ -171,10 +379,63 @@ export const NoteMarkdown = memo(function NoteMarkdown({ path, body, vaultRoot, 
     (): Props => ({ path, body, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase }),
     [path, body, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase],
   );
-  const rendered = useMemo(
-    () => <Markdown remarkPlugins={remarkPlugins} urlTransform={urlTransform} components={components}>{body}</Markdown>,
-    [body],
-  );
+  const chunks = useMemo(() => splitMarkdownSections(body), [body]);
+  const jumpChunkIndex = useMemo(() => findJumpTargetChunk(chunks, scrollToHeading), [chunks, scrollToHeading]);
+
+  const [hydration, setHydration] = useState(() => ({ body, count: INITIAL_CHUNK_COUNT }));
+  if (hydration.body !== body) {
+    setHydration({ body, count: INITIAL_CHUNK_COUNT });
+  }
+  const hydratedCount = hydration.body === body ? hydration.count : INITIAL_CHUNK_COUNT;
+  const totalChunks = chunks?.length ?? 0;
+
+  // Progressively hydrate remaining section chunks off the initial paint via startTransition.
+  useEffect(() => {
+    if (!chunks || hydratedCount >= chunks.length) return;
+    let cancelled = false;
+    const schedule = typeof requestAnimationFrame === 'function'
+      ? (cb: () => void) => {
+        const id = requestAnimationFrame(cb);
+        return () => cancelAnimationFrame(id);
+      }
+      : (cb: () => void) => {
+        const id = setTimeout(cb, 0);
+        return () => clearTimeout(id);
+      };
+    const cancel = schedule(() => {
+      if (cancelled) return;
+      startTransition(() => {
+        setHydration((prev) => (prev.body === body
+          ? { body, count: Math.min(chunks.length, prev.count + HYDRATE_BATCH_SIZE) }
+          : prev));
+      });
+    });
+    return () => {
+      cancelled = true;
+      cancel();
+    };
+  }, [body, chunks, hydratedCount]);
+
+  const rendered = useMemo(() => {
+    if (!chunks) {
+      return <Markdown remarkPlugins={remarkPlugins} urlTransform={urlTransform} components={components}>{body}</Markdown>;
+    }
+    return chunks.map((chunk) => {
+      const shouldRender = chunk.index < hydratedCount || chunk.index === jumpChunkIndex;
+      if (shouldRender) {
+        return <MarkdownChunk key={chunk.index} markdown={chunk.markdown} startOffset={chunk.startOffset} />;
+      }
+      return (
+        <div
+          key={chunk.index}
+          className="note-md-chunk is-pending"
+          style={{ minHeight: `${Math.max(160, chunk.lineCount * 22)}px` }}
+          aria-hidden="true"
+        />
+      );
+    });
+  }, [body, chunks, hydratedCount, jumpChunkIndex]);
+
   useEffect(() => {
     if (!scrollToHeading || !containerRef.current) return;
     if (consumedJumpRef.current === scrollToHeading.token) return;
@@ -201,7 +462,7 @@ export const NoteMarkdown = memo(function NoteMarkdown({ path, body, vaultRoot, 
       clearTimeout(timer);
       target.classList.remove('is-heading-target');
     };
-  }, [scrollToHeading, body]);
+  }, [scrollToHeading, body, hydratedCount, totalChunks]);
   return <Context.Provider value={ctx}><div ref={containerRef} className="note-body" data-from-path={path}>{rendered}</div></Context.Provider>;
 });
 function EmbedLink({ target, found, onOpen }: { target: string; found: boolean; onOpen: (newTab: boolean) => void }): ReactNode {

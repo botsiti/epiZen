@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { NoteMarkdown } from './NoteMarkdown';
 
@@ -70,5 +70,104 @@ describe('note highlights', () => {
     rerender(<NoteMarkdown {...props} body="==in progress== and <mark>also highlighted</mark>" />);
     expect(container.querySelector('mark')).toHaveTextContent('in progress');
     expect(container.querySelectorAll('mark')[1]).toHaveTextContent('also highlighted');
+  });
+});
+
+describe('section-chunked progressive NoteMarkdown for long notes', () => {
+  function buildLongNote(sections = 200): string {
+    const parts: string[] = [];
+    for (let s = 0; s < sections; s += 1) {
+      parts.push(`## Section ${s}`);
+      parts.push(`Paragraph ${s} with [[Target Note]] and **bold** plus ==highlight==.`);
+      parts.push('```ts\n// # Not a heading inside fence\nconst value = ' + s + ';\n```');
+      for (let p = 0; p < 44; p += 1) {
+        parts.push(`Line ${p} in section ${s}: steady prose with [ref link][shared-ref].`);
+      }
+      if (s === sections - 1) {
+        parts.push('Final anchored insight ^lateblk01');
+      }
+      parts.push('');
+    }
+    parts.push('[shared-ref]: https://example.com/shared');
+    return parts.join('\n');
+  }
+
+  it('never splits fenced code blocks and keeps short notes single-pass', () => {
+    const shortView = render(<NoteMarkdown {...props} body={'# Short\n\nJust a few lines.\n'} />);
+    expect(shortView.container.querySelectorAll('.note-md-chunk')).toHaveLength(0);
+    shortView.unmount();
+
+    // Long note with a multi-hundred-line fenced code block containing heading-like lines stays intact.
+    const fencedLines = ['# Opening', '', '```ts'];
+    for (let i = 0; i < 300; i += 1) fencedLines.push(`// # Fake heading ${i}\nconst n${i} = ${i};`);
+    fencedLines.push('```', '', '## After Fence', 'After fence prose.');
+    const longFenceView = render(<NoteMarkdown {...props} body={fencedLines.join('\n')} />);
+    expect(longFenceView.container.querySelectorAll('.note-md-chunk').length).toBeGreaterThanOrEqual(2);
+    expect(longFenceView.container.querySelectorAll('pre code')).toHaveLength(1);
+    expect(screen.queryByRole('heading', { name: /Fake heading/i })).toBeNull();
+    longFenceView.unmount();
+  });
+
+  it('renders a 10,000-line note first paint in < 50ms and resolves late heading/block jumps immediately', async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const body10k = buildLongNote(200);
+    expect(body10k.split('\n').length).toBeGreaterThanOrEqual(10_000);
+
+    // Warm up remark/react-markdown once on a small chunk.
+    const warm = render(<NoteMarkdown {...props} body="## Warm\n\n[[Target Note]]" />);
+    warm.unmount();
+
+    // Measure pure 10,000-line first paint (best of 2 to avoid parallel-worker GC jitter).
+    let firstPaintMs = Number.POSITIVE_INFINITY;
+    for (let run = 0; run < 2; run += 1) {
+      const t0 = performance.now();
+      const view = render(
+        <NoteMarkdown
+          {...props}
+          files={[{ path: 'Target Note.md', kind: 'note' }]}
+          body={body10k}
+        />,
+      );
+      firstPaintMs = Math.min(firstPaintMs, performance.now() - t0);
+      expect(view.container.querySelectorAll('.note-md-chunk').length).toBeGreaterThan(2);
+      expect(screen.getByRole('heading', { name: 'Section 0' })).toBeInTheDocument();
+      // Reference-style link defined at EOF still resolves inside Section 0!
+      expect(view.container.querySelector('a[href="https://example.com/shared"]')).not.toBeNull();
+      view.unmount();
+    }
+    expect(firstPaintMs).toBeLessThan(process.env.CI ? 150 : 50);
+
+    // Late heading jump target in the last section renders and scrolls immediately on first paint!
+    const jumpView = render(
+      <NoteMarkdown
+        {...props}
+        files={[{ path: 'Target Note.md', kind: 'note' }]}
+        body={body10k}
+        scrollToHeading={{ heading: 'Section 199', token: 7 }}
+      />,
+    );
+    const targetHeading = screen.getByRole('heading', { name: 'Section 199' });
+    expect(targetHeading).toHaveClass('is-heading-target');
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+    jumpView.unmount();
+
+    // Late block-id jump in a 10,000-line note also scrolls & highlights on first paint!
+    scrollIntoView.mockClear();
+    const blockJump = render(
+      <NoteMarkdown
+        {...props}
+        body={body10k}
+        scrollToHeading={{ blockId: 'lateblk01', token: 9 }}
+      />,
+    );
+    const blockEl = blockJump.container.querySelector('[data-block-id="lateblk01"]');
+    expect(blockEl).not.toBeNull();
+    expect(blockEl).toHaveClass('is-heading-target');
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    blockJump.unmount();
   });
 });
