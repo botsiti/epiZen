@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { listCalendars, type CalendarInfo } from '../../lib/api';
 import { LOCAL_CALENDAR } from '../../lib/calendarSources';
 import type { CategoryCalendars } from '../../lib/categoryCalendars';
 import { calendarFor, calendarLabel } from '../../lib/plans';
 import { textIdentity } from '../../lib/text';
+import { useCalendarChanges } from '../calendar/useCalendarChanges';
 import { useTaskColor } from '../CategoryColors';
 import { Select, type SelectOption } from '../Select';
 import './categoryCalendarPreferences.css';
@@ -26,9 +27,11 @@ export function CategoryCalendarPreferences({
   const [revision, setRevision] = useState(0);
   const color = useTaskColor();
 
+  const reload = useCallback(() => setRevision((i) => i + 1), []);
+  useCalendarChanges(reload);
+
   useEffect(() => {
     let current = true;
-    const refresh = () => setRevision((i) => i + 1);
     void listCalendars().then(
       (items) => {
         if (current) {
@@ -40,10 +43,8 @@ export function CategoryCalendarPreferences({
         if (current) setProblem(String(error));
       },
     );
-    window.addEventListener('focus', refresh);
     return () => {
       current = false;
-      window.removeEventListener('focus', refresh);
     };
   }, [revision]);
 
