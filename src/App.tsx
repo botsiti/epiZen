@@ -217,7 +217,7 @@ import { renameLinkEdits } from './lib/rename';
 import { DEFAULT_FILTERS, genreCounts, hiddenColumns, isLibraryLayout, kindOfPath, type LibraryLayout, type LibraryTab, type ListColumn , libraryTemplateText } from './lib/library';
 import type { LibraryFilters } from './lib/library';
 import { applyFileMeta, createDayCreationsIndex, createHabitCatalogIndex, createLanguageTextsCache, createLibraryIndex, createMediaIndex, createPeriodicCatalog, createQuestIndex, type FileMeta } from './lib/vaultIndex';
-import { removeFileList, removeMetaMap, removeTextMap, renameCandidateNeedles, upsertFileList, upsertFolderList, upsertTextMap, type VaultDelta } from './lib/vaultDelta';
+import { removeFileList, removeMetaMap, removeTextMap, renameCandidateNeedles, upsertFileList, upsertFolderList, upsertMetaMap, upsertTextMap, type VaultDelta } from './lib/vaultDelta';
 import { podcastSettings } from './lib/podcasts';
 import { linkResolver, noteFolder, noteTitle, vaultLinkPath } from './lib/links';
 import {
@@ -827,7 +827,7 @@ export function App() {
     setFiles((prev) => upsertFileList(prev, entry));
     const parent = noteFolder(file.path);
     if (parent) setFolders((prev) => upsertFolderList(prev, parent));
-    if (size !== undefined) setFileMeta((prev) => new Map(prev).set(file.path, { modified, size }));
+    if (size !== undefined) setFileMeta((prev) => upsertMetaMap(prev, file.path, { modified, size }));
     if (text !== undefined) setTexts((prev) => upsertTextMap(prev, file.path, text));
   }, []);
   const removeVaultFile = useCallback((path: string) => {
@@ -885,7 +885,7 @@ export function App() {
     const modified = Date.now();
     const size = new TextEncoder().encode(text).length;
     setTexts((prev) => upsertTextMap(prev, path, text));
-    setFileMeta((prev) => new Map(prev).set(path, { modified, size }));
+    setFileMeta((prev) => upsertMetaMap(prev, path, { modified, size }));
   }, []);
   const indexSavedNote = useCallback((path: string, text: string) => {
     upsertVaultFile({ path, kind: 'note' }, text);

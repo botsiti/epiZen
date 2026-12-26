@@ -5,6 +5,7 @@ import { resolveHeadingWikilink } from './headingLinks';
 import type { Backlink, LinkIndex } from './linkIndex';
 import { findWikilinks, linkResolver, noteFolder, noteTitle } from './links';
 import { lineEnding } from './text';
+import { getTextMapDelta } from './vaultDelta';
 
 export interface RelationshipEdge {
   /** Raw YAML frontmatter property name, e.g. `belongs_to`, `related_to`, `contradicts`. */
@@ -213,6 +214,7 @@ function sameEdges(a: readonly RelationshipEdge[], b: readonly RelationshipEdge[
  */
 export function createRelationshipIndex() {
   let prevFiles: readonly VaultFile[] | undefined;
+  let prevTexts: ReadonlyMap<string, string> | undefined;
   let prevFilePaths = new Set<string>();
   let prevResolve: ((target: string, fromPath: string) => VaultFile | undefined) | undefined;
   const perPath = new Map<string, { text: string; edges: readonly RelationshipEdge[]; targetBasenames: ReadonlySet<string> }>();
@@ -317,35 +319,60 @@ export function createRelationshipIndex() {
       prevResolve = resolve;
     }
     const activeResolve = prevResolve ?? linkResolver(files);
+    const textDelta = changedBasenames.size === 0 ? getTextMapDelta(prevTexts, texts) : null;
+    prevTexts = texts;
 
-    // Direct Map iteration supports deleting keys safely without cloning an entries array.
-    for (const [path, cached] of perPath) {
-      if (!texts.has(path)) {
+    if (textDelta) {
+      for (const path of textDelta.removedPaths) {
+        const cached = perPath.get(path);
+        if (!cached) continue;
         perPath.delete(path);
         detachSource(path, cached.edges);
-        dirty = true;
+        if (cached.edges.length) dirty = true;
       }
-    }
-
-    // O(Δ) re-resolution: only re-extract notes whose text changed OR that reference an added/removed basename.
-    for (const [path, text] of texts) {
-      const cached = perPath.get(path);
-      let needsReindex = !cached || cached.text !== text;
-      if (!needsReindex && cached && changedBasenames.size > 0 && cached.targetBasenames.size > 0) {
-        for (const name of cached.targetBasenames) {
-          if (changedBasenames.has(name)) {
-            needsReindex = true;
-            break;
-          }
+      for (const path of textDelta.changedPaths) {
+        const text = texts.get(path);
+        if (text === undefined) continue;
+        const cached = perPath.get(path);
+        if (cached && cached.text === text) continue;
+        const nextEdges = extractNoteRelationships(path, text, activeResolve);
+        perPath.set(path, { text, edges: nextEdges, targetBasenames: basenamesFor(nextEdges) });
+        if (!cached || !sameEdges(cached.edges, nextEdges)) {
+          if (cached) detachSource(path, cached.edges);
+          attachSource(path, nextEdges);
+          dirty = true;
         }
       }
-      if (!needsReindex) continue;
-      const nextEdges = extractNoteRelationships(path, text, activeResolve);
-      perPath.set(path, { text, edges: nextEdges, targetBasenames: basenamesFor(nextEdges) });
-      if (!cached || !sameEdges(cached.edges, nextEdges)) {
-        if (cached) detachSource(path, cached.edges);
-        attachSource(path, nextEdges);
-        dirty = true;
+    } else {
+      // Direct Map iteration supports deleting keys safely without cloning an entries array.
+      for (const [path, cached] of perPath) {
+        if (!texts.has(path)) {
+          perPath.delete(path);
+          detachSource(path, cached.edges);
+          dirty = true;
+        }
+      }
+
+      // O(Δ) re-resolution: only re-extract notes whose text changed OR that reference an added/removed basename.
+      for (const [path, text] of texts) {
+        const cached = perPath.get(path);
+        let needsReindex = !cached || cached.text !== text;
+        if (!needsReindex && cached && changedBasenames.size > 0 && cached.targetBasenames.size > 0) {
+          for (const name of cached.targetBasenames) {
+            if (changedBasenames.has(name)) {
+              needsReindex = true;
+              break;
+            }
+          }
+        }
+        if (!needsReindex) continue;
+        const nextEdges = extractNoteRelationships(path, text, activeResolve);
+        perPath.set(path, { text, edges: nextEdges, targetBasenames: basenamesFor(nextEdges) });
+        if (!cached || !sameEdges(cached.edges, nextEdges)) {
+          if (cached) detachSource(path, cached.edges);
+          attachSource(path, nextEdges);
+          dirty = true;
+        }
       }
     }
 

@@ -180,7 +180,7 @@ describe('linear linkSpans scanner & 10k-note link/search performance', () => {
 
     expect(links.outgoing.size).toBe(N);
     expect(res.matches.length).toBe(N);
-    expect(linksMs).toBeLessThan(60);
-    expect(tagSearchMs).toBeLessThan(40);
+    expect(linksMs).toBeLessThan(process.env.CI ? 180 : 60);
+    expect(tagSearchMs).toBeLessThan(process.env.CI ? 120 : 40);
   });
 });

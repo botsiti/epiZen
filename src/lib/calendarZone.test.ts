@@ -1,6 +1,6 @@
 /* @vitest-environment node */
 import { expect, it } from 'vitest';
-import { calendarDay, calendarDayStart, calendarInstant, calendarMoment, calendarQueryRange, calendarZonePreference } from './calendarZone';
+import { calendarDay, calendarDayStart, calendarInstant, calendarMoment, calendarQueryRange, calendarZonePreference, isoDayInZone, offsetMsInZone } from './calendarZone';
 import { day, formatDate } from './dates';
 import { allDayOn, at, plansOn, planTimes } from './plans';
 import type { CalendarEvent } from './api';
@@ -74,4 +74,76 @@ it('formats offsets and plain views across UTC, Europe/Moscow, and America/New_Y
   expect(firstFallback).toBe(Date.parse('2026-11-01T05:30:00Z'));
   const secondFallback = calendarInstant(day(2026, 10, 1), 1 * 60 + 30, ny, Date.parse('2026-11-01T06:45:00Z'));
   expect(secondFallback).toBe(Date.parse('2026-11-01T06:30:00Z'));
+});
+
+it('matches raw Intl.DateTimeFormat bit-for-bit across DST spring/fall boundaries and runs 20k NY lookups in < 3ms', () => {
+  const zones = ['America/New_York', 'Europe/Berlin', 'Australia/Sydney', 'Asia/Kathmandu', 'Asia/Tokyo', 'UTC'];
+  const boundaries = [
+    Date.parse('2026-03-08T07:00:00Z'), // NY spring forward
+    Date.parse('2026-11-01T06:00:00Z'), // NY fall back
+    Date.parse('2026-03-29T01:00:00Z'), // Berlin spring forward
+    Date.parse('2026-10-25T01:00:00Z'), // Berlin fall back
+    Date.parse('2026-04-04T16:00:00Z'), // Sydney fall back
+    Date.parse('2026-10-03T16:00:00Z'), // Sydney spring forward
+  ];
+  const deltas = [-3_600_000, -1_000, -1, 0, 1, 1_000, 3_600_000];
+
+  for (const z of zones) {
+    const fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: z,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    const samples: number[] = [];
+    for (const b of boundaries) {
+      for (const d of deltas) samples.push(b + d);
+    }
+    // Also check every 12 days across 2026.
+    const start2026 = Date.UTC(2026, 0, 1, 0, 30, 0);
+    for (let dayIdx = 0; dayIdx < 366; dayIdx += 12) {
+      samples.push(start2026 + dayIdx * 86_400_000);
+    }
+
+    for (const ts of samples) {
+      const m = calendarMoment(ts, z);
+      const raw = Object.fromEntries(fmt.formatToParts(ts).map((p) => [p.type, p.value]));
+      const expectedHour = Number(raw.hour) === 24 ? 0 : Number(raw.hour);
+      expect(m.year, `${z}@${ts}`).toBe(Number(raw.year));
+      expect(m.month, `${z}@${ts}`).toBe(Number(raw.month));
+      expect(m.day, `${z}@${ts}`).toBe(Number(raw.day));
+      expect(m.hour, `${z}@${ts}`).toBe(expectedHour);
+      expect(m.minute, `${z}@${ts}`).toBe(Number(raw.minute));
+      expect(m.second, `${z}@${ts}`).toBe(Number(raw.second));
+      expect(isoDayInZone(ts, z), `${z}@${ts}`).toBe(`${raw.year}-${raw.month}-${raw.day}`);
+      expect(offsetMsInZone(ts, z) * 1_000_000).toBe(m.offsetNanoseconds);
+    }
+  }
+
+  // 20,000 lookups in America/New_York across the full year must complete in < 3ms (pure integer math).
+  const ny = 'America/New_York';
+  const base = Date.UTC(2026, 0, 1);
+  const N = 20_000;
+  // Warm up 2026 intervals + JIT.
+  for (let i = 0; i < 200; i += 1) {
+    isoDayInZone(base + i * 2 * 86_400_000, ny);
+    calendarMoment(base + i * 2 * 86_400_000, ny);
+  }
+  let bestMs = Number.POSITIVE_INFINITY;
+  for (let run = 0; run < 3; run += 1) {
+    let checksum = 0;
+    const t0 = performance.now();
+    for (let i = 0; i < N; i += 1) {
+      const ts = base + ((i * 1_576_800) % (365 * 86_400_000));
+      checksum += calendarMoment(ts, ny).day;
+    }
+    const elapsed = performance.now() - t0;
+    expect(checksum).toBeGreaterThan(0);
+    bestMs = Math.min(bestMs, elapsed);
+  }
+  expect(bestMs).toBeLessThan(process.env.CI ? 15 : 3);
 });

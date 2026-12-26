@@ -9,23 +9,71 @@ import { DEFAULT_RECOGNITION, mayPeriodicDependOnText, periodKey, periodOf, type
 type PeriodDate = NonNullable<ReturnType<typeof periodOf>>;
 import { parseQuests, type Quest, type QuestEntry } from './quests';
 import { rewardArea, type RewardSettings } from './rewardRules';
+import { getMetaMapDelta, getTextMapDelta, recordFilesMetaDelta, type FileMeta } from './vaultDelta';
 
-export interface FileMeta {
-  modified: number;
-  size: number;
+export type { FileMeta };
+
+interface FileMetaOverlayCache {
+  lastMeta: ReadonlyMap<string, FileMeta>;
+  lastResult: VaultFile[];
+  indexByPath: Map<string, number>;
 }
+
+const fileMetaOverlayCache = new WeakMap<VaultFile[], FileMetaOverlayCache>();
 
 /** Merges mutable \`modified\` / \`size\` overrides onto structural \`files\` without mutating them. */
 export function applyFileMeta(files: VaultFile[], meta: ReadonlyMap<string, FileMeta>): VaultFile[] {
   if (!meta.size) return files;
+  const cached = fileMetaOverlayCache.get(files);
+  if (cached) {
+    if (cached.lastMeta === meta) return cached.lastResult;
+    const delta = getMetaMapDelta(cached.lastMeta, meta);
+    if (delta) {
+      const touched: string[] = [];
+      let next: VaultFile[] | undefined;
+      for (const path of delta.changedPaths) {
+        const idx = cached.indexByPath.get(path);
+        if (idx === undefined) continue;
+        const override = meta.get(path);
+        if (!override) continue;
+        next ??= cached.lastResult.slice();
+        next[idx] = { ...files[idx]!, modified: override.modified, size: override.size };
+        touched.push(path);
+      }
+      for (const path of delta.removedPaths) {
+        const idx = cached.indexByPath.get(path);
+        if (idx === undefined) continue;
+        next ??= cached.lastResult.slice();
+        next[idx] = files[idx]!;
+        touched.push(path);
+      }
+      if (!next) {
+        cached.lastMeta = meta;
+        return cached.lastResult;
+      }
+      recordFilesMetaDelta(cached.lastResult, next, touched);
+      cached.lastMeta = meta;
+      cached.lastResult = next;
+      return next;
+    }
+  }
+  const indexByPath = cached?.indexByPath ?? new Map<string, number>();
+  if (!cached) {
+    for (let i = 0; i < files.length; i += 1) indexByPath.set(files[i]!.path, i);
+  }
   let changed = false;
+  const touched: string[] = [];
   const next = files.map((file) => {
     const override = meta.get(file.path);
     if (!override) return file;
     changed = true;
+    touched.push(file.path);
     return { ...file, modified: override.modified, size: override.size };
   });
-  return changed ? next : files;
+  const result = changed ? next : files;
+  if (changed) recordFilesMetaDelta(files, result, touched);
+  fileMetaOverlayCache.set(files, { lastMeta: meta, lastResult: result, indexByPath });
+  return result;
 }
 
 export interface PeriodicCatalogResult {
@@ -43,9 +91,11 @@ function samePeriodDate(a: PeriodDate | undefined, b: PeriodDate | undefined): b
 /** Incremental periodic catalog: re-evaluates \`periodOf\` only for changed notes and preserves identity when dates are unchanged. */
 export function createPeriodicCatalog() {
   let prevFiles: readonly VaultFile[] | undefined;
+  let prevTexts: ReadonlyMap<string, string> | undefined;
   let prevSettings: PeriodicSettings | undefined;
   let prevRecognition: PeriodicRecognition | undefined;
   let prevEnabled: boolean | undefined;
+  const notePaths = new Set<string>();
   const perPath = new Map<string, { text: string | undefined; textDependent: boolean; found: PeriodDate | undefined }>();
   let current: PeriodicCatalogResult = { index: new Map(), byPath: new Map(), matches: new Map() };
 
@@ -60,6 +110,8 @@ export function createPeriodicCatalog() {
       if (prevEnabled !== false) {
         prevEnabled = false;
         prevFiles = undefined;
+        prevTexts = undefined;
+        notePaths.clear();
         perPath.clear();
         current = { index: new Map(), byPath: new Map(), matches: new Map() };
       }
@@ -67,38 +119,72 @@ export function createPeriodicCatalog() {
     }
     const fullReset = prevEnabled !== true || prevSettings !== settings || prevRecognition !== recognition;
     const filesChanged = prevFiles !== files;
+    const textDelta = !fullReset && !filesChanged ? getTextMapDelta(prevTexts, texts) : null;
     if (fullReset) {
       prevEnabled = true;
       prevSettings = settings;
       prevRecognition = recognition;
+      notePaths.clear();
       perPath.clear();
     }
     prevFiles = files;
+    prevTexts = texts;
 
     let dirty = fullReset;
-    const seen = filesChanged && !fullReset ? new Set<string>() : undefined;
-    for (const file of files) {
-      if (file.kind !== 'note') continue;
-      seen?.add(file.path);
-      const text = texts.get(file.path);
-      const cached = perPath.get(file.path);
-      if (cached && cached.text === text) continue;
-      const textDependent = mayPeriodicDependOnText(file.path, settings, text);
-      // Skip Phase B re-scan when prior result was already computed from path and neither old nor new text
-      // carries periodic frontmatter (`period`/`type`/`date`) or sits inside a configured periodic folder.
-      if (cached && !cached.textDependent && !textDependent) {
-        cached.text = text;
-        continue;
+    if (textDelta) {
+      for (const path of textDelta.changedPaths) {
+        if (!notePaths.has(path)) continue;
+        const text = texts.get(path);
+        const cached = perPath.get(path);
+        if (cached && cached.text === text) continue;
+        const textDependent = mayPeriodicDependOnText(path, settings, text);
+        if (cached && !cached.textDependent && !textDependent) {
+          cached.text = text;
+          continue;
+        }
+        const found = periodOf(path, settings, text, recognition);
+        perPath.set(path, { text, textDependent, found });
+        if (!samePeriodDate(cached?.found, found)) dirty = true;
       }
-      const found = periodOf(file.path, settings, text, recognition);
-      perPath.set(file.path, { text, textDependent, found });
-      if (!samePeriodDate(cached?.found, found)) dirty = true;
-    }
-    if (seen) {
-      for (const [path, cached] of perPath) {
-        if (!seen.has(path)) {
-          perPath.delete(path);
-          if (cached.found !== undefined) dirty = true;
+      for (const path of textDelta.removedPaths) {
+        if (!notePaths.has(path)) continue;
+        const cached = perPath.get(path);
+        if (!cached || cached.text === undefined) continue;
+        if (!cached.textDependent) {
+          cached.text = undefined;
+          continue;
+        }
+        const found = periodOf(path, settings, undefined, recognition);
+        perPath.set(path, { text: undefined, textDependent: false, found });
+        if (!samePeriodDate(cached.found, found)) dirty = true;
+      }
+    } else {
+      const seen = filesChanged && !fullReset ? new Set<string>() : undefined;
+      if (filesChanged || fullReset) notePaths.clear();
+      for (const file of files) {
+        if (file.kind !== 'note') continue;
+        if (filesChanged || fullReset) notePaths.add(file.path);
+        seen?.add(file.path);
+        const text = texts.get(file.path);
+        const cached = perPath.get(file.path);
+        if (cached && cached.text === text) continue;
+        const textDependent = mayPeriodicDependOnText(file.path, settings, text);
+        // Skip Phase B re-scan when prior result was already computed from path and neither old nor new text
+        // carries periodic frontmatter (`period`/`type`/`date`) or sits inside a configured periodic folder.
+        if (cached && !cached.textDependent && !textDependent) {
+          cached.text = text;
+          continue;
+        }
+        const found = periodOf(file.path, settings, text, recognition);
+        perPath.set(file.path, { text, textDependent, found });
+        if (!samePeriodDate(cached?.found, found)) dirty = true;
+      }
+      if (seen) {
+        for (const [path, cached] of perPath) {
+          if (!seen.has(path)) {
+            perPath.delete(path);
+            if (cached.found !== undefined) dirty = true;
+          }
         }
       }
     }
@@ -131,6 +217,7 @@ export function createPeriodicCatalog() {
 /** Incremental rated-media shelves index: O(Δ) on file/note updates and O(1) short-circuit on non-media edits. */
 export function createMediaIndex() {
   let prevFiles: readonly VaultFile[] | undefined;
+  let prevTexts: ReadonlyMap<string, string> | undefined;
   let prevEnabled: boolean | undefined;
   let prevResolve: ((target: string, from: string) => VaultFile | undefined) | undefined;
   let prevImages = new Set<string>();
@@ -147,6 +234,7 @@ export function createMediaIndex() {
       if (prevEnabled !== false) {
         prevEnabled = false;
         prevFiles = undefined;
+        prevTexts = undefined;
         prevImages.clear();
         perPath.clear();
         current = [];
@@ -180,30 +268,50 @@ export function createMediaIndex() {
       prevResolve = resolve;
     }
     const activeResolve = prevResolve ?? linkResolver(files);
+    const textDelta = !fullReset ? getTextMapDelta(prevTexts, texts) : null;
+    prevTexts = texts;
 
     let dirty = fullReset;
-    for (const [path, cached] of perPath) {
-      if (!texts.has(path)) {
+    if (textDelta && !imagesChanged) {
+      for (const path of textDelta.removedPaths) {
+        const cached = perPath.get(path);
+        if (!cached) continue;
         perPath.delete(path);
         if (cached.item !== undefined) dirty = true;
       }
-    }
-    if (imagesChanged) {
-      for (const [path, cached] of perPath) {
-        if (cached.item === undefined) continue;
+      for (const path of textDelta.changedPaths) {
         const text = texts.get(path);
         if (text === undefined) continue;
+        const cached = perPath.get(path);
+        if (cached && cached.text === text) continue;
         const item = readMediaItem(path, text, activeResolve);
         perPath.set(path, { text, item });
-        if (item?.cover !== cached.item.cover || item?.rating !== cached.item.rating) dirty = true;
+        if (cached?.item !== undefined || item !== undefined) dirty = true;
       }
-    }
-    for (const [path, text] of texts) {
-      const cached = perPath.get(path);
-      if (cached && cached.text === text) continue;
-      const item = readMediaItem(path, text, activeResolve);
-      perPath.set(path, { text, item });
-      if (cached?.item !== undefined || item !== undefined) dirty = true;
+    } else {
+      for (const [path, cached] of perPath) {
+        if (!texts.has(path)) {
+          perPath.delete(path);
+          if (cached.item !== undefined) dirty = true;
+        }
+      }
+      if (imagesChanged) {
+        for (const [path, cached] of perPath) {
+          if (cached.item === undefined) continue;
+          const text = texts.get(path);
+          if (text === undefined) continue;
+          const item = readMediaItem(path, text, activeResolve);
+          perPath.set(path, { text, item });
+          if (item?.cover !== cached.item.cover || item?.rating !== cached.item.rating) dirty = true;
+        }
+      }
+      for (const [path, text] of texts) {
+        const cached = perPath.get(path);
+        if (cached && cached.text === text) continue;
+        const item = readMediaItem(path, text, activeResolve);
+        perPath.set(path, { text, item });
+        if (cached?.item !== undefined || item !== undefined) dirty = true;
+      }
     }
 
     if (dirty) {
@@ -218,6 +326,7 @@ export function createMediaIndex() {
 /** Incremental Library index: only inspects paths under Rating/* and re-resolves covers only when image files change. */
 export function createLibraryIndex() {
   let prevFiles: readonly VaultFile[] | undefined;
+  let prevTexts: ReadonlyMap<string, string> | undefined;
   let prevEnabled: boolean | undefined;
   let prevResolve: ((target: string, from: string) => VaultFile | undefined) | undefined;
   let prevImages = new Set<string>();
@@ -234,6 +343,7 @@ export function createLibraryIndex() {
       if (prevEnabled !== false) {
         prevEnabled = false;
         prevFiles = undefined;
+        prevTexts = undefined;
         prevImages.clear();
         perPath.clear();
         current = new Map<MediaKind, MediaEntry[]>(KINDS.map((spec) => [spec.kind, []]));
@@ -267,30 +377,51 @@ export function createLibraryIndex() {
       prevResolve = resolve;
     }
     const activeResolve = prevResolve ?? linkResolver(files);
+    const textDelta = !fullReset ? getTextMapDelta(prevTexts, texts) : null;
+    prevTexts = texts;
 
     let dirty = fullReset;
-    for (const [path, cached] of perPath) {
-      if (!texts.has(path)) {
+    if (textDelta && !imagesChanged) {
+      for (const path of textDelta.removedPaths) {
+        const cached = perPath.get(path);
+        if (!cached) continue;
         perPath.delete(path);
         if (cached.entry !== undefined) dirty = true;
       }
-    }
-    if (imagesChanged) {
-      for (const [path, cached] of perPath) {
+      for (const path of textDelta.changedPaths) {
+        if (!kindOfPath(path)) continue;
         const text = texts.get(path);
         if (text === undefined) continue;
+        const cached = perPath.get(path);
+        if (cached && cached.text === text) continue;
         const entry = readEntry(path, text, activeResolve);
         perPath.set(path, { text, entry });
-        if (entry?.cover !== cached.entry?.cover) dirty = true;
+        if (cached?.entry !== undefined || entry !== undefined) dirty = true;
       }
-    }
-    for (const [path, text] of texts) {
-      if (!kindOfPath(path)) continue;
-      const cached = perPath.get(path);
-      if (cached && cached.text === text) continue;
-      const entry = readEntry(path, text, activeResolve);
-      perPath.set(path, { text, entry });
-      if (cached?.entry !== undefined || entry !== undefined) dirty = true;
+    } else {
+      for (const [path, cached] of perPath) {
+        if (!texts.has(path)) {
+          perPath.delete(path);
+          if (cached.entry !== undefined) dirty = true;
+        }
+      }
+      if (imagesChanged) {
+        for (const [path, cached] of perPath) {
+          const text = texts.get(path);
+          if (text === undefined) continue;
+          const entry = readEntry(path, text, activeResolve);
+          perPath.set(path, { text, entry });
+          if (entry?.cover !== cached.entry?.cover) dirty = true;
+        }
+      }
+      for (const [path, text] of texts) {
+        if (!kindOfPath(path)) continue;
+        const cached = perPath.get(path);
+        if (cached && cached.text === text) continue;
+        const entry = readEntry(path, text, activeResolve);
+        perPath.set(path, { text, entry });
+        if (cached?.entry !== undefined || entry !== undefined) dirty = true;
+      }
     }
 
     if (dirty) {
@@ -307,6 +438,7 @@ const HABIT_TYPE_LINE = /^type:\s*['"]?habit['"]?\s*(?:#.*)?$/m;
 /** Incremental habit definition catalog: keeps identity stable whenever no habit note changed. */
 export function createHabitCatalogIndex() {
   let prevEnabled: boolean | undefined;
+  let prevTexts: ReadonlyMap<string, string> | undefined;
   const perPath = new Map<string, { text: string; habit?: Habit; problem?: HabitProblem }>();
   let current: { habits: Habit[]; problems: HabitProblem[] } = { habits: [], problems: [] };
 
@@ -314,31 +446,58 @@ export function createHabitCatalogIndex() {
     if (!enabled) {
       if (prevEnabled !== false) {
         prevEnabled = false;
+        prevTexts = undefined;
         perPath.clear();
         current = { habits: [], problems: [] };
       }
       return current;
     }
-    let dirty = prevEnabled !== true;
+    const fullReset = prevEnabled !== true;
+    let dirty = fullReset;
     prevEnabled = true;
+    const textDelta = !fullReset ? getTextMapDelta(prevTexts, texts) : null;
+    prevTexts = texts;
 
-    for (const [path, cached] of perPath) {
-      if (!texts.has(path)) {
+    if (textDelta) {
+      for (const path of textDelta.removedPaths) {
+        const cached = perPath.get(path);
+        if (!cached) continue;
         perPath.delete(path);
         if (cached.habit || cached.problem) dirty = true;
       }
-    }
-    for (const [path, text] of texts) {
-      const cached = perPath.get(path);
-      if (cached && cached.text === text) continue;
-      let habit: Habit | undefined;
-      let problem: HabitProblem | undefined;
-      if (HABIT_TYPE_LINE.test(text)) {
-        try { habit = readHabit(path, text); }
-        catch (err) { problem = { path, source: text, message: (err as Error).message }; }
+      for (const path of textDelta.changedPaths) {
+        const text = texts.get(path);
+        if (text === undefined) continue;
+        const cached = perPath.get(path);
+        if (cached && cached.text === text) continue;
+        let habit: Habit | undefined;
+        let problem: HabitProblem | undefined;
+        if (HABIT_TYPE_LINE.test(text)) {
+          try { habit = readHabit(path, text); }
+          catch (err) { problem = { path, source: text, message: (err as Error).message }; }
+        }
+        perPath.set(path, { text, habit, problem });
+        if (cached?.habit || cached?.problem || habit || problem) dirty = true;
       }
-      perPath.set(path, { text, habit, problem });
-      if (cached?.habit || cached?.problem || habit || problem) dirty = true;
+    } else {
+      for (const [path, cached] of perPath) {
+        if (!texts.has(path)) {
+          perPath.delete(path);
+          if (cached.habit || cached.problem) dirty = true;
+        }
+      }
+      for (const [path, text] of texts) {
+        const cached = perPath.get(path);
+        if (cached && cached.text === text) continue;
+        let habit: Habit | undefined;
+        let problem: HabitProblem | undefined;
+        if (HABIT_TYPE_LINE.test(text)) {
+          try { habit = readHabit(path, text); }
+          catch (err) { problem = { path, source: text, message: (err as Error).message }; }
+        }
+        perPath.set(path, { text, habit, problem });
+        if (cached?.habit || cached?.problem || habit || problem) dirty = true;
+      }
     }
 
     if (dirty) {
