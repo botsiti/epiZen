@@ -64,6 +64,7 @@ export interface NavigatorNoteItem {
   coverPath?: string;
   coverModified?: number;
   pinned: boolean;
+  isDailyNote?: boolean;
   searchableText: string;
 }
 

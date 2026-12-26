@@ -1,8 +1,18 @@
 import type { NoteNavMeta, VaultFile } from '../api';
-import { calendarMoment, systemCalendarZone } from '../calendarZone';
+import { systemCalendarZone } from '../calendarZone';
 import { addDays, day, formatDate, startOfMonth, startOfWeek } from '../dates';
+import { kindOfPath } from '../library';
 import { linkResolver, noteFolder, noteTitle } from '../links';
+import {
+  isoDayInZone,
+  noonUtcOfIsoDay,
+  resolveCreationFromNavMeta,
+  type ResolveCreationOptions,
+} from '../noteCreation';
+import type { Period } from '../periodic';
 import type { NavigatorNoteItem, NavigatorScope } from './types';
+
+export { isoDayInZone };
 
 export type DateFieldMode = 'any' | 'created' | 'modified';
 
@@ -48,50 +58,24 @@ export interface ParsedNavigatorQuery {
   flags: FlagClause[];
 }
 
-export function isoDayInZone(epochMs: number, zone: string): string {
-  if (!Number.isFinite(epochMs) || epochMs <= 0) return '';
-  if (zone === 'UTC' || zone === 'Etc/UTC') {
-    return new Date(epochMs).toISOString().slice(0, 10);
-  }
-  return calendarMoment(epochMs, zone).toPlainDate().toString();
-}
-
-function noonUtcOfIsoDay(iso: string): number {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-  if (!m) return 0;
-  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
-}
-
 /**
- * Canonical creation-date contract matching `dailyActivity.ts` + older-`mtime` rescue:
- * 1. Frontmatter `createdAt`/`created_at`/`created`/`addedAt` & non-periodic `date` (epoch ms or civil day)
- * 2. Older-`mtime` rescue when `file.modified < file.created` (e.g. `cp -p` / `rsync` / clone)
- * 3. Filesystem birth time `file.created`
- * 4. Filesystem `file.modified` fallback
+ * Canonical creation-date contract shared with `DayCreationsIndex` via `noteCreation.ts`:
+ * 1. Explicit frontmatter (`createdAt`, `created_at`, `created`, `creation_date`, `date_created`)
+ * 2. Library `addedAt` (when `isLibrary`) or non-periodic & non-library `date`
+ * 3. Older-`mtime` rescue (`file.modified < file.created - 2000`)
+ * 4. Filesystem birth time `file.created` (pre-1970 finite epoch safe)
+ * 5. Filesystem `file.modified` fallback
  */
 export function resolveNoteCreation(
   file: Pick<VaultFile, 'created' | 'modified'>,
-  meta: Pick<NoteNavMeta, 'fmCreatedMs' | 'fmCreatedDay'> | undefined,
+  meta: Partial<Pick<NoteNavMeta, 'fmCreatedMs' | 'fmCreatedDay' | 'props'>> | undefined,
   zone: string,
+  options?: ResolveCreationOptions,
 ): { ms: number; day: string } {
-  if (meta?.fmCreatedMs !== undefined && Number.isFinite(meta.fmCreatedMs)) {
-    return { ms: meta.fmCreatedMs, day: isoDayInZone(meta.fmCreatedMs, zone) };
-  }
-  if (meta?.fmCreatedDay) {
-    return { ms: noonUtcOfIsoDay(meta.fmCreatedDay), day: meta.fmCreatedDay };
-  }
-  const hasCreated = file.created !== undefined && Number.isFinite(file.created) && file.created > 0;
-  const hasModified = file.modified !== undefined && Number.isFinite(file.modified) && file.modified > 0;
-  if (hasCreated && hasModified && file.modified! < file.created!) {
-    return { ms: file.modified!, day: isoDayInZone(file.modified!, zone) };
-  }
-  if (hasCreated) {
-    return { ms: file.created!, day: isoDayInZone(file.created!, zone) };
-  }
-  if (hasModified) {
-    return { ms: file.modified!, day: isoDayInZone(file.modified!, zone) };
-  }
-  return { ms: 0, day: '' };
+  const fact = resolveCreationFromNavMeta(file, meta, zone, options);
+  if (!fact) return { ms: Number.NEGATIVE_INFINITY, day: '' };
+  const ms = fact.timestamp !== undefined ? fact.timestamp : noonUtcOfIsoDay(fact.dayIso);
+  return { ms, day: fact.dayIso };
 }
 
 export interface ProjectNavigatorOptions {
@@ -100,6 +84,9 @@ export interface ProjectNavigatorOptions {
   pinnedNotes?: ReadonlySet<string>;
   timeZone?: string;
   hiddenRoots?: ReadonlySet<string>;
+  periodicByPath?: ReadonlyMap<string, { period: Period; date: Date }>;
+  libraryEnabled?: boolean;
+  isExcluded?: (path: string) => boolean;
 }
 
 /** Projects vault files + `NoteNavMeta` summaries into pre-normalized Navigator items for fast filtering & sorting. */
@@ -113,6 +100,9 @@ export function projectNavigatorItems(
   const fmTagsOnly = options.frontmatterTagsOnly === true;
   const pinnedSet = options.pinnedNotes;
   const hiddenRoots = options.hiddenRoots;
+  const periodicByPath = options.periodicByPath;
+  const libraryEnabled = options.libraryEnabled !== false;
+  const isExcluded = options.isExcluded;
 
   const fileByPath = new Map<string, VaultFile>();
   for (let i = 0; i < files.length; i += 1) {
@@ -125,6 +115,7 @@ export function projectNavigatorItems(
   for (let i = 0; i < files.length; i += 1) {
     const file = files[i]!;
     if (file.kind !== 'note') continue;
+    if (isExcluded?.(file.path)) continue;
     const folder = noteFolder(file.path);
     if (hiddenRoots && folder) {
       const top = folder.includes('/') ? folder.slice(0, folder.indexOf('/')) : folder;
@@ -155,15 +146,23 @@ export function projectNavigatorItems(
       }
     }
 
-    const created = resolveNoteCreation(file, meta, zone);
-    const modifiedMs = file.modified ?? meta.modified ?? 0;
-    const modifiedDay = modifiedMs > 0 ? isoDayInZone(modifiedMs, zone) : created.day;
+    const periodicInfo = periodicByPath?.get(file.path);
+    const isPeriodic = Boolean(periodicInfo);
+    const isDailyNote = periodicInfo?.period === 'day';
+    const isLibrary = libraryEnabled && Boolean(kindOfPath(file.path));
+    const created = resolveNoteCreation(file, meta, zone, { isPeriodic, isLibrary });
+    const rawModified = file.modified ?? (meta.modified !== 0 ? meta.modified : undefined);
+    const modifiedMs =
+      rawModified !== undefined && Number.isFinite(rawModified)
+        ? rawModified
+        : Number.NEGATIVE_INFINITY;
+    const modifiedDay = Number.isFinite(modifiedMs) ? isoDayInZone(modifiedMs, zone) : created.day;
 
     let coverPath: string | undefined;
     let coverModified: number | undefined;
     if (meta.rawCover) {
       const resolved = resolve(meta.rawCover, file.path);
-      if (resolved && resolved.kind === 'image') {
+      if (resolved && resolved.kind === 'image' && !isExcluded?.(resolved.path)) {
         coverPath = resolved.path;
         coverModified = fileByPath.get(resolved.path)?.modified;
       }
@@ -188,6 +187,7 @@ export function projectNavigatorItems(
       coverPath,
       coverModified,
       pinned: Boolean(pinnedSet?.has(file.path)),
+      ...(isDailyNote ? { isDailyNote: true } : {}),
       searchableText,
     });
   }
@@ -484,9 +484,12 @@ function matchesProp(propsLower: readonly [string, string][], clause: PropClause
 
 function matchesDate(item: NavigatorNoteItem, clause: DateRangeClause): boolean {
   const inRange = (iso: string) => Boolean(iso) && iso >= clause.fromIso && iso <= clause.toIso;
-  if (clause.field === 'created') return inRange(item.createdDay);
+  if (clause.field === 'created') {
+    if (item.isDailyNote) return false;
+    return inRange(item.createdDay);
+  }
   if (clause.field === 'modified') return inRange(item.modifiedDay);
-  return inRange(item.createdDay) || inRange(item.modifiedDay);
+  return (!item.isDailyNote && inRange(item.createdDay)) || inRange(item.modifiedDay);
 }
 
 function matchesQuery(item: NavigatorNoteItem, query: ParsedNavigatorQuery): boolean {

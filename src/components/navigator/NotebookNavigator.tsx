@@ -29,6 +29,7 @@ import type {
   SidebarMode,
 } from '../../lib/navigator/types';
 import { ScrollIntentQueue } from '../../lib/navigator/virtualWindow';
+import type { Period } from '../../lib/periodic';
 import type { PluginSettings } from '../../lib/plugins';
 import type { View } from '../../lib/tabs';
 import { PreferenceIcon } from '../settings/icons';
@@ -62,6 +63,8 @@ export interface NotebookNavigatorProps {
   recentFiles: readonly string[];
   todayIso: string;
   timeZone?: string;
+  periodicByPath?: ReadonlyMap<string, { period: Period; date: Date }>;
+  isExcluded?: (path: string) => boolean;
   selected?: string;
   revealedFile?: string;
   currentView?: View['kind'];
@@ -108,6 +111,8 @@ export const NotebookNavigator = memo(function NotebookNavigator({
   recentFiles,
   todayIso,
   timeZone,
+  periodicByPath,
+  isExcluded,
   selected,
   revealedFile,
   currentView,
@@ -200,6 +205,7 @@ export const NotebookNavigator = memo(function NotebookNavigator({
     return () => clearTimeout(handle);
   }, [drag.over, onChangePrefs, prefs]);
 
+  const libraryEnabled = plugins?.library !== false;
   const allItems = useMemo(
     () =>
       projectNavigatorItems(files, navMeta, {
@@ -208,13 +214,16 @@ export const NotebookNavigator = memo(function NotebookNavigator({
         pinnedNotes: pinnedSet,
         timeZone,
         hiddenRoots,
+        periodicByPath,
+        libraryEnabled,
+        isExcluded,
       }),
-    [files, navMeta, prefs.preferFrontmatterTitle, prefs.frontmatterTagsOnly, pinnedSet, timeZone, hiddenRoots],
+    [files, navMeta, prefs.preferFrontmatterTitle, prefs.frontmatterTagsOnly, pinnedSet, timeZone, hiddenRoots, periodicByPath, libraryEnabled, isExcluded],
   );
 
   const folderCountData = useMemo(
-    () => buildFolderCountTree(files, folders, hiddenRoots),
-    [files, folders, hiddenRoots],
+    () => buildFolderCountTree(files, folders, hiddenRoots, isExcluded),
+    [files, folders, hiddenRoots, isExcluded],
   );
   const tagTree = useMemo(() => buildTagTree(allItems), [allItems]);
 

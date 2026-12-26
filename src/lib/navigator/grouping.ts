@@ -33,16 +33,16 @@ export function sortNavigatorItems(
     let diff = 0;
     switch (sort) {
       case 'modified-desc':
-        diff = b.modifiedMs - a.modifiedMs;
+        diff = b.modifiedMs === a.modifiedMs ? 0 : b.modifiedMs < a.modifiedMs ? -1 : 1;
         break;
       case 'modified-asc':
-        diff = a.modifiedMs - b.modifiedMs;
+        diff = a.modifiedMs === b.modifiedMs ? 0 : a.modifiedMs < b.modifiedMs ? -1 : 1;
         break;
       case 'created-desc':
-        diff = b.createdMs - a.createdMs;
+        diff = b.createdMs === a.createdMs ? 0 : b.createdMs < a.createdMs ? -1 : 1;
         break;
       case 'created-asc':
-        diff = a.createdMs - b.createdMs;
+        diff = a.createdMs === b.createdMs ? 0 : a.createdMs < b.createdMs ? -1 : 1;
         break;
       case 'title-asc':
         diff = naturalTitleOrder.compare(a.displayTitle, b.displayTitle);
@@ -264,7 +264,7 @@ export function formatCardDate(
   if (itemNum === undefined || todayNum === undefined) return '';
   const diff = todayNum - itemNum;
   if (diff === 0) {
-    if (epochMs > 0) {
+    if (Number.isFinite(epochMs)) {
       const zone = timeZone ?? systemCalendarZone();
       const moment = calendarMoment(epochMs, zone);
       return `${String(moment.hour).padStart(2, '0')}:${String(moment.minute).padStart(2, '0')}`;

@@ -86,6 +86,7 @@ export function buildFolderCountTree(
   files: readonly VaultFile[],
   folders: readonly string[] = [],
   hiddenRoots?: ReadonlySet<string>,
+  isExcluded?: (path: string) => boolean,
 ): { allCount: number; rootDirectCount: number; nodes: FolderTreeNode[] } {
   const roots = new Map<string, MutableFolderNode>();
   let allCount = 0;
@@ -126,6 +127,7 @@ export function buildFolderCountTree(
   for (let i = 0; i < files.length; i += 1) {
     const file = files[i]!;
     if (file.kind !== 'note') continue;
+    if (isExcluded?.(file.path)) continue;
     const folder = noteFolder(file.path);
     if (isHiddenPath(folder)) continue;
     allCount += 1;

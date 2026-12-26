@@ -11,6 +11,7 @@ import type { NavigatorPreferences, SidebarMode } from '../lib/navigator/types';
 import type { TreeNode } from '../lib/tree';
 import { noteTitle } from '../lib/links';
 import { openClicks } from './workspace/clicks';
+import type { Period } from '../lib/periodic';
 import type { PluginSettings } from '../lib/plugins';
 import { FileMenu, type FileMenuAction } from './workspace/FileMenu';
 import { InlineFolder } from './workspace/InlineFolder';
@@ -25,7 +26,7 @@ export interface SidebarCommands {
   newFolder: () => void;
   focusFiles: (selected?: boolean) => void;
   focusNavigatorFilter?: () => void;
-  filterNavigatorByDate?: (dayIso: string) => void;
+  filterNavigatorByDate?: (dayIso: string) => boolean;
   revealInNavigator?: (path: string) => void;
 }
 
@@ -36,6 +37,8 @@ export interface SidebarNavigatorProps {
   recentFiles: readonly string[];
   todayIso: string;
   timeZone?: string;
+  periodicByPath?: ReadonlyMap<string, { period: Period; date: Date }>;
+  isExcluded?: (path: string) => boolean;
   prefs: NavigatorPreferences;
   effectiveMode: SidebarMode;
   onChangePrefs: (next: NavigatorPreferences) => void;
@@ -228,7 +231,11 @@ export const Sidebar = memo(function Sidebar(props: Props) {
       target?.scrollIntoView?.({ block: 'nearest' });
     },
     focusNavigatorFilter: () => navHandle.current?.focusFilter(),
-    filterNavigatorByDate: (dayIso: string) => navHandle.current?.filterByDate(dayIso),
+    filterNavigatorByDate: (dayIso: string) => {
+      if (!navHandle.current) return false;
+      navHandle.current.filterByDate(dayIso);
+      return true;
+    },
     revealInNavigator: (path: string) => navHandle.current?.revealNote(path),
   }), [flatRows, navActive, selected, virtualized, scrollTreeIndexIntoView]);
 
@@ -378,6 +385,8 @@ export const Sidebar = memo(function Sidebar(props: Props) {
         recentFiles={nav.recentFiles}
         todayIso={nav.todayIso}
         timeZone={nav.timeZone}
+        periodicByPath={nav.periodicByPath}
+        isExcluded={nav.isExcluded}
         selected={selected}
         revealedFile={revealedFile}
         currentView={props.currentView}
