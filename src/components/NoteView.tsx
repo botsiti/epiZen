@@ -30,7 +30,7 @@ import { isDiskConflict, serializeByPath, trackSave, whenPathSaved, whenSaved } 
 import type { EditorPreferences } from '../lib/editorPreferences';
 import { NoteViewToggle } from './editor/NoteViewToggle';
 import { SynthesisTrigger } from './editor/SynthesisIcon';
-import { useNoteEditorSession, type PendingEditorHandoff } from './editor/useNoteEditorSession';
+import { useExternalPreviewRevision, useNoteEditorSession, type PendingEditorHandoff } from './editor/useNoteEditorSession';
 import type { SearchLocation } from '../lib/fileSearch';
 import { Editor, type EditorHandle } from './Editor';
 
@@ -727,6 +727,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
     [path, vaultRoot, separator, files, texts, onExternalNoteUpdated],
   );
 
+  const externalPreviewRevision = useExternalPreviewRevision(path, files, headings, texts);
   const folder = noteFolder(path);
   const label = { idle: '', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];
   return (
@@ -772,7 +773,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
       {separator ? (
         <Editor path={path} editorRef={editorRef} onViewReady={setView} formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
           initial={initialText} searchLocation={searchLocation} scrollToHeading={scrollToHeading} lineSeparator={separator} onDirty={markDirty}
-          linkTargets={linkTargets} headingsFor={headingsFor} blockSource={blockSource} resolvePreviewLink={resolvePreviewLink} resolvePreviewAsset={resolvePreviewAsset} previewRevision={texts ?? headings} />
+          linkTargets={linkTargets} headingsFor={headingsFor} blockSource={blockSource} resolvePreviewLink={resolvePreviewLink} resolvePreviewAsset={resolvePreviewAsset} previewRevision={externalPreviewRevision} />
       ) : (
         <p className="note-warning" data-testid="mixed-line-endings">
           This note mixes line endings, so Epizen won't edit it: saving would change lines you didn't touch.

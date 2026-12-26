@@ -24,12 +24,14 @@ import {
   richBlockRefreshEffect,
 } from './richBlocks';
 import {
-  computeActiveBlockKey,
+  computeActiveBlocks,
+  findOverlappingBlockRange,
   initialCaretUntouchedField,
   isPosInSpans,
   isRangeActive,
   isResolvedLinkNode,
   livePreviewRefreshEffect,
+  mergeSpans,
   normalizeLinkRefLabel,
   noteMarkdown,
   overlapsAnySpan,
@@ -876,36 +878,112 @@ function buildMermaidDecorations(state: EditorState): DecorationSet {
   return Decoration.set(marks, true);
 }
 
+function patchMermaidDecorations(
+  prevDecos: DecorationSet,
+  state: EditorState,
+  touchedSpans: readonly Span[],
+): DecorationSet {
+  const index = state.field(previewIndexField, false);
+  if (!index) return Decoration.none;
+  if (touchedSpans.length === 0) return prevDecos;
+  const merged = mergeSpans(touchedSpans);
+  const docLen = state.doc.length;
+  let decos = prevDecos;
+
+  for (const span of merged) {
+    const sFrom = Math.max(0, Math.min(docLen, span.from));
+    const sTo = Math.max(sFrom, Math.min(docLen, span.to));
+    let hasOld = false;
+    decos.between(sFrom, sTo, () => {
+      hasOld = true;
+      return false;
+    });
+    const range = findOverlappingBlockRange(index.blocks, sFrom, sTo);
+    const add: Range<Decoration>[] = [];
+    for (let i = range.start; i < range.end; i += 1) {
+      const block = index.blocks[i]!;
+      if (block.kind !== 'mermaid') continue;
+      if (isRangeActive(state, block.from, block.to)) continue;
+      add.push(
+        Decoration.replace({
+          widget: new MermaidPreviewWidget(block.source),
+          block: true,
+        }).range(block.from, block.to),
+      );
+    }
+    if (!hasOld && add.length === 0) continue;
+    decos = decos.update({
+      filter: (from, to) => to < sFrom || from > sTo,
+      filterFrom: sFrom,
+      filterTo: sTo,
+      add,
+      sort: true,
+    });
+  }
+  return decos;
+}
+
 const isMermaidKind = (kind: OwnedBlock['kind']) => kind === 'mermaid';
 
 interface MermaidFieldState {
   decorations: DecorationSet;
   activeKey: string;
+  activeSpans: readonly Span[];
 }
 
 const mermaidPreviewField = StateField.define<MermaidFieldState>({
   create(state) {
     const index = state.field(previewIndexField, false);
+    const active = index ? computeActiveBlocks(state, index, isMermaidKind) : { key: '', spans: [] };
     return {
       decorations: buildMermaidDecorations(state),
-      activeKey: index ? computeActiveBlockKey(state, index, isMermaidKind) : '',
+      activeKey: active.key,
+      activeSpans: active.spans,
     };
   },
   update(value, tr) {
     if (tr.state.field(imeComposingField, false)) {
-      return { decorations: value.decorations.map(tr.changes), activeKey: value.activeKey };
+      return {
+        decorations: value.decorations.map(tr.changes),
+        activeKey: value.activeKey,
+        activeSpans: value.activeSpans.map((s) => ({
+          from: tr.changes.mapPos(s.from, 1),
+          to: tr.changes.mapPos(s.to, -1),
+        })),
+      };
     }
     const index = tr.state.field(previewIndexField, false);
     const indexChanged = tr.startState.field(previewIndexField, false) !== index;
     const imeSettled = tr.startState.field(imeComposingField, false) && !tr.state.field(imeComposingField, false);
-    const nextActiveKey = index ? computeActiveBlockKey(tr.state, index, isMermaidKind) : '';
-    if (tr.docChanged || indexChanged || imeSettled || nextActiveKey !== value.activeKey) {
+    const nextActive = index ? computeActiveBlocks(tr.state, index, isMermaidKind) : { key: '', spans: [] };
+    const activeChanged = nextActive.key !== value.activeKey;
+    if (!tr.docChanged && !indexChanged && !imeSettled && !activeChanged) return value;
+
+    if (imeSettled || !index || (indexChanged && index.lastDirtyWindow === null)) {
       return {
         decorations: buildMermaidDecorations(tr.state),
-        activeKey: nextActiveKey,
+        activeKey: nextActive.key,
+        activeSpans: nextActive.spans,
       };
     }
-    return value;
+
+    const mapped = tr.docChanged ? value.decorations.map(tr.changes) : value.decorations;
+    const touched: Span[] = [];
+    if (indexChanged && index.lastDirtyWindow) touched.push(index.lastDirtyWindow);
+    if (activeChanged) {
+      for (const s of value.activeSpans) {
+        touched.push({
+          from: tr.docChanged ? tr.changes.mapPos(s.from, 1) : s.from,
+          to: tr.docChanged ? tr.changes.mapPos(s.to, -1) : s.to,
+        });
+      }
+      for (const s of nextActive.spans) touched.push(s);
+    }
+    return {
+      decorations: patchMermaidDecorations(mapped, tr.state, touched),
+      activeKey: nextActive.key,
+      activeSpans: nextActive.spans,
+    };
   },
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });

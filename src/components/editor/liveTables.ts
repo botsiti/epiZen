@@ -19,7 +19,16 @@ import {
 } from '../../lib/gfmTables';
 import { highlightInk, studyTag } from '../../lib/highlights';
 import { splitWikilinkAlias } from '../../lib/wikilinkSyntax';
-import { livePreviewRefreshEffect, previewConfigFacet, previewIndexField, type LivePreviewLinkResolver } from './previewIndex';
+import {
+  findOwnedBlockAt,
+  findOverlappingTableRange,
+  livePreviewRefreshEffect,
+  mergeSpans,
+  previewConfigFacet,
+  previewIndexField,
+  type LivePreviewLinkResolver,
+  type Span,
+} from './previewIndex';
 import './liveTables.css';
 
 export interface TableCellFocus {
@@ -314,8 +323,9 @@ class TableController {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        const { from } = this.liveRange();
         const { table: next, focusCol } = insertTableColumn(this.table, this.table.headers.length - 1, 'right');
-        this.commitTable(next, { from: this.table.from, row: 0, col: focusCol });
+        this.commitTable(next, { from, row: 0, col: focusCol });
       });
       this.addColBtn = btn;
       this.root.appendChild(btn);
@@ -331,9 +341,10 @@ class TableController {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        const { from } = this.liveRange();
         const lastRow = this.table.rows.length;
         const { table: next, focusRow } = insertTableRow(this.table, lastRow, 'below');
-        this.commitTable(next, { from: this.table.from, row: focusRow, col: 0 });
+        this.commitTable(next, { from, row: focusRow, col: 0 });
       });
       this.addRowBtn = btn;
       this.root.appendChild(btn);
@@ -582,8 +593,9 @@ class TableController {
           this.activateCell(active.row + 1, 0, 'end');
         } else {
           // Tab on the final cell appends a new empty body row and focuses its first cell.
+          const { from } = this.liveRange();
           const { table: next, focusRow } = insertTableRow(this.table, active.row, 'below');
-          this.commitTable(next, { from: this.table.from, row: focusRow, col: 0 });
+          this.commitTable(next, { from, row: focusRow, col: 0 });
         }
       }
       return;
@@ -610,8 +622,9 @@ class TableController {
         // Double-Enter on an empty trailing body row exits the table cleanly.
         this.exitTable('after');
       } else {
+        const { from } = this.liveRange();
         const { table: next, focusRow } = insertTableRow(this.table, active.row, 'below');
-        this.commitTable(next, { from: this.table.from, row: focusRow, col: active.col });
+        this.commitTable(next, { from, row: focusRow, col: active.col });
       }
       return;
     }
@@ -663,10 +676,26 @@ class TableController {
     }
   }
 
+  private liveRange(): { from: number; to: number } {
+    if (this.root.isConnected) {
+      try {
+        const pos = this.view.posAtDOM(this.root);
+        const index = this.view.state.field(previewIndexField, false);
+        const block = index ? findOwnedBlockAt(index.blocks, pos) : undefined;
+        if (block && block.kind === 'table') {
+          return { from: block.from, to: block.to };
+        }
+      } catch {
+        // Fall back to cached range if detached.
+      }
+    }
+    return { from: this.table.from, to: this.table.to };
+  }
+
   private commitTable(nextData: GfmTableData, nextFocus?: TableCellFocus): void {
     if (this.readOnly) return;
     const markdown = serializeGfmTable(nextData, '\n');
-    const { from, to } = this.table;
+    const { from, to } = this.liveRange();
     this.committing = true;
     try {
       this.view.dispatch({
@@ -680,7 +709,7 @@ class TableController {
   }
 
   private exitTable(direction: 'before' | 'after'): void {
-    const { from, to } = this.table;
+    const { from, to } = this.liveRange();
     this.deactivateActiveCell();
     if (direction === 'before') {
       const anchor = Math.max(0, from - 1);
@@ -772,9 +801,57 @@ function buildTableDecorations(state: EditorState, focus: SequencedFocus | null,
   return Decoration.set(marks, true);
 }
 
+function patchTableDecorations(
+  prevDecos: DecorationSet,
+  state: EditorState,
+  touchedSpans: readonly Span[],
+  focus: SequencedFocus | null,
+  revision: number,
+): DecorationSet {
+  const index = state.field(previewIndexField, false);
+  if (!index) return buildTableDecorations(state, focus, revision);
+  if (touchedSpans.length === 0) return prevDecos;
+  const readOnly = isEditorReadOnly(state);
+  const merged = mergeSpans(touchedSpans);
+  const docLen = state.doc.length;
+  let decos = prevDecos;
+
+  for (const span of merged) {
+    const sFrom = Math.max(0, Math.min(docLen, span.from));
+    const sTo = Math.max(sFrom, Math.min(docLen, span.to));
+    let hasOld = false;
+    decos.between(sFrom, sTo, () => {
+      hasOld = true;
+      return false;
+    });
+    const range = findOverlappingTableRange(index.tables, sFrom, sTo);
+    const add: Range<Decoration>[] = [];
+    for (let i = range.start; i < range.end; i += 1) {
+      const table = index.tables[i]!;
+      const matchedFocus = focus && focus.from === table.from ? focus : null;
+      add.push(
+        Decoration.replace({
+          widget: new TableWidget(table, readOnly, matchedFocus, revision),
+          block: true,
+        }).range(table.from, table.to),
+      );
+    }
+    if (!hasOld && add.length === 0) continue;
+    decos = decos.update({
+      filter: (from, to) => to < sFrom || from > sTo,
+      filterFrom: sFrom,
+      filterTo: sTo,
+      add,
+      sort: true,
+    });
+  }
+  return decos;
+}
+
 /**
  * Independent CodeMirror 6 StateField that replaces GFM pipe tables with an
  * Obsidian-style interactive dark grid editor in Live Preview mode.
+ * Uses O(log N) incremental RangeSet patching when edits occur outside table ranges.
  */
 export const tablePreviewField = StateField.define<TableFieldState>({
   create(state) {
@@ -786,6 +863,7 @@ export const tablePreviewField = StateField.define<TableFieldState>({
     };
   },
   update(value, tr) {
+    const prevFocus = value.focus;
     let focus = value.focus;
     let seq = value.seq;
     let revision = value.revision;
@@ -808,8 +886,13 @@ export const tablePreviewField = StateField.define<TableFieldState>({
     }
 
     const readOnlyChanged = isEditorReadOnly(tr.startState) !== isEditorReadOnly(tr.state);
-    const indexChanged = tr.startState.field(previewIndexField, false) !== tr.state.field(previewIndexField, false);
-    if (tr.docChanged || focusChanged || readOnlyChanged || indexChanged || refreshed) {
+    const index = tr.state.field(previewIndexField, false);
+    const indexChanged = tr.startState.field(previewIndexField, false) !== index;
+    if (!tr.docChanged && !focusChanged && !readOnlyChanged && !indexChanged && !refreshed) {
+      return value;
+    }
+
+    if (readOnlyChanged || refreshed || !index || (indexChanged && index.lastDirtyWindow === null)) {
       return {
         decorations: buildTableDecorations(tr.state, focus, revision),
         focus,
@@ -817,7 +900,25 @@ export const tablePreviewField = StateField.define<TableFieldState>({
         revision,
       };
     }
-    return value;
+
+    const mapped = tr.docChanged ? value.decorations.map(tr.changes) : value.decorations;
+    const touched: Span[] = [];
+    if (indexChanged && index.lastDirtyWindow) {
+      touched.push(index.lastDirtyWindow);
+    }
+    if (focusChanged) {
+      if (prevFocus) {
+        const pf = tr.docChanged ? tr.changes.mapPos(prevFocus.from, 1) : prevFocus.from;
+        touched.push({ from: pf, to: pf });
+      }
+      if (focus) touched.push({ from: focus.from, to: focus.from });
+    }
+    return {
+      decorations: patchTableDecorations(mapped, tr.state, touched, focus, revision),
+      focus,
+      seq,
+      revision,
+    };
   },
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
@@ -827,9 +928,22 @@ export function getTableTargetFromElement(target: EventTarget | null): TableCont
   if (!(target instanceof Element)) return null;
   const cell = target.closest<HTMLElement>('[data-table-cell="true"]');
   if (!cell) return null;
-  const tableFrom = Number(cell.dataset.tableFrom);
+  let tableFrom = Number(cell.dataset.tableFrom);
   const row = Number(cell.dataset.tableRow);
   const col = Number(cell.dataset.tableCol);
+  const cmEditor = cell.closest<HTMLElement>('.cm-editor');
+  const wrap = cell.closest<HTMLElement>('[data-testid="live-table-wrap"], .live-table-wrap');
+  const view = cmEditor ? EditorView.findFromDOM(cmEditor) : null;
+  if (view && wrap) {
+    try {
+      const pos = view.posAtDOM(wrap);
+      const index = view.state.field(previewIndexField, false);
+      const block = index ? findOwnedBlockAt(index.blocks, pos) : undefined;
+      if (block && block.kind === 'table') tableFrom = block.from;
+    } catch {
+      // Retain dataset fallback.
+    }
+  }
   if (!Number.isFinite(tableFrom) || !Number.isFinite(row) || !Number.isFinite(col)) return null;
   return { tableFrom, row, col };
 }
