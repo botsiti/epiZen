@@ -1,6 +1,7 @@
 import { useTaskColor } from '../CategoryColors';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
 import type { CalendarEvent, CalendarInfo } from '../../lib/api';
+import type { DayCreationsSnapshot } from '../../lib/dayCreations';
 import { formatDate } from '../../lib/dates';
 import { clock, formatMinutes } from '../../lib/day';
 import { calendarHourLabel, clip, dragged, drawn, lanes, snapDown, type DragEdge, type Hours } from '../../lib/schedule';
@@ -15,6 +16,8 @@ import { useEscape } from './useEscape';
 import { eventColor } from '../../lib/calendarSources';
 import { calendarMoment } from '../../lib/calendarZone';
 import type { PlansApi } from './usePlans';
+import { CalendarDayPopover } from './CalendarDayPopover';
+import { opensDayCreations, useCalendarDayHover } from './useCalendarDayHover';
 
 /** A plan on a day: its event in Calendar, and the task it is bound to, when Epizen finds it. */
 export interface GridPlan extends PlanBlock {
@@ -73,10 +76,14 @@ interface Props {
   onFocus: (date: Date, item: DayTaskRef, how: FocusHow) => void;
   onEditPlan: (plan: GridPlan) => void;
   /** A block's title: opens the day's page. */
-  onOpenDay: (date: Date) => void;
-  onOpenLinkedNote?: (path: string) => void;
+  onOpenDay: (date: Date, newTab?: boolean) => void;
+  onOpenLinkedNote?: (path: string, newTab?: boolean) => void;
   /** A day's name above its column. */
   onHead: (date: Date) => void;
+  /** Shared incremental day creations index for day header cues and hover preview card. */
+  dayCreations?: DayCreationsSnapshot;
+  /** Opens the Day Creations visual showcase for a civil date (`⌘⇧Click`, `⌥Click`, or popover action). */
+  onOpenCreations?: (dateIso: string, newTab?: boolean) => void;
 }
 
 type Popover =
@@ -102,7 +109,7 @@ const wordsOf = (plan: GridPlan) => plan.task && !plan.canTrack
 export function TimeGrid(props: Props) {
   const taskColor = useTaskColor();
   const hoursTrigger = useRef<HTMLButtonElement>(null);
-  const { rangeKey, scrollNowToken = 0, columns, hours, dayHours, early, late, onFold, onDayHours, categories, session, wide, highlight, plans, calendarFor, onPlan, onMovePlan, onDeletePlan, onFocus, onEditPlan, onOpenDay, onHead } = props;
+  const { rangeKey, scrollNowToken = 0, columns, hours, dayHours, early, late, onFold, onDayHours, categories, session, wide, highlight, plans, calendarFor, onPlan, onMovePlan, onDeletePlan, onFocus, onEditPlan, onOpenDay, onOpenLinkedNote, onHead, dayCreations, onOpenCreations } = props;
   const grid = useRef<HTMLDivElement>(null);
   const days = useRef<HTMLDivElement>(null);
   const allDay = useRef<HTMLDivElement>(null);
@@ -344,6 +351,20 @@ export function TimeGrid(props: Props) {
   const foldCounts = (edge: 'early' | 'late') =>
     columns.map((col) => col.plans.filter((plan) => (edge === 'early' ? plan.start < hours.first : plan.end > hours.last)).map((plan) => ({ key: plan.key, tone: toneOf(plan.event) })));
 
+  const hasHoverContent = useCallback(
+    (dateIso: string) => {
+      if (!dayCreations) return false;
+      const summary = dayCreations.getSummary(dateIso);
+      return Boolean(summary && (summary.total > 0 || summary.hasDailyNote));
+    },
+    [dayCreations],
+  );
+  const dayHover = useCalendarDayHover({ hasContent: hasHoverContent });
+  const hoveredCreations = useMemo(
+    () => (dayCreations && dayHover.active ? dayCreations.hydrateDayCreations(dayHover.active.dateIso) : undefined),
+    [dayCreations, dayHover.active],
+  );
+
   return (
     <div ref={grid} className={wide ? 'cal-grid is-day' : 'cal-grid'} style={{ '--cols': columns.length, '--gutter': `${GUTTER}px` } as CSSProperties} data-testid="cal-grid">
       <div ref={days} className="cal-days">
@@ -355,19 +376,36 @@ export function TimeGrid(props: Props) {
           </button> : <span />}
           {columns.map((col) => {
             const weekend = col.date.getDay() === 0 || col.date.getDay() === 6;
+            const creationSummary = dayCreations?.getSummary(col.key);
+            const creationCount = creationSummary?.total ?? 0;
+            const suppressTooltip = Boolean(dayCreations && (creationCount > 0 || creationSummary?.hasDailyNote));
             return (
               <button
                 key={col.key}
                 type="button"
-                className={`cal-day-head${col.key === todayKey ? ' is-today' : ''}${weekend ? ' is-weekend' : ''}`}
-                onClick={() => onHead(col.date)}
-                title={!wide ? 'Show this day' : props.periodicEnabled === false ? 'Show this week' : 'Open the day’s page'}
+                className={`cal-day-head${col.key === todayKey ? ' is-today' : ''}${weekend ? ' is-weekend' : ''}${creationCount > 0 ? ' has-creations' : ''}${creationCount >= 4 ? ' has-rich-creations' : ''}`}
+                onClick={(event) => {
+                  dayHover.dismiss();
+                  if (onOpenCreations && opensDayCreations(event)) {
+                    event.preventDefault();
+                    onOpenCreations(col.key, false);
+                    return;
+                  }
+                  onHead(col.date);
+                }}
+                onPointerDown={dayHover.dismiss}
+                onMouseEnter={(event) => dayHover.onDayEnter(col.key, event.currentTarget)}
+                onMouseLeave={dayHover.onDayLeave}
+                title={suppressTooltip ? undefined : !wide ? 'Show this day' : props.periodicEnabled === false ? 'Show this week' : 'Open the day’s page'}
                 data-testid="cal-day-head"
                 data-date={col.key}
               >
                 <span className="cal-weekday">{formatDate(col.date, wide ? 'dddd' : 'ddd')}</span>
                 <span className="cal-date">{col.date.getDate()}</span>
-                <span className="cal-total">{col.total ? formatMinutes(col.total) : ''}</span>
+                <span className="cal-total">
+                  {col.total ? formatMinutes(col.total) : ''}
+                  {creationCount > 0 && <span className="cal-day-creations-cue" aria-hidden="true" />}
+                </span>
               </button>
             );
           })}
@@ -557,6 +595,19 @@ export function TimeGrid(props: Props) {
 
       {dayHours.last < 24 * 60 && <Fold edge="late" open={late} from={dayHours.last} to={24 * 60} hidden={late ? [] : foldCounts('late')}
         onToggle={() => onFold('late')} onConfigure={onDayHours && ((trigger) => onDayHours('end', hoursTrigger.current ?? trigger))} />}
+      {dayHover.active && hoveredCreations && (
+        <CalendarDayPopover
+          anchor={dayHover.active}
+          placement="below"
+          hydrated={hoveredCreations}
+          onMouseEnter={dayHover.onPopoverEnter}
+          onMouseLeave={dayHover.onPopoverLeave}
+          onClose={dayHover.dismiss}
+          onOpenNote={onOpenLinkedNote}
+          onOpenDay={onOpenDay}
+          onOpenCreations={onOpenCreations}
+        />
+      )}
     </div>
   );
 }

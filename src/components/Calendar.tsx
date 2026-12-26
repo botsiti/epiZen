@@ -1,5 +1,10 @@
+import { useCallback, useMemo, useRef } from 'react';
+import type { DayCreationsSnapshot } from '../lib/dayCreations';
 import { addMonths, formatDate, isoWeek, monthGrid, sameDay, today } from '../lib/dates';
 import type { Period } from '../lib/periodic';
+import { opensInNewTab } from '../lib/tabs';
+import { CalendarDayPopover } from './calendar/CalendarDayPopover';
+import { opensDayCreations, useCalendarDayHover } from './calendar/useCalendarDayHover';
 import { openClicks } from './workspace/clicks';
 
 interface Props {
@@ -14,18 +19,52 @@ interface Props {
   onOpen: (period: Period, date: Date, newTab: boolean) => void;
   /** Opens the big calendar: the time blocks of a week or a day, and the timer. */
   onOpenCalendar: (newTab: boolean) => void;
+  /** Shared incremental day creations index for density cues and hover preview cards. */
+  dayCreations?: DayCreationsSnapshot;
+  /** Opens a specific vault note from the hover preview card. */
+  onOpenNote?: (path: string, newTab?: boolean) => void;
+  /** Opens the Day Creations visual showcase for a civil date (`⌘⇧Click`, `⌥Click`, or popover action). */
+  onOpenCreations?: (dateIso: string, newTab?: boolean) => void;
 }
 
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 
 /** A month in the sidebar. A day opens its daily note, a week number its weekly note, the month's name its monthly note. */
-export function Calendar({ month, onMonthChange, has, selected, onOpen, onOpenCalendar, calendarEnabled = true }: Props) {
+export function Calendar({
+  month,
+  onMonthChange,
+  has,
+  selected,
+  onOpen,
+  onOpenCalendar,
+  calendarEnabled = true,
+  dayCreations,
+  onOpenNote,
+  onOpenCreations,
+}: Props) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const now = today();
   const isSelected = (period: Period, date: Date) => selected?.period === period && sameDay(selected.date, date);
   const classes = (...names: (string | false)[]) => names.filter(Boolean).join(' ');
 
+  const hasHoverContent = useCallback(
+    (dateIso: string) => {
+      if (!dayCreations) return false;
+      const summary = dayCreations.getSummary(dateIso);
+      return Boolean(summary && (summary.total > 0 || summary.hasDailyNote));
+    },
+    [dayCreations],
+  );
+
+  const hover = useCalendarDayHover({ hasContent: hasHoverContent, containerRef });
+
+  const activeHydrated = useMemo(
+    () => (dayCreations && hover.active ? dayCreations.hydrateDayCreations(hover.active.dateIso) : undefined),
+    [dayCreations, hover.active],
+  );
+
   return (
-    <div className="calendar" data-testid="calendar">
+    <div ref={containerRef} className="calendar" data-testid="calendar">
       <div className="calendar-head">
         <button
           type="button"
@@ -80,31 +119,71 @@ export function Calendar({ month, onMonthChange, has, selected, onOpen, onOpenCa
                     {number}
                   </button>
                 </td>
-                {week.map((date) => (
-                  <td key={date.getTime()}>
-                    <button
-                      type="button"
-                      className={classes(
-                        'calendar-cell',
-                        date.getMonth() !== month.getMonth() && 'is-outside',
-                        sameDay(date, now) && 'is-today',
-                        has('day', date) && 'has-note',
-                        isSelected('day', date) && 'is-selected',
-                      )}
-                      {...openClicks((newTab) => onOpen('day', date, newTab))}
-                      title={formatDate(date, 'dddd, D MMMM YYYY')}
-                      data-testid="calendar-day"
-                      data-date={formatDate(date, 'YYYY-MM-DD')}
-                    >
-                      {date.getDate()}
-                    </button>
-                  </td>
-                ))}
+                {week.map((date) => {
+                  const dateIso = formatDate(date, 'YYYY-MM-DD');
+                  const summary = dayCreations?.getSummary(dateIso);
+                  const creationCount = summary?.total ?? 0;
+                  const hasNote = has('day', date);
+                  const suppressTooltip = Boolean(dayCreations && (creationCount > 0 || summary?.hasDailyNote));
+                  return (
+                    <td key={date.getTime()}>
+                      <button
+                        type="button"
+                        className={classes(
+                          'calendar-cell',
+                          date.getMonth() !== month.getMonth() && 'is-outside',
+                          sameDay(date, now) && 'is-today',
+                          hasNote && 'has-note',
+                          creationCount > 0 && 'has-creations',
+                          creationCount >= 4 && 'has-rich-creations',
+                          isSelected('day', date) && 'is-selected',
+                        )}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          hover.dismiss();
+                          if (onOpenCreations && opensDayCreations(event)) {
+                            onOpenCreations(dateIso, false);
+                            return;
+                          }
+                          onOpen('day', date, opensInNewTab(event));
+                        }}
+                        onAuxClick={(event) => {
+                          if (event.button !== 1) return;
+                          event.preventDefault();
+                          hover.dismiss();
+                          onOpen('day', date, true);
+                        }}
+                        onPointerDown={hover.dismiss}
+                        onMouseEnter={(event) => hover.onDayEnter(dateIso, event.currentTarget)}
+                        onMouseLeave={hover.onDayLeave}
+                        aria-label={formatDate(date, 'dddd, D MMMM YYYY')}
+                        title={suppressTooltip ? undefined : formatDate(date, 'dddd, D MMMM YYYY')}
+                        data-testid="calendar-day"
+                        data-date={dateIso}
+                      >
+                        {date.getDate()}
+                      </button>
+                    </td>
+                  );
+                })}
               </tr>
             );
           })}
         </tbody>
       </table>
+      {hover.active && activeHydrated && (
+        <CalendarDayPopover
+          anchor={hover.active}
+          placement="right"
+          hydrated={activeHydrated}
+          onMouseEnter={hover.onPopoverEnter}
+          onMouseLeave={hover.onPopoverLeave}
+          onClose={hover.dismiss}
+          onOpenNote={onOpenNote}
+          onOpenDay={(date, newTab) => onOpen('day', date, Boolean(newTab))}
+          onOpenCreations={onOpenCreations}
+        />
+      )}
     </div>
   );
 }
