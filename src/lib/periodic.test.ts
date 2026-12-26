@@ -8,6 +8,7 @@ import {
   builtInPeriodicText,
   periodicFeatures,
   fillTemplate,
+  periodicCatalog,
   periodicIndex,
   periodicPath,
   periodicSettings,
@@ -16,6 +17,8 @@ import {
   periodOfName,
   type PeriodicSettings,
 } from './periodic';
+import { dateInName } from './periodicNames';
+import { createPeriodicCatalog } from './vaultIndex';
 
 // The demo vault's setup, as the e2e tests seed it.
 const DEMO: PeriodicSettings = {
@@ -115,5 +118,64 @@ describe('built-in periodic notes and optional features', () => {
   it('defaults malformed or missing feature settings to enabled', () => {
     expect(periodicFeatures(undefined)).toEqual({ habits: true, thoughtRecords: true });
     expect(periodicFeatures({ habits: false, thoughtRecords: 'false' })).toEqual({ habits: false, thoughtRecords: true });
+  });
+});
+
+describe('periodic recognition fast paths and 10k scale performance', () => {
+  it('preserves full dateInName edge-case parity across English, Russian, ISO, compact, week, and non-dated names', () => {
+    expect(dateInName('2026-W33', 'dmy')).toEqual({ period: 'week', date: day(2026, 7, 10) });
+    expect(dateInName('2026-08-14', 'dmy')).toEqual({ period: 'day', date: day(2026, 7, 14) });
+    expect(dateInName('20260814', 'dmy')).toEqual({ period: 'day', date: day(2026, 7, 14) });
+    expect(dateInName('14.08.2026', 'dmy')).toEqual({ period: 'day', date: day(2026, 7, 14) });
+    expect(dateInName('08.14.2026', 'mdy')).toEqual({ period: 'day', date: day(2026, 7, 14) });
+    expect(dateInName('14 August 2026', 'dmy')).toEqual({ period: 'day', date: day(2026, 7, 14) });
+    expect(dateInName('August 14th, 2026', 'mdy')).toEqual({ period: 'day', date: day(2026, 7, 14) });
+    expect(dateInName('14 августа 2026', 'dmy')).toEqual({ period: 'day', date: day(2026, 7, 14) });
+    expect(dateInName('August 2026', 'dmy')).toEqual({ period: 'month', date: day(2026, 7, 1) });
+    expect(dateInName('Август 2026', 'dmy')).toEqual({ period: 'month', date: day(2026, 7, 1) });
+    expect(dateInName('2026-08', 'dmy')).toEqual({ period: 'month', date: day(2026, 7, 1) });
+    expect(dateInName('1-26', 'dmy')).toEqual({ period: 'month', date: day(2026, 0, 1) });
+    expect(dateInName('Note 5001', 'dmy')).toBeUndefined();
+    expect(dateInName('Glasshouse Weather', 'dmy')).toBeUndefined();
+    expect(dateInName('Note 42', 'dmy')).toBeUndefined();
+  });
+
+  it('keeps Phase A + Phase B createPeriodicCatalog under 15ms combined on 10,000 notes with exact parity', () => {
+    const files: VaultFile[] = [];
+    const texts = new Map<string, string>();
+    for (let i = 0; i < 10_000; i += 1) {
+      if (i < 365) {
+        const iso = new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10);
+        const path = `Daily/${iso}.md`;
+        files.push({ path, kind: 'note' });
+        texts.set(path, `---\nperiod: day\ndate: ${iso}\n---\n# ${iso}\n`);
+      } else {
+        const path = `Notes/Folder${i % 19}/Note ${i}.md`;
+        files.push({ path, kind: 'note' });
+        texts.set(path, `---\ntitle: Note ${i}\nstatus: active\ncreatedAt: 2025-06-15T10:00:00Z\n---\n# Note ${i}\n`);
+      }
+    }
+
+    // Warm up JIT once before measuring, then take best of 3 to avoid parallel-worker GC jitter.
+    const warmup = createPeriodicCatalog();
+    warmup(files, DEFAULT_PERIODIC, new Map());
+    warmup(files, DEFAULT_PERIODIC, texts);
+
+    let combinedMs = Number.POSITIVE_INFINITY;
+    let phaseA = createPeriodicCatalog()(files, DEFAULT_PERIODIC, new Map());
+    let phaseB = createPeriodicCatalog()(files, DEFAULT_PERIODIC, texts);
+    for (let run = 0; run < 3; run += 1) {
+      const reader = createPeriodicCatalog();
+      const start = performance.now();
+      phaseA = reader(files, DEFAULT_PERIODIC, new Map());
+      phaseB = reader(files, DEFAULT_PERIODIC, texts);
+      combinedMs = Math.min(combinedMs, performance.now() - start);
+    }
+
+    expect(phaseA.index.size).toBe(365);
+    expect(phaseB.index.size).toBe(365);
+    expect(phaseB).toEqual(periodicCatalog(files, DEFAULT_PERIODIC, texts));
+    const budgetMs = process.env.CI ? 60 : 15;
+    expect(combinedMs).toBeLessThan(budgetMs);
   });
 });

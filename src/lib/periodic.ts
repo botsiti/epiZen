@@ -1,7 +1,7 @@
 import type { Settings, VaultFile } from './api';
 import { checkInSettings } from './plugins';
 import { addDays, addMonths, day, formatDate, parseDate, startOfMonth, startOfWeek } from './dates';
-import { noteFolder, noteTitle } from './links';
+import { noteFolder } from './links';
 import { frontmatterHeader, parseNote } from './frontmatter';
 import { dateInName, type DateOrder, type PeriodDate } from './periodicNames';
 
@@ -47,6 +47,124 @@ export const startOfPeriod = (period: Period, date: Date) =>
 
 const cleanFolder = (folder: string) => folder.trim().replace(/^\/+|\/+$/g, '');
 
+const LEADING_HEADING_RE = /^#{1,2} ([^\r\n]+)(?:\r?\n|$)/;
+
+interface CompiledPeriodicLocation {
+  readonly period: Period;
+  readonly folder: string;
+  readonly prefix: string;
+  readonly format: string;
+}
+
+interface CompiledPeriodicSettings {
+  readonly locations: readonly CompiledPeriodicLocation[];
+  readonly nonEmptyFolders: readonly string[];
+}
+
+const compiledSettingsCache = new WeakMap<PeriodicSettings, CompiledPeriodicSettings>();
+
+function compilePeriodicSettings(settings: PeriodicSettings): CompiledPeriodicSettings {
+  const cached = compiledSettingsCache.get(settings);
+  if (cached) return cached;
+  const raw: CompiledPeriodicLocation[] = [];
+  const nonEmpty: string[] = [];
+  for (const period of PERIODS) {
+    const ps = settings[period];
+    if (ps.history) {
+      for (const entry of ps.history) {
+        const folder = cleanFolder(entry.folder);
+        const prefix = folder ? `${folder}/` : '';
+        raw.push({ period, folder, prefix, format: entry.format });
+        if (prefix && !nonEmpty.includes(prefix)) nonEmpty.push(prefix);
+      }
+    }
+    const folder = cleanFolder(ps.folder);
+    const prefix = folder ? `${folder}/` : '';
+    raw.push({ period, folder, prefix, format: ps.format });
+    if (prefix && !nonEmpty.includes(prefix)) nonEmpty.push(prefix);
+  }
+  raw.sort((a, b) => b.folder.length - a.folder.length);
+  const compiled: CompiledPeriodicSettings = { locations: raw, nonEmptyFolders: nonEmpty };
+  compiledSettingsCache.set(settings, compiled);
+  return compiled;
+}
+
+function isMarkdownPath(path: string): boolean {
+  const len = path.length;
+  if (len <= 3 || path.charCodeAt(len - 3) !== 46) return false;
+  const m = path.charCodeAt(len - 2) | 32;
+  const d = path.charCodeAt(len - 1) | 32;
+  return m === 109 && d === 100;
+}
+
+function matchesKeywordAt(text: string, pos: number, end: number, word: string): boolean {
+  const wLen = word.length;
+  if (pos + wLen > end) return false;
+  for (let i = 0; i < wLen; i += 1) {
+    if ((text.charCodeAt(pos + i) | 32) !== word.charCodeAt(i)) return false;
+  }
+  let after = pos + wLen;
+  if (after < end && (text.charCodeAt(after) === 39 || text.charCodeAt(after) === 34)) after += 1;
+  while (after < end && (text.charCodeAt(after) === 32 || text.charCodeAt(after) === 9)) after += 1;
+  return after < end && text.charCodeAt(after) === 58;
+}
+
+/** Zero-allocation scan of leading YAML frontmatter for `period:`, `type:`, or `date:` keys. */
+function hasPeriodicFrontmatterKey(text: string): boolean {
+  const bomOffset = text.startsWith('\uFEFF') ? 1 : 0;
+  if (!text.startsWith('---\n', bomOffset) && !text.startsWith('---\r\n', bomOffset)) return false;
+  let pos = text.indexOf('\n', bomOffset) + 1;
+  const len = text.length;
+  while (pos <= len) {
+    const nl = text.indexOf('\n', pos);
+    const rawEnd = nl === -1 ? len : nl;
+    const end = rawEnd > pos && text.charCodeAt(rawEnd - 1) === 13 ? rawEnd - 1 : rawEnd;
+    if (end >= pos + 3 && text.charCodeAt(pos) === 45 && text.charCodeAt(pos + 1) === 45 && text.charCodeAt(pos + 2) === 45) {
+      let onlySpace = true;
+      for (let i = pos + 3; i < end; i += 1) {
+        const c = text.charCodeAt(i);
+        if (c !== 32 && c !== 9) { onlySpace = false; break; }
+      }
+      if (onlySpace) return false;
+    }
+    let start = pos;
+    while (start < end && (text.charCodeAt(start) === 32 || text.charCodeAt(start) === 9)) start += 1;
+    if (start < end) {
+      let keyStart = start;
+      const q = text.charCodeAt(keyStart);
+      if (q === 39 || q === 34) keyStart += 1;
+      if (keyStart < end) {
+        const first = text.charCodeAt(keyStart) | 32;
+        if (
+          (first === 112 && matchesKeywordAt(text, keyStart, end, 'period'))
+          || (first === 116 && matchesKeywordAt(text, keyStart, end, 'type'))
+          || (first === 100 && matchesKeywordAt(text, keyStart, end, 'date'))
+        ) {
+          // Confirm the frontmatter actually closes before trusting the key.
+          return frontmatterHeader(text) !== undefined;
+        }
+      }
+    }
+    if (nl === -1) break;
+    pos = nl + 1;
+  }
+  return false;
+}
+
+/**
+ * Returns true if `text` can change `periodOf(path, settings, text)` relative to `text = undefined`:
+ * either frontmatter contains `period`/`type`/`date`, or `path` sits inside a non-empty periodic folder
+ * where a leading heading date is considered.
+ */
+export function mayPeriodicDependOnText(path: string, settings: PeriodicSettings, text: string | undefined): boolean {
+  if (!text) return false;
+  const compiled = compilePeriodicSettings(settings);
+  for (let i = 0; i < compiled.nonEmptyFolders.length; i += 1) {
+    if (path.startsWith(compiled.nonEmptyFolders[i]!)) return true;
+  }
+  return hasPeriodicFrontmatterKey(text);
+}
+
 /** Where the note for that day, week or month belongs. A format may hold folders of its own (`YYYY/MM/DD`). */
 export function periodicPath(period: Period, date: Date, settings: PeriodicSettings): string {
   const { folder, format } = settings[period];
@@ -75,54 +193,99 @@ export function recognitionSettings(value: unknown): PeriodicRecognition {
 
 /** Recognizes old notes without changing their contents or requiring the future naming pattern. */
 export function periodOf(path: string, settings: PeriodicSettings, text = '', recognition = DEFAULT_RECOGNITION): PeriodDate | undefined {
-  if (!/\.md$/i.test(path)) return undefined;
+  if (!isMarkdownPath(path)) return undefined;
   if (Object.hasOwn(recognition.dates, path)) {
     const linked = recognition.dates[path];
     const date = linked && parseDate(linked.date, 'YYYY-MM-DD');
     return linked && date ? { period: linked.period, date: startOfPeriod(linked.period, date) } : undefined;
   }
-  const fm = text ? frontmatterHeader(text) : undefined;
-  const needsYaml = Boolean(fm && /(?:^|\n)[ \t]*['"]?(?:period|type|date)['"]?[ \t]*:/i.test(fm.header));
+  const needsYaml = text.length > 0 && hasPeriodicFrontmatterKey(text);
+  const fm = !needsYaml && text.length > 0 ? frontmatterHeader(text) : undefined;
   const { properties, body } = needsYaml
     ? parseNote(text)
     : { properties: {} as Record<string, unknown>, body: fm ? text.slice(fm.bodyStart) : text };
-  const declared = PERIODS.find((period) => properties.period === period || properties.type === ({ day: 'daily', week: 'weekly', month: 'monthly' }[period]));
-  const dateProperty = typeof properties.date === 'string' ? properties.date.replace(/T.*$/, '') : '';
-  const metadata = parseDate(dateProperty, 'YYYY-MM-DD') ?? dateInName(dateProperty, recognition.dateOrder)?.date;
+  const declared = needsYaml
+    ? PERIODS.find((period) => properties.period === period || properties.type === ({ day: 'daily', week: 'weekly', month: 'monthly' }[period]))
+    : undefined;
+  const dateProperty = needsYaml && typeof properties.date === 'string' ? properties.date.replace(/T.*$/, '') : '';
+  const metadata = dateProperty ? (parseDate(dateProperty, 'YYYY-MM-DD') ?? dateInName(dateProperty, recognition.dateOrder)?.date) : undefined;
   if (declared && metadata) return { period: declared, date: startOfPeriod(declared, metadata) };
   // Language records use dated filenames even when the vault root is a historical journal folder.
-  if (typeof properties.type === 'string' && properties.type.startsWith('language-')) return undefined;
-  const locations = PERIODS.flatMap((period) => [...(settings[period].history ?? []), settings[period]].map((location) => ({ period, ...location })))
-    .filter(({ folder }) => !cleanFolder(folder) || path.startsWith(`${cleanFolder(folder)}/`))
-    .sort((a, b) => b.folder.length - a.folder.length);
-  if (!locations.length) return undefined;
-  // Metadata gives arbitrarily named notes a date, but a generic library's `date` isn't a daily note.
-  const specific = locations.filter(({ folder }) => cleanFolder(folder).length === cleanFolder(locations[0]?.folder ?? '').length);
-  const kinds = [...new Set(specific.map(({ period }) => period))];
-  const hinted = dateInName(noteTitle(path), recognition.dateOrder);
-  const metadataFolders = metadata ? [...new Set(locations.filter(({ folder, format }) => {
-    const parent = noteFolder(`${cleanFolder(folder) ? `${cleanFolder(folder)}/` : ''}${formatDate(metadata, format)}.md`);
-    return parent && path.startsWith(`${parent}/`);
-  }).map(({ period }) => period))] : [];
-  if (metadata && (kinds.length === 1 || metadataFolders.length === 1 || hinted || !path.includes('/'))) {
-    const namedPeriod = locations.some(({ period }) => period === hinted?.period) ? hinted?.period : undefined;
-    const period = declared ?? (metadataFolders.length === 1 ? metadataFolders[0] : namedPeriod ?? (kinds.length === 1 ? kinds[0] : 'day'));
-    if (period) return { period, date: startOfPeriod(period, metadata) };
+  if (needsYaml && typeof properties.type === 'string' && properties.type.startsWith('language-')) return undefined;
+
+  const compiled = compilePeriodicSettings(settings);
+  let locations: readonly CompiledPeriodicLocation[];
+  if (compiled.nonEmptyFolders.length === 0) {
+    locations = compiled.locations;
+  } else {
+    const matched: CompiledPeriodicLocation[] = [];
+    for (let i = 0; i < compiled.locations.length; i += 1) {
+      const loc = compiled.locations[i]!;
+      if (!loc.prefix || path.startsWith(loc.prefix)) matched.push(loc);
+    }
+    locations = matched;
   }
-  for (const { period, folder, format } of locations) {
-    const prefix = cleanFolder(folder) ? `${cleanFolder(folder)}/` : '';
-    const below = path.slice(prefix.length).replace(/\.md$/i, '');
-    const date = parseDate(noteTitle(path), format) ?? parseDate(below, format);
+  if (!locations.length) return undefined;
+
+  const pathNoExt = path.slice(0, -3);
+  const slash = pathNoExt.lastIndexOf('/');
+  const title = slash >= 0 ? pathNoExt.slice(slash + 1) : pathNoExt;
+  const hinted = dateInName(title, recognition.dateOrder);
+
+  if (metadata) {
+    // Metadata gives arbitrarily named notes a date, but a generic library's `date` isn't a daily note.
+    const topLen = locations[0]!.folder.length;
+    const kinds: Period[] = [];
+    for (const loc of locations) {
+      if (loc.folder.length === topLen && !kinds.includes(loc.period)) kinds.push(loc.period);
+    }
+    const metadataFolders: Period[] = [];
+    for (const { period, prefix, format } of locations) {
+      const parent = noteFolder(`${prefix}${formatDate(metadata, format)}.md`);
+      if (parent && path.startsWith(`${parent}/`) && !metadataFolders.includes(period)) metadataFolders.push(period);
+    }
+    if (kinds.length === 1 || metadataFolders.length === 1 || hinted || !path.includes('/')) {
+      const namedPeriod = locations.some(({ period }) => period === hinted?.period) ? hinted?.period : undefined;
+      const period = declared ?? (metadataFolders.length === 1 ? metadataFolders[0] : namedPeriod ?? (kinds.length === 1 ? kinds[0] : 'day'));
+      if (period) return { period, date: startOfPeriod(period, metadata) };
+    }
+  }
+
+  for (const { period, prefix, format } of locations) {
+    const below = prefix ? pathNoExt.slice(prefix.length) : pathNoExt;
+    const date = parseDate(title, format) ?? (below !== title ? parseDate(below, format) : undefined);
     if (date) return hinted?.period === 'day' && period === 'day' ? hinted : { period, date: startOfPeriod(period, date) };
   }
-  for (const { period, folder } of locations) {
-    const below = path.slice(cleanFolder(folder) ? cleanFolder(folder).length + 1 : 0).replace(/\.md$/i, '');
-    const found = hinted ?? dateInName(below, recognition.dateOrder);
+
+  let cachedBelowKey: string | undefined;
+  let cachedBelowResult: PeriodDate | undefined;
+  let headingComputed = false;
+  let fromHeading: PeriodDate | undefined;
+
+  for (const { period, folder, prefix } of locations) {
+    const below = prefix ? pathNoExt.slice(prefix.length) : pathNoExt;
+    let found = hinted;
+    if (!found) {
+      if (below === title) {
+        found = undefined;
+      } else if (cachedBelowKey === below) {
+        found = cachedBelowResult;
+      } else {
+        cachedBelowKey = below;
+        cachedBelowResult = dateInName(below, recognition.dateOrder);
+        found = cachedBelowResult;
+      }
+    }
     if (found?.period === period) return found;
-    // Only a leading date heading counts, never a date mentioned somewhere in prose.
-    const heading = /^#{1,2} ([^\r\n]+)(?:\r?\n|$)/.exec(body.trimStart())?.[1];
-    const fromHeading = heading ? dateInName(heading, recognition.dateOrder) : undefined;
-    if (fromHeading?.period === period && cleanFolder(folder)) return fromHeading;
+    // Only a leading date heading counts inside a configured periodic folder, never a date in prose.
+    if (folder && body) {
+      if (!headingComputed) {
+        headingComputed = true;
+        const heading = LEADING_HEADING_RE.exec(body.trimStart())?.[1];
+        fromHeading = heading ? dateInName(heading, recognition.dateOrder) : undefined;
+      }
+      if (fromHeading?.period === period) return fromHeading;
+    }
   }
   return undefined;
 }
