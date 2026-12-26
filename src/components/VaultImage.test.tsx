@@ -23,6 +23,40 @@ describe('VaultImage epizen-media:// protocol integration', () => {
     setVaultImageScope('/vault-beta');
     const secondUrl = buildVaultMediaUrl('Rating/kino/_attachments/My Cover #1.jpg', 384);
     expect(secondUrl).not.toBe(firstUrl);
+
+    // Passing modified appends &m=<modified> so overwriting an image at the same path busts immutable caches.
+    const stampedUrl = buildVaultMediaUrl('Rating/kino/_attachments/My Cover #1.jpg', 112, undefined, 1735224000123);
+    expect(stampedUrl).toMatch(/\?w=112&v=\d+&m=1735224000123$/);
+  });
+
+  it('uses [data-scroll-root] as the IntersectionObserver root when mounted inside Navigator panes', () => {
+    setVaultImageProtocolMode('protocol');
+    setVaultImageScope('/vault-alpha');
+    const observedRoots: (Element | Document | null | undefined)[] = [];
+    const OriginalIO = globalThis.IntersectionObserver;
+    class StubIO {
+      constructor(_cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        observedRoots.push(options?.root);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() { return []; }
+      readonly root = null;
+      readonly rootMargin = '';
+      readonly thresholds = [];
+    }
+    globalThis.IntersectionObserver = StubIO as unknown as typeof IntersectionObserver;
+    try {
+      const { container } = render(
+        <div data-scroll-root="true" data-testid="nav-scroll">
+          <VaultImage path="covers/film.jpg" alt="Film cover" thumbWidth={112} modified={1700000000000} lazy />
+        </div>,
+      );
+      expect(observedRoots.at(-1)).toBe(container.querySelector('[data-scroll-root]'));
+    } finally {
+      globalThis.IntersectionObserver = OriginalIO;
+    }
   });
 
   it('renders decoding="async", loading="lazy"|"eager", and falls back cleanly on image load error', () => {

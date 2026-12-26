@@ -1207,7 +1207,7 @@ impl Vault {
     /// Walks the canonical vault root without following symlinks, retaining each file's verified
     /// real path so callers can open notes directly with `O_NOFOLLOW_ANY`. Top-level subdirectories
     /// are walked in parallel across a bounded worker pool for large vaults.
-    fn walk_with_paths(
+    pub(crate) fn walk_with_paths(
         &self,
         collect_folders: bool,
     ) -> Result<WalkedEntries, VaultError> {
@@ -1605,7 +1605,7 @@ fn visible_folder_path(path: &str) -> Result<&Path, VaultError> {
     Ok(relative)
 }
 
-fn plain_path(path: &str, expected: FileKind) -> Result<&Path, VaultError> {
+pub(crate) fn plain_path(path: &str, expected: FileKind) -> Result<&Path, VaultError> {
     let relative = plain_relative(path)?;
     if kind_of(relative) != Some(expected) {
         return Err(VaultError::WrongKind(path.to_owned()));
@@ -1627,7 +1627,7 @@ fn kind_of(path: &Path) -> Option<FileKind> {
 }
 
 
-type WalkedEntries = (Vec<(VaultFile, PathBuf)>, Vec<String>);
+pub(crate) type WalkedEntries = (Vec<(VaultFile, PathBuf)>, Vec<String>);
 
 pub const SNAPSHOT_FRAME_MAGIC: &[u8; 4] = b"EZB1";
 
@@ -1708,7 +1708,7 @@ fn walk_subdir(
 }
 
 /// Opens a regular file without following any symlink along its path (`O_NOFOLLOW_ANY` on macOS).
-fn open_no_follow_read(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn open_no_follow_read(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(target_os = "macos")]
@@ -1728,7 +1728,7 @@ fn open_no_follow_read(path: &Path) -> io::Result<fs::File> {
     Ok(file)
 }
 
-fn read_verified_note(path: &Path) -> Option<String> {
+pub(crate) fn read_verified_note(path: &Path) -> Option<String> {
     use std::io::Read;
     let mut file = open_no_follow_read(path).ok()?;
     let capacity = file.metadata().ok().map_or(0, |m| m.len().min(64 * 1024 * 1024) as usize);
