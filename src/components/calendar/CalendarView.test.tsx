@@ -28,6 +28,8 @@ const calendar = vi.hoisted(() => {
     events: CalendarEvent[];
     requestAccess: ReturnType<typeof vi.fn<() => Promise<CalendarAccess>>>;
     openSettings: ReturnType<typeof vi.fn<(accounts?: boolean) => Promise<void>>>;
+    failUpdate?: string;
+    crossSourceNewId?: boolean;
   } = {
     offline: false,
     access: 'allowed',
@@ -69,9 +71,14 @@ vi.mock(import('../../lib/api'), async (original) => ({
     return Promise.resolve(made);
   },
   updateEvent: (occurrence: Occurrence, change: Partial<CalendarEvent>) => {
+    if (calendar.failUpdate) return Promise.reject(new Error(calendar.failUpdate));
     const event = calendar.events.find((e) => e.id === occurrence.id && e.calendar === occurrence.calendar && e.start === occurrence.start);
     if (!event) return Promise.reject(new Error('gone'));
+    const movedCalendar = Boolean(change.calendar && change.calendar !== event.calendar);
     Object.assign(event, JSON.parse(JSON.stringify(change)));
+    if (movedCalendar && calendar.crossSourceNewId) {
+      event.id = `${event.id}-moved`;
+    }
     return Promise.resolve({ ...event });
   },
   deleteEvent: (occurrence: Occurrence) => {
@@ -88,6 +95,8 @@ beforeEach(() => {
   disconnected.clear();
   calendar.access = 'allowed';
   calendar.offline = false;
+  calendar.failUpdate = undefined;
+  calendar.crossSourceNewId = false;
   calendar.events = [];
   calendar.requestAccess.mockReset().mockImplementation(() => Promise.resolve((calendar.access = 'allowed')));
   calendar.openSettings.mockReset().mockResolvedValue(undefined);
@@ -245,7 +254,7 @@ describe('the calendar', () => {
     expect(popover).toHaveTextContent('19:00–20:00');
     await userEvent.click(within(popover).getAllByTestId('pick-task')[0]!);
     // A code task: no calendar called code, so the system's default.
-    expect(within(popover).getByTestId('plan-calendar')).toHaveValue('home');
+    expect(within(popover).getByTestId('plan-calendar')).toHaveAttribute('data-value', 'home');
     await userEvent.click(within(popover).getByTestId('block-save'));
     const id = `${dayKey(DAY).replaceAll('-', '')}-01`;
     expect(written()).toBe(TEXT.replace('screen [minutes::58]', `screen [minutes::58] <!-- focus-id: ${id} -->`));
@@ -274,7 +283,7 @@ describe('the calendar', () => {
     await userEvent.click(within(popover).getByRole('radio', { name: 'sport' }));
     expect(within(popover).getByTestId('pick-new')).toHaveFocus();
     await userEvent.keyboard('run');
-    await waitFor(() => expect(within(popover).getByTestId('plan-calendar')).toHaveValue('sport'));
+    await waitFor(() => expect(within(popover).getByTestId('plan-calendar')).toHaveAttribute('data-value', 'sport'));
     await userEvent.click(within(popover).getByTestId('block-save'));
     const id = `${dayKey(DAY).replaceAll('-', '')}-01`;
     expect(written()).toBe(`${TEXT}- [ ] #daily/sport — evening run <!-- focus-id: ${id} -->\n`);
@@ -292,7 +301,10 @@ describe('the calendar', () => {
     draw(column, 18 * 60, 18 * 60);
     const form = within(screen.getByTestId('block-popover'));
     await userEvent.type(form.getByTestId('pick-new'), 'evening walk');
-    await userEvent.selectOptions(form.getByTestId('plan-calendar'), target);
+    await userEvent.click(form.getByTestId('plan-calendar'));
+    const targetOption = screen.getAllByRole('option').find((opt) => opt.getAttribute('data-value') === target);
+    expect(targetOption).toBeDefined();
+    await userEvent.click(targetOption!);
     expect(form.getByText('Saves in Calendar only.')).toBeVisible();
     await userEvent.click(form.getByTestId('block-save'));
     expect(await within(column).findByTestId('cal-plan')).toHaveAttribute('title', expect.stringContaining('evening walk'));
@@ -329,7 +341,7 @@ describe('the calendar', () => {
     const { column } = setup();
     draw(column, 9 * 60, 9 * 60);
     const popover = screen.getByTestId('block-popover');
-    await waitFor(() => expect(within(popover).getByTestId('plan-calendar')).toHaveValue('epizen:personal'));
+    await waitFor(() => expect(within(popover).getByTestId('plan-calendar')).toHaveAttribute('data-value', 'epizen:personal'));
     await userEvent.click(within(popover).getAllByTestId('pick-task')[0]!);
     await userEvent.click(within(popover).getByTestId('block-save'));
     await waitFor(() => expect(calendar.events[0]?.calendar).toBe('epizen:personal'));
@@ -385,7 +397,7 @@ describe('the calendar', () => {
     const { column } = setup();
     expect(await screen.findByTestId('cal-warning')).toHaveTextContent('Account unavailable');
     draw(column, 9 * 60, 10 * 60);
-    expect(screen.getByTestId('plan-calendar')).toHaveValue('epizen:personal');
+    expect(screen.getByTestId('plan-calendar')).toHaveAttribute('data-value', 'epizen:personal');
     await userEvent.click(screen.getAllByTestId('pick-task')[0]!);
     await userEvent.click(screen.getByTestId('block-save'));
     expect(await within(column).findByTestId('cal-plan')).toHaveTextContent('refactor the settings screen');
@@ -482,7 +494,7 @@ describe('the calendar', () => {
     calendar.events = [{ ...event }, { ...sibling }, { ...other }];
     const { onWrite, onWriteTask } = setup();
     await userEvent.dblClick((await screen.findAllByTestId('cal-plan'))[0]!);
-    expect(screen.getByLabelText('Apply title and description to')).toHaveValue('one');
+    expect(screen.getByLabelText('Apply title and description to')).toHaveAttribute('data-value', 'one');
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'New title' } });
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'New notes' } });
     await userEvent.click(screen.getByTestId('edit-event-close'));
@@ -960,13 +972,21 @@ it('sets both day boundaries, preserves a failed draft, and temporarily unfolds 
   const early = screen.getByTestId('cal-fold-early');
   const late = screen.getByTestId('cal-fold-late');
   fireEvent.contextMenu(late);
+  const pickHour = async (trigger: HTMLElement, value: string) => {
+    await user.click(trigger);
+    const dialog = screen.getByRole('dialog');
+    const listbox = within(dialog).getByRole('listbox');
+    const option = within(listbox).getAllByRole('option').find((opt) => opt.getAttribute('data-value') === value);
+    expect(option).toBeDefined();
+    await user.click(option!);
+  };
   const end = screen.getByLabelText('Day ends');
   expect(end).toHaveFocus();
-  await user.selectOptions(screen.getByLabelText('Day starts'), '480');
-  await user.selectOptions(end, '1380');
+  await pickHour(screen.getByLabelText('Day starts'), '480');
+  await pickHour(end, '1380');
   await act(async () => { await flushAll(); });
   expect(screen.getByRole('alert')).toHaveTextContent('Settings busy');
-  expect(end).toHaveValue('1380');
+  expect(end).toHaveAttribute('data-value', '1380');
   expect(early).toHaveAttribute('title', 'Show 00:00–07:00');
   await user.click(screen.getByRole('button', {name: 'Retry'}));
   await act(async () => { await flushAll(); });
@@ -981,8 +1001,8 @@ it('sets both day boundaries, preserves a failed draft, and temporarily unfolds 
   await user.click(early);
   expect(screen.queryByText('00:00')).toBeNull();
   await user.click(screen.getByTestId('cal-day-hours'));
-  await user.selectOptions(screen.getByLabelText('Day starts'), '0');
-  await user.selectOptions(screen.getByLabelText('Day ends'), '1440');
+  await pickHour(screen.getByLabelText('Day starts'), '0');
+  await pickHour(screen.getByLabelText('Day ends'), '1440');
   await act(async () => { await flushAll(); });
   expect(screen.queryByTestId('cal-fold-early')).toBeNull();
   expect(screen.queryByTestId('cal-fold-late')).toBeNull();
@@ -1033,4 +1053,67 @@ it('creates and edits calendar events with Periodic notes off, leaving even exis
   expect(readDay).not.toHaveBeenCalled();
   expect(readText).not.toHaveBeenCalled();
   expect(write).not.toHaveBeenCalled();
+});
+
+it('moves a task across calendars in EditTask without remounting or losing unsaved typing, and rolls back on failure', async () => {
+  const user = userEvent.setup();
+  calendar.crossSourceNewId = true;
+  calendar.events = [{
+    id: 'linked-1',
+    calendar: 'home',
+    title: 'code',
+    notes: 'refactor the settings screen',
+    start: at(DAY, 780),
+    end: at(DAY, 840),
+    allDay: false,
+    writable: true,
+    url: taskUrl({ vault: 'demo-vault', note: 'day.md', id: 'work' }),
+  }];
+  const original = TEXT.replace('[minutes::58]', '[minutes::58] <!-- focus-id: work -->');
+  setup(original);
+  await user.dblClick(await screen.findByTestId('cal-plan'));
+
+  // Type an unsaved edit before moving calendars across sources (ID changes).
+  const desc = screen.getByTestId('edit-task-text');
+  fireEvent.change(desc, { target: { value: 'refactor the settings screen now' } });
+  const calTrigger = screen.getByTestId('edit-event-calendar');
+  expect(calTrigger).toHaveAttribute('data-value', 'home');
+
+  await user.click(calTrigger);
+  await user.click(screen.getByRole('option', { name: 'Sport' }));
+  await waitFor(() => expect(calendar.events[0]?.calendar).toBe('sport'));
+  expect(calendar.events[0]?.id).toBe('linked-1-moved');
+  // EditTask stayed mounted and preserved the live description input.
+  expect(screen.getByTestId('edit-task-text')).toHaveValue('refactor the settings screen now');
+  expect(screen.getByTestId('edit-event-calendar')).toHaveAttribute('data-value', 'sport');
+
+  // Failed move keeps the previous calendar and announces the error.
+  calendar.failUpdate = 'Calendar offline';
+  await user.click(screen.getByTestId('edit-event-calendar'));
+  await user.click(screen.getByRole('option', { name: 'Home' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Calendar offline');
+  expect(screen.getByTestId('edit-event-calendar')).toHaveAttribute('data-value', 'sport');
+});
+
+it('previews category calendar immediately before typing in QuickPlan and keeps manual calendar overrides locked', async () => {
+  const user = userEvent.setup();
+  const { column } = setup('### Tasks\n');
+  await screen.findByTestId('cal-grid');
+  draw(column, 18 * 60, 19 * 60);
+  const popover = screen.getByTestId('block-popover');
+
+  // Empty day shows category chips right away; clicking 'sport' previews Sport calendar before typing.
+  expect(within(popover).getByTestId('plan-calendar')).toHaveAttribute('data-value', 'home');
+  await user.click(within(popover).getByRole('radio', { name: 'sport' }));
+  expect(within(popover).getByTestId('plan-calendar')).toHaveAttribute('data-value', 'sport');
+  expect(within(popover).getByTestId('block-save')).toBeDisabled();
+
+  // Manually picking Home locks the calendar even if category changes again.
+  await user.click(within(popover).getByTestId('plan-calendar'));
+  await user.click(screen.getByRole('option', { name: 'Home' }));
+  expect(within(popover).getByTestId('plan-calendar')).toHaveAttribute('data-value', 'home');
+
+  await user.click(within(popover).getByRole('radio', { name: 'code' }));
+  await user.click(within(popover).getByRole('radio', { name: 'sport' }));
+  expect(within(popover).getByTestId('plan-calendar')).toHaveAttribute('data-value', 'home');
 });

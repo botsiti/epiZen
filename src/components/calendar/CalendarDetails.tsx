@@ -1,10 +1,13 @@
 import { useTaskColor } from '../CategoryColors';
 import { useAutosave } from '../useAutosave';
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { formatMinutes } from '../../lib/day';
 import type { Rollup } from '../../lib/rollup';
 import { calendarHourLabel, type Hours } from '../../lib/schedule';
 import { Layer } from '../Layer';
+import { Select } from '../Select';
+
+const DialogPortalContext = createContext<HTMLElement | null>(null);
 
 interface DialogProps {
   title: string;
@@ -16,7 +19,8 @@ interface DialogProps {
 
 export function CalendarDialog({ title, onClose, returnFocus, saving, children }: DialogProps) {
   const heading = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDialogElement | null>(null);
+  const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const node = dialog.current;
     if (node?.showModal) node.showModal();
@@ -25,17 +29,19 @@ export function CalendarDialog({ title, onClose, returnFocus, saving, children }
     return () => { node?.close?.(); returnFocus.focus({ preventScroll: true }); };
   }, [returnFocus]);
   return <Layer>
-    <dialog ref={dialog} className="calendar-details" aria-modal="true" aria-labelledby={heading}
+    <dialog ref={(node) => { dialog.current = node; setPortalHost(node); }} className="calendar-details" aria-modal="true" aria-labelledby={heading}
       onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}
       onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}
       onClick={(event) => { if (event.target === dialog.current && !saving) onClose(); }}>
-      <div className="calendar-details-body">
-        <header>
-          <h2 id={heading}>{title}</h2>
-          <button type="button" className="calendar-details-close" aria-label={`Close ${title.toLowerCase()}`} disabled={saving} onClick={onClose}>×</button>
-        </header>
-        {children}
-      </div>
+      <DialogPortalContext.Provider value={portalHost}>
+        <div className="calendar-details-body">
+          <header>
+            <h2 id={heading}>{title}</h2>
+            <button type="button" className="calendar-details-close" aria-label={`Close ${title.toLowerCase()}`} disabled={saving} onClick={onClose}>×</button>
+          </header>
+          {children}
+        </div>
+      </DialogPortalContext.Provider>
     </dialog>
   </Layer>;
 }
@@ -91,18 +97,53 @@ export function CalendarDayHours({ value, focus, onSave, ...dialog }: {
   };
   return <CalendarDialog {...dialog} title="Day hours" saving={saving}>
     <form className="cal-hours-form" onSubmit={(event) => event.preventDefault()}>
-      <fieldset disabled={saving}>
-        <label>Day starts<select data-initial-focus={focus === 'start' ? '' : undefined} value={draft.first}
-          onChange={(event) => change({ ...draft, first: Number(event.target.value) })}>
-          {HOURS.filter((minute) => minute < draft.last).map((minute) => <option key={minute} value={minute}>{calendarHourLabel(minute)}</option>)}
-        </select></label>
-        <label>Day ends<select data-initial-focus={focus === 'end' ? '' : undefined} value={draft.last}
-          onChange={(event) => change({ ...draft, last: Number(event.target.value) })}>
-          {HOURS.filter((minute) => minute > draft.first).map((minute) => <option key={minute} value={minute}>{calendarHourLabel(minute)}</option>)}
-        </select></label>
-      </fieldset>
+      <DayHoursFields draft={draft} focus={focus} saving={saving} onChange={change} />
       {error && <p role="alert">{error}</p>}
       {error && <button type="button" onClick={() => change(draft)}>Retry</button>}
     </form>
   </CalendarDialog>;
+}
+
+function DayHoursFields({ draft, focus, saving, onChange }: {
+  draft: Hours; focus: 'start' | 'end'; saving: boolean; onChange: (next: Hours) => void;
+}) {
+  const portalContainer = useContext(DialogPortalContext);
+  const startId = useId();
+  const endId = useId();
+  return (
+    <fieldset disabled={saving}>
+      <div className="cal-hours-field">
+        <label htmlFor={startId}>Day starts</label>
+        <Select
+          id={startId}
+          aria-label="Day starts"
+          data-initial-focus={focus === 'start' ? '' : undefined}
+          portalContainer={portalContainer}
+          disabled={saving}
+          value={String(draft.first)}
+          onChange={(next) => onChange({ ...draft, first: Number(next) })}
+          options={HOURS.filter((minute) => minute < draft.last).map((minute) => ({
+            value: String(minute),
+            label: calendarHourLabel(minute),
+          }))}
+        />
+      </div>
+      <div className="cal-hours-field">
+        <label htmlFor={endId}>Day ends</label>
+        <Select
+          id={endId}
+          aria-label="Day ends"
+          data-initial-focus={focus === 'end' ? '' : undefined}
+          portalContainer={portalContainer}
+          disabled={saving}
+          value={String(draft.last)}
+          onChange={(next) => onChange({ ...draft, last: Number(next) })}
+          options={HOURS.filter((minute) => minute > draft.first).map((minute) => ({
+            value: String(minute),
+            label: calendarHourLabel(minute),
+          }))}
+        />
+      </div>
+    </fieldset>
+  );
 }

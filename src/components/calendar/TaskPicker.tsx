@@ -8,6 +8,7 @@ interface Props {
   categories: string[];
   value?: TaskChoice;
   onChange: (choice: TaskChoice | undefined) => void;
+  onCategoryPreview?: (category: string) => void;
   /** Called on Enter in the new task's field. */
   onSubmit?: () => void;
   autoFocus?: boolean;
@@ -17,7 +18,7 @@ interface Props {
  * One of the day's tasks, or a new one: its words, and a category from a row of chips like the
  * day page's composer.
  */
-export function TaskPicker({ tasks, categories, value, onChange, onSubmit, autoFocus }: Props) {
+export function TaskPicker({ tasks, categories, value, onChange, onCategoryPreview, onSubmit, autoFocus }: Props) {
   const toneOf = useTaskColor();
   const input = useRef<HTMLInputElement>(null);
   const [words, setWords] = useState(value?.kind === 'new' ? value.words : '');
@@ -25,6 +26,7 @@ export function TaskPicker({ tasks, categories, value, onChange, onSubmit, autoF
   const typing = (next: string, cat = chosen) => {
     setWords(next);
     setChosen(cat);
+    onCategoryPreview?.(cat);
     onChange(next.trim() ? { kind: 'new', category: cat, words: next.trim() } : undefined);
   };
   return (

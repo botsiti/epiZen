@@ -61,6 +61,10 @@ const SENIORO: Record<string, string> = {
  * named like it, else the one Senioro files it under, else the system's default. Only calendars
  * that take changes.
  */
+export function calendarLabel(calendar: Pick<CalendarInfo, 'source' | 'title'>) {
+  return calendar.source ? `${calendar.source} · ${calendar.title}` : calendar.title;
+}
+
 export function calendarFor(category: string | undefined, calendars: CalendarInfo[], chosen: Record<string, string>): CalendarInfo | undefined {
   const writable = calendars.filter((calendar) => calendar.writable);
   const name = category?.toLowerCase();
