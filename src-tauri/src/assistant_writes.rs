@@ -162,7 +162,7 @@ pub fn apply_calendar(calendars: &dyn crate::Calendars, settings: &Settings, act
     }
     receipts.push(Receipt { id: action.id.clone(), fingerprint: mark, path: format!("calendar:{}", action.calendar), done: false, draft: None, result: None, abandoned: false, root: action.root.clone(), cover_hash: None });
     save(settings, &receipts)?;
-    let event = calendars.create(&crate::NewEvent { time_zone: action.time_zone.clone(), calendar: action.calendar.clone(), title: action.title.clone(), start: action.start, end: action.end, notes: action.notes.clone(), url: None })?;
+    let event = calendars.create(&crate::NewEvent { time_zone: action.time_zone.clone(), calendar: action.calendar.clone(), title: action.title.clone(), start: action.start, end: action.end, all_day: false, notes: action.notes.clone(), url: None })?;
     let receipt = receipts.last_mut().expect("just inserted"); receipt.done = true; receipt.result = Some(event.id.clone());
     save(settings, &receipts)?;
     Ok(event.id)

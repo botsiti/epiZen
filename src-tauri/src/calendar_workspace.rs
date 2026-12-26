@@ -57,6 +57,21 @@ impl Document {
     }
 }
 
+fn preserved_origin(before: &Event) -> EventOrigin {
+    match &before.origin {
+        Some(origin) => EventOrigin {
+            calendar: origin.calendar.clone().or_else(|| Some(before.calendar.clone())),
+            id: origin.id.clone(),
+            start: origin.start,
+        },
+        None => EventOrigin {
+            calendar: Some(before.calendar.clone()),
+            id: before.id.clone(),
+            start: before.start,
+        },
+    }
+}
+
 pub struct CalendarWorkspace {
     system: Box<dyn Calendars>,
     dir: PathBuf,
@@ -288,7 +303,7 @@ impl Calendars for CalendarWorkspace {
                 title: new.title.clone(),
                 start: new.start,
                 end: new.end,
-                all_day: false,
+                all_day: new.all_day,
                 recurring: false,
                 series_key: None, original_start: None, can_edit_future: false, origin: None,
                 notes: new.notes.clone(),
@@ -303,6 +318,68 @@ impl Calendars for CalendarWorkspace {
     fn update(&self, at: &Occurrence, change: &EventChange) -> Result<Event, String> {
         if !at.id.starts_with(PREFIX) {
             let before = self.check_occurrence(at)?;
+            let moving_calendar = change.calendar.as_deref().filter(|target| *target != before.calendar);
+
+            // Demote: EventKit -> Personal
+            if moving_calendar == Some(LOCAL) {
+                if before.recurring || at.future {
+                    return Err("Repeating events stay on their current calendar.".into());
+                }
+                let (start, end, title) = changed(before.start, before.end, &before.title, change)?;
+                let notes = change.notes.clone().or_else(|| before.notes.clone());
+                let origin = preserved_origin(&before);
+                let local_event = self.change(|doc| {
+                    doc.next = doc
+                        .next
+                        .checked_add(1)
+                        .ok_or("The plan identifier is too large.")?;
+                    let event = Event {
+                        id: format!("{PREFIX}{}", doc.next),
+                        calendar: LOCAL.into(),
+                        title,
+                        start,
+                        end,
+                        all_day: before.all_day,
+                        recurring: false,
+                        series_key: None,
+                        original_start: None,
+                        can_edit_future: false,
+                        origin: Some(origin.clone()),
+                        notes,
+                        url: before.url.clone(),
+                        writable: true,
+                    };
+                    doc.events.push(event.clone());
+                    Ok(event)
+                })?;
+                let narrowed = Occurrence {
+                    calendar: at.calendar.clone().or_else(|| Some(before.calendar.clone())),
+                    ..at.clone()
+                };
+                if let Err(err) = self.system.delete(&narrowed) {
+                    let rollback = self.change(|doc| {
+                        doc.events.retain(|e| e.id != local_event.id);
+                        Ok(())
+                    });
+                    return match rollback {
+                        Ok(()) => Err(err),
+                        Err(rollback_err) => Err(format!(
+                            "Could not remove the original event ({err}), and rolling back the Personal copy also failed ({rollback_err}). Check both calendars for a duplicate."
+                        )),
+                    };
+                }
+                return Ok(local_event);
+            }
+
+            if let Some(target) = moving_calendar {
+                if before.recurring || at.future {
+                    return Err("Repeating events stay on their current calendar.".into());
+                }
+                if !self.read()?.includes(target) {
+                    return Err("That calendar is disconnected.".into());
+                }
+            }
+
             if at.future && (change.start.is_some() || change.end.is_some()) {
                 return Err("Move one occurrence at a time.".into());
             }
@@ -310,8 +387,8 @@ impl Calendars for CalendarWorkspace {
             // Store the old lookup key before changing the provider. A rejected change
             // leaves an identity mapping and no task or event copy.
             let key = before.occurrence_key();
-            let origin = before.origin.clone().unwrap_or_else(|| EventOrigin { id: before.id.clone(), start: before.start });
-            if before.origin.is_none() && (before.recurring || change.start.is_some()) {
+            let origin = preserved_origin(&before);
+            if before.origin.is_none() && (before.recurring || change.start.is_some() || moving_calendar.is_some()) {
                 self.change(|doc| {
                     doc.origins.insert(key.clone(), origin.clone());
                     Ok(())
@@ -320,22 +397,77 @@ impl Calendars for CalendarWorkspace {
             let narrowed = Occurrence { calendar: at.calendar.clone().or_else(|| Some(before.calendar.clone())), ..at.clone() };
             let mut saved = self.system.update(&narrowed, change)?;
             let new_key = saved.occurrence_key();
-            if new_key != key {
+            if new_key != key || (moving_calendar.is_some() && before.origin.as_ref().is_some_and(|o| o.calendar.is_none())) {
                 self.change(|doc| {
                     doc.origins.insert(new_key, origin.clone());
                     Ok(())
                 }).map_err(|err| format!("Calendar saved the edit, but its note link could not be updated. {err}"))?;
             }
-            if before.origin.is_some() || before.recurring || before.start != saved.start || before.id != saved.id {
+            if before.origin.is_some() || before.recurring || before.start != saved.start || before.id != saved.id || before.calendar != saved.calendar {
                 saved.origin = Some(origin);
             }
             return Ok(saved);
         }
+
+        // Promote: Personal -> EventKit
+        if let Some(target) = change.calendar.as_deref().filter(|target| *target != LOCAL) {
+            let doc = self.read()?;
+            if !doc.includes(target) {
+                return Err("That calendar is disconnected.".into());
+            }
+            let index = doc.occurrence(at)?;
+            let before = doc.events[index].clone();
+            let (start, end, title) = changed(before.start, before.end, &before.title, change)?;
+            let notes = change.notes.clone().or_else(|| before.notes.clone());
+            let origin = preserved_origin(&before);
+            let mut saved = self.system.create(&NewEvent {
+                time_zone: None,
+                calendar: target.to_owned(),
+                title,
+                start,
+                end,
+                all_day: before.all_day,
+                notes,
+                url: before.url.clone(),
+            })?;
+            let new_key = saved.occurrence_key();
+            let persist = self.change(|doc| {
+                if !doc.includes(target) {
+                    return Err("That calendar is disconnected.".into());
+                }
+                let index = doc.occurrence(at)?;
+                doc.events.remove(index);
+                doc.origins.insert(new_key.clone(), origin.clone());
+                Ok(())
+            });
+            if let Err(err) = persist {
+                let rollback_occ = Occurrence {
+                    id: saved.id.clone(),
+                    start: saved.start,
+                    calendar: Some(saved.calendar.clone()),
+                    original_start: saved.original_start,
+                    future: false,
+                };
+                return match self.system.delete(&rollback_occ) {
+                    Ok(()) => Err(err),
+                    Err(rollback_err) => Err(format!(
+                        "Could not finish moving the event ({err}), and rolling back the copy also failed ({rollback_err}). Check both calendars for a duplicate."
+                    )),
+                };
+            }
+            saved.origin = Some(origin);
+            return Ok(saved);
+        }
+
         self.change(|doc| {
             let index = doc.occurrence(at)?;
             let event = &mut doc.events[index];
             if change.start.is_some() && event.origin.is_none() {
-                event.origin = Some(EventOrigin { id: event.id.clone(), start: event.start });
+                event.origin = Some(EventOrigin {
+                    calendar: Some(LOCAL.into()),
+                    id: event.id.clone(),
+                    start: event.start,
+                });
             }
             (event.start, event.end, event.title) =
                 changed(event.start, event.end, &event.title, change)?;
@@ -390,7 +522,7 @@ mod tests {
         let workspace = CalendarWorkspace::new(workspace.system, dir.path().to_owned());
         assert_eq!(workspace.events(0, 4 * day).unwrap(), vec![sibling.clone(), moved.clone()]);
         assert_eq!(moved.calendar, "work");
-        assert_eq!(moved.origin, Some(EventOrigin { id: "routine".into(), start: day }));
+        assert_eq!(moved.origin, Some(EventOrigin { calendar: Some("work".into()), id: "routine".into(), start: day }));
         assert_eq!(workspace.import_events(3 * day, 4 * day, vec!["work".into()]).unwrap(), vec![moved.clone()]);
         assert_eq!(moved.url.as_deref(), Some("https://example.test"));
         assert!(workspace.local_events(0, 4 * day).unwrap().is_empty());
@@ -417,6 +549,7 @@ mod tests {
             start: 1000,
             end: 3000,
             time_zone: None,
+            all_day: false,
             notes: Some("Walk".into()),
             url: Some("epizen://task?note=a&id=b&vault=c".into()),
         }
@@ -632,6 +765,175 @@ mod tests {
         assert_eq!(
             hub_selected.read().unwrap().connected,
             Some(BTreeSet::from(["work".to_owned()]))
+        );
+    }
+
+    #[test]
+    fn promotes_demotes_and_moves_events_across_calendars_preserving_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = CalendarWorkspace::new(Box::new(MemoryCalendars::demo()), dir.path().into());
+        let local_made = hub.create(&plan(LOCAL)).unwrap();
+        let expected_origin = EventOrigin {
+            calendar: Some(LOCAL.into()),
+            id: local_made.id.clone(),
+            start: local_made.start,
+        };
+
+        // Reject promote to read-only or disconnected calendar without losing local event.
+        assert!(hub.update(
+            &Occurrence { id: local_made.id.clone(), start: local_made.start, calendar: Some(LOCAL.into()), ..Occurrence::default() },
+            &EventChange { calendar: Some("holidays".into()), ..EventChange::default() },
+        ).is_err());
+        hub.connect("work", false).unwrap();
+        assert!(hub.update(
+            &Occurrence { id: local_made.id.clone(), start: local_made.start, calendar: Some(LOCAL.into()), ..Occurrence::default() },
+            &EventChange { calendar: Some("work".into()), ..EventChange::default() },
+        ).unwrap_err().contains("disconnected"));
+        assert_eq!(hub.local_events(0, 5000).unwrap().len(), 1);
+        hub.connect("work", true).unwrap();
+
+        // Promote Personal -> home (EventKit)
+        let promoted = hub.update(
+            &Occurrence { id: local_made.id.clone(), start: local_made.start, calendar: Some(LOCAL.into()), ..Occurrence::default() },
+            &EventChange { calendar: Some("home".into()), ..EventChange::default() },
+        ).unwrap();
+        assert_eq!(promoted.calendar, "home");
+        assert_eq!(promoted.origin, Some(expected_origin.clone()));
+        assert_eq!(promoted.url, local_made.url);
+        assert!(hub.local_events(0, 5000).unwrap().is_empty());
+
+        // Cross-source EventKit move: home -> work keeps original Personal origin.
+        let moved = hub.update(
+            &Occurrence { id: promoted.id.clone(), start: promoted.start, calendar: Some("home".into()), ..Occurrence::default() },
+            &EventChange { calendar: Some("work".into()), ..EventChange::default() },
+        ).unwrap();
+        assert_eq!(moved.calendar, "work");
+        assert_ne!(moved.id, promoted.id);
+        assert_eq!(moved.origin, Some(expected_origin.clone()));
+        assert_eq!(hub.events(0, 5000).unwrap(), vec![moved.clone()]);
+
+        // Demote work -> Personal keeps the exact same origin.
+        let demoted = hub.update(
+            &Occurrence { id: moved.id.clone(), start: moved.start, calendar: Some("work".into()), ..Occurrence::default() },
+            &EventChange { calendar: Some(LOCAL.into()), ..EventChange::default() },
+        ).unwrap();
+        assert_eq!(demoted.calendar, LOCAL);
+        assert!(demoted.id.starts_with(PREFIX));
+        assert_eq!(demoted.origin, Some(expected_origin));
+        assert_eq!(demoted.notes.as_deref(), Some("Walk"));
+        assert_eq!(demoted.url, local_made.url);
+        assert_eq!(hub.events(0, 5000).unwrap(), vec![demoted]);
+    }
+
+    #[test]
+    fn rolls_back_promote_and_demote_on_failure_and_rejects_recurring_moves() {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+
+        struct FaultyCalendars {
+            inner: MemoryCalendars,
+            fail_delete: Arc<AtomicBool>,
+            on_create: Option<Box<dyn Fn() + Send + Sync>>,
+        }
+        impl Calendars for FaultyCalendars {
+            fn access(&self) -> Access { self.inner.access() }
+            fn request_access(&self) -> Access { self.inner.request_access() }
+            fn calendars(&self) -> Result<Vec<CalendarInfo>, String> { self.inner.calendars() }
+            fn events(&self, from: i64, to: i64) -> Result<Vec<Event>, String> { self.inner.events(from, to) }
+            fn create(&self, event: &NewEvent) -> Result<Event, String> {
+                let created = self.inner.create(event)?;
+                if let Some(hook) = &self.on_create { hook(); }
+                Ok(created)
+            }
+            fn update(&self, at: &Occurrence, change: &EventChange) -> Result<Event, String> {
+                self.inner.update(at, change)
+            }
+            fn delete(&self, at: &Occurrence) -> Result<(), String> {
+                if self.fail_delete.load(Ordering::SeqCst) {
+                    return Err("simulated system delete failure".into());
+                }
+                self.inner.delete(at)
+            }
+        }
+
+        // 1. Demote rollback: if system delete fails, newly created Personal event is removed.
+        let dir1 = tempfile::tempdir().unwrap();
+        let fail_delete = Arc::new(AtomicBool::new(true));
+        let hub1 = CalendarWorkspace::new(
+            Box::new(FaultyCalendars {
+                inner: MemoryCalendars::demo(),
+                fail_delete: Arc::clone(&fail_delete),
+                on_create: None,
+            }),
+            dir1.path().into(),
+        );
+        let sys_event = hub1.create(&plan("home")).unwrap();
+        let err = hub1.update(
+            &Occurrence { id: sys_event.id.clone(), start: sys_event.start, calendar: Some("home".into()), ..Occurrence::default() },
+            &EventChange { calendar: Some(LOCAL.into()), ..EventChange::default() },
+        ).unwrap_err();
+        assert_eq!(err, "simulated system delete failure");
+        assert!(hub1.local_events(0, 5000).unwrap().is_empty());
+        assert_eq!(hub1.events(0, 5000).unwrap(), vec![sys_event]);
+
+        // 2. Promote rollback: if local persist fails after system create, target system event is deleted.
+        let dir2 = tempfile::tempdir().unwrap();
+        let json_path = dir2.path().join("calendar.json");
+        let hub2 = CalendarWorkspace::new(
+            Box::new(FaultyCalendars {
+                inner: MemoryCalendars::demo(),
+                fail_delete: Arc::new(AtomicBool::new(false)),
+                on_create: Some(Box::new(move || {
+                    let _ = fs::write(&json_path, b"corrupt-mid-flight");
+                })),
+            }),
+            dir2.path().into(),
+        );
+        let local_event = hub2.create(&plan(LOCAL)).unwrap();
+        let err = hub2.update(
+            &Occurrence { id: local_event.id.clone(), start: local_event.start, calendar: Some(LOCAL.into()), ..Occurrence::default() },
+            &EventChange { calendar: Some("home".into()), ..EventChange::default() },
+        ).unwrap_err();
+        assert!(err.contains("could not be read"));
+        // Verify the created event in "home" was rolled back.
+        assert!(hub2.system.events(0, 5000).unwrap().is_empty());
+
+        // 3. Recurring event cannot move to another EventKit calendar or to Personal.
+        let dir3 = tempfile::tempdir().unwrap();
+        let day = 86_400_000;
+        let rec = Event {
+            id: "rec-work".into(),
+            calendar: "work".into(),
+            title: "Standup".into(),
+            start: day,
+            end: day + 3_600_000,
+            all_day: false,
+            recurring: true,
+            series_key: Some("series-w".into()),
+            original_start: Some(day),
+            can_edit_future: true,
+            origin: None,
+            notes: None,
+            url: None,
+            writable: true,
+        };
+        let hub3 = CalendarWorkspace::new(
+            Box::new(MemoryCalendars::new(Access::Allowed, MemoryCalendars::demo().calendars().unwrap(), vec![rec.clone()])),
+            dir3.path().into(),
+        );
+        let rec_occ = Occurrence {
+            id: rec.id,
+            start: rec.start,
+            calendar: Some("work".into()),
+            original_start: rec.original_start,
+            future: false,
+        };
+        assert_eq!(
+            hub3.update(&rec_occ, &EventChange { calendar: Some("home".into()), ..EventChange::default() }).unwrap_err(),
+            "Repeating events stay on their current calendar."
+        );
+        assert_eq!(
+            hub3.update(&rec_occ, &EventChange { calendar: Some(LOCAL.into()), ..EventChange::default() }).unwrap_err(),
+            "Repeating events stay on their current calendar."
         );
     }
 }
