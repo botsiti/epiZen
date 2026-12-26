@@ -3,6 +3,21 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.37.0 — 2026-12-26
+
+Upgrades macOS Calendar permission and recovery with one-click `Allow calendars` and direct
+`Open Calendar Settings` routing, preserves existing calendar selections across denied or
+declined prompts, emits `epizen://calendar-changed` immediately on grant for instant UI and
+daily-import auto-recovery with persistent banner dismissal, and adds an env-driven
+`npm run build:mac` helper for signed local macOS builds.
+
+Adds safe cross-calendar EventKit and `Epizen · Personal` event/task moves with rollback and
+`EventOrigin` persistence, a Calendar switcher in `Edit task` and `Edit event` with safe
+one-click `Move to <calendar>` suggestions, custom `<Select>` migrations across Calendar
+controls, and per-vault many-to-one Task category to calendar mapping in `Settings -> Calendar`
+with automatic rename and archive reconciliation.
+[Release notes](releases/0.37.0.md).
+
 ## 0.36.0 — 2026-12-25
 
 Brings full Live Preview editing parity with Reading mode across callout cards, horizontal
