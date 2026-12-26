@@ -52,7 +52,9 @@ import { TimerProvider, useTimerController, useTimerFocusSession, type TimerDeps
 import { CalendarTimerBridge, FocusTimerSettingsBridge, SidebarTimerPill, TimerBreakToast, TimerTraySync } from './components/calendar/TimerHosts';
 const GraphView = lazy(() => import('./components/GraphView').then((m) => ({ default: m.GraphView })));
 import { NewNote } from './components/NewNote';
-import { NoteView } from './components/NoteView';
+import { NoteView, type PendingEditorHandoff } from './components/NoteView';
+import { HoverNotePopover } from './components/hover/HoverNotePopover';
+import { useHoverNoteController } from './components/hover/useHoverNoteController';
 const BaseDocument = lazy(() => import('./components/bases/BaseDocument').then((m) => ({ default: m.BaseDocument })));
 import { AttachmentView } from './components/bases/AttachmentView';
 import { NewBase } from './components/bases/NewBase';
@@ -310,6 +312,8 @@ export function App() {
   const [searchJump, setSearchJump] = useState<{ root: string; path: string; location: SearchLocation }>();
   const [headingJump, setHeadingJump] = useState<{ root: string; path: string; heading?: string; blockId?: string; token: number }>();
   const headingJumpToken = useRef(0);
+  const [pendingEditorHandoff, setPendingEditorHandoff] = useState<PendingEditorHandoff>();
+  const consumePendingEditorHandoff = useCallback(() => setPendingEditorHandoff(undefined), []);
   const [finder, setFinder] = useState<{ mode: 'recent' | 'search'; initialQuery?: string; folder?: string }>();
   const [revealedPath, setRevealedPath] = useState<string>();
   const [leftOpen, setLeftOpen] = useState(true);
@@ -593,6 +597,23 @@ export function App() {
     if (valid && valid !== viewSection) setRequestedSettingsSection(valid);
   }, [go]);
   const frontNote = notePath(view);
+  const hoverController = useHoverNoteController({
+    enabled: status?.state === 'open' && !setup && !fileBusy && !mobileMode.isMobileShell,
+    vaultRoot: vault,
+    files,
+    frontNote,
+    resolveVaultLink,
+  });
+  const recoveryTabIdForPath = useCallback(
+    (targetPath: string): number | undefined => {
+      const norm = targetPath.normalize('NFC').toLowerCase();
+      return ws.tabs.find((item) => {
+        const current = currentView(item);
+        return current.kind === 'unsaved' && current.path.normalize('NFC').toLowerCase() === norm;
+      })?.id;
+    },
+    [ws.tabs],
+  );
   const showLocal = plugins.graph && !!frontNote && right.open && !right.closed.includes('graph');
   const showGraph = plugins.graph && view.kind === 'graph';
   const graphVisible = showGraph || showLocal;
@@ -1232,6 +1253,7 @@ export function App() {
       else { changeRight({ open: true, closed: right.closed.filter((panel) => panel !== 'graph') }); }
     },
     editNote: view.kind === 'triage' ? undefined : () => { if (view.kind === 'note' && /\.md$/i.test(view.path)) setEditing(tab.id, !editingNote); },
+    peekLink: () => { hoverController.openFromKeyboard(); },
     inlineSynthesis: plugins.synthesis ? () => {
       if (view.kind !== 'note' || !/\.md$/i.test(view.path)) return;
       if (synthesisTarget?.path === view.path) {
@@ -2904,6 +2926,8 @@ export function App() {
                 onOpenSynthesis={plugins.synthesis && synthesisSettings.showCornerIcon ? openInlineSynthesis : undefined}
                 synthesisActive={plugins.synthesis && activeSynthesisTarget?.path === view.path}
                 editorRef={noteEditorRef}
+                pendingHandoff={pendingEditorHandoff}
+                onConsumeHandoff={consumePendingEditorHandoff}
                 editing={editingNote}
                 searchLocation={searchJump?.root === status.root && searchJump.path === view.path ? searchJump.location : undefined}
                 scrollToHeading={headingJump?.root === status.root && headingJump.path === view.path ? { heading: headingJump.heading, blockId: headingJump.blockId, token: headingJump.token } : undefined}
@@ -3328,6 +3352,44 @@ export function App() {
           ...(plugins.graph && (!noteMenu.node || noteMenu.node.kind === 'note') ? [{ label: 'Open local graph', run: () => openLocal(noteMenu.path) }] : []),
         ]} onClose={() => setNoteMenu(undefined)} onPick={(action) => chooseNoteAction(noteMenu.path, action)} />}
       {noteAction && <NoteActionDialog key={`${noteAction.action}:${noteAction.path}`} {...noteAction} folders={folders} updateLinks={preferences.fileDefaults.updateLinks} onClose={() => setNoteAction(undefined)} onRun={runNoteAction} />}
+      {hoverController.stack.map((entry) => (
+        <HoverNotePopover
+          key={entry.id}
+          entry={entry}
+          vaultRoot={status.root}
+          files={files}
+          headings={headings}
+          texts={texts}
+          linkTargets={linkTargets}
+          editingMode={editorPrefs.editingMode}
+          recoveryTabId={recoveryTabIdForPath(entry.path)}
+          onFocusRecoveryTab={(tabId) => {
+            void hoverController.closeAll({ restoreFocus: false });
+            update((prev) => activate(prev, tabId));
+          }}
+          onSaved={noteSaved}
+          onExternalNoteUpdated={noteSaved}
+          onHeadingSettled={handleHeadingSettled}
+          onUnsaved={(path, draft, message) => update((prev) => openTab(prev, { kind: 'unsaved', path, text: draft, message }))}
+          onOpenLink={(target, fromPath, newTab) => {
+            void hoverController.closeAll({ restoreFocus: false });
+            openLink(target, fromPath, newTab);
+          }}
+          onPromote={(id, handoff, newTab) => {
+            setPendingEditorHandoff(handoff);
+            void hoverController.closeAll({ skipId: id, restoreFocus: false });
+            go({ kind: 'note', path: handoff.path, ...(handoff.wasEditing ? { editing: true } : {}) }, newTab);
+          }}
+          onOpenImage={(id, path, newTab) => {
+            void hoverController.closeAll({ skipId: id, restoreFocus: false });
+            go({ kind: 'note', path }, newTab);
+          }}
+          onPin={hoverController.pinPopover}
+          onRegisterHandle={hoverController.registerHandle}
+          onMouseEnter={hoverController.notifyPopoverMouseEnter}
+          onMouseLeave={hoverController.notifyPopoverMouseLeave}
+        />
+      ))}
       {right.open && (
         <RightSidebar shortcuts={<PluginShortcuts destinations={rightDestinations} current={view.kind} />}
           graphEnabled={plugins.graph}

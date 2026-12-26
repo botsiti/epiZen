@@ -169,4 +169,16 @@ describe('ShortcutReference hotkey capture filter', () => {
     fireEvent.keyDown(addRowBtn, { key: 'Escape' });
     expect(screen.getByTestId('hotkey-filter-chip')).toHaveTextContent('⇧⌘ R');
   });
+
+  it('lists and filters ⌥⌘P for peeking links in the floating note editor', async () => {
+    const user = userEvent.setup();
+    render(<ShortcutReference />);
+
+    await user.click(screen.getByRole('button', { name: 'Filter by hotkey' }));
+    fireEvent.keyDown(window, { key: 'p', code: 'KeyP', altKey: true, metaKey: true });
+
+    expect(screen.getByTestId('hotkey-filter-chip')).toHaveTextContent('⌥⌘ P');
+    expect(screen.getByText('Peek link in floating editor')).toBeVisible();
+    expect(screen.queryByText('Show commands')).toBeNull();
+  });
 });

@@ -1,4 +1,5 @@
 import { stripTerminalBlockId } from '../../lib/blockLinks';
+import { markdownLinkTarget } from '../../lib/links';
 import { splitWikilinkAlias } from '../../lib/wikilinkSyntax';
 import { syntaxTree } from '@codemirror/language';
 import { StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
@@ -277,7 +278,12 @@ function decorateStudyTags(state: EditorState, tags: Span[], marks: Range<Decora
   }
 }
 
-function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
+function preview(
+  view: EditorView,
+  resolveLink?: LivePreviewLinkResolver,
+  fromPath?: string,
+  suppressTitle = false,
+) {
   const marks: Range<Decoration>[] = [];
   const { state } = view;
   const index = state.field(previewIndexField);
@@ -561,7 +567,23 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
               href = index.linkReferenceUrls.get(normalizeLinkRefLabel(state.sliceDoc(from + 1, to - 1)));
             }
           }
-          marks.push(Decoration.mark({ class: 'cm-lp-link', ...(href ? { attributes: { title: href } } : {}) }).range(from, to));
+          const localTarget = href && fromPath !== undefined ? markdownLinkTarget(href, fromPath) : undefined;
+          const isLocalNoteLink = Boolean(
+            localTarget && (/\.(md|base)$/i.test(localTarget) || resolveLink?.(localTarget, currentDoc())?.noteExists),
+          );
+          const linkAttrs: Record<string, string> = {};
+          if (isLocalNoteLink && localTarget) {
+            linkAttrs['data-wikilink'] = localTarget;
+            if (!suppressTitle) linkAttrs.title = '⌘-click to open ' + localTarget;
+          } else if (href) {
+            linkAttrs.title = href;
+          }
+          marks.push(
+            Decoration.mark({
+              class: isLocalNoteLink ? 'cm-lp-link cm-note-link' : 'cm-lp-link',
+              ...(Object.keys(linkAttrs).length ? { attributes: linkAttrs } : {}),
+            }).range(from, to),
+          );
           if (!edited(from, to)) {
             const linkMarks = node.node.getChildren('LinkMark');
             const openBracket = linkMarks[0];
@@ -591,9 +613,11 @@ function preview(view: EditorView, resolveLink?: LivePreviewLinkResolver) {
               : info?.blockExcerpt
                 ? `${info.blockExcerpt} · ⌘-click to open`
                 : '⌘-click to open ' + destination;
+        const attributes: Record<string, string> = { 'data-wikilink': destination };
+        if (!suppressTitle) attributes.title = title;
         marks.push(Decoration.mark({
           class: classes.join(' '),
-          attributes: { 'data-wikilink': destination, title },
+          attributes,
         }).range(from, to));
         if (!edited(from, to)) {
           if (split.hasAliasSeparator && split.alias) {
@@ -889,10 +913,59 @@ const mermaidPreviewField = StateField.define<MermaidFieldState>({
 export function createLivePreview(options?: LivePreviewLinkResolver | Partial<LivePreviewConfig>): Extension {
   const config: Partial<LivePreviewConfig> = typeof options === 'function' ? { resolveLink: options } : (options ?? {});
   const resolveLink = config.resolveLink;
+  const fromPath = config.fromPath;
 
   const livePreviewPlugin = ViewPlugin.fromClass(class {
     decorations;
-    constructor(view: EditorView) { this.decorations = preview(view, resolveLink); }
+    private view: EditorView;
+    private metaHeld = false;
+    private stashedTitles = new Map<HTMLElement, string>();
+    private onKeyDown: (event: KeyboardEvent) => void;
+    private onKeyUp: (event: KeyboardEvent) => void;
+    private onBlur: () => void;
+
+    constructor(view: EditorView) {
+      this.view = view;
+      this.decorations = preview(view, resolveLink, fromPath, false);
+      this.onKeyDown = (event: KeyboardEvent) => {
+        if (event.key !== 'Meta' || this.metaHeld) return;
+        this.metaHeld = true;
+        this.suppressTitles();
+      };
+      this.onKeyUp = (event: KeyboardEvent) => {
+        if (event.key !== 'Meta' || !this.metaHeld) return;
+        this.metaHeld = false;
+        this.restoreTitles();
+      };
+      this.onBlur = () => {
+        if (!this.metaHeld) return;
+        this.metaHeld = false;
+        this.restoreTitles();
+      };
+      if (typeof window !== 'undefined') {
+        window.addEventListener('keydown', this.onKeyDown);
+        window.addEventListener('keyup', this.onKeyUp);
+        window.addEventListener('blur', this.onBlur);
+      }
+    }
+
+    private suppressTitles() {
+      for (const el of this.view.dom.querySelectorAll<HTMLElement>('[data-wikilink][title]')) {
+        const current = el.getAttribute('title');
+        if (current !== null) {
+          if (!this.stashedTitles.has(el)) this.stashedTitles.set(el, current);
+          el.removeAttribute('title');
+        }
+      }
+    }
+
+    private restoreTitles() {
+      for (const [el, title] of this.stashedTitles) {
+        if (el.isConnected && !el.hasAttribute('title')) el.setAttribute('title', title);
+      }
+      this.stashedTitles.clear();
+    }
+
     update(update: ViewUpdate) {
       if (update.view.composing || update.state.field(imeComposingField, false)) {
         this.decorations = this.decorations.map(update.changes);
@@ -903,7 +976,16 @@ export function createLivePreview(options?: LivePreviewLinkResolver | Partial<Li
       const imeSettled = update.startState.field(imeComposingField, false) && !update.state.field(imeComposingField, false);
       const editableChanged = isTaskToggleAllowed(update.startState) !== isTaskToggleAllowed(update.state);
       if (refreshed || indexChanged || imeSettled || editableChanged || update.docChanged || update.selectionSet || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
-        this.decorations = preview(update.view, resolveLink);
+        this.decorations = preview(update.view, resolveLink, fromPath, this.metaHeld);
+      }
+    }
+
+    destroy() {
+      this.restoreTitles();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('keydown', this.onKeyDown);
+        window.removeEventListener('keyup', this.onKeyUp);
+        window.removeEventListener('blur', this.onBlur);
       }
     }
   }, { decorations: plugin => plugin.decorations });

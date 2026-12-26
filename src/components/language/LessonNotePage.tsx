@@ -210,6 +210,8 @@ export function LessonNotePage({
               <button
                 type="button"
                 className="quiet-chip"
+                data-wikilink={dailyLink.rawDestination ?? dailyLink.target}
+                data-from-path={path}
                 onClick={(event) => onOpenLink(dailyLink.target, path, event.metaKey)}
               >
                 ← {dailyLink.alias ?? noteTitle(dailyLink.target)}

@@ -322,6 +322,8 @@ export function StudyNoteCardBody({
                 key={link.target}
                 type="button"
                 className="quiet-chip"
+                data-wikilink={link.target}
+                data-from-path={doc.path}
                 onClick={(event) => onOpenLink(link.target, doc.path, event.metaKey)}
               >
                 {link.label} ↗
