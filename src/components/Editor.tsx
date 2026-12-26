@@ -12,6 +12,7 @@ import { Compartment, EditorState, StateEffect, StateField, type Extension } fro
 import { Decoration, type DecorationSet, EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { createPortal } from 'react-dom';
+import { externalSyncAnnotation, findSourceLinkAtCoords } from './editor/editorSync';
 import { selectionMenu } from './editor/formatMenu';
 import {
   EditorContextMenu,
@@ -41,6 +42,10 @@ export interface EditorHandle {
 
 interface Props {
   editorRef?: Ref<EditorHandle>;
+  /** Optional vault-relative note path for resolving local Markdown links in Source & Live Preview modes. */
+  path?: string;
+  /** Focus CodeMirror on mount (default `true`; pass `false` for unpinned hover preview). */
+  autoFocus?: boolean;
   searchLocation?: SearchLocation;
   formatting?: boolean;
   live?: boolean;
@@ -231,7 +236,7 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ editorRef, searchLocation, scrollToHeading, formatting, live = false, documentMode = 'note', passive = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, blockSource, resolvePreviewLink, resolvePreviewAsset, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
+export function Editor({ editorRef, path, autoFocus = true, searchLocation, scrollToHeading, formatting, live = false, documentMode = 'note', passive = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, blockSource, resolvePreviewLink, resolvePreviewAsset, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
@@ -241,7 +246,9 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
   const mode = useRef(new Compartment());
   const density = usePluginDisplay('editingToolbar').density;
   const openWiki = useRef(onOpenWikiLink);
+  const fromPathRef = useRef(path);
   useEffect(() => { openWiki.current = onOpenWikiLink; }, [onOpenWikiLink]);
+  useEffect(() => { fromPathRef.current = path; }, [path]);
   const report = useRef(onChange);
   const reportDirty = useRef(onDirty);
   const targets = useRef(linkTargets);
@@ -263,9 +270,9 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
   }, [onChange, onDirty, linkTargets, headingsFor, blockSource, resolvePreviewLink, resolvePreviewAsset]);
 
   // Built once per mount: the parent remounts the editor (with `key`) to show another note.
-  const setup = useRef({ initial, lineSeparator, extensions, empty, documentMode, passive });
+  const setup = useRef({ initial, lineSeparator, extensions, empty, documentMode, passive, autoFocus, path });
   useEffect(() => {
-    const { initial: doc, lineSeparator: separator, extensions: extra = [], empty: hint, documentMode: docMode, passive: isPassive } = setup.current;
+    const { initial: doc, lineSeparator: separator, extensions: extra = [], empty: hint, documentMode: docMode, passive: isPassive, autoFocus: shouldAutoFocus } = setup.current;
     livePlugin.current = createLivePreview({
       resolveLink: (destination, docText) => previewLinkResolver.current?.(destination, docText),
       resolveAsset: (target) => previewAssetResolver.current?.(target),
@@ -284,9 +291,10 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
           mode.current.of([]),
           syntaxHighlighting(highlight),
           EditorView.lineWrapping,
-          EditorView.domEventHandlers({ mousedown(event) {
+          EditorView.domEventHandlers({ mousedown(event, currentView) {
             if (!event.metaKey || !openWiki.current || !(event.target instanceof Element)) return false;
-            const target = event.target.closest<HTMLElement>('[data-wikilink]')?.dataset.wikilink;
+            const target = event.target.closest<HTMLElement>('[data-wikilink]')?.dataset.wikilink
+              ?? findSourceLinkAtCoords(currentView, event.clientX, event.clientY, fromPathRef.current)?.target;
             if (!target) return false;
             event.preventDefault(); openWiki.current(target); return true;
           } }),
@@ -311,6 +319,7 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
           theme,
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return;
+            if (update.transactions.every((tr) => tr.annotation(externalSyncAnnotation))) return;
             if (reportDirty.current) {
               const docState = update.state.doc;
               reportDirty.current(() => {
@@ -328,7 +337,7 @@ export function Editor({ editorRef, searchLocation, scrollToHeading, formatting,
       }),
     });
     // Focus without scrolling the pane past the note's title.
-    view.contentDOM.focus({ preventScroll: true });
+    if (shouldAutoFocus) view.contentDOM.focus({ preventScroll: true });
     editor.current = view;
     readyRef.current?.(view);
     setWorkspace(view.dom.closest('.workspace'));

@@ -12,6 +12,7 @@ import { createBlockPickerSource, createNoteLinkAdapters } from '../../lib/noteL
 import { flushBeforeClose, registerNoteDraft, trackSave } from '../../lib/saving';
 import { lineEnding } from '../../lib/text';
 import { composeThoughtsOverlay, firstThoughtLead, locateJumpInThoughts, splitThoughts } from '../../lib/thoughts';
+import { applyExternalSyncToView } from '../editor/editorSync';
 import { Editor } from '../Editor';
 import { NoteMarkdown, type HeadingJump } from '../NoteMarkdown';
 import { order } from '../periodic/effects';
@@ -261,12 +262,15 @@ function ThoughtsEditor({
   onFlush,
   onDone,
 }: EditorProps) {
-  const [owned] = useState(() => (text: string) => (text ? lead + text : ''));
+  const leadRef = useRef(lead);
+  const owned = useCallback((text: string) => (text ? leadRef.current + text : ''), []);
   const [draft, setDraft] = useState(initial);
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
   const saved = useRef(initial);
   const latest = useRef(initial);
   const fullTextRef = useRef(fullText);
+  const cmViewRef = useRef<EditorView | null>(null);
+  const savingRef = useRef(false);
   const initialHeadings = useRef<readonly NoteHeading[]>(extractHeadings(fullText));
   const queue = useRef(Promise.resolve());
   const failure = useRef<string | undefined>(undefined);
@@ -326,20 +330,26 @@ function ThoughtsEditor({
 
   const save = useCallback(() => {
     queue.current = queue.current.then(async () => {
-      while (failure.current === undefined && latest.current !== saved.current) {
-        const next = latest.current;
-        if (mounted.current) setState({ kind: 'saving' });
-        try {
-          await report.current.onSave(owned(saved.current), owned(next));
-          saved.current = next;
-          if (mounted.current && latest.current === next) setState({ kind: 'saved' });
-        } catch (err) {
-          failure.current = err instanceof Error ? err.message : String(err);
-          if (mounted.current) setState({ kind: 'failed', message: failure.current });
+      savingRef.current = true;
+      try {
+        while (failure.current === undefined && latest.current !== saved.current) {
+          const next = latest.current;
+          if (mounted.current) setState({ kind: 'saving' });
+          try {
+            await report.current.onSave(owned(saved.current), owned(next));
+            saved.current = next;
+            fullTextRef.current = composeThoughtsOverlay(fullTextRef.current, next, leadRef.current);
+            if (mounted.current && latest.current === next) setState({ kind: 'saved' });
+          } catch (err) {
+            failure.current = err instanceof Error ? err.message : String(err);
+            if (mounted.current) setState({ kind: 'failed', message: failure.current });
+          }
         }
-      }
-      if (failure.current !== undefined && !mounted.current && latest.current !== saved.current) {
-        report.current.onUnsaved(latest.current, failure.current);
+        if (failure.current !== undefined && !mounted.current && latest.current !== saved.current) {
+          report.current.onUnsaved(latest.current, failure.current);
+        }
+      } finally {
+        savingRef.current = false;
       }
     });
     return queue.current;
@@ -400,20 +410,41 @@ function ThoughtsEditor({
 
   const [blockNotice, setBlockNotice] = useState<string>();
 
-  // Register ThoughtsEditor as a slice owner so external block-ID mutations never write behind it.
+  // Register ThoughtsEditor as a slice owner so external mutations never clobber it and clean
+  // slices stay synchronized when a sibling hover editor writes to the same media note.
   useEffect(
     () =>
       registerLiveEditor({
         root: vaultRoot,
         path,
+        role: 'thoughts-slice',
         isSlice: true,
-        getSnapshot: () => composeThoughtsOverlay(fullTextRef.current, latest.current, lead),
+        getSnapshot: () => composeThoughtsOverlay(fullTextRef.current, latest.current, leadRef.current),
         isDirty: () => latest.current !== saved.current,
-        isBusyOrFailed: () => failure.current !== undefined || state.kind === 'saving',
+        isBusyOrFailed: () => failure.current !== undefined || savingRef.current,
         applyRawInsert: () => false,
+        applyExternalSync: (nextFullText) => {
+          if (failure.current !== undefined || savingRef.current || latest.current !== saved.current) return false;
+          fullTextRef.current = nextFullText;
+          initialHeadings.current = extractHeadings(nextFullText);
+          const nextParts = splitThoughts(nextFullText);
+          if (nextParts.thoughts === latest.current) return true;
+          const hadLead = leadRef.current !== '';
+          saved.current = nextParts.thoughts;
+          latest.current = nextParts.thoughts;
+          leadRef.current = nextParts.thoughts ? '' : firstThoughtLead(nextFullText);
+          if (mounted.current) setDraft(nextParts.thoughts);
+          const view = cmViewRef.current;
+          if (view) applyExternalSyncToView(view, nextParts.thoughts, separator);
+          // If unfocused or lead semantics changed while clean, exit slice edit back to MediaPage reading view.
+          if (mounted.current && (!view?.hasFocus || (hadLead && nextParts.thoughts !== ''))) {
+            report.current.onDone();
+          }
+          return true;
+        },
         flushSave: () => flush(),
       }),
-    [vaultRoot, path, lead, state.kind, flush],
+    [vaultRoot, path, separator, flush],
   );
 
   const { headingsFor, resolvePreviewLink, resolvePreviewAsset } = useMemo(
@@ -496,6 +527,8 @@ function ThoughtsEditor({
       )}
       <div className="media-thoughts-editor" ref={box}>
         <Editor
+          path={path}
+          onViewReady={(view) => { cmViewRef.current = view; }}
           live
           documentMode="slice"
           initial={initial}
