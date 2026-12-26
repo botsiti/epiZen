@@ -6,6 +6,7 @@ interface Props {
   title: string;
   noun: 'sphere' | 'category';
   description?: string;
+  actionLink?: { label: string; onClick: () => void };
   items: Item[];
   onAdd: (id: string) => void;
   onRename: (id: string, name: string) => void;
@@ -15,7 +16,7 @@ interface Props {
 }
 
 /** Names are editable where they appear. The colour stays anchored while the field is focused. */
-export function SettingsNameList({ title, noun, description, items, onAdd, onRename, onColor, onArchive, onDiscard }: Props) {
+export function SettingsNameList({ title, noun, description, actionLink, items, onAdd, onRename, onColor, onArchive, onDiscard }: Props) {
   const heading = useId();
   const [added, setAdded] = useState<string>();
   const archived = items.filter((item) => item.archived);
@@ -45,7 +46,17 @@ export function SettingsNameList({ title, noun, description, items, onAdd, onRen
         const id = crypto.randomUUID(); setAdded(id); onAdd(id);
       }}><PreferenceIcon name="plus" />Add {noun}</button>
     </header>
-    {description && <p className="rules-note">{description}</p>}
+    {(description || actionLink) && (
+      <p className="rules-note">
+        {description}
+        {description && actionLink ? ' ' : ''}
+        {actionLink && (
+          <button type="button" className="rules-link" onClick={actionLink.onClick}>
+            {actionLink.label}
+          </button>
+        )}
+      </p>
+    )}
     <ul className="catalog-grid">{items.filter((item) => !item.archived).map(row)}</ul>
     {archived.length > 0 && <details className="catalog-archived"><summary>Archived {noun === 'sphere' ? 'spheres' : 'categories'} ({archived.length})</summary>
       <ul className="catalog-grid">{archived.map(row)}</ul></details>}

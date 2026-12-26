@@ -8,6 +8,8 @@ import { CORE_PLUGINS, manifests, type PluginId } from '../../lib/pluginCatalog'
 import { PluginSurface } from '../workspace/PluginDisplay';
 import type { WallpaperLibrary } from './useWallpapers';
 import { CalendarImportPreferences, DailyTaskVisibility } from './CalendarImportPreferences';
+import { CategoryCalendarPreferences } from './CategoryCalendarPreferences';
+import type { CategoryCalendars } from '../../lib/categoryCalendars';
 import { NO_CALENDAR_IMPORT, type DailyCalendarImport } from '../../lib/dailyCalendarImport';
 import { CalendarZonePicker } from '../calendar/CalendarZonePicker';
 import { HomepagePreferences } from './HomepagePreferences';
@@ -48,6 +50,7 @@ export interface SettingsDraft {
   capture?: CapturePreferences;
   editor?: EditorPreferences;
   calendarImport?: DailyCalendarImport;
+  categoryCalendars?: CategoryCalendars;
   calendarTimeZone?: string | null;
   rewards?: { revision: number; value: RewardSettings };
   pluginDisplay?: PluginDisplays;
@@ -74,6 +77,8 @@ interface Props {
   wallpaperLibrary?: WallpaperLibrary;
   calendarTimeZone?: string;
   calendarImport?: DailyCalendarImport;
+  categoryCalendars?: CategoryCalendars;
+  planCalendars?: Record<string, string>;
   taskCategories?: string[];
   rewardDocument?: QuestRulesDocument;
   rewardError?: string;
@@ -108,7 +113,7 @@ interface Props {
   onSave: (settings: SettingsDraft) => Promise<void>;
 }
 
-export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, synthesisAssistant, periodic, autoCreateDaily = true, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, synthesis, sources = DEFAULT_SOURCES, albumStorefront = DEFAULT_STOREFRONT, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
+export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, categoryCalendars, planCalendars, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, synthesisAssistant, periodic, autoCreateDaily = true, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, synthesis, sources = DEFAULT_SOURCES, albumStorefront = DEFAULT_STOREFRONT, fileDefaults = DEFAULT_FILE_PREFERENCES, files = [], texts = new Map(), onSave }: Props) {
   const id = useId();
   const heading = useRef<HTMLElement>(null);
   const [section, setSection] = useState<Section>(initialSection ?? (plugins ? 'plugins' : 'periodic'));
@@ -125,6 +130,7 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
   const [editorDraft, setEditorDraft] = useState<EditorPreferences>();
   const editorValue = editorDraft ?? editor ?? editorPreferences();
   const [importsDraft, setImportsDraft] = useState<DailyCalendarImport>();
+  const [categoryCalendarsDraft, setCategoryCalendarsDraft] = useState<CategoryCalendars>();
   const [zoneDraft, setZoneDraft] = useState<string | null>();
   const [years, setYears] = useState(String(lifetimeYears));
   const [birth, setBirth] = useState(birthDate);
@@ -181,17 +187,17 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
       const nextFeatures = plugins ? { ...featureDraft, habits: pluginDraft.enabled.habits, thoughtRecords: pluginDraft.enabled.cbt, checkIns: { ...pluginDraft.checks, enabled: pluginDraft.enabled.checkins } } : featureDraft;
       const nextLanguage = normalizeLanguageSettings(pluginDraft.language);
       const nextSynthesis = normalizeSynthesisSettings(pluginDraft.synthesis);
-      await onSave({ ...(captureDraft ? { capture: captureDraft } : {}), ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage, synthesis: nextSynthesis } : { ...(language ? { language: nextLanguage } : {}), ...(synthesis ? { synthesis: nextSynthesis } : {}) }), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, autoCreateDaily: autoDailyDraft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
+      await onSave({ ...(captureDraft ? { capture: captureDraft } : {}), ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(categoryCalendarsDraft !== undefined ? { categoryCalendars: categoryCalendarsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage, synthesis: nextSynthesis } : { ...(language ? { language: nextLanguage } : {}), ...(synthesis ? { synthesis: nextSynthesis } : {}) }), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, autoCreateDaily: autoDailyDraft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft });
       if (rewards) deferredRewardsRef.current = false;
       if (revisionRef.current === startedRevision) {
         if (!keepBlankCategory) setRulesDraft(undefined);
-        setCaptureDraft(undefined); setEditorDraft(undefined); setZoneDraft(undefined); setImportsDraft(undefined); setState({ saved: true });
+        setCaptureDraft(undefined); setEditorDraft(undefined); setZoneDraft(undefined); setImportsDraft(undefined); setCategoryCalendarsDraft(undefined); setState({ saved: true });
       }
     } catch (error) { setState({ error: String(error) }); return 'Settings'; }
     finally { setSaving(false); }
     return undefined;
   };
-  const describe = () => JSON.stringify({ periodic: draft, autoCreateDaily: autoDailyDraft, birth, years, plugins: pluginDraft, recognition: recognitionDraft, sources: sourceDraft, albumStorefront: storefrontDraft, podcasts: podcastDraft, files: fileDraft, rewards: rulesDraft, features: featureDraft, zone: zoneDraft, calendarImport: importsDraft, capture: captureDraft, editor: editorDraft }, null, 2);
+  const describe = () => JSON.stringify({ periodic: draft, autoCreateDaily: autoDailyDraft, birth, years, plugins: pluginDraft, recognition: recognitionDraft, sources: sourceDraft, albumStorefront: storefrontDraft, podcasts: podcastDraft, files: fileDraft, rewards: rulesDraft, features: featureDraft, zone: zoneDraft, calendarImport: importsDraft, categoryCalendars: categoryCalendarsDraft, capture: captureDraft, editor: editorDraft }, null, 2);
   const recoveryText = useRef(describe);
   const saveLatest = useRef(save);
   useLayoutEffect(() => { saveLatest.current = save; recoveryText.current = describe; });
@@ -238,6 +244,14 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
     value: pluginDraft,
     onChange: (next: PluginConfiguration) => { setPluginDraft(next); changed(); },
     onSetup: navigate,
+    calendarMappingControl: running.calendar && taskCategories && (
+      <CategoryCalendarPreferences
+        value={categoryCalendarsDraft ?? categoryCalendars ?? {}}
+        legacyPlanCalendars={planCalendars}
+        categories={taskCategories}
+        onChange={(next) => { setCategoryCalendarsDraft(next); changed(); }}
+      />
+    ),
     calendarImportControl: running.calendar && running.periodic && taskCategories && <CalendarImportPreferences {...taskVisibility} />,
     calendarZoneControl: <CalendarZonePicker value={zoneDraft === undefined ? calendarTimeZone : zoneDraft ?? undefined} instant={today().getTime()}
       onSave={(zone) => { setZoneDraft(zone ?? null); changed(); return Promise.resolve(); }} />,
@@ -317,7 +331,7 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
               {(['day', 'week', 'month'] as const).map((value) => <button type="button" key={value} aria-pressed={period === value} data-testid={`settings-period-${value}`} onClick={() => setSelectedPeriod(value)}>{value === 'day' ? 'Daily' : value === 'week' ? 'Weekly' : 'Monthly'}</button>)}
             </div>
             {period === 'day' && taskCategories && <DailyTaskVisibility {...taskVisibility} />}
-            {period === 'day' && (rules ? <DailyTaskCategories draft={rules} onChange={changeRules} /> : rewardDate && rulesStatus)}
+            {period === 'day' && (rules ? <DailyTaskCategories draft={rules} onChange={changeRules} onOpenCalendarSettings={() => navigate('calendar')} /> : rewardDate && rulesStatus)}
             <PeriodicFolders value={draft} periods={[period]} folders={folders} onChange={(next) => { setDraft(next); changed(); }} />
             {period === 'day' && (
               <section className="preferences-section" data-testid="settings-auto-daily-section">

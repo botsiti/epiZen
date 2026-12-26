@@ -6,7 +6,7 @@ import './plugins.css';
 import { hasPluginShortcut, type PluginDisplays } from '../../lib/pluginDisplay';
 import { manifests, pluginDependencies, type PluginSetupPage } from '../../lib/pluginCatalog';
 
-interface Props { folders?: string[]; calendarImportControl?: ReactNode; calendarZoneControl?: ReactNode; value: PluginConfiguration; onChange: (next: PluginConfiguration) => void; onSetup?: (section: PluginSetupPage) => void }
+interface Props { folders?: string[]; calendarImportControl?: ReactNode; calendarMappingControl?: ReactNode; calendarZoneControl?: ReactNode; value: PluginConfiguration; onChange: (next: PluginConfiguration) => void; onSetup?: (section: PluginSetupPage) => void }
 function SidebarShortcut({ plugin, value, onChange }: Pick<Props, 'value' | 'onChange'> & { plugin: (typeof CORE_PLUGINS)[number] }) {
   const { display } = value;
   const current = display[plugin.id];
@@ -26,7 +26,7 @@ function SidebarShortcut({ plugin, value, onChange }: Pick<Props, 'value' | 'onC
   </label>;
 }
 
-export function PluginPreferences({ folders, calendarZoneControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props) {
+export function PluginPreferences({ folders, calendarZoneControl, calendarMappingControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props) {
   const value = configuration.enabled;
   const onChange = (enabled: PluginSettings) => update({ ...configuration, enabled });
   const [expanded, setExpanded] = useState<PluginId>();
@@ -47,7 +47,7 @@ export function PluginPreferences({ folders, calendarZoneControl, calendarImport
           <SidebarShortcut plugin={plugin} value={configuration} onChange={update} />
           <input className="preference-switch" type="checkbox" role="switch" aria-label={`Enable ${plugin.name}`} checked={value[plugin.id]} onChange={(event) => onChange(setPlugin(value, plugin.id, event.target.checked))} />
         </div>
-        {expanded === plugin.id && <PluginOptions inCatalog plugin={plugin} folders={folders} value={configuration} onChange={update} onSetup={onSetup} calendarZoneControl={calendarZoneControl} calendarImportControl={calendarImportControl} />}
+        {expanded === plugin.id && <PluginOptions inCatalog plugin={plugin} folders={folders} value={configuration} onChange={update} onSetup={onSetup} calendarZoneControl={calendarZoneControl} calendarMappingControl={calendarMappingControl} calendarImportControl={calendarImportControl} />}
       </div>)}</div></section>;
   };
   return <div className="plugin-preferences" data-testid="plugin-settings">
@@ -63,7 +63,7 @@ export function PluginPreferences({ folders, calendarZoneControl, calendarImport
   </div>;
 }
 
-export function PluginOptions({ inCatalog, plugin, folders, calendarZoneControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props & { inCatalog?: boolean; plugin: (typeof CORE_PLUGINS)[number] }) {
+export function PluginOptions({ inCatalog, plugin, folders, calendarZoneControl, calendarMappingControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props & { inCatalog?: boolean; plugin: (typeof CORE_PLUGINS)[number] }) {
   const { checks, home, display, language } = configuration;
   const onChecks = (checks: CheckInSettings) => update({ ...configuration, checks });
   const onHome = (home: HomeSections) => update({ ...configuration, home });
@@ -90,6 +90,7 @@ export function PluginOptions({ inCatalog, plugin, folders, calendarZoneControl,
         options={plugin.views.map((view) => ({ value: view, label: view }))}
       /></label>}
       {plugin.id === 'calendar' && calendarZoneControl && <div className="plugin-zone-setting"><span>Calendar time zone</span>{calendarZoneControl}</div>}
+      {plugin.id === 'calendar' && calendarMappingControl}
       {plugin.id === 'calendar' && calendarImportControl}
       <div className="plugin-checks">{plugin.sections?.map(({ key, label }) => <label key={key}><input type="checkbox" checked={display[plugin.id].sections[key]} onChange={(event) => onDisplay({ ...display, [plugin.id]: { ...display[plugin.id], sections: { ...display[plugin.id].sections, [key]: event.target.checked } } })} />{label}</label>)}</div>
       {plugin.setup && onSetup && <button type="button" className="quiet-button" onClick={() => onSetup(plugin.setup!.page)}>{plugin.setup.label}</button>}

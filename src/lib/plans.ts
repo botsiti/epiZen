@@ -2,6 +2,7 @@ import type { CalendarEvent, CalendarInfo } from './api';
 import { calendarDayStart, calendarInstant, calendarMoment, systemCalendarZone } from './calendarZone';
 import type { DragEdge } from './schedule';
 import { addDays } from './dates';
+import { textIdentity } from './text';
 
 // The calendar view is Apple Calendar: its events, as Calendar and Senioro show them. A task
 // planned on it becomes an event written as Senioro writes one (the category as its title, the
@@ -56,20 +57,32 @@ const SENIORO: Record<string, string> = {
   cinema: 'watchread',
 };
 
-/**
- * The calendar a plan of that category goes to: the one last chosen for the category, else one
- * named like it, else the one Senioro files it under, else the system's default. Only calendars
- * that take changes.
- */
 export function calendarLabel(calendar: Pick<CalendarInfo, 'source' | 'title'>) {
   return calendar.source ? `${calendar.source} · ${calendar.title}` : calendar.title;
 }
 
-export function calendarFor(category: string | undefined, calendars: CalendarInfo[], chosen: Record<string, string>): CalendarInfo | undefined {
+/**
+ * The calendar a plan of that category goes to:
+ * 1. Explicit per-vault categoryCalendars mapping (if connected & writable)
+ * 2. Legacy global planCalendars override (only when categoryCalendars[key] is unset)
+ * 3. Exact calendar title match
+ * 4. Senioro default mapping
+ * 5. System default writable calendar, then first writable calendar
+ */
+export function calendarFor(
+  category: string | undefined,
+  calendars: CalendarInfo[],
+  chosen: Record<string, string>,
+  mapped?: Record<string, string>,
+): CalendarInfo | undefined {
   const writable = calendars.filter((calendar) => calendar.writable);
-  const name = category?.toLowerCase();
+  const name = category ? textIdentity(category) : undefined;
+  const byId = (id: string | undefined) => (id ? writable.find((calendar) => calendar.id === id) : undefined);
+  const hasMapped = Boolean(name && mapped && Object.hasOwn(mapped, name) && mapped[name]);
+  const explicit = hasMapped ? byId(mapped?.[name!]) : undefined;
+  const legacy = !hasMapped && name ? byId(chosen[name]) : undefined;
   const titled = (title: string | undefined) => (title ? writable.find((calendar) => calendar.title.toLowerCase() === title) : undefined);
-  return (name ? writable.find((calendar) => calendar.id === chosen[name]) : undefined) ?? titled(name) ?? titled(name && SENIORO[name]) ?? writable.find((calendar) => calendar.default) ?? writable[0];
+  return explicit ?? legacy ?? titled(name) ?? titled(name && SENIORO[name]) ?? writable.find((calendar) => calendar.default) ?? writable[0];
 }
 
 /** A moment: that day at that minute, in local time (a day with a clock change included). */

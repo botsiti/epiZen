@@ -1,3 +1,4 @@
+import { normalizeCategoryCalendars, type CategoryCalendars } from './categoryCalendars';
 import { dailyCalendarImport, type DailyCalendarImport } from './dailyCalendarImport';
 import type { Settings } from './api';
 import { DEFAULT_LANGUAGE_SETTINGS, normalizeLanguageSettings, savedLanguageSettings, type LanguageSettings } from './language/types';
@@ -69,9 +70,9 @@ export function setPlugin(configured: PluginSettings, id: PluginId, enabled: boo
   if (enabled) for (const parent of pluginDependencies[id]) next[parent] = true;
   return next;
 }
-export function pluginPreferencesPatch(settings: Settings, root: string, plugins: PluginSettings, sections: HomeSections, checks?: CheckInSettings, display?: PluginDisplays, imports?: DailyCalendarImport, language?: LanguageSettings, synthesis?: SynthesisSettings): Settings {
+export function pluginPreferencesPatch(settings: Settings, root: string, plugins: PluginSettings, sections: HomeSections, checks?: CheckInSettings, display?: PluginDisplays, imports?: DailyCalendarImport, language?: LanguageSettings, synthesis?: SynthesisSettings, categoryCalendars?: CategoryCalendars): Settings {
   const vaults = record(settings.vaults);
-  return { vaults: { ...vaults, [root]: { ...record(vaults[root]), plugins, homeSections: sections, ...(checks ? { checkIns: checks } : {}), ...(display ? { pluginDisplay: display } : {}), ...(imports ? { dailyCalendarImport: imports } : {}), ...(language ? { language: normalizeLanguageSettings(language) } : {}), ...(synthesis ? { synthesis: normalizeSynthesisSettings(synthesis) } : {}) } } };
+  return { vaults: { ...vaults, [root]: { ...record(vaults[root]), plugins, homeSections: sections, ...(checks ? { checkIns: checks } : {}), ...(display ? { pluginDisplay: display } : {}), ...(imports ? { dailyCalendarImport: imports } : {}), ...(language ? { language: normalizeLanguageSettings(language) } : {}), ...(synthesis ? { synthesis: normalizeSynthesisSettings(synthesis) } : {}), ...(categoryCalendars !== undefined ? { categoryCalendars: normalizeCategoryCalendars(categoryCalendars) } : {}) } } };
 }
 export function savedCheckIns(settings: Settings, root: string): CheckInSettings {
   const vault = record(record(settings.vaults)[root]);
@@ -86,4 +87,8 @@ export function visibleHomeSections(sections: HomeSections, active: PluginSettin
 
 export function savedCalendarImport(settings: Settings, root: string) {
   return dailyCalendarImport(record(record(settings.vaults)[root]).dailyCalendarImport);
+}
+
+export function savedCategoryCalendars(settings: Settings, root: string): CategoryCalendars {
+  return normalizeCategoryCalendars(record(record(settings.vaults)[root]).categoryCalendars);
 }

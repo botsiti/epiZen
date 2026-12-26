@@ -40,6 +40,30 @@ describe('the calendar a plan goes to', () => {
     expect(calendarFor('code', calendars, { code: 'gone' })?.id).toBe('edu');
     expect(calendarFor('code', [calendar('ro', 'Holidays', { writable: false })], {})).toBeUndefined();
   });
+
+  it('prefers explicit per-vault many-to-one categoryCalendars over legacy planCalendars and falls back cleanly', () => {
+    const personal = calendar('epizen:personal', 'Personal', { source: 'Epizen' });
+    const all = [personal, ...calendars];
+    const mapped = {
+      kaizen: 'edu',
+      code: 'edu',
+      meditation: 'sport',
+      sport: 'sport',
+      english: 'epizen:personal',
+      book: 'gone',
+    };
+    const legacy = { code: 'home', dog: 'edu', book: 'sport' };
+
+    expect(calendarFor('kaizen', all, legacy, mapped)?.id).toBe('edu');
+    expect(calendarFor('CODE', all, legacy, mapped)?.id).toBe('edu');
+    expect(calendarFor('meditation', all, legacy, mapped)?.id).toBe('sport');
+    expect(calendarFor('sport', all, legacy, mapped)?.id).toBe('sport');
+    expect(calendarFor('english', all, legacy, mapped)?.id).toBe('epizen:personal');
+    // Unset in categoryCalendars -> falls back to legacy planCalendars.
+    expect(calendarFor('dog', all, legacy, mapped)?.id).toBe('edu');
+    // Explicitly mapped to unavailable calendar -> falls back to title/Senioro/default without resurrecting legacy.
+    expect(calendarFor('book', all, legacy, mapped)?.id).toBe('home');
+  });
 });
 
 describe('plans on a day', () => {

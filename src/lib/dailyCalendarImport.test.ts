@@ -101,3 +101,17 @@ it('keeps occurrenceFocusId stable across calendar moves when origin.calendar is
   };
   expect(occurrenceFocusId(legacyOrigin)).toBe(originalId);
 });
+
+it('preserves distinct meditation and sport categories when both share the iCloud sport calendar', () => {
+  const sharedRules = dailyCalendarImport({ calendars: [{ id: 'icloud-sport', category: 'sport' }] });
+  const events: CalendarEvent[] = [
+    { ...sport, calendar: 'icloud-sport', id: 'm1', title: 'meditation', notes: 'Breathwork' },
+    { ...sport, calendar: 'icloud-sport', id: 's1', title: 'sport', notes: '5k run', start: start + 3600000, end: start + 7200000 },
+    { ...sport, calendar: 'icloud-sport', id: 'linked-m', title: 'meditation', notes: 'Already linked', url: taskUrl({ vault: 'test', note: 'Daily.md', id: 'm-linked' }) },
+  ];
+  const tasks = dailyCalendarTasks(events, day, 'America/Los_Angeles', sharedRules, ['meditation', 'sport']);
+  expect(tasks.map((task) => [task.category, task.label])).toEqual([
+    ['meditation', 'Breathwork'],
+    ['sport', '5k run'],
+  ]);
+});
