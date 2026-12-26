@@ -9,11 +9,11 @@ export function useCalendarChanges(reload: () => void, active = true) {
     const refresh = () => { if (mounted) reload(); };
     // Focus also covers returning to the app before a notification is delivered.
     window.addEventListener('focus', refresh);
-    const subscription = onCalendarChanged(refresh);
+    const subscription = onCalendarChanged(refresh).catch(() => undefined);
     return () => {
       mounted = false;
       window.removeEventListener('focus', refresh);
-      void subscription.then((stop) => stop(), () => undefined);
+      void subscription.then((stop) => stop?.());
     };
   }, [reload, active]);
 }
