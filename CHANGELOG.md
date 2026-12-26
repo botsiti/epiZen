@@ -3,6 +3,33 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.38.0 — 2026-12-26
+
+Introduces the `⌘ + Hover` interactive floating Note Editor popover (and `⌥⌘P` keyboard peek)
+across all 14 wikilink surfaces, Source mode, and sidebar notes with depth-2 nesting,
+`[[Note#Heading]]` and `[[Note#^block-id]]` jumps, and floating `⤢` expand-to-tab with lossless
+draft, cursor, and scroll handoff.
+
+Adds Calendar day hover previews and the editorial `DayCreationsView` workspace tab (`⌘⇧Click`
+or `⌥Click`) backed by a shared `O(1)` incremental creation-date index with frontmatter,
+older-`mtime` rescue, git-clone burst collapsing, timezone parity, mini-calendar micro-dot
+cues, and `Browse in Navigator` handoff.
+
+Upgrades the left rail with the Core Notebook Navigator (`Classic Tree` default, `Single-Pane`,
+and `Dual-Pane` modes), decoupled sidebar widths, calm preview cards with `epizen-media://`
+thumbnails, hierarchical `#tags`, Pinned/Shortcuts/Recent in `settings.json`, inline
+`#tag`/`.prop`/`@c:YYYY-MM-DD`/`has:task` filtering, spatial keyboard navigation, a Rust
+`NoteNavMeta` outside-vault stamp cache (`EZB2` binary IPC), a zero-dependency prefix-sum
+virtualizer, and an upgraded `MobileNotesBrowser`.
+
+Ships 39 safety hardening fixes across Rust UTF-8 boundary slicing, Tauri v2 nav-index ACLs,
+`VaultSlot` lock ordering, symlink-safe `write_note`, lossless hover/mobile saves, and macOS
+`codesign -dvvv` verification, alongside 10×–100× performance gains on 10k-note vaults and
+10k-line notes (95× faster autosave, 9.0× faster cold Phase A, 9.3×–15.2× faster Live Preview
+typing, 64.7× faster Reading Mode, 14.2× faster cold `tag:` search, 1,169× fewer wasted
+Navigator re-renders, 0 drag IPC writes, and 3.2× smaller eager CSS / -716 kB eager JS).
+[Release notes](releases/0.38.0.md).
+
 ## 0.37.0 — 2026-12-26
 
 Upgrades macOS Calendar permission and recovery with one-click `Allow calendars` and direct
