@@ -41,26 +41,68 @@ describe('env-driven macOS build signing helper', () => {
     );
   });
 
-  it('accepts a real Developer ID codesign output and rejects ad-hoc or unset team signatures', () => {
-    const valid = [
+  it('accepts verbatim Developer ID codesign -dvvv output alongside legacy Signature= output and rejects invalid signatures', () => {
+    const developerId = [
+      'Executable=/tmp/Epizen.app/Contents/MacOS/epizen',
+      'Identifier=dev.epizen.desktop',
+      'Format=app bundle with Mach-O thin (arm64)',
+      'CodeDirectory v=20500 size=4096 flags=0x10000(runtime) hashes=120+7 location=embedded',
+      'Signature size=9033',
+      'Authority=Developer ID Application: Example Corp (TEAM123456)',
+      'Authority=Developer ID Certification Authority',
+      'Authority=Apple Root CA',
+      'Timestamp=Mar 1, 2026 at 12:00:00 PM',
+      'TeamIdentifier=TEAM123456',
+      'Runtime Version=15.0.0',
+      'Sealed Resources version=2 rules=13 files=5',
+    ].join('\n');
+    expect(assertSignedAppDetails(developerId)).toEqual({
+      signature: 'Developer ID Application: Example Corp (TEAM123456)',
+      signatureSize: 9033,
+      authorities: [
+        'Developer ID Application: Example Corp (TEAM123456)',
+        'Developer ID Certification Authority',
+        'Apple Root CA',
+      ],
+      teamIdentifier: 'TEAM123456',
+    });
+
+    const legacy = [
       'Executable=/tmp/Epizen.app/Contents/MacOS/epizen',
       'Identifier=dev.epizen.desktop',
       'Signature=Authority=Developer ID Application: Example Corp (TEAM123456)',
       'TeamIdentifier=TEAM123456',
     ].join('\n');
-    expect(assertSignedAppDetails(valid)).toEqual({
+    expect(assertSignedAppDetails(legacy)).toEqual({
       signature: 'Authority=Developer ID Application: Example Corp (TEAM123456)',
       teamIdentifier: 'TEAM123456',
     });
 
     const adhoc = [
+      'Executable=/tmp/Epizen.app/Contents/MacOS/epizen',
+      'Identifier=dev.epizen.desktop',
       'Signature=adhoc',
       'TeamIdentifier=not set',
     ].join('\n');
     expect(() => assertSignedAppDetails(adhoc)).toThrow(/adhoc/i);
 
+    const missingAuthority = [
+      'Executable=/tmp/Epizen.app/Contents/MacOS/epizen',
+      'Signature size=9033',
+      'TeamIdentifier=TEAM123456',
+    ].join('\n');
+    expect(() => assertSignedAppDetails(missingAuthority)).toThrow(/Authority/i);
+
+    const missingSignatureSize = [
+      'Executable=/tmp/Epizen.app/Contents/MacOS/epizen',
+      'Authority=Developer ID Application: Example Corp (TEAM123456)',
+      'TeamIdentifier=TEAM123456',
+    ].join('\n');
+    expect(() => assertSignedAppDetails(missingSignatureSize)).toThrow(/Signature size/i);
+
     const missingTeam = [
-      'Signature=size=9033',
+      'Signature size=9033',
+      'Authority=Developer ID Application: Example Corp (TEAM123456)',
       'TeamIdentifier=not set',
     ].join('\n');
     expect(() => assertSignedAppDetails(missingTeam)).toThrow(/TeamIdentifier/i);

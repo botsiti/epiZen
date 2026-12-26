@@ -56,19 +56,39 @@ export function resolveAppPath(extraArgs = [], baseDir = root) {
 }
 
 /**
- * Verifies `codesign -dvvv` output confirms a non-ad-hoc signature with a TeamIdentifier.
+ * Verifies `codesign -dvvv` output confirms a non-ad-hoc Developer ID signature with a TeamIdentifier.
+ * Real Developer ID `codesign -dvvv` output emits `Signature size=<N>` + `Authority=...` lines
+ * (never `Signature=...`, which only appears for `Signature=adhoc` or synthetic fixtures).
  * @param {string} details
  */
 export function assertSignedAppDetails(details) {
-  const signature = /^Signature=(.+)$/m.exec(details)?.[1]?.trim();
+  const rawSignature = /^Signature=(.+)$/m.exec(details)?.[1]?.trim();
+  if (rawSignature?.toLowerCase() === 'adhoc') {
+    throw new Error('Expected a signed macOS app, got Signature=adhoc.');
+  }
+  const sizeMatch = /^Signature size=(\d+)$/m.exec(details)?.[1];
+  const signatureSize = sizeMatch ? Number(sizeMatch) : undefined;
+  const authorities = [...details.matchAll(/^Authority=(.+)$/gm)]
+    .map((match) => match[1]?.trim() ?? '')
+    .filter(Boolean);
   const teamIdentifier = /^TeamIdentifier=(.+)$/m.exec(details)?.[1]?.trim();
-  if (!signature || signature.toLowerCase() === 'adhoc') {
-    throw new Error(`Expected a signed macOS app, got Signature=${signature ?? 'missing'}.`);
+
+  const hasRealDeveloperId = signatureSize !== undefined && signatureSize > 0 && authorities.length > 0;
+  const signature = hasRealDeveloperId ? authorities[0] : rawSignature;
+  if (!signature) {
+    throw new Error(
+      `Expected a Developer ID signed macOS app with Authority and Signature size, got Signature=${rawSignature ?? 'missing'}.`,
+    );
   }
   if (!teamIdentifier || teamIdentifier.toLowerCase() === 'not set') {
     throw new Error(`Expected a non-empty TeamIdentifier, got TeamIdentifier=${teamIdentifier ?? 'missing'}.`);
   }
-  return { signature, teamIdentifier };
+  return {
+    signature,
+    teamIdentifier,
+    ...(signatureSize !== undefined ? { signatureSize } : {}),
+    ...(authorities.length > 0 ? { authorities } : {}),
+  };
 }
 
 function main() {
