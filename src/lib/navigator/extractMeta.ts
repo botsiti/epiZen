@@ -1,5 +1,6 @@
 import type { NoteNavMeta, VaultFile } from '../api';
 import { EXPLICIT_CREATION_KEYS_LOWER, parseFrontmatterDateRaw } from '../noteCreation';
+import { getFilesDelta, getTextMapDelta, recordNavMetaDelta } from '../vaultDelta';
 
 const MAX_TITLE_CHARS = 160;
 const MAX_EXCERPT_CHARS = 220;
@@ -961,7 +962,54 @@ export function createNavMetaIndex() {
   let prevTexts: ReadonlyMap<string, string> | undefined;
   let prevSeed: ReadonlyMap<string, NoteNavMeta> | undefined;
   const textCache = new Map<string, { text: string; modified: number; size: number; meta: NoteNavMeta }>();
+  const fileIndexByPath = new Map<string, number>();
   let result = new Map<string, NoteNavMeta>();
+
+  function resolveSingleNoteMeta(
+    file: VaultFile,
+    texts: ReadonlyMap<string, string>,
+    seed?: ReadonlyMap<string, NoteNavMeta>,
+  ): NoteNavMeta {
+    const text = texts.get(file.path);
+    const modified = file.modified ?? 0;
+    const size = file.size ?? 0;
+
+    if (text !== undefined) {
+      const cached = textCache.get(file.path);
+      if (cached && cached.text === text && cached.modified === modified && cached.size === size) {
+        return cached.meta;
+      }
+      // If Rust already extracted exact (modified, size) for this untouched note, reuse it without parsing in JS!
+      const seeded = seed?.get(file.path);
+      if (
+        !cached
+        && seeded
+        && modified > 0
+        && seeded.modified === modified
+        && seeded.size === size
+      ) {
+        textCache.set(file.path, { text, modified, size, meta: seeded });
+        return seeded;
+      }
+      const computed = extractNoteNavMeta(file.path, text, file);
+      textCache.set(file.path, { text, modified, size, meta: computed });
+      return computed;
+    }
+
+    const seeded = seed?.get(file.path) ?? result.get(file.path);
+    if (seeded) return seeded;
+    return {
+      path: file.path,
+      modified,
+      size,
+      excerpt: '',
+      tags: [],
+      fmTagCount: 0,
+      props: [],
+      tasksTotal: 0,
+      tasksOpen: 0,
+    };
+  }
 
   return function read(
     files: readonly VaultFile[],
@@ -969,70 +1017,66 @@ export function createNavMetaIndex() {
     seed?: ReadonlyMap<string, NoteNavMeta>,
   ): ReadonlyMap<string, NoteNavMeta> {
     if (files === prevFiles && texts === prevTexts && seed === prevSeed) return result;
+
+    // O(1) single-note delta fast path when files only updated metadata (`applyFileMeta`) and texts used `upsertTextMap`/`removeTextMap`.
+    const filesDelta = seed === prevSeed ? getFilesDelta(prevFiles, files) : null;
+    const textDelta = seed === prevSeed ? getTextMapDelta(prevTexts, texts) : null;
+    if (filesDelta !== null && !filesDelta.structuralChanged && textDelta !== null) {
+      const touched = new Set<string>();
+      for (let i = 0; i < filesDelta.metaChangedPaths.length; i += 1) touched.add(filesDelta.metaChangedPaths[i]!);
+      for (let i = 0; i < textDelta.changedPaths.length; i += 1) touched.add(textDelta.changedPaths[i]!);
+      for (let i = 0; i < textDelta.removedPaths.length; i += 1) touched.add(textDelta.removedPaths[i]!);
+
+      let next: Map<string, NoteNavMeta> | undefined;
+      const changedPaths: string[] = [];
+      for (const path of touched) {
+        const idx = fileIndexByPath.get(path);
+        if (idx === undefined) continue;
+        const file = files[idx];
+        if (!file || file.kind !== 'note') continue;
+        if (!texts.has(path)) textCache.delete(path);
+        const meta = resolveSingleNoteMeta(file, texts, seed);
+        if (result.get(path) !== meta) {
+          next ??= new Map(result);
+          next.set(path, meta);
+          changedPaths.push(path);
+        }
+      }
+      prevFiles = files;
+      prevTexts = texts;
+      prevSeed = seed;
+      if (next) {
+        recordNavMetaDelta(result, next, changedPaths, []);
+        result = next;
+      }
+      return result;
+    }
+
     const next = new Map<string, NoteNavMeta>();
     const activePaths = new Set<string>();
+    const changedPaths: string[] = [];
     let changed = false;
+    fileIndexByPath.clear();
 
     for (let i = 0; i < files.length; i += 1) {
       const file = files[i]!;
+      fileIndexByPath.set(file.path, i);
       if (file.kind !== 'note') continue;
       activePaths.add(file.path);
-      const text = texts.get(file.path);
-      const modified = file.modified ?? 0;
-      const size = file.size ?? 0;
-
-      if (text !== undefined) {
-        const cached = textCache.get(file.path);
-        if (cached && cached.text === text && cached.modified === modified && cached.size === size) {
-          next.set(file.path, cached.meta);
-          if (result.get(file.path) !== cached.meta) changed = true;
-          continue;
-        }
-        // If Rust already extracted exact (modified, size) for this untouched note, reuse it without parsing in JS!
-        const seeded = seed?.get(file.path);
-        if (
-          !cached
-          && seeded
-          && modified > 0
-          && seeded.modified === modified
-          && seeded.size === size
-        ) {
-          textCache.set(file.path, { text, modified, size, meta: seeded });
-          next.set(file.path, seeded);
-          if (result.get(file.path) !== seeded) changed = true;
-          continue;
-        }
-        const computed = extractNoteNavMeta(file.path, text, file);
-        textCache.set(file.path, { text, modified, size, meta: computed });
-        next.set(file.path, computed);
+      const meta = resolveSingleNoteMeta(file, texts, seed);
+      next.set(file.path, meta);
+      if (result.get(file.path) !== meta) {
         changed = true;
-      } else {
-        const seeded = seed?.get(file.path) ?? result.get(file.path);
-        if (seeded) {
-          next.set(file.path, seeded);
-          if (result.get(file.path) !== seeded) changed = true;
-        } else {
-          const stub: NoteNavMeta = {
-            path: file.path,
-            modified,
-            size,
-            excerpt: '',
-            tags: [],
-            fmTagCount: 0,
-            props: [],
-            tasksTotal: 0,
-            tasksOpen: 0,
-          };
-          next.set(file.path, stub);
-          changed = true;
-        }
+        if (changedPaths.length <= 16) changedPaths.push(file.path);
       }
     }
 
+    const removedPaths: string[] = [];
     for (const cachedPath of textCache.keys()) {
       if (!activePaths.has(cachedPath)) {
         textCache.delete(cachedPath);
         changed = true;
+        if (removedPaths.length <= 16) removedPaths.push(cachedPath);
       }
     }
     if (next.size !== result.size) changed = true;
@@ -1040,7 +1084,12 @@ export function createNavMetaIndex() {
     prevFiles = files;
     prevTexts = texts;
     prevSeed = seed;
-    if (changed) result = next;
+    if (changed) {
+      if (removedPaths.length === 0 && next.size === result.size && changedPaths.length > 0 && changedPaths.length <= 16) {
+        recordNavMetaDelta(result, next, changedPaths, []);
+      }
+      result = next;
+    }
     return result;
   };
 }

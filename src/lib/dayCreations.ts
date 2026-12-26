@@ -1,4 +1,4 @@
-import type { VaultFile } from './api';
+import type { NoteNavMeta, VaultFile } from './api';
 import { systemCalendarZone } from './calendarZone';
 import {
   noteExcerpt,
@@ -16,6 +16,7 @@ import {
   OLDER_MTIME_TOLERANCE_MS,
   epochToCivilInZone as epochToCivil,
   parseCreationDateValue as parseFrontmatterCreationValue,
+  resolveCreationFromNavMeta,
   resolveCreationFromText,
   type NoteCreationFact,
   type NoteCreationProvenance,
@@ -32,7 +33,7 @@ import {
 } from './library';
 import { findWikilinks, linkResolver, markdownLinkTarget, noteFolder, noteTitle } from './links';
 import type { Period } from './periodic';
-import { getFilesDelta, getTextMapDelta } from './vaultDelta';
+import { getFilesDelta, getNavMetaDelta, getTextMapDelta } from './vaultDelta';
 
 /** Minimum un-frontmattered file-birth notes within BULK_BURST_WINDOW_MS to auto-collapse as a bulk sync/clone. */
 export const BULK_BURST_MIN_COUNT = 25;
@@ -116,6 +117,7 @@ export interface HydratedDayCreations {
 export interface DayCreationsInput {
   readonly files: readonly VaultFile[];
   readonly texts: ReadonlyMap<string, string>;
+  readonly navMeta?: ReadonlyMap<string, NoteNavMeta>;
   readonly periodicByPath?: ReadonlyMap<string, { period: Period; date: Date }>;
   readonly periodicIndex?: ReadonlyMap<string, string>;
   readonly library?: ReadonlyMap<MediaKind, MediaEntry[]>;
@@ -445,6 +447,7 @@ function binarySearchAdjacent(sorted: readonly string[], dayIso: string, dir: -1
 
 interface CachedNoteRecord {
   text: string | undefined;
+  navMeta: NoteNavMeta | undefined;
   created: number | undefined;
   modified: number | undefined;
   isPeriodic: boolean;
@@ -550,6 +553,7 @@ export function createDayCreationsIndex() {
   let prevIsExcluded: ((path: string) => boolean) | undefined;
   let prevFiles: readonly VaultFile[] | undefined;
   let prevTexts: ReadonlyMap<string, string> | undefined;
+  let prevNavMeta: ReadonlyMap<string, NoteNavMeta> | undefined;
   let prevPeriodicByPath: ReadonlyMap<string, { period: Period; date: Date }> | undefined;
   let prevPeriodicIndex: ReadonlyMap<string, string> | undefined;
   let prevLibraryInput: ReadonlyMap<MediaKind, MediaEntry[]> | undefined;
@@ -906,6 +910,7 @@ export function createDayCreationsIndex() {
     const isExcluded = input.isExcluded;
     const files = input.files;
     const texts = input.texts;
+    const navMeta = input.navMeta;
     const periodicByPath = input.periodicByPath;
     const periodicIndex = input.periodicIndex;
 
@@ -920,6 +925,7 @@ export function createDayCreationsIndex() {
       currentSnapshot &&
       prevFiles === files &&
       prevTexts === texts &&
+      prevNavMeta === navMeta &&
       prevPeriodicByPath === periodicByPath &&
       prevPeriodicIndex === periodicIndex &&
       prevLibraryInput === input.library &&
@@ -932,6 +938,7 @@ export function createDayCreationsIndex() {
     const periodicChanged = fullReset || prevPeriodicByPath !== periodicByPath || prevPeriodicIndex !== periodicIndex;
     const filesDelta = !fullReset ? getFilesDelta(prevFiles, files) : null;
     const textDelta = !fullReset ? getTextMapDelta(prevTexts, texts) : null;
+    const navMetaDelta = !fullReset ? getNavMetaDelta(prevNavMeta, navMeta) : null;
     const canFastDelta =
       !fullReset &&
       !periodicChanged &&
@@ -939,7 +946,8 @@ export function createDayCreationsIndex() {
       input.resolveLink === prevResolveLink &&
       filesDelta !== null &&
       !filesDelta.structuralChanged &&
-      textDelta !== null;
+      textDelta !== null &&
+      navMetaDelta !== null;
 
     if (fullReset) {
       prevZone = zone;
@@ -1001,6 +1009,7 @@ export function createDayCreationsIndex() {
 
     prevFiles = files;
     prevTexts = texts;
+    prevNavMeta = navMeta;
     prevPeriodicByPath = periodicByPath;
     prevPeriodicIndex = periodicIndex;
     prevLibraryInput = input.library;
@@ -1008,10 +1017,12 @@ export function createDayCreationsIndex() {
 
     const dirtyDays = new Set<string>();
     const dirtyBurstBuckets = new Set<number>();
+    let hadTextHydration = false;
 
     const reconcileSingleNote = (file: VaultFile, libraryPaths: ReadonlySet<string>) => {
       const path = file.path;
       const text = texts.get(path);
+      const meta = navMeta?.get(path);
       const excluded = Boolean(isExcluded?.(path));
       const periodicInfo = periodicByPath?.get(path);
       const isPeriodic = Boolean(periodicInfo);
@@ -1023,6 +1034,7 @@ export function createDayCreationsIndex() {
       if (
         cached &&
         cached.text === text &&
+        (text !== undefined || cached.navMeta === meta) &&
         cached.created === file.created &&
         cached.modified === file.modified &&
         cached.isPeriodic === isPeriodic &&
@@ -1033,11 +1045,21 @@ export function createDayCreationsIndex() {
         return;
       }
 
+      if (cached && cached.text === undefined && text !== undefined) {
+        hadTextHydration = true;
+      }
+
       // Compute updated fact (Daily Notes, excluded files, and recognized Library entries stay out of ordinary notes).
+      // During Phase A (when full `text` has not hydrated yet), seed creation dates directly from Rust `navMeta`
+      // so Phase A -> Phase B incurs zero redundant re-bucketing.
       const nextFact =
         excluded || isDaily || isLibrary
           ? undefined
-          : resolveCreationFromText(file, text, zone, { isPeriodic, isLibrary: isLibraryFolder });
+          : text !== undefined
+            ? resolveCreationFromText(file, text, zone, { isPeriodic, isLibrary: isLibraryFolder })
+            : meta !== undefined
+              ? resolveCreationFromNavMeta(file, meta, zone, { isPeriodic, isLibrary: isLibraryFolder })
+              : resolveCreationFromText(file, undefined, zone, { isPeriodic, isLibrary: isLibraryFolder });
 
       // Remove old bucket/burst contributions if day or burst eligibility changed
       const oldFact = cached?.fact;
@@ -1051,14 +1073,16 @@ export function createDayCreationsIndex() {
         oldBucket !== newBucket;
 
       if (cached && oldFact && !factChanged) {
-        // Same day & creation metadata — only note prose/tags/images changed.
+        // Same day & creation metadata — only note prose/tags/images changed (or Phase A navMeta -> Phase B text settled).
         cached.text = text;
+        cached.navMeta = meta;
         cached.created = file.created;
         cached.modified = file.modified;
         cached.isPeriodic = isPeriodic;
         cached.isDaily = isDaily;
         cached.isLibrary = isLibrary;
         cached.excluded = excluded;
+        cached.fact = nextFact;
         // Invalidate Tier-2 hydration for this day without touching Tier-1 summary counts.
         dayGenerations.set(oldFact.dayIso, (dayGenerations.get(oldFact.dayIso) ?? 0) + 1);
         hydratedCache.delete(oldFact.dayIso);
@@ -1072,6 +1096,7 @@ export function createDayCreationsIndex() {
 
       const nextRecord: CachedNoteRecord = {
         text,
+        navMeta: meta,
         created: file.created,
         modified: file.modified,
         isPeriodic,
@@ -1136,6 +1161,8 @@ export function createDayCreationsIndex() {
       for (const path of textDelta.changedPaths) touched.add(path);
       for (const path of textDelta.removedPaths) touched.add(path);
       for (const path of filesDelta.metaChangedPaths) touched.add(path);
+      for (const path of navMetaDelta.changedPaths) touched.add(path);
+      for (const path of navMetaDelta.removedPaths) touched.add(path);
 
       for (const path of touched) {
         // 1. Library O(1) delta (fallback parser when input.library absent, or file meta change on existing library entry)
@@ -1350,7 +1377,8 @@ export function createDayCreationsIndex() {
         seenNotes?.add(file.path);
         if (metaAndRoleStable) {
           const cached = perNote.get(file.path);
-          if (cached && cached.text === texts.get(file.path)) continue;
+          const curText = texts.get(file.path);
+          if (cached && cached.text === curText && (curText !== undefined || cached.navMeta === navMeta?.get(file.path))) continue;
         }
         reconcileSingleNote(file, libraryPathSet);
       }
@@ -1379,7 +1407,7 @@ export function createDayCreationsIndex() {
     }
 
     // Preserve exact snapshot identity on prose-only edits that leave all day summaries & activeDays untouched.
-    if (!fullReset && currentSnapshot && dirtyDays.size === 0 && !imagesChanged) {
+    if (!fullReset && currentSnapshot && dirtyDays.size === 0 && !imagesChanged && !hadTextHydration) {
       return currentSnapshot;
     }
 

@@ -959,6 +959,7 @@ export function App() {
     () => readDayCreations({
       files: filesWithMeta,
       texts,
+      navMeta,
       periodicByPath: catalog.byPath,
       periodicIndex: periodicNotes,
       library: plugins.library ? library : undefined,
@@ -967,7 +968,7 @@ export function App() {
       resolveLink: resolveVaultLink,
       timeZone: effectiveTimeZone,
     }),
-    [readDayCreations, filesWithMeta, texts, catalog.byPath, periodicNotes, library, plugins.library, isExcludedPath, resolveVaultLink, effectiveTimeZone],
+    [readDayCreations, filesWithMeta, texts, navMeta, catalog.byPath, periodicNotes, library, plugins.library, isExcludedPath, resolveVaultLink, effectiveTimeZone],
   );
   const periodicPage = useMemo((): PeriodicSpec | undefined => {
     if (view.kind !== 'note' || !activePeriodic) return undefined;
@@ -3626,6 +3627,7 @@ export function App() {
           timeZone: effectiveTimeZone,
           periodicByPath: catalog.byPath,
           isExcluded: isExcludedPath,
+          resolveLink: resolveVaultLink,
           prefs: navPrefs,
           effectiveMode: effectiveSidebarMode,
           onChangePrefs: saveNavPrefs,

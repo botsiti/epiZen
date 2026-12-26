@@ -10,7 +10,9 @@ import {
   type ResolveCreationOptions,
 } from '../noteCreation';
 import type { Period } from '../periodic';
-import type { NavigatorNoteItem, NavigatorScope } from './types';
+import { getFilesDelta, getNavMetaDelta } from '../vaultDelta';
+import { buildFolderCountTree, buildTagTree } from './tagTree';
+import type { FolderTreeNode, NavigatorNoteItem, NavigatorScope, TagTreeNode } from './types';
 
 export { isoDayInZone };
 
@@ -87,6 +89,101 @@ export interface ProjectNavigatorOptions {
   periodicByPath?: ReadonlyMap<string, { period: Period; date: Date }>;
   libraryEnabled?: boolean;
   isExcluded?: (path: string) => boolean;
+  resolveLink?: (target: string, fromPath: string) => VaultFile | undefined;
+}
+
+function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function projectSingleNavigatorItem(
+  file: VaultFile,
+  folder: string,
+  metaByPath: ReadonlyMap<string, NoteNavMeta>,
+  resolve: (target: string, fromPath: string) => VaultFile | undefined,
+  fileByPath: ReadonlyMap<string, VaultFile>,
+  zone: string,
+  preferFmTitle: boolean,
+  fmTagsOnly: boolean,
+  pinnedSet: ReadonlySet<string> | undefined,
+  periodicByPath: ReadonlyMap<string, { period: Period; date: Date }> | undefined,
+  libraryEnabled: boolean,
+  isExcluded: ((path: string) => boolean) | undefined,
+): NavigatorNoteItem {
+  const meta = metaByPath.get(file.path) ?? {
+    path: file.path,
+    modified: file.modified ?? 0,
+    size: file.size ?? 0,
+    excerpt: '',
+    tags: [],
+    fmTagCount: 0,
+    props: [],
+    tasksTotal: 0,
+    tasksOpen: 0,
+  };
+  const stem = noteTitle(file.path);
+  const displayTitle = preferFmTitle && meta.title ? meta.title : stem;
+  const tags = fmTagsOnly ? meta.tags.slice(0, meta.fmTagCount) : meta.tags;
+  const tagsLower = tags.map((t) => t.toLowerCase());
+  const propsLower: [string, string][] = meta.props.map(([k, v]) => [k.toLowerCase(), v.toLowerCase()]);
+
+  let aliases = '';
+  for (let p = 0; p < propsLower.length; p += 1) {
+    const [k, v] = propsLower[p]!;
+    if (k === 'aliases' || k === 'alias') {
+      aliases = aliases ? `${aliases} ${v}` : v;
+    }
+  }
+
+  const periodicInfo = periodicByPath?.get(file.path);
+  const isPeriodic = Boolean(periodicInfo);
+  const isDailyNote = periodicInfo?.period === 'day';
+  const isLibrary = libraryEnabled && Boolean(kindOfPath(file.path));
+  const created = resolveNoteCreation(file, meta, zone, { isPeriodic, isLibrary });
+  const rawModified = file.modified ?? (meta.modified !== 0 ? meta.modified : undefined);
+  const modifiedMs =
+    rawModified !== undefined && Number.isFinite(rawModified)
+      ? rawModified
+      : Number.NEGATIVE_INFINITY;
+  const modifiedDay = Number.isFinite(modifiedMs) ? isoDayInZone(modifiedMs, zone) : created.day;
+
+  let coverPath: string | undefined;
+  let coverModified: number | undefined;
+  if (meta.rawCover) {
+    const resolved = resolve(meta.rawCover, file.path);
+    if (resolved && resolved.kind === 'image' && !isExcluded?.(resolved.path)) {
+      coverPath = resolved.path;
+      coverModified = fileByPath.get(resolved.path)?.modified;
+    }
+  }
+
+  const searchableText = `${displayTitle.toLowerCase()}\0${stem.toLowerCase()}\0${aliases}\0${meta.excerpt.toLowerCase()}`;
+
+  return {
+    path: file.path,
+    file,
+    meta,
+    folder,
+    stem,
+    displayTitle,
+    tags,
+    tagsLower,
+    propsLower,
+    createdMs: created.ms,
+    createdDay: created.day,
+    modifiedMs,
+    modifiedDay,
+    coverPath,
+    coverModified,
+    pinned: Boolean(pinnedSet?.has(file.path)),
+    ...(isDailyNote ? { isDailyNote: true } : {}),
+    searchableText,
+  };
 }
 
 /** Projects vault files + `NoteNavMeta` summaries into pre-normalized Navigator items for fast filtering & sorting. */
@@ -109,7 +206,7 @@ export function projectNavigatorItems(
     const f = files[i]!;
     fileByPath.set(f.path, f);
   }
-  const resolve = linkResolver([...files]);
+  const resolve = options.resolveLink ?? linkResolver([...files]);
 
   const items: NavigatorNoteItem[] = [];
   for (let i = 0; i < files.length; i += 1) {
@@ -121,77 +218,331 @@ export function projectNavigatorItems(
       const top = folder.includes('/') ? folder.slice(0, folder.indexOf('/')) : folder;
       if (hiddenRoots.has(top)) continue;
     }
-    const meta = metaByPath.get(file.path) ?? {
-      path: file.path,
-      modified: file.modified ?? 0,
-      size: file.size ?? 0,
-      excerpt: '',
-      tags: [],
-      fmTagCount: 0,
-      props: [],
-      tasksTotal: 0,
-      tasksOpen: 0,
-    };
-    const stem = noteTitle(file.path);
-    const displayTitle = preferFmTitle && meta.title ? meta.title : stem;
-    const tags = fmTagsOnly ? meta.tags.slice(0, meta.fmTagCount) : meta.tags;
-    const tagsLower = tags.map((t) => t.toLowerCase());
-    const propsLower: [string, string][] = meta.props.map(([k, v]) => [k.toLowerCase(), v.toLowerCase()]);
-
-    let aliases = '';
-    for (let p = 0; p < propsLower.length; p += 1) {
-      const [k, v] = propsLower[p]!;
-      if (k === 'aliases' || k === 'alias') {
-        aliases = aliases ? `${aliases} ${v}` : v;
-      }
-    }
-
-    const periodicInfo = periodicByPath?.get(file.path);
-    const isPeriodic = Boolean(periodicInfo);
-    const isDailyNote = periodicInfo?.period === 'day';
-    const isLibrary = libraryEnabled && Boolean(kindOfPath(file.path));
-    const created = resolveNoteCreation(file, meta, zone, { isPeriodic, isLibrary });
-    const rawModified = file.modified ?? (meta.modified !== 0 ? meta.modified : undefined);
-    const modifiedMs =
-      rawModified !== undefined && Number.isFinite(rawModified)
-        ? rawModified
-        : Number.NEGATIVE_INFINITY;
-    const modifiedDay = Number.isFinite(modifiedMs) ? isoDayInZone(modifiedMs, zone) : created.day;
-
-    let coverPath: string | undefined;
-    let coverModified: number | undefined;
-    if (meta.rawCover) {
-      const resolved = resolve(meta.rawCover, file.path);
-      if (resolved && resolved.kind === 'image' && !isExcluded?.(resolved.path)) {
-        coverPath = resolved.path;
-        coverModified = fileByPath.get(resolved.path)?.modified;
-      }
-    }
-
-    const searchableText = `${displayTitle.toLowerCase()}\0${stem.toLowerCase()}\0${aliases}\0${meta.excerpt.toLowerCase()}`;
-
-    items.push({
-      path: file.path,
-      file,
-      meta,
-      folder,
-      stem,
-      displayTitle,
-      tags,
-      tagsLower,
-      propsLower,
-      createdMs: created.ms,
-      createdDay: created.day,
-      modifiedMs,
-      modifiedDay,
-      coverPath,
-      coverModified,
-      pinned: Boolean(pinnedSet?.has(file.path)),
-      ...(isDailyNote ? { isDailyNote: true } : {}),
-      searchableText,
-    });
+    items.push(
+      projectSingleNavigatorItem(
+        file,
+        folder,
+        metaByPath,
+        resolve,
+        fileByPath,
+        zone,
+        preferFmTitle,
+        fmTagsOnly,
+        pinnedSet,
+        periodicByPath,
+        libraryEnabled,
+        isExcluded,
+      ),
+    );
   }
   return items;
+}
+
+export interface ProjectionItemsChange {
+  readonly oldItem: NavigatorNoteItem;
+  readonly newItem: NavigatorNoteItem;
+}
+
+interface ProjectionItemsDeltaStep {
+  readonly prev: readonly NavigatorNoteItem[];
+  readonly changes: readonly ProjectionItemsChange[];
+}
+
+const projectionItemsSteps = new WeakMap<readonly NavigatorNoteItem[], ProjectionItemsDeltaStep>();
+
+/** Returns O(1) per-item delta hints between sequential `createNavigatorProjection()` outputs, or `null`. */
+export function getProjectionItemsDelta(
+  prev: readonly NavigatorNoteItem[] | undefined,
+  next: readonly NavigatorNoteItem[],
+): readonly ProjectionItemsChange[] | null {
+  if (prev === undefined) return null;
+  if (prev === next) return [];
+  const step = projectionItemsSteps.get(next);
+  if (!step || step.prev !== prev) return null;
+  return step.changes;
+}
+
+export interface FolderCountTreeData {
+  readonly allCount: number;
+  readonly rootDirectCount: number;
+  readonly nodes: FolderTreeNode[];
+}
+
+export interface NavigatorProjectionResult {
+  readonly items: readonly NavigatorNoteItem[];
+  readonly folderCountData: FolderCountTreeData;
+  readonly tagTree: TagTreeNode[];
+}
+
+/**
+ * Incremental `Navigator` projection cache keyed by `vaultDelta`:
+ * - Reuses `options.resolveLink` instead of rebuilding `linkResolver([...files])`.
+ * - On single-note `noteSaved`, re-projects ONLY the 1 modified `NavigatorNoteItem` instead of all 10,000.
+ * - Skips `buildFolderCountTree` when no structural file/folder change occurred and skips `buildTagTree`
+ *   when the edited note's tags did not change, preserving exact reference identity for memoized trees.
+ */
+export function createNavigatorProjection() {
+  let prevFiles: readonly VaultFile[] | undefined;
+  let prevMeta: ReadonlyMap<string, NoteNavMeta> | undefined;
+  let prevFolders: readonly string[] | undefined;
+  let prevZone: string | undefined;
+  let prevPreferFmTitle: boolean | undefined;
+  let prevFmTagsOnly: boolean | undefined;
+  let prevPinned: ReadonlySet<string> | undefined;
+  let prevHiddenRoots: ReadonlySet<string> | undefined;
+  let prevPeriodicByPath: ReadonlyMap<string, { period: Period; date: Date }> | undefined;
+  let prevLibraryEnabled: boolean | undefined;
+  let prevIsExcluded: ((path: string) => boolean) | undefined;
+  let prevResolveLink: ((target: string, fromPath: string) => VaultFile | undefined) | undefined;
+
+  let activeResolve: (target: string, fromPath: string) => VaultFile | undefined = () => undefined;
+  const fileByPath = new Map<string, VaultFile>();
+  const fileIndexByPath = new Map<string, number>();
+  const itemIndexByPath = new Map<string, number>();
+
+  let currentItems: NavigatorNoteItem[] = [];
+  let currentFolderCountData: FolderCountTreeData = { allCount: 0, rootDirectCount: 0, nodes: [] };
+  let currentTagTree: TagTreeNode[] = [];
+  let currentResult: NavigatorProjectionResult | undefined;
+
+  return function read(
+    files: readonly VaultFile[],
+    metaByPath: ReadonlyMap<string, NoteNavMeta>,
+    folders: readonly string[] = [],
+    options: ProjectNavigatorOptions = {},
+  ): NavigatorProjectionResult {
+    const zone = options.timeZone ?? systemCalendarZone();
+    const preferFmTitle = options.preferFrontmatterTitle === true;
+    const fmTagsOnly = options.frontmatterTagsOnly === true;
+    const pinnedSet = options.pinnedNotes;
+    const hiddenRoots = options.hiddenRoots;
+    const periodicByPath = options.periodicByPath;
+    const libraryEnabled = options.libraryEnabled !== false;
+    const isExcluded = options.isExcluded;
+    const resolveLink = options.resolveLink;
+
+    if (
+      currentResult
+      && files === prevFiles
+      && metaByPath === prevMeta
+      && folders === prevFolders
+      && zone === prevZone
+      && preferFmTitle === prevPreferFmTitle
+      && fmTagsOnly === prevFmTagsOnly
+      && pinnedSet === prevPinned
+      && hiddenRoots === prevHiddenRoots
+      && periodicByPath === prevPeriodicByPath
+      && libraryEnabled === prevLibraryEnabled
+      && isExcluded === prevIsExcluded
+      && resolveLink === prevResolveLink
+    ) {
+      return currentResult;
+    }
+
+    const filesDelta = getFilesDelta(prevFiles, files);
+    const navMetaDelta = getNavMetaDelta(prevMeta, metaByPath);
+    const structureStable =
+      currentResult !== undefined
+      && filesDelta !== null
+      && !filesDelta.structuralChanged
+      && folders === prevFolders
+      && hiddenRoots === prevHiddenRoots
+      && isExcluded === prevIsExcluded;
+
+    // 1. O(1) single-note edit fast path (`noteSaved`)
+    if (
+      currentResult
+      && structureStable
+      && navMetaDelta !== null
+      && zone === prevZone
+      && preferFmTitle === prevPreferFmTitle
+      && fmTagsOnly === prevFmTagsOnly
+      && pinnedSet === prevPinned
+      && periodicByPath === prevPeriodicByPath
+      && libraryEnabled === prevLibraryEnabled
+      && resolveLink === prevResolveLink
+    ) {
+      const touched = new Set<string>();
+      for (let i = 0; i < filesDelta.metaChangedPaths.length; i += 1) touched.add(filesDelta.metaChangedPaths[i]!);
+      for (let i = 0; i < navMetaDelta.changedPaths.length; i += 1) touched.add(navMetaDelta.changedPaths[i]!);
+      for (let i = 0; i < navMetaDelta.removedPaths.length; i += 1) touched.add(navMetaDelta.removedPaths[i]!);
+
+      // Update fileByPath for any touched path (including image modified timestamps)
+      for (const path of filesDelta.metaChangedPaths) {
+        const fIdx = fileIndexByPath.get(path);
+        if (fIdx !== undefined) {
+          const updated = files[fIdx];
+          if (updated) fileByPath.set(path, updated);
+        }
+      }
+
+      let nextItems: NavigatorNoteItem[] | undefined;
+      const changes: ProjectionItemsChange[] = [];
+      let tagsChanged = false;
+
+      for (const path of touched) {
+        const itemIdx = itemIndexByPath.get(path);
+        if (itemIdx === undefined) continue;
+        const fIdx = fileIndexByPath.get(path);
+        if (fIdx === undefined) continue;
+        const file = files[fIdx]!;
+        const oldItem = currentItems[itemIdx]!;
+        const newItem = projectSingleNavigatorItem(
+          file,
+          oldItem.folder,
+          metaByPath,
+          activeResolve,
+          fileByPath,
+          zone,
+          preferFmTitle,
+          fmTagsOnly,
+          pinnedSet,
+          periodicByPath,
+          libraryEnabled,
+          isExcluded,
+        );
+        nextItems ??= currentItems.slice();
+        nextItems[itemIdx] = newItem;
+        changes.push({ oldItem, newItem });
+        if (!sameStringArray(oldItem.tags, newItem.tags)) {
+          tagsChanged = true;
+        }
+      }
+
+      prevFiles = files;
+      prevMeta = metaByPath;
+      if (!nextItems) return currentResult;
+
+      projectionItemsSteps.set(nextItems, { prev: currentItems, changes });
+      currentItems = nextItems;
+      if (tagsChanged) {
+        currentTagTree = buildTagTree(currentItems);
+      }
+      currentResult = {
+        items: currentItems,
+        folderCountData: currentFolderCountData,
+        tagTree: currentTagTree,
+      };
+      return currentResult;
+    }
+
+    // 2. Pin-only toggle fast path (skips full re-projection, folder tree, and tag tree)
+    if (
+      currentResult !== undefined
+      && files === prevFiles
+      && metaByPath === prevMeta
+      && folders === prevFolders
+      && zone === prevZone
+      && preferFmTitle === prevPreferFmTitle
+      && fmTagsOnly === prevFmTagsOnly
+      && hiddenRoots === prevHiddenRoots
+      && periodicByPath === prevPeriodicByPath
+      && libraryEnabled === prevLibraryEnabled
+      && isExcluded === prevIsExcluded
+      && resolveLink === prevResolveLink
+      && pinnedSet !== prevPinned
+    ) {
+      let nextItems: NavigatorNoteItem[] | undefined;
+      const changes: ProjectionItemsChange[] = [];
+      for (let i = 0; i < currentItems.length; i += 1) {
+        const oldItem = currentItems[i]!;
+        const nextPinned = Boolean(pinnedSet?.has(oldItem.path));
+        if (oldItem.pinned !== nextPinned) {
+          const newItem: NavigatorNoteItem = { ...oldItem, pinned: nextPinned };
+          nextItems ??= currentItems.slice();
+          nextItems[i] = newItem;
+          changes.push({ oldItem, newItem });
+        }
+      }
+      prevPinned = pinnedSet;
+      if (!nextItems) return currentResult;
+      projectionItemsSteps.set(nextItems, { prev: currentItems, changes });
+      currentItems = nextItems;
+      currentResult = {
+        items: currentItems,
+        folderCountData: currentFolderCountData,
+        tagTree: currentTagTree,
+      };
+      return currentResult;
+    }
+
+    // 3. Full projection rebuild (initial open, structural vault change, or display option change)
+    const needFolderTree = !structureStable;
+    const needTagTree =
+      currentResult === undefined
+      || !structureStable
+      || metaByPath !== prevMeta
+      || fmTagsOnly !== prevFmTagsOnly;
+
+    if (!structureStable || files !== prevFiles) {
+      fileByPath.clear();
+      fileIndexByPath.clear();
+      for (let i = 0; i < files.length; i += 1) {
+        const f = files[i]!;
+        fileByPath.set(f.path, f);
+        fileIndexByPath.set(f.path, i);
+      }
+    }
+    activeResolve = resolveLink ?? (files === prevFiles && currentResult ? activeResolve : linkResolver([...files]));
+
+    const nextItems: NavigatorNoteItem[] = [];
+    itemIndexByPath.clear();
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i]!;
+      if (file.kind !== 'note') continue;
+      if (isExcluded?.(file.path)) continue;
+      const folder = noteFolder(file.path);
+      if (hiddenRoots && folder) {
+        const top = folder.includes('/') ? folder.slice(0, folder.indexOf('/')) : folder;
+        if (hiddenRoots.has(top)) continue;
+      }
+      itemIndexByPath.set(file.path, nextItems.length);
+      nextItems.push(
+        projectSingleNavigatorItem(
+          file,
+          folder,
+          metaByPath,
+          activeResolve,
+          fileByPath,
+          zone,
+          preferFmTitle,
+          fmTagsOnly,
+          pinnedSet,
+          periodicByPath,
+          libraryEnabled,
+          isExcluded,
+        ),
+      );
+    }
+
+    if (needFolderTree) {
+      currentFolderCountData = buildFolderCountTree(files, folders, hiddenRoots, isExcluded);
+    }
+    currentItems = nextItems;
+    if (needTagTree) {
+      currentTagTree = buildTagTree(currentItems);
+    }
+
+    prevFiles = files;
+    prevMeta = metaByPath;
+    prevFolders = folders;
+    prevZone = zone;
+    prevPreferFmTitle = preferFmTitle;
+    prevFmTagsOnly = fmTagsOnly;
+    prevPinned = pinnedSet;
+    prevHiddenRoots = hiddenRoots;
+    prevPeriodicByPath = periodicByPath;
+    prevLibraryEnabled = libraryEnabled;
+    prevIsExcluded = isExcluded;
+    prevResolveLink = resolveLink;
+
+    currentResult = {
+      items: currentItems,
+      folderCountData: currentFolderCountData,
+      tagTree: currentTagTree,
+    };
+    return currentResult;
+  };
 }
 
 function parseIsoDayDate(iso: string): Date | undefined {
@@ -522,6 +873,25 @@ function matchesQuery(item: NavigatorNoteItem, query: ParsedNavigatorQuery): boo
     if (tx.negated ? hit : !hit) return false;
   }
   return true;
+}
+
+/** Returns true if a single `NavigatorNoteItem` satisfies the active non-recent scope and parsed query. */
+export function matchesNavigatorScopeAndQuery(
+  item: NavigatorNoteItem,
+  scope: NavigatorScope,
+  query: ParsedNavigatorQuery,
+  includeSubfolders: boolean,
+): boolean {
+  if (scope.kind === 'folder') {
+    if (scope.path === '') {
+      if (!includeSubfolders && item.folder !== '') return false;
+    } else if (item.folder !== scope.path) {
+      if (!includeSubfolders || !item.folder.startsWith(`${scope.path}/`)) return false;
+    }
+  } else if (scope.kind === 'tag') {
+    if (!matchesTag(item.tagsLower, scope.tag.toLowerCase())) return false;
+  }
+  return query.empty || matchesQuery(item, query);
 }
 
 export interface FilterNavigatorOptions {

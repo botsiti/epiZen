@@ -39,6 +39,7 @@ export interface SidebarNavigatorProps {
   timeZone?: string;
   periodicByPath?: ReadonlyMap<string, { period: Period; date: Date }>;
   isExcluded?: (path: string) => boolean;
+  resolveLink?: (target: string, fromPath: string) => VaultFile | undefined;
   prefs: NavigatorPreferences;
   effectiveMode: SidebarMode;
   onChangePrefs: (next: NavigatorPreferences) => void;
@@ -387,6 +388,7 @@ export const Sidebar = memo(function Sidebar(props: Props) {
         timeZone={nav.timeZone}
         periodicByPath={nav.periodicByPath}
         isExcluded={nav.isExcluded}
+        resolveLink={nav.resolveLink}
         selected={selected}
         revealedFile={revealedFile}
         currentView={props.currentView}

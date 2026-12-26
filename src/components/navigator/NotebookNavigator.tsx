@@ -13,15 +13,14 @@ import {
 } from 'react';
 import type { NoteNavMeta, VaultFile } from '../../lib/api';
 import { noteFolder } from '../../lib/links';
-import { filterNavigatorItems, projectNavigatorItems } from '../../lib/navigator/filter';
-import { buildNavigatorRows } from '../../lib/navigator/grouping';
+import { createNavigatorProjection } from '../../lib/navigator/filter';
+import { createNavigatorListPipeline } from '../../lib/navigator/grouping';
 import {
   addNavigatorShortcut,
   clampWidth,
   LEFT_WIDTH_LIMITS,
   removeNavigatorShortcut,
 } from '../../lib/navigator/preferences';
-import { buildFolderCountTree, buildTagTree } from '../../lib/navigator/tagTree';
 import type {
   NavigatorPreferences,
   NavigatorScope,
@@ -65,6 +64,7 @@ export interface NotebookNavigatorProps {
   timeZone?: string;
   periodicByPath?: ReadonlyMap<string, { period: Period; date: Date }>;
   isExcluded?: (path: string) => boolean;
+  resolveLink?: (target: string, fromPath: string) => VaultFile | undefined;
   selected?: string;
   revealedFile?: string;
   currentView?: View['kind'];
@@ -113,6 +113,7 @@ export const NotebookNavigator = memo(function NotebookNavigator({
   timeZone,
   periodicByPath,
   isExcluded,
+  resolveLink,
   selected,
   revealedFile,
   currentView,
@@ -206,9 +207,10 @@ export const NotebookNavigator = memo(function NotebookNavigator({
   }, [drag.over, onChangePrefs, prefs]);
 
   const libraryEnabled = plugins?.library !== false;
-  const allItems = useMemo(
+  const readProjection = useMemo(() => createNavigatorProjection(), []);
+  const projection = useMemo(
     () =>
-      projectNavigatorItems(files, navMeta, {
+      readProjection(files, navMeta, folders, {
         preferFrontmatterTitle: prefs.preferFrontmatterTitle,
         frontmatterTagsOnly: prefs.frontmatterTagsOnly,
         pinnedNotes: pinnedSet,
@@ -217,39 +219,30 @@ export const NotebookNavigator = memo(function NotebookNavigator({
         periodicByPath,
         libraryEnabled,
         isExcluded,
+        resolveLink,
       }),
-    [files, navMeta, prefs.preferFrontmatterTitle, prefs.frontmatterTagsOnly, pinnedSet, timeZone, hiddenRoots, periodicByPath, libraryEnabled, isExcluded],
+    [readProjection, files, navMeta, folders, prefs.preferFrontmatterTitle, prefs.frontmatterTagsOnly, pinnedSet, timeZone, hiddenRoots, periodicByPath, libraryEnabled, isExcluded, resolveLink],
   );
+  const allItems = projection.items;
+  const folderCountData = projection.folderCountData;
+  const tagTree = projection.tagTree;
 
-  const folderCountData = useMemo(
-    () => buildFolderCountTree(files, folders, hiddenRoots, isExcluded),
-    [files, folders, hiddenRoots, isExcluded],
-  );
-  const tagTree = useMemo(() => buildTagTree(allItems), [allItems]);
-
-  const filteredItems = useMemo(
+  const readListPipeline = useMemo(() => createNavigatorListPipeline(), []);
+  const listPipeline = useMemo(
     () =>
-      filterNavigatorItems(allItems, scope, deferredQuery, {
+      readListPipeline(allItems, scope, deferredQuery, {
         includeSubfolders: prefs.includeSubfolders,
         todayIso,
         recentFiles,
-      }),
-    [allItems, scope, deferredQuery, prefs.includeSubfolders, todayIso, recentFiles],
-  );
-
-  const rows = useMemo(
-    () =>
-      buildNavigatorRows(filteredItems, {
-        groupBy: scope.kind === 'recent' ? 'none' : prefs.groupBy,
+        groupBy: prefs.groupBy,
         sort: prefs.sort,
         density: prefs.density,
-        todayIso,
-        preserveOrder: scope.kind === 'recent',
-        showPinnedGroup: scope.kind !== 'recent',
         collapsedGroups,
       }),
-    [filteredItems, scope.kind, prefs.groupBy, prefs.sort, prefs.density, todayIso, collapsedGroups],
+    [readListPipeline, allItems, scope, deferredQuery, prefs.includeSubfolders, todayIso, recentFiles, prefs.groupBy, prefs.sort, prefs.density, collapsedGroups],
   );
+  const filteredItems = listPipeline.filteredItems;
+  const rows = listPipeline.rows;
 
   if (rowVersionRef.current.rows !== rows) {
     rowVersionRef.current = { rows, ver: rowVersionRef.current.ver + 1 };
