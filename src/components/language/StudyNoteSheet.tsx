@@ -13,7 +13,7 @@ import {
 } from '../../lib/language';
 import { Layer, PortalHostProvider } from '../Layer';
 import { Select } from '../Select';
-import { StudyNoteCardBody } from './StudyNotePage';
+import { StudyNoteCardBody } from './StudyNoteCardBody';
 
 export interface StudyNoteSheetProps {
   folder: string;

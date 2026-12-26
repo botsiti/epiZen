@@ -1,7 +1,7 @@
 import type { VaultDelta } from '../lib/vaultDelta';
 import { hasPeriodicDashboard } from '../lib/periodic';
 import { setMediaLists } from '../lib/mediaProperties';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import * as vaultApi from '../lib/api';
 import { readNote, saveExpensePhoto, writeNote, type VaultFile } from '../lib/api';
 import type { LinkTarget } from '../lib/completion';
@@ -36,16 +36,17 @@ import { Editor, type EditorHandle } from './Editor';
 
 export type { PendingEditorHandoff };
 import { NoteTitle } from './workspace/NoteTitle';
-import { MediaPage } from './library/MediaPage';
+const MediaPage = lazy(() => import('./library/MediaPage').then((m) => ({ default: m.MediaPage })));
 import { NoteMarkdown, type HeadingJump } from './NoteMarkdown';
 import { replaceBaseBlock } from '../lib/bases/document';
-import { DailyActivitySection } from './periodic/DailyActivity';
-import { PeriodicPage } from './periodic/PeriodicPage';
+const PlainDailyActivity = lazy(() => import('./periodic/PlainDailyActivity'));
+const PeriodicPage = lazy(() => import('./periodic/PeriodicPage').then((m) => ({ default: m.PeriodicPage })));
 import type { PeriodicActions, PeriodicSpec } from './periodic/types';
 import { ErrorBoundary } from './ErrorBoundary';
-import { LessonNotePage } from './language/LessonNotePage';
-import { StudyNotePage } from './language/StudyNotePage';
-import { isLanguageLessonNote, isLanguageStudyNote, upsertDailyNoteLanguageLink } from '../lib/language/markdown';
+const LessonNotePage = lazy(() => import('./language/LessonNotePage').then((m) => ({ default: m.LessonNotePage })));
+const StudyNotePage = lazy(() => import('./language/StudyNotePage').then((m) => ({ default: m.StudyNotePage })));
+import { isLanguageLessonNote, isLanguageStudyNote } from '../lib/language/detect';
+import { upsertDailyNoteLanguageLink } from '../lib/language/dailyLink';
 import { editCaptureInNote, removeCaptureFromNote, restoreCaptureInNote } from '../lib/captureEdits';
 import type { LanguageAiConfig } from '../lib/language/ai';
 import type { LanguageSettings } from '../lib/language/types';
@@ -491,6 +492,7 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
   }
   if (media && parsedNote && isMediaNote(path, parsedNote.properties)) {
     return (
+      <Suspense fallback={null}>
       <MediaPage
         vaultRoot={vaultRoot}
         spec={media.spec}
@@ -548,12 +550,14 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
         onCoverSaved={media.onCoverSaved}
         warning={changeError}
       />
+      </Suspense>
     );
   }
   if (periodic && (dashboard || (periodic.period === 'month' && reviewPath === path))) {
     return (
       <>
       {!dashboard && <button type="button" className="quiet-button" onClick={() => setReviewPath(undefined)}>Read note</button>}
+      <Suspense fallback={null}>
       <PeriodicPage
         spec={periodic}
         path={path}
@@ -562,6 +566,7 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
         warning={changeError}
         files={files}
       />
+      </Suspense>
       </>
     );
   }
@@ -601,16 +606,18 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
         <>
           {activityExpanded && periodic && (
             <div className="activity-plain-disclosure" data-testid="plain-daily-activity">
-              <DailyActivitySection
-                projection={periodic.activity}
-                vaultRoot={periodic.vaultRoot ?? vaultRoot}
-                onOpenNote={onOpenNote}
-                onAddCapture={onAddCapture ? () => onAddCapture(periodic.date) : undefined}
-                onEditCapture={actions.onEditCapture}
-                onDeleteCapture={actions.onDeleteCapture}
-                onRestoreCapture={actions.onRestoreCapture}
-                onNoteAction={onNoteAction}
-              />
+              <Suspense fallback={null}>
+                <PlainDailyActivity
+                  projection={periodic.activity}
+                  vaultRoot={periodic.vaultRoot ?? vaultRoot}
+                  onOpenNote={onOpenNote}
+                  onAddCapture={onAddCapture ? () => onAddCapture(periodic.date) : undefined}
+                  onEditCapture={actions.onEditCapture}
+                  onDeleteCapture={actions.onDeleteCapture}
+                  onRestoreCapture={actions.onRestoreCapture}
+                  onNoteAction={onNoteAction}
+                />
+              </Suspense>
             </div>
           )}
         </>
@@ -622,39 +629,43 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
     if (!parsedMeta.error && isLanguageStudyNote(parsedMeta.properties)) {
       return (
         <ErrorBoundary label="Study note view" frame={() => plainNote}>
-          <StudyNotePage
-            path={path}
-            text={note.text}
-            files={files}
-            onOpenLink={onOpenLink}
-            onEdit={() => onEditingChange(true)}
-            onOpenSynthesis={props.onOpenSynthesis}
-            synthesisActive={props.synthesisActive}
-            onRename={props.onRename}
-          />
+          <Suspense fallback={null}>
+            <StudyNotePage
+              path={path}
+              text={note.text}
+              files={files}
+              onOpenLink={onOpenLink}
+              onEdit={() => onEditingChange(true)}
+              onOpenSynthesis={props.onOpenSynthesis}
+              synthesisActive={props.synthesisActive}
+              onRename={props.onRename}
+            />
+          </Suspense>
         </ErrorBoundary>
       );
     }
     if (!parsedMeta.error && isLanguageLessonNote(parsedMeta.properties)) {
       return (
         <ErrorBoundary label="Lesson note view" frame={() => plainNote}>
-          <LessonNotePage
-            path={path}
-            text={note.text}
-            vaultRoot={vaultRoot}
-            files={files}
-            texts={props.languageNote?.texts}
-            settings={props.languageNote?.settings}
-            aiConfig={props.languageNote?.aiConfig}
-            onOpenLink={onOpenLink}
-            onOpenNote={onOpenNote}
-            onNoteSaved={onLanguageSaved ?? onSaved}
-            onRefreshVault={onRefreshVault}
-            onEdit={() => onEditingChange(true)}
-            onOpenSynthesis={props.onOpenSynthesis}
-            synthesisActive={props.synthesisActive}
-            onRename={props.onRename}
-          />
+          <Suspense fallback={null}>
+            <LessonNotePage
+              path={path}
+              text={note.text}
+              vaultRoot={vaultRoot}
+              files={files}
+              texts={props.languageNote?.texts}
+              settings={props.languageNote?.settings}
+              aiConfig={props.languageNote?.aiConfig}
+              onOpenLink={onOpenLink}
+              onOpenNote={onOpenNote}
+              onNoteSaved={onLanguageSaved ?? onSaved}
+              onRefreshVault={onRefreshVault}
+              onEdit={() => onEditingChange(true)}
+              onOpenSynthesis={props.onOpenSynthesis}
+              synthesisActive={props.synthesisActive}
+              onRename={props.onRename}
+            />
+          </Suspense>
         </ErrorBoundary>
       );
     }

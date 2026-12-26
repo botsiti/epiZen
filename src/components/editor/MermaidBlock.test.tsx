@@ -73,7 +73,7 @@ describe('mermaidLoader configuration, sanitization & caching', () => {
     expect(renderFn).toHaveBeenCalledWith(expect.any(String), 'flowchart TD\n  A --> B');
   });
 
-  it('sanitizes script, foreignObject, style, event handlers, javascript: and external hrefs', () => {
+  it('sanitizes script, foreignObject, style, event handlers, javascript: and external hrefs', async () => {
     const dirty = [
       '<svg onload="alert(1)" aria-label="Safe">',
       '<style>body { display: none !important; }</style>',
@@ -86,7 +86,7 @@ describe('mermaidLoader configuration, sanitization & caching', () => {
       '</svg>',
     ].join('');
 
-    const clean = sanitizeMermaidSvg(dirty);
+    const clean = await sanitizeMermaidSvg(dirty);
     expect(clean).not.toMatch(/<script/i);
     expect(clean).not.toMatch(/<foreignObject/i);
     expect(clean).not.toMatch(/<style/i);

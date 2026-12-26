@@ -23,7 +23,7 @@ it('lets an older monthly prose note open its review and return to reading', asy
     onStartTimer={vi.fn()} onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} />);
   expect(await screen.findByText('A personal monthly note.')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Monthly review' }));
-  expect(screen.getByTestId('periodic')).toHaveAttribute('data-period', 'month');
+  expect(await screen.findByTestId('periodic')).toHaveAttribute('data-period', 'month');
   expect(screen.getByRole('tab', { name: 'Reflection' })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Read note' }));
   expect(screen.getByText('A personal monthly note.')).toBeInTheDocument();

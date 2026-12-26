@@ -3,15 +3,17 @@ import { createNote, onAgentRequest, readNote, replyToAgent, setupAgentClient, s
 import { isNotePathBusy, noteDraftState, serializeByPath } from '../../lib/saving';
 import { AGENT_INSTRUCTIONS_PATH, canWriteDefaultAgentsMd, classifyAgentInstructions, defaultVaultAgentsMd, type AgentInstructionsStatus } from '../../lib/connector/agentInstructions';
 import { buildClientSnippet, CLIENT_IDS, type ClientId, type ConnectorProfile } from '../../lib/connector/clientSnippets';
-import { createSession, type Access, type Review } from '../../lib/connector/session';
+import type { Access, Review } from '../../lib/connector/session';
 import { LibraryDialog } from '../library/LibraryDialog';
-import { agentPorts, type Host } from './ports';
+import type { Host } from './ports';
 import { Select } from '../Select';
 import './agentAccess.css';
 
+type ConnectorSession = ReturnType<(typeof import('../../lib/connector/session'))['createSession']>;
+
 interface Connection {
   scope: string;
-  session: ReturnType<typeof createSession>;
+  session: ConnectorSession;
   unlisten?: () => void;
 }
 interface ConnectionCheck {
@@ -75,10 +77,15 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
     if (link.current || busy) return;
     setBusy(true); setError(undefined); setCheckResult(undefined);
     const scope = crypto.randomUUID();
-    const session = createSession(agentPorts(() => current.current, setProposal), mode, { liveControl, includeAgentInstructions });
-    const connection: Connection = { scope, session };
-    link.current = connection;
+    let connection: Connection | undefined;
     try {
+      const [{ createSession }, { agentPorts }] = await Promise.all([
+        import('../../lib/connector/session'),
+        import('./ports'),
+      ]);
+      const session = createSession(agentPorts(() => current.current, setProposal), mode, { liveControl, includeAgentInstructions });
+      connection = { scope, session };
+      link.current = connection;
       connection.unlisten = await onAgentRequest(request => {
         if (link.current !== connection || scope !== request.scope) return;
         void session.request(request.tool, request.arguments).then(result => {
@@ -90,8 +97,8 @@ export function AgentAccessProvider({ host, children }: { host: Host; children: 
       if (link.current !== connection) { await stopAgentAccess(scope); return; }
       setEnabled(true);
     } catch (e) {
-      session.close(); connection.unlisten?.();
-      if (link.current === connection) { link.current = undefined; setError(reason(e)); }
+      connection?.session.close(); connection?.unlisten?.();
+      if (!connection || link.current === connection) { link.current = undefined; setError(reason(e)); }
     } finally { setBusy(false); }
   };
   const disconnect = async () => {

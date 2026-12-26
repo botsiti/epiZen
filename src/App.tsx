@@ -5,14 +5,15 @@ import { enrichCaptureWithYoutube } from './lib/captureYoutube';
 import { createEmptyQuickEntryDraft, type QuickEntryDraftState } from './components/capture/quickEntryDraft';
 import { CaptureToast, type CaptureNotice } from './components/capture/CaptureToast';
 const QuickEntryDialog = lazy(() => import('./components/capture/QuickEntryDialog').then((m) => ({ default: m.QuickEntryDialog })));
-import { ClipReviewDialog, type ClipSaveInput } from './components/capture/ClipReviewDialog';
+import type { ClipSaveInput } from './components/capture/ClipReviewDialog';
+const ClipReviewDialog = lazy(() => import('./components/capture/ClipReviewDialog').then((m) => ({ default: m.ClipReviewDialog })));
 import { LIBRARY_MEDIA_LABEL } from './lib/clip';
 import { excludedFromVault } from './lib/vaultExclusions';
 import { ControlBridge } from './components/control/useControlBridge';
 import { AgentAccessProvider, AgentStatus } from './components/connector/AgentAccess';
 import type { AssistantContext, OpenLanguageRequest } from './lib/assistant/types';
 import { clearParsedNoteCache, parseNote } from './lib/frontmatter';
-import { isLanguageLessonNote, isLanguageStudyNote } from './lib/language/markdown';
+import { isLanguageLessonNote, isLanguageStudyNote } from './lib/language/detect';
 import { PluginShortcuts, type PluginDestination } from './components/workspace/PluginShortcuts';
 import { WorkspaceCommands } from './components/workspace/WorkspaceCommands';
 import { CORE_PLUGINS, type PluginId } from './lib/pluginCatalog';
@@ -55,7 +56,7 @@ import { calendarDay, calendarZonePreference, systemCalendarZone } from './lib/c
 import { calendarHours, type Hours } from './lib/schedule';
 import { chime } from './components/calendar/chime';
 import { applyBreakResponse, buildBreakAlert, deliverSystemNotification, type BreakAlert } from './components/calendar/notifications';
-import { HabitPreferences } from './components/habits/HabitPreferences';
+const HabitPreferences = lazy(() => import('./components/habits/HabitPreferences').then((m) => ({ default: m.HabitPreferences })));
 import { taskRefs } from './components/calendar/taskRefs';
 import type { FocusHow } from './components/calendar/FocusMenu';
 import type { DeleteDailyTask, TaskChange, TaskChoice } from './components/calendar/types';
@@ -82,7 +83,7 @@ import type { LanguageTabFocus } from './components/language/LanguageTab';
 import { SECTIONS, type Section } from './components/settings/settingsSections';
 import { PluginRoute } from './components/workspace/PluginRoute';
 import { MarkdownHome } from './components/workspace/MarkdownHome';
-import { Home } from './components/home/Home';
+const Home = lazy(() => import('./components/home/Home').then((m) => ({ default: m.Home })));
 import { CategoryColors } from './components/CategoryColors';
 import { rewardCategory } from './lib/rewardRules';
 import { questActivity, taskTags } from './lib/questActivity';
@@ -102,8 +103,9 @@ import type { MobileModuleId } from './components/mobile/MobileMoreDrawer';
 import type { MobilePeriod } from './components/mobile/MobilePeriodicView';
 import { computeMobileHabits, validateMobileNoteTitle } from './components/mobile/mobileHabits';
 import { useMobileMode } from './components/mobile/useMobileMode';
-import { VaultSetup } from './components/workspace/VaultSetup';
-import { VaultManager, type VaultOperation } from './components/workspace/VaultManager';
+import type { VaultOperation } from './components/workspace/VaultManager';
+const VaultSetup = lazy(() => import('./components/workspace/VaultSetup').then((m) => ({ default: m.VaultSetup })));
+const VaultManager = lazy(() => import('./components/workspace/VaultManager').then((m) => ({ default: m.VaultManager })));
 import { changedPeriodicLocations, calendarLocations, createStarterVault, starterNotes, vaultPreferences, vaultPreferencesPatch } from './lib/vaultSetup';
 import { albumStorefront as readAlbumStorefront, librarySources } from './lib/librarySources';
 import { attachmentLocation, creationFolder } from './lib/filePreferences';
@@ -138,7 +140,7 @@ import {
   type TriageUndoPayload,
 } from './lib/triageInbox';
 import { RightSidebar } from './components/workspace/RightSidebar';
-import { LanguageReviewSettings } from './components/language/LanguageReviewSettings';
+const LanguageReviewSettings = lazy(() => import('./components/language/LanguageReviewSettings').then((m) => ({ default: m.LanguageReviewSettings })));
 import { vaultReviewSettings, reviewPreferencesPatch } from './lib/assistant/types';
 import { TabBar } from './components/workspace/TabBar';
 import { useGraphProjection } from './components/graph/useGraphProjection';
@@ -147,7 +149,7 @@ import { useScrollMemory } from './components/workspace/useScrollMemory';
 import { flushSync } from 'react-dom';
 import { SearchVaultContext } from './components/workspace/searchContext';
 import type { SearchLocation } from './lib/fileSearch';
-import { FileFinder } from './components/workspace/FileFinder';
+const FileFinder = lazy(() => import('./components/workspace/FileFinder').then((m) => ({ default: m.FileFinder })));
 import { readFileKeys } from './components/workspace/fileShortcuts';
 import type { SidebarCommands } from './components/Sidebar';
 import { useShortcuts } from './components/workspace/useShortcuts';
@@ -3212,8 +3214,12 @@ export function App() {
   const hoverOnOpenImage = useCallback((path: string, newTab: boolean) => go({ kind: 'note', path }, newTab), [go]);
 
   if (!status) return null;
-  const vaultPanel = vaultManager && <VaultManager current={vault} startCreating={vaultManager.create} requestedRoot={vaultManager.recent}
-    onRun={switchVault} onClose={() => showVaultManager(undefined)} />;
+  const vaultPanel = vaultManager && (
+    <Suspense fallback={null}>
+      <VaultManager current={vault} startCreating={vaultManager.create} requestedRoot={vaultManager.recent}
+        onRun={switchVault} onClose={() => showVaultManager(undefined)} />
+    </Suspense>
+  );
   if (status.state !== 'open') {
     return (
       <><NoVault
@@ -3225,7 +3231,9 @@ export function App() {
   }
 
   if (setup) return <><ErrorBoundary label="Vault setup" key={status.root}>
-    <VaultSetup key={status.root} name={status.name} create={setup === 'create'} periodic={periodic} recognition={recognition} files={files} texts={texts} folders={folders} onSave={finishSetup} onSkip={() => finishSetup(periodic, recognition)} />
+    <Suspense fallback={null}>
+      <VaultSetup key={status.root} name={status.name} create={setup === 'create'} periodic={periodic} recognition={recognition} files={files} texts={texts} folders={folders} onSave={finishSetup} onSkip={() => finishSetup(periodic, recognition)} />
+    </Suspense>
   </ErrorBoundary>{vaultPanel}</>;
 
   const destinations = allDestinations;
@@ -3515,7 +3523,7 @@ export function App() {
                 setSettings((current) => ({ ...current, fileKeys: keys }));
               }}
               menuBarNotice={menuBar.problem && <p className="preferences-error" role="alert">{menuBar.problem} <button type="button" className="quiet-button" onClick={menuBar.retry}>Retry menu bar</button></p>}
-              habitSettings={<HabitPreferences habits={habitCatalog.habits} problems={habitCatalog.problems} days={recordedDays} today={todayNote.date} areas={rewards?.areas} onOpenNote={openNote} {...habitActions} />}
+              habitSettings={<Suspense fallback={null}><HabitPreferences habits={habitCatalog.habits} problems={habitCatalog.problems} days={recordedDays} today={todayNote.date} areas={rewards?.areas} onOpenNote={openNote} {...habitActions} /></Suspense>}
               timerSettings={() => (
                 <FocusTimerSettingsBridge
                   key={focusToday.getTime()}
@@ -3533,7 +3541,7 @@ export function App() {
                   onOpenStatistics={plugins.statistics ? () => go({ kind: 'statistics' }) : undefined}
                 />
               )}
-              capture={capturePrefs} wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} categoryCalendars={categoryCalendars} planCalendars={planCalendars} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} />} synthesisAssistant={{ value: reviewSettings, onSave: saveReviewSettings }} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} synthesis={synthesisSettings} sources={sources} albumStorefront={storefront} fileDefaults={preferences.fileDefaults} navigatorPrefs={navPrefs} periodic={periodic} autoCreateDaily={preferences.autoCreateDaily} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
+              capture={capturePrefs} wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} categoryCalendars={categoryCalendars} planCalendars={planCalendars} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<Suspense fallback={null}><LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} /></Suspense>} synthesisAssistant={{ value: reviewSettings, onSave: saveReviewSettings }} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} synthesis={synthesisSettings} sources={sources} albumStorefront={storefront} fileDefaults={preferences.fileDefaults} navigatorPrefs={navPrefs} periodic={periodic} autoCreateDaily={preferences.autoCreateDaily} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
             {view.kind === 'problem' && <Problem title={view.title} message={view.message} onBack={back} />}
             </PluginRoute></Suspense>
           </Fragment>
@@ -3689,7 +3697,7 @@ export function App() {
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
       {vaultPanel}
       {wallpaper && <LiveWallpaper item={wallpaper} still={appearance.wallpaperStill} />}
-      {finder?.mode === 'recent' && <ErrorBoundary label="Recent files"><FileFinder mode="recent" root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} /></ErrorBoundary>}
+      {finder?.mode === 'recent' && <ErrorBoundary label="Recent files"><Suspense fallback={null}><FileFinder mode="recent" root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)} onOpen={(path) => { setFinder(undefined); openNote(path); }} /></Suspense></ErrorBoundary>}
       {commandsOpen && <WorkspaceCommands commands={commands} onClose={() => setCommandsOpen(false)} />}
       {vaultSyncOpen && (
         <ErrorBoundary label="Vault Sync">
@@ -3737,6 +3745,7 @@ export function App() {
         </Suspense>
       )}
       {activePendingClip && (
+        <Suspense fallback={null}>
         <ClipReviewDialog
           key={activePendingClip.id}
           clip={activePendingClip}
@@ -3749,10 +3758,11 @@ export function App() {
           onSave={savePendingClip}
           onDiscard={discardPendingClip}
         />
+        </Suspense>
       )}
       {captureNotice && <CaptureToast notice={captureNotice} onDismiss={() => setCaptureNotice(undefined)} />}
       {leftOpen && <Sidebar ref={sidebar} revealedFile={revealedFile}
-        searchPanel={finder?.mode === 'search' && plugins.search && <ErrorBoundary label="File search"><FileFinder key={status.root + ':' + (finder.folder ?? '') + ':' + (finder.initialQuery ?? '')} {...finder} focus={finder} history={ws.recentSearches}
+        searchPanel={finder?.mode === 'search' && plugins.search && <ErrorBoundary label="File search"><Suspense fallback={null}><FileFinder key={status.root + ':' + (finder.folder ?? '') + ':' + (finder.initialQuery ?? '')} {...finder} focus={finder} history={ws.recentSearches}
           onRemember={(query) => { if (query.length <= 2048) update((old) => ({ ...old, recentSearches: query ? [query, ...(old.recentSearches ?? []).filter((item) => item !== query)].slice(0, 10) : [] })); }}
           exclusions={inheritedExclusions} root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)}
           onOpen={(path, location) => {
@@ -3763,7 +3773,7 @@ export function App() {
               setSearchJump(undefined);
               openNote(path);
             }
-          }} /></ErrorBoundary>}
+          }} /></Suspense></ErrorBoundary>}
         currentView={view.kind}
         onCommands={onSidebarCommands}
         pluginDisplay={pluginDisplay}

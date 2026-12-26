@@ -202,7 +202,7 @@ describe('DailyActivitySection', () => {
     expect(toggle).toHaveTextContent('Activity · 2');
     await user.click(toggle);
     const disclosure = screen.getByTestId('plain-daily-activity');
-    expect(within(disclosure).getByText('Interview questions')).toBeInTheDocument();
+    expect(await within(disclosure).findByText('Interview questions')).toBeInTheDocument();
     expect(within(disclosure).getByText('Small Hours')).toBeInTheDocument();
   });
 });
