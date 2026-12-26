@@ -480,8 +480,14 @@ code {
   font-weight: 500;
 }
 
-.note-body > :first-child {
+.note-body > :first-child,
+.note-body > .note-md-chunk:first-child > :first-child {
   margin-top: 0;
+}
+
+.note-body .note-md-chunk {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
 }
 
 .note-body h1,
