@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readNote, writeNote, type VaultFile } from '../../lib/api';
 import { extractHeadings, type HeadingIndex } from '../../lib/headingLinks';
+import { registerLiveEditor } from '../../lib/editorRegistry';
 import { linkResolver } from '../../lib/links';
 import { whenPathSaved } from '../../lib/saving';
 import { Editor } from '../Editor';
@@ -47,6 +48,8 @@ const DEFAULT_TEXTS: Record<string, string> = {
 
 interface HarnessProps {
   initialDisk: Record<string, string>;
+  files?: VaultFile[];
+  enabled?: boolean;
   recoveryTabs?: Record<string, number>;
   editingMode?: 'live' | 'source';
   onSaved?: (path: string, text: string) => void;
@@ -59,6 +62,8 @@ interface HarnessProps {
 
 function HoverWorkspaceHarness({
   initialDisk,
+  files = FILES,
+  enabled = true,
   recoveryTabs = {},
   editingMode = 'live',
   onSaved,
@@ -69,15 +74,15 @@ function HoverWorkspaceHarness({
   children,
 }: HarnessProps) {
   const [texts, setTexts] = useState<Map<string, string>>(() => new Map(Object.entries(initialDisk)));
-  const resolveVaultLink = linkResolver(FILES);
+  const resolveVaultLink = linkResolver(files);
   const headings: HeadingIndex = new Map(
     [...texts.entries()].map(([p, t]) => [p, extractHeadings(t)]),
   );
 
   const controller = useHoverNoteController({
-    enabled: true,
+    enabled,
     vaultRoot: '/vault',
-    files: FILES,
+    files,
     frontNote: 'Parent.md',
     resolveVaultLink,
   });
@@ -91,7 +96,7 @@ function HoverWorkspaceHarness({
           key={entry.id}
           entry={entry}
           vaultRoot="/vault"
-          files={FILES}
+          files={files}
           headings={headings}
           texts={texts}
           linkTargets={[]}
@@ -552,5 +557,271 @@ describe('HoverNotePopover and useHoverNoteController', () => {
     const [, handoff, newTab] = onPromote.mock.calls[0] as [number, PendingEditorHandoff, boolean];
     expect(handoff.path).toBe('Note D.md');
     expect(newTab).toBe(false);
+  });
+
+  it('locks popover to read-only when a sibling editor holds an unsaved conflict draft and promotes without clobbering', async () => {
+    const onPromote = vi.fn();
+    let controller!: HoverNoteController;
+    const unregisterSibling = registerLiveEditor({
+      root: '/vault',
+      path: 'Note D.md',
+      role: 'main',
+      isSlice: false,
+      getSnapshot: () => 'Main unsaved conflict text',
+      isDirty: () => true,
+      isBusyOrFailed: () => true,
+      hasFailure: () => true,
+      applyRawInsert: () => false,
+      flushSave: () => Promise.resolve(false),
+    });
+
+    try {
+      render(
+        <HoverWorkspaceHarness initialDisk={disk} onPromote={onPromote} onController={(c) => { controller = c; }}>
+          <aside className="sidebar">
+            <button type="button" data-hover-note="Note D.md" data-testid="sidebar-d">Note D</button>
+          </aside>
+        </HoverWorkspaceHarness>,
+      );
+
+      screen.getByTestId('sidebar-d').focus();
+      act(() => { expect(controller.openFromKeyboard()).toBe(true); });
+      const pop = await screen.findByTestId('hover-note-popover');
+      expect(screen.getByTestId('hover-note-conflict-notice')).toHaveTextContent(/unsaved draft open in tab/i);
+      expect(getEditorViewIn(pop).state.readOnly).toBe(true);
+
+      fireEvent.click(screen.getByTestId('hover-note-expand'));
+      expect(onPromote).toHaveBeenCalledTimes(1);
+      const [, handoff] = onPromote.mock.calls[0] as [number, PendingEditorHandoff, boolean];
+      expect(handoff.draftText).toBe(handoff.savedBaseline);
+      expect(handoff.wasEditing).toBe(true);
+    } finally {
+      unregisterSibling();
+    }
+  });
+
+  it('clears stack on disable so a pinned popover never remounts as a zombie after note deletion', async () => {
+    let controller!: HoverNoteController;
+    const ui = render(
+      <HoverWorkspaceHarness initialDisk={disk} enabled files={FILES} onController={(c) => { controller = c; }}>
+        <aside className="sidebar">
+          <button type="button" data-hover-note="Note D.md" data-testid="sidebar-d">Note D</button>
+        </aside>
+      </HoverWorkspaceHarness>,
+    );
+
+    screen.getByTestId('sidebar-d').focus();
+    act(() => { expect(controller.openFromKeyboard()).toBe(true); });
+    expect(await screen.findByTestId('hover-note-popover')).toHaveAttribute('data-pinned', 'true');
+
+    // Simulate fileBusy=true during delete, then re-enabling after Note D.md is removed from files.
+    const remainingFiles = FILES.filter((f) => f.path !== 'Note D.md');
+    ui.rerender(
+      <HoverWorkspaceHarness initialDisk={disk} enabled={false} files={FILES} onController={(c) => { controller = c; }}>
+        <aside className="sidebar">
+          <button type="button" data-hover-note="Note D.md" data-testid="sidebar-d">Note D</button>
+        </aside>
+      </HoverWorkspaceHarness>,
+    );
+    expect(screen.queryByTestId('hover-note-popover')).toBeNull();
+
+    ui.rerender(
+      <HoverWorkspaceHarness initialDisk={disk} enabled files={remainingFiles} onController={(c) => { controller = c; }}>
+        <aside className="sidebar" />
+      </HoverWorkspaceHarness>,
+    );
+    expect(screen.queryByTestId('hover-note-popover')).toBeNull();
+  });
+
+  it('guards async flush races so Escape cancels openCandidate and pinning cancels an in-flight unpinned close', async () => {
+    vi.useFakeTimers();
+    let resolveFlush!: (ok: boolean) => void;
+    let controller!: HoverNoteController;
+
+    render(
+      <HoverWorkspaceHarness initialDisk={disk} onController={(c) => { controller = c; }}>
+        <article data-path="Parent.md">
+          <a href="#" data-wikilink="Anti-Rumination" data-testid="link-a">A</a>
+          <a href="#" data-wikilink="Note D" data-testid="link-d">D</a>
+          <div data-testid="outside">Outside</div>
+        </article>
+      </HoverWorkspaceHarness>,
+    );
+
+    // 1. Open L1 unpinned on Anti-Rumination.
+    fireEvent.mouseMove(screen.getByTestId('link-a'), { metaKey: true, clientX: 40, clientY: 40 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_INTENT_DELAY_MS); });
+    const l1 = screen.getByTestId('hover-note-popover');
+    const l1Id = controller.stack[0]!.id;
+
+    // Replace flush handle with a deferred promise to test both races deterministically.
+    controller.registerHandle(l1Id, {
+      flushAndCheck: () => new Promise<boolean>((resolve) => { resolveFlush = resolve; }),
+      isDirtyOrFailed: () => true,
+      getElement: () => l1,
+    });
+
+    // Trigger replacing L1 with Note D (openCandidate awaits flushEntry(l1Id)).
+    fireEvent.mouseMove(screen.getByTestId('link-d'), { metaKey: true, clientX: 40, clientY: 80 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_INTENT_DELAY_MS); });
+    const replaceFlush = resolveFlush;
+
+    // Press Escape before the replace flush resolves -> invalidates openCandidate generation!
+    fireEvent.keyDown(window, { key: 'Escape' });
+    const escapeFlush = resolveFlush;
+    await act(async () => {
+      replaceFlush(true);
+      escapeFlush(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('hover-note-popover')).toBeNull();
+
+    // 2. Open unpinned popover again, trigger unpinned close timer with slow flush, then pin before flush finishes.
+    fireEvent.mouseMove(screen.getByTestId('link-d'), { metaKey: true, clientX: 40, clientY: 80 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_INTENT_DELAY_MS); });
+    const pop2 = screen.getByTestId('hover-note-popover');
+    const pop2Id = controller.stack[0]!.id;
+    controller.registerHandle(pop2Id, {
+      flushAndCheck: () => new Promise<boolean>((resolve) => { resolveFlush = resolve; }),
+      isDirtyOrFailed: () => false,
+      getElement: () => pop2,
+    });
+
+    fireEvent.mouseMove(screen.getByTestId('outside'), { metaKey: false, clientX: 900, clientY: 900 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_CLOSE_GRACE_MS + 10); });
+    // User pins while flush is still pending!
+    act(() => { controller.pinPopover(pop2Id); });
+    await act(async () => {
+      resolveFlush(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('hover-note-popover')).toHaveAttribute('data-pinned', 'true');
+  });
+
+  it('auto-closes Source-mode popovers on anchorRect exit, preserves sidebar pointer corridor, clears stale pointer on wheel/mouseleave, and honors data-suppress-hover/data-nav-tag', async () => {
+    vi.useFakeTimers();
+    render(
+      <HoverWorkspaceHarness initialDisk={disk}>
+        <aside className="sidebar" data-testid="sidebar">
+          <button type="button" data-hover-note="Note D.md" data-testid="sidebar-link">Note D</button>
+          <div data-suppress-hover="true">
+            <button type="button" data-hover-note="Note C.md" data-testid="suppressed-link">Suppressed</button>
+          </div>
+          <button type="button" data-hover-note="Note C.md" data-testid="card-with-tag">
+            <span data-nav-tag="#topic" data-testid="nav-tag">#topic</span>
+          </button>
+        </aside>
+        <div data-testid="source-host" data-path="Parent.md">
+          <Editor
+            path="Parent.md"
+            autoFocus={false}
+            live={false}
+            initial="Source link [[Anti-Rumination]] and trailing text."
+            lineSeparator={'\n'}
+          />
+        </div>
+        <div data-testid="outside">Outside</div>
+      </HoverWorkspaceHarness>,
+    );
+
+    // 1. data-suppress-hover and data-nav-tag never arm hover popover.
+    fireEvent.mouseMove(screen.getByTestId('suppressed-link'), { metaKey: true, clientX: 40, clientY: 40 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_INTENT_DELAY_MS + 30); });
+    expect(screen.queryByTestId('hover-note-popover')).toBeNull();
+
+    fireEvent.mouseMove(screen.getByTestId('nav-tag'), { metaKey: true, clientX: 40, clientY: 60 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_INTENT_DELAY_MS + 30); });
+    expect(screen.queryByTestId('hover-note-popover')).toBeNull();
+
+    // 2. Wheel scroll clears lastPointerRef so subsequent Meta keydown does not open a phantom popover.
+    const sidebarLink = screen.getByTestId('sidebar-link');
+    const sidebar = screen.getByTestId('sidebar');
+    vi.spyOn(sidebar, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, right: 240, bottom: 800, width: 240, height: 800, x: 0, y: 0, toJSON: () => ({}),
+    });
+    vi.spyOn(sidebarLink, 'getBoundingClientRect').mockReturnValue({
+      left: 16, top: 100, right: 110, bottom: 124, width: 94, height: 24, x: 16, y: 100, toJSON: () => ({}),
+    });
+
+    fireEvent.mouseMove(sidebarLink, { metaKey: false, clientX: 60, clientY: 112 });
+    fireEvent.wheel(sidebar, { deltaY: 80 });
+    fireEvent.keyDown(window, { key: 'Meta', metaKey: true });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_INTENT_DELAY_MS + 30); });
+    expect(screen.queryByTestId('hover-note-popover')).toBeNull();
+    fireEvent.keyUp(window, { key: 'Meta' });
+
+    // 3. Sidebar side-right corridor keeps unpinned popover alive while gliding across the rail gap.
+    fireEvent.mouseMove(sidebarLink, { metaKey: true, clientX: 60, clientY: 112 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_INTENT_DELAY_MS); });
+    const sidebarPop = screen.getByTestId('hover-note-popover');
+    vi.spyOn(sidebarPop, 'getBoundingClientRect').mockReturnValue({
+      left: 250, top: 92, right: 710, bottom: 372, width: 460, height: 280, x: 250, y: 92, toJSON: () => ({}),
+    });
+    // Pointer moves into empty gap (x=245, y=140) between sidebar link (right=110) and popover (left=250).
+    fireEvent.mouseMove(sidebar, { metaKey: false, clientX: 245, clientY: 140 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_CLOSE_GRACE_MS + 50); });
+    expect(screen.getByTestId('hover-note-popover')).toBeVisible();
+
+    // Document mouseleave clears lastPointerRef and schedules unpinned close.
+    fireEvent(document, new MouseEvent('mouseleave'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_CLOSE_GRACE_MS + 20); });
+    expect(screen.queryByTestId('hover-note-popover')).toBeNull();
+
+    // 4. Source-mode popover uses anchorRect (not cmEditor.contains), so moving elsewhere in .cm-editor closes it!
+    const sourceCm = screen.getByTestId('source-host').querySelector<HTMLElement>('.cm-editor')!;
+    const sourceView = EditorView.findFromDOM(sourceCm)!;
+    const linkPos = sourceView.state.doc.toString().indexOf('Anti-Rumination');
+    vi.spyOn(sourceView, 'posAtCoords').mockImplementation(({ x }) => (x >= 100 && x <= 220 ? linkPos : sourceView.state.doc.length - 1));
+    vi.spyOn(sourceView, 'coordsAtPos').mockImplementation(() => ({ left: 100, right: 220, top: 200, bottom: 220 }));
+
+    fireEvent.mouseMove(sourceView.contentDOM, { metaKey: true, clientX: 150, clientY: 210 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_INTENT_DELAY_MS); });
+    expect(screen.getByTestId('hover-note-popover')).toHaveAttribute('data-path', 'Anti-Rumination.md');
+
+    // Move inside the SAME .cm-editor far away from the link rect -> unpinned popover MUST close!
+    fireEvent.mouseMove(sourceView.contentDOM, { metaKey: false, clientX: 520, clientY: 420 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_CLOSE_GRACE_MS + 30); });
+    expect(screen.queryByTestId('hover-note-popover')).toBeNull();
+  });
+
+  it('re-runs scrollToHeading after async external sync without unfolding Live Preview heading syntax while unpinned', async () => {
+    vi.useFakeTimers();
+    const staleDisk: Record<string, string> = { ...disk, 'Anti-Rumination.md': '# Stale snapshot\n\nNo new heading yet.' };
+    let resolveDiskRead!: (value: string) => void;
+    vi.mocked(readNote).mockImplementation((p) => {
+      if (p === 'Anti-Rumination.md') {
+        return new Promise<string>((resolve) => { resolveDiskRead = resolve; });
+      }
+      return Promise.resolve(staleDisk[p] ?? '');
+    });
+
+    render(
+      <HoverWorkspaceHarness initialDisk={staleDisk}>
+        <article data-path="Parent.md">
+          <a href="#" data-wikilink="Anti-Rumination#Fresh Heading" data-testid="link-fresh">Fresh Heading</a>
+        </article>
+      </HoverWorkspaceHarness>,
+    );
+
+    fireEvent.mouseMove(screen.getByTestId('link-fresh'), { metaKey: true, clientX: 40, clientY: 40 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_INTENT_DELAY_MS); });
+    const popover = screen.getByTestId('hover-note-popover');
+    const view = getEditorViewIn(popover);
+    expect(view.state.doc.toString()).not.toContain('Fresh Heading');
+
+    // Resolve async disk read delivering `## Fresh Heading` -> external sync re-runs pending heading jump!
+    await act(async () => {
+      resolveDiskRead('# Fresh Disk\n\nIntro\n\n## Fresh Heading\n\nBody text.');
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(view.state.doc.lineAt(view.state.selection.main.head).text).toBe('## Fresh Heading');
+    // Unpinned preview jump keeps Live Preview heading syntax folded (no unfolded `## ` text rendered!).
+    const headingDomLine = popover.querySelector('.cm-lp-h2');
+    expect(headingDomLine).toBeTruthy();
+    expect(headingDomLine?.textContent).toBe('Fresh Heading');
   });
 });

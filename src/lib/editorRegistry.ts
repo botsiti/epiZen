@@ -26,6 +26,8 @@ export interface RegisteredEditor {
   isDirty: () => boolean;
   /** True when a save is currently in flight or a previous save failed. */
   isBusyOrFailed: () => boolean;
+  /** True specifically when a previous save failed and an unsaved conflict draft is held in memory. */
+  hasFailure?: () => boolean;
   /** Applies a minimal undoable raw-offset insertion without stealing focus. Returns false if rejected. */
   applyRawInsert: (rawFrom: number, rawTo: number, insert: string) => boolean;
   /** Syncs a clean sibling editor to a newly persisted full-note text without triggering a save loop. */

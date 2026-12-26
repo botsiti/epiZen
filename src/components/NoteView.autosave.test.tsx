@@ -17,6 +17,11 @@ import type { PeriodicSpec } from './periodic/types';
 
 vi.mock('../lib/api', () => ({ readNote: vi.fn(), writeNote: vi.fn(), readImage: vi.fn(() => Promise.resolve(new ArrayBuffer(0))) }));
 
+if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
+  Range.prototype.getClientRects = () =>
+    ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as unknown as DOMRectList;
+}
+
 afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
@@ -591,4 +596,250 @@ it('respects autoFocus={false} and resolves Source-mode wikilinks via coordinate
   coordsSpy.mockRestore();
   rendered.unmount();
   input.remove();
+});
+
+it('advances CAS baseline cleanly when promoting ⤢ while a hover save is still in flight (no phantom conflict)', async () => {
+  let disk = 'Version A';
+  const expectedCalls: Array<{ next: string; expected: string }> = [];
+  let releaseFirstWrite!: () => void;
+  let firstWrite = true;
+
+  vi.mocked(readNote).mockImplementation(() => Promise.resolve(disk));
+  vi.mocked(writeNote).mockImplementation((_path, next, expected) => {
+    expectedCalls.push({ next, expected });
+    if (firstWrite) {
+      firstWrite = false;
+      return new Promise<void>((resolve, reject) => {
+        releaseFirstWrite = () => {
+          if (disk !== expected) {
+            reject(new Error('the note changed on disk since it was opened'));
+            return;
+          }
+          disk = next;
+          resolve();
+        };
+      });
+    }
+    if (disk !== expected) return Promise.reject(new Error('the note changed on disk since it was opened'));
+    disk = next;
+    return Promise.resolve();
+  });
+
+  let hoverSession!: ReturnType<typeof useNoteEditorSession>;
+  const hover = render(
+    <HoverSessionHarness
+      path="race.md"
+      vaultRoot="/vault"
+      text={disk}
+      onSaved={vi.fn()}
+      onUnsaved={vi.fn()}
+      onSession={(s) => { hoverSession = s; }}
+    />,
+  );
+
+  // 1. Edit A -> B in hover and start writeNote(B, A) (leave unresolved in flight).
+  act(() => {
+    const v = hoverSession.cmViewRef.current!;
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: 'Version B' }, userEvent: 'input.type' });
+  });
+  let inFlightHoverSave!: Promise<void>;
+  act(() => { inFlightHoverSave = hoverSession.save(false); });
+  await waitFor(() => expect(expectedCalls).toEqual([{ next: 'Version B', expected: 'Version A' }]));
+
+  // 2. While writeNote(B, A) is still in flight, type C and promote ⤢ into NoteEditor!
+  act(() => {
+    const v = hoverSession.cmViewRef.current!;
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: 'Version C' }, userEvent: 'input.type' });
+  });
+  let handoff!: PendingEditorHandoff;
+  act(() => { handoff = hoverSession.captureHandoff(true); });
+  expect(handoff.savedBaseline).toBe('Version A');
+  expect(handoff.draftText).toBe('Version C');
+  expect(handoff.handoffToken).toBeDefined();
+
+  hover.unmount();
+
+  const fullTab = render(
+    <NoteView
+      path="race.md"
+      vaultRoot="/vault"
+      known="Version A"
+      files={[]}
+      editing
+      pendingHandoff={handoff}
+      onConsumeHandoff={vi.fn()}
+      onEditingChange={vi.fn()}
+      onRename={vi.fn()}
+      onSaved={vi.fn()}
+      onUnsaved={vi.fn()}
+      linkTargets={[]}
+      onOpenLink={vi.fn()}
+      onOpenNote={vi.fn()}
+      onOpenPeriod={vi.fn()}
+      onQuestToggle={vi.fn()}
+      onQuestProgress={vi.fn()}
+      onQuestChange={vi.fn(() => Promise.resolve(undefined))}
+      onStartTimer={vi.fn()}
+      onTaskChanged={vi.fn()}
+      onDeleteDailyTask={vi.fn()}
+    />,
+  );
+
+  // 3. Now resolve the closing popover's in-flight writeNote(B, A).
+  await act(async () => {
+    releaseFirstWrite();
+    await inFlightHoverSave;
+  });
+  await waitFor(() => expect(disk).toBe('Version C'));
+  expect(expectedCalls).toEqual([
+    { next: 'Version B', expected: 'Version A' },
+    { next: 'Version C', expected: 'Version B' },
+  ]);
+  expect(screen.queryByTestId('save-error')).toBeNull();
+  fullTab.unmount();
+});
+
+it('never silently overwrites a mounted NoteEditor conflict draft on subsequent handoff', async () => {
+  let disk = 'Original';
+  vi.mocked(readNote).mockImplementation(() => Promise.resolve(disk));
+  vi.mocked(writeNote).mockImplementation((_path, next, expected) => {
+    if (disk !== expected) return Promise.reject(new Error('the note changed on disk'));
+    disk = next;
+    return Promise.resolve();
+  });
+
+  const onUnsaved = vi.fn();
+  const baseProps = {
+    path: 'conflict-preserve.md',
+    vaultRoot: '/vault',
+    known: 'Original',
+    files: [] as const,
+    editing: true,
+    onEditingChange: vi.fn(),
+    onRename: vi.fn(),
+    onSaved: vi.fn(),
+    onUnsaved,
+    linkTargets: [],
+    onOpenLink: vi.fn(),
+    onOpenNote: vi.fn(),
+    onOpenPeriod: vi.fn(),
+    onQuestToggle: vi.fn(),
+    onQuestProgress: vi.fn(),
+    onQuestChange: vi.fn(() => Promise.resolve(undefined)),
+    onStartTimer: vi.fn(),
+    onTaskChanged: vi.fn(),
+    onDeleteDailyTask: vi.fn(),
+  };
+
+  const view = render(<NoteView {...baseProps} files={[]} />);
+  const mainHost = screen.getByTestId('note-editor').querySelector<HTMLElement>('.cm-editor');
+  const mainView = mainHost && EditorView.findFromDOM(mainHost);
+  expect(mainView).toBeTruthy();
+
+  // Trigger a disk conflict in mounted NoteEditor.
+  disk = 'Changed externally';
+  act(() => {
+    mainView!.dispatch({ changes: { from: 0, to: mainView!.state.doc.length, insert: 'Important conflict draft' }, userEvent: 'input.type' });
+  });
+  fireEvent.keyDown(screen.getByTestId('note-editor'), { key: 's', code: 'KeyS', metaKey: true });
+  expect(await screen.findByTestId('save-error')).toBeVisible();
+
+  // Clean handoff (e.g. clicking ⤢ on read-only conflict hover notice) keeps mounted conflict draft intact!
+  const cleanHandoff: PendingEditorHandoff = {
+    root: '/vault',
+    path: 'conflict-preserve.md',
+    draftText: 'Changed externally',
+    savedBaseline: 'Changed externally',
+    failure: undefined,
+    wasEditing: true,
+  };
+  view.rerender(<NoteView {...baseProps} files={[]} pendingHandoff={cleanHandoff} onConsumeHandoff={vi.fn()} />);
+  expect(mainView!.state.doc.toString()).toBe('Important conflict draft');
+  expect(onUnsaved).not.toHaveBeenCalled();
+
+  // Divergent dirty handoff preserves the mounted conflict draft via onUnsaved recovery before applying.
+  const dirtyHandoff: PendingEditorHandoff = {
+    root: '/vault',
+    path: 'conflict-preserve.md',
+    draftText: 'Hover promoted text',
+    savedBaseline: 'Changed externally',
+    failure: undefined,
+    wasEditing: true,
+  };
+  view.rerender(<NoteView {...baseProps} files={[]} pendingHandoff={dirtyHandoff} onConsumeHandoff={vi.fn()} />);
+  expect(onUnsaved).toHaveBeenCalledWith('conflict-preserve.md', 'Important conflict draft', expect.stringMatching(/changed on disk/i));
+  view.unmount();
+});
+
+it('broadcasts focus external sync to clean hover editors, skips dirty ones, and tolerates undefined readNote responses', async () => {
+  let disk: string | undefined = 'Initial text';
+  vi.mocked(readNote).mockImplementation(() => Promise.resolve(disk as string));
+  vi.mocked(writeNote).mockImplementation((_path, next, expected) => {
+    if (disk !== expected) return Promise.reject(new Error('the note changed on disk'));
+    disk = next;
+    return Promise.resolve();
+  });
+
+  let hoverSession!: ReturnType<typeof useNoteEditorSession>;
+  const onSaved = vi.fn();
+  const noteView = render(
+    <NoteView
+      path="sync.md"
+      vaultRoot="/vault"
+      known="Initial text"
+      files={[]}
+      editing={false}
+      onEditingChange={vi.fn()}
+      onRename={vi.fn()}
+      onSaved={onSaved}
+      onUnsaved={vi.fn()}
+      linkTargets={[]}
+      onOpenLink={vi.fn()}
+      onOpenNote={vi.fn()}
+      onOpenPeriod={vi.fn()}
+      onQuestToggle={vi.fn()}
+      onQuestProgress={vi.fn()}
+      onQuestChange={vi.fn(() => Promise.resolve(undefined))}
+      onStartTimer={vi.fn()}
+      onTaskChanged={vi.fn()}
+      onDeleteDailyTask={vi.fn()}
+    />,
+  );
+  const hover = render(
+    <HoverSessionHarness
+      path="sync.md"
+      vaultRoot="/vault"
+      text="Initial text"
+      onSaved={vi.fn()}
+      onUnsaved={vi.fn()}
+      onSession={(s) => { hoverSession = s; }}
+    />,
+  );
+
+  // External edit on disk + window focus -> NoteView syncExternal broadcasts into clean hover editor!
+  disk = 'Updated in Obsidian';
+  fireEvent(window, new Event('focus'));
+  await waitFor(() => expect(hoverSession.cmViewRef.current?.state.doc.toString()).toBe('Updated in Obsidian'));
+  expect(onSaved).toHaveBeenCalledWith('sync.md', 'Updated in Obsidian');
+
+  // Undefined readNote response during focus sync must not crash or corrupt state.
+  disk = undefined;
+  fireEvent(window, new Event('focus'));
+  await act(async () => { await Promise.resolve(); });
+  expect(hoverSession.cmViewRef.current?.state.doc.toString()).toBe('Updated in Obsidian');
+
+  // Dirty hover editor blocks syncExternal from overwriting it.
+  disk = 'Updated again on disk';
+  act(() => {
+    const v = hoverSession.cmViewRef.current!;
+    v.dispatch({ changes: { from: v.state.doc.length, insert: ' + local' }, userEvent: 'input.type' });
+  });
+  onSaved.mockClear();
+  fireEvent(window, new Event('focus'));
+  await act(async () => { await Promise.resolve(); });
+  expect(onSaved).not.toHaveBeenCalled();
+  expect(hoverSession.cmViewRef.current?.state.doc.toString()).toBe('Updated in Obsidian + local');
+
+  hover.unmount();
+  noteView.unmount();
 });

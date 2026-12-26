@@ -5,6 +5,9 @@ import { findWikilinks, markdownLinkTarget } from '../../lib/links';
 /** Annotation marking programmatic external-sync transactions so they neither dirty the buffer nor pollute undo history. */
 export const externalSyncAnnotation = Annotation.define<boolean>();
 
+/** Annotation marking programmatic unpinned-preview heading/block jumps so Live Preview syntax stays folded. */
+export const previewJumpAnnotation = Annotation.define<boolean>();
+
 /**
  * Updates a mounted CodeMirror view to match a newly persisted full-note text without triggering
  * dirty/autosave callbacks or losing scroll/cursor position.

@@ -11,7 +11,7 @@ import {
   type RegisteredEditor,
 } from '../../lib/editorRegistry';
 import { extractHeadings, type NoteHeading } from '../../lib/headingLinks';
-import { flushBeforeClose, registerNoteDraft, serializeByPath, trackSave } from '../../lib/saving';
+import { flushBeforeClose, registerNoteDraft, serializeByPath, trackSave, whenPathSaved } from '../../lib/saving';
 import { lineEnding } from '../../lib/text';
 import { applyExternalSyncToView } from './editorSync';
 
@@ -186,16 +186,22 @@ export function useNoteEditorSession({
           const next = materialize();
           if (next === saved.current) break;
           if (mounted.current) setState({ kind: 'saving' });
-          const expected = saved.current;
           try {
-            await serializeByPath(vaultRoot, path, () => writeNote(path, next, expected, vaultRoot));
-            saved.current = next;
-            report.current.onSaved(next);
-            broadcastExternalSync(vaultRoot, path, next, registryEntryRef.current, {
-              previousBaseline: expected,
-              handoffToken: outgoingHandoffToken.current,
+            let wrote = false;
+            await serializeByPath(vaultRoot, path, async () => {
+              const expected = saved.current;
+              if (next === expected) return;
+              await writeNote(path, next, expected, vaultRoot);
+              wrote = true;
+              saved.current = next;
+              report.current.onSaved(next);
+              broadcastExternalSync(vaultRoot, path, next, registryEntryRef.current, {
+                previousBaseline: expected,
+                handoffToken: outgoingHandoffToken.current,
+              });
             });
             if (mounted.current && !dirty.current && latest.current === next) setState({ kind: 'saved' });
+            if (!wrote && !draining.current) break;
           } catch (err) {
             failure.current = String(err);
             if (mounted.current) setState({ kind: 'failed', message: failure.current });
@@ -287,7 +293,7 @@ export function useNoteEditorSession({
   const saveForRegistry = useRef(save);
   useEffect(() => { saveForRegistry.current = save; }, [save]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (readOnly || !separator) return;
     const entry: RegisteredEditor = {
       root: vaultRoot,
@@ -302,6 +308,7 @@ export function useNoteEditorSession({
       },
       isDirty: () => dirty.current || latest.current !== saved.current,
       isBusyOrFailed: () => failure.current !== undefined || running.current !== undefined,
+      hasFailure: () => failure.current !== undefined,
       applyRawInsert: (rawFrom, rawTo, insert) => {
         const view = cmViewRef.current;
         if (!view) return false;
@@ -313,7 +320,26 @@ export function useNoteEditorSession({
         return true;
       },
       applyExternalSync: (nextText: string, meta?: ExternalSyncMeta) => {
-        if (failure.current !== undefined || running.current !== undefined) return false;
+        if (failure.current !== undefined) return false;
+        // Handoff recipient whose closing popover's already-in-flight save just landed on disk:
+        // advance CAS baseline even if our own save() is already queued in serializeByPath!
+        if (
+          meta?.handoffToken !== undefined
+          && meta.handoffToken === acceptedHandoffToken.current
+          && meta.previousBaseline !== undefined
+          && saved.current === meta.previousBaseline
+        ) {
+          saved.current = nextText;
+          initialHeadings.current = extractHeadings(nextText);
+          if (materialize() === nextText) {
+            dirty.current = false;
+            reader.current = undefined;
+            if (mounted.current && running.current === undefined) setState({ kind: 'saved' });
+            draftHandle.current?.update('editing');
+          }
+          return true;
+        }
+        if (running.current !== undefined) return false;
         const current = materialize();
         const isClean = !dirty.current && current === saved.current;
         // Clean sibling editor: adopt newly persisted disk text seamlessly.
@@ -329,23 +355,15 @@ export function useNoteEditorSession({
           draftHandle.current?.update('editing');
           return true;
         }
-        // Dirty editor whose exact in-flight draft just landed on disk, or handoff recipient whose
-        // closing popover's in-flight save finished after handoff: advance CAS baseline cleanly.
-        if (meta?.previousBaseline !== undefined && saved.current === meta.previousBaseline) {
-          if (current === nextText) {
-            saved.current = nextText;
-            dirty.current = false;
-            reader.current = undefined;
-            initialHeadings.current = extractHeadings(nextText);
-            if (mounted.current) setState({ kind: 'saved' });
-            draftHandle.current?.update('editing');
-            return true;
-          }
-          if (meta.handoffToken !== undefined && meta.handoffToken === acceptedHandoffToken.current) {
-            saved.current = nextText;
-            initialHeadings.current = extractHeadings(nextText);
-            return true;
-          }
+        // Dirty editor whose exact in-flight draft just landed on disk: advance CAS baseline cleanly.
+        if (meta?.previousBaseline !== undefined && saved.current === meta.previousBaseline && current === nextText) {
+          saved.current = nextText;
+          dirty.current = false;
+          reader.current = undefined;
+          initialHeadings.current = extractHeadings(nextText);
+          if (mounted.current) setState({ kind: 'saved' });
+          draftHandle.current?.update('editing');
+          return true;
         }
         return false;
       },
@@ -371,7 +389,7 @@ export function useNoteEditorSession({
     }
   }, []);
 
-  // Consume initial mount handoff and flush handed-off unsaved edits promptly.
+  // Consume initial mount handoff and flush handed-off unsaved edits promptly once any prior path write settles.
   useLayoutEffect(() => {
     const initialHandoff = initialSeed.handoff;
     if (!initialHandoff) return;
@@ -381,14 +399,36 @@ export function useNoteEditorSession({
     }
     report.current.onConsumeHandoff?.();
     if (!readOnly && initialHandoff.failure === undefined && initialHandoff.draftText !== initialHandoff.savedBaseline) {
-      void save(true);
+      void whenPathSaved(vaultRoot, path).then(() => {
+        if (mounted.current && !handedOff.current && failure.current === undefined && (dirty.current || latest.current !== saved.current)) {
+          void save(true);
+        }
+      });
     }
-  }, [initialSeed.handoff, readOnly, save]);
+  }, [initialSeed.handoff, path, readOnly, save, vaultRoot]);
 
   // Apply a subsequent handoff when this editor was ALREADY mounted on the same path.
   useLayoutEffect(() => {
     if (!handoff || handoff === appliedHandoffRef.current) return;
     appliedHandoffRef.current = handoff;
+    const localDraft = materialize();
+    const hasLocalConflict = failure.current !== undefined;
+    const hasDivergentLocalDirty =
+      (dirty.current || localDraft !== saved.current)
+      && localDraft !== handoff.draftText
+      && localDraft !== handoff.savedBaseline;
+    if (hasLocalConflict || hasDivergentLocalDirty) {
+      if (handoff.draftText === handoff.savedBaseline && handoff.failure === undefined) {
+        // Promoted popover held no edits of its own: preserve the mounted conflict/dirty draft intact.
+        report.current.onConsumeHandoff?.();
+        return;
+      }
+      // Preserve the existing mounted conflict/dirty draft in a recovery tab before applying the promoted draft.
+      report.current.onUnsaved(
+        localDraft,
+        failure.current ?? 'Replaced by promoted hover draft',
+      );
+    }
     acceptedHandoffToken.current = handoff.handoffToken;
     saved.current = handoff.savedBaseline;
     latest.current = handoff.draftText;
@@ -404,9 +444,13 @@ export function useNoteEditorSession({
     }
     report.current.onConsumeHandoff?.();
     if (!readOnly && handoff.failure === undefined && handoff.draftText !== handoff.savedBaseline) {
-      void save(true);
+      void whenPathSaved(vaultRoot, path).then(() => {
+        if (mounted.current && !handedOff.current && failure.current === undefined && (dirty.current || latest.current !== saved.current)) {
+          void save(true);
+        }
+      });
     }
-  }, [handoff, readOnly, save, separator]);
+  }, [handoff, materialize, path, readOnly, save, separator, vaultRoot]);
 
   const syncSiblingsBeforeEdit = useCallback(
     () => flushLiveEditors(vaultRoot, path, { exclude: registryEntryRef.current, dirtyOnly: true }),

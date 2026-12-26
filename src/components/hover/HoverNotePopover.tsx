@@ -130,6 +130,8 @@ interface EditorBodyProps {
   linkTargets: LinkTarget[];
   editingMode: EditorPreferences['editingMode'];
   readOnly: boolean;
+  siblingConflict?: boolean;
+  onSiblingConflict?: () => void;
   recoveryTabId?: number;
   onFocusRecoveryTab?: (tabId: number) => void;
   onSaved: (path: string, text: string) => void;
@@ -153,6 +155,8 @@ function HoverNoteEditorBody({
   linkTargets,
   editingMode,
   readOnly,
+  siblingConflict = false,
+  onSiblingConflict,
   recoveryTabId,
   onFocusRecoveryTab,
   onSaved,
@@ -167,6 +171,7 @@ function HoverNoteEditorBody({
 }: EditorBodyProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(entry.pinned);
+  const pendingSiblingSyncRef = useRef<Promise<boolean> | null>(null);
   useEffect(() => {
     pinnedRef.current = entry.pinned;
   }, [entry.pinned]);
@@ -242,10 +247,50 @@ function HoverNoteEditorBody({
       onFocusRecoveryTab(recoveryTabId);
       return;
     }
-    const wasEditing = !readOnly && (pinnedRef.current || isDirty() || hasFailure());
-    const handoff = captureHandoff(wasEditing, scrollerRef.current);
-    onPromote(entry.id, handoff, newTab);
-  }, [captureHandoff, entry.id, hasFailure, isDirty, onFocusRecoveryTab, onPromote, readOnly, recoveryTabId]);
+    const finishPromote = (preserveSiblingConflict = false) => {
+      if (preserveSiblingConflict || siblingConflict) {
+        const baseline = session.materialize();
+        onPromote(
+          entry.id,
+          {
+            root: vaultRoot,
+            path: entry.path,
+            draftText: baseline,
+            savedBaseline: baseline,
+            failure: undefined,
+            wasEditing: true,
+          },
+          newTab,
+        );
+        return;
+      }
+      const wasEditing = !readOnly && (pinnedRef.current || isDirty() || hasFailure());
+      const handoff = captureHandoff(wasEditing, scrollerRef.current);
+      onPromote(entry.id, handoff, newTab);
+    };
+    const siblingEditors = !readOnly
+      ? getLiveEditors(vaultRoot, entry.path).filter((editor) => editor.role !== 'hover')
+      : [];
+    if (siblingEditors.some((editor) => Boolean(editor.hasFailure?.()))) {
+      onSiblingConflict?.();
+      finishPromote(true);
+      return;
+    }
+    const hasBusyOrDirtySibling = siblingEditors.some((editor) => editor.isDirty() || editor.isBusyOrFailed());
+    if (pendingSiblingSyncRef.current || hasBusyOrDirtySibling) {
+      void (async () => {
+        const ok = await (pendingSiblingSyncRef.current ?? syncSiblingsBeforeEdit());
+        if (!ok) {
+          onSiblingConflict?.();
+          finishPromote(true);
+          return;
+        }
+        finishPromote(false);
+      })();
+      return;
+    }
+    finishPromote(false);
+  }, [captureHandoff, entry.id, entry.path, hasFailure, isDirty, onFocusRecoveryTab, onPromote, onSiblingConflict, readOnly, recoveryTabId, session, siblingConflict, syncSiblingsBeforeEdit, vaultRoot]);
 
   const handleExpandClick = useCallback((event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
@@ -254,11 +299,15 @@ function HoverNoteEditorBody({
   }, [promoteNow]);
 
   const handleFocusCapture = useCallback(() => {
-    if (!readOnly) {
-      onPin(entry.id);
-      void syncSiblingsBeforeEdit();
-    }
-  }, [entry.id, onPin, readOnly, syncSiblingsBeforeEdit]);
+    if (readOnly) return;
+    onPin(entry.id);
+    const sync = syncSiblingsBeforeEdit();
+    pendingSiblingSyncRef.current = sync;
+    void sync.then((ok) => {
+      if (pendingSiblingSyncRef.current === sync) pendingSiblingSyncRef.current = null;
+      if (!ok) onSiblingConflict?.();
+    });
+  }, [entry.id, onPin, onSiblingConflict, readOnly, syncSiblingsBeforeEdit]);
 
   const handleKeyDownCapture = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!event.metaKey || event.ctrlKey || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -299,6 +348,11 @@ function HoverNoteEditorBody({
           Unsaved recovery draft open in tab
         </div>
       )}
+      {readOnly && recoveryTabId === undefined && siblingConflict && (
+        <div className="hover-note-notice" role="status" data-testid="hover-note-conflict-notice">
+          Unsaved draft open in tab — click ⤢ to view
+        </div>
+      )}
       <button
         type="button"
         className="hover-note-expand"
@@ -324,6 +378,7 @@ function HoverNoteEditorBody({
             onDirty={readOnly ? undefined : markDirty}
             onOpenWikiLink={(target) => onOpenLink(target, entry.path, true)}
             scrollToHeading={scrollToHeading}
+            preservePreviewOnJump={!entry.pinned}
             linkTargets={linkTargets}
             headingsFor={headingsFor}
             blockSource={blockSource}
@@ -399,7 +454,11 @@ function HoverNotePopoverContent({
   onMouseLeave,
 }: HoverNotePopoverProps) {
   const cardRef = useRef<HTMLElement>(null);
-  const readOnly = recoveryTabId !== undefined;
+  const [siblingConflict, setSiblingConflict] = useState<boolean>(() => (
+    entry.fileKind === 'note'
+    && getLiveEditors(vaultRoot, entry.path).some((editor) => editor.role !== 'hover' && Boolean(editor.hasFailure?.()))
+  ));
+  const readOnly = recoveryTabId !== undefined || siblingConflict;
 
   // Paint synchronously from live editor snapshot or hydrated `texts` (0ms flash),
   // then reconcile after flushing dirty siblings + awaiting target path save queue.
@@ -416,11 +475,15 @@ function HoverNotePopoverContent({
     void (async () => {
       try {
         if (!readOnly) {
-          await flushLiveEditors(vaultRoot, entry.path, { dirtyOnly: true });
+          const flushed = await flushLiveEditors(vaultRoot, entry.path, { dirtyOnly: true });
+          if (cancelled) return;
+          if (!flushed) {
+            setSiblingConflict(true);
+          }
         }
         await whenPathSaved(vaultRoot, entry.path);
         const diskText = await readNote(entry.path, vaultRoot);
-        if (cancelled) return;
+        if (cancelled || typeof diskText !== 'string') return;
         setLoadedText((prev) => (prev === undefined ? diskText : prev));
         broadcastExternalSync(vaultRoot, entry.path, diskText);
       } catch (err) {
@@ -534,6 +597,8 @@ function HoverNotePopoverContent({
           linkTargets={linkTargets}
           editingMode={editingMode}
           readOnly={readOnly}
+          siblingConflict={siblingConflict}
+          onSiblingConflict={() => setSiblingConflict(true)}
           recoveryTabId={recoveryTabId}
           onFocusRecoveryTab={onFocusRecoveryTab}
           onSaved={onSaved}

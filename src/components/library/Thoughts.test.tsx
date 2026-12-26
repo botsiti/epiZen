@@ -184,6 +184,7 @@ describe('Thoughts', () => {
 });
 
 import { extractHeadings, type NoteHeading } from '../../lib/headingLinks';
+import { broadcastExternalSync, registerLiveEditor } from '../../lib/editorRegistry';
 import { isNotePathBusy, noteDraftState } from '../../lib/saving';
 
 describe('Thoughts linked-notes parity, draft registration, and heading settlement', () => {
@@ -263,5 +264,67 @@ describe('Thoughts linked-notes parity, draft registration, and heading settleme
     expect(afterHeadings.map((h) => h.text)).toContain('Deep Listening');
     expect(isNotePathBusy(PATH)).toBe(false);
     unmount();
+  });
+
+  it('uses updated leadRef in settleHeadings after external sync clears Thoughts and flushes dirty sibling editors on focus', async () => {
+    const onSave = vi.fn<(before: string, after: string) => Promise<void>>(() => Promise.resolve());
+    const onHeadingSettled = vi.fn<(path: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => void>();
+    const flushSibling = vi.fn(() => Promise.resolve(true));
+    const unregisterHover = registerLiveEditor({
+      root: '/vault',
+      path: PATH,
+      role: 'hover',
+      isSlice: false,
+      getSnapshot: () => ALBUM,
+      isDirty: () => true,
+      isBusyOrFailed: () => false,
+      applyRawInsert: () => false,
+      flushSave: flushSibling,
+    });
+
+    try {
+      const cover = coverEmbed(parseNote(ALBUM).body, PATH, linkResolver(files))?.link;
+      const { unmount } = render(
+        <Thoughts
+          spec={kindSpec('album')}
+          path={PATH}
+          vaultRoot="/vault"
+          text={ALBUM}
+          files={files}
+          cover={cover}
+          onOpenLink={vi.fn()}
+          onHeadingSettled={onHeadingSettled}
+          linkTargets={[]}
+          onSave={onSave}
+          onUnsaved={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('thoughts-write'));
+      const view = editor();
+
+      // Focusing ThoughtsEditor (on mount auto-focus) flushes dirty sibling hover editors on the same path.
+      await waitFor(() => expect(flushSibling).toHaveBeenCalled());
+
+      // Keep focus on ThoughtsEditor and broadcast external sync clearing thoughts (updates leadRef to `\n`).
+      const headWithoutBlank = HEAD.replace(/\n\n$/, '\n');
+      Object.defineProperty(view, 'hasFocus', { configurable: true, get: () => true });
+      act(() => {
+        expect(broadcastExternalSync('/vault', PATH, headWithoutBlank)).toBe(1);
+      });
+      expect(view.state.doc.toString()).toBe('');
+
+      // Type a new heading and click Done -> onSave and settleHeadings both use updated leadRef (`\n`).
+      type('## Second Listen\nEven better.');
+      fireEvent.click(screen.getByTestId('thoughts-done'));
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(onSave).toHaveBeenLastCalledWith('', '\n## Second Listen\nEven better.');
+      await waitFor(() => expect(onHeadingSettled).toHaveBeenCalledTimes(1));
+      const [, , afterHeadings] = onHeadingSettled.mock.calls[0]!;
+      expect(afterHeadings.map((h) => h.text)).toContain('Second Listen');
+      unmount();
+    } finally {
+      unregisterHover();
+    }
   });
 });

@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { readNote, writeNoteScoped } from '../../lib/api';
+import { broadcastExternalSync } from '../../lib/editorRegistry';
 import { serializeByPath } from '../../lib/saving';
 
 /** Changes a note over the latest text the app knows of it; resolves to the note's text after. */
@@ -38,10 +39,14 @@ export function useNoteWriter(root: string | undefined, texts: ReadonlyMap<strin
         if (next === undefined || next === current) return current;
         await writeNoteScoped(root, path, next, current);
         learn(next);
+        broadcastExternalSync(root, path, next, undefined, { previousBaseline: current });
         return next;
       } catch (err) {
         const fresh = await readNote(path, root).catch(() => undefined);
-        if (fresh !== undefined) learn(fresh);
+        if (typeof fresh === 'string') {
+          learn(fresh);
+          broadcastExternalSync(root, path, fresh);
+        }
         throw err instanceof Error ? err : new Error(String(err));
       }
     });
