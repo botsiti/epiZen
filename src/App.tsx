@@ -29,7 +29,9 @@ import { appearanceSettings, type Appearance } from './lib/appearance';
 import { applyAppearanceTokens } from './components/settings/windowTheme';
 import { selectedTheme, themeRgb } from './lib/colorThemes';
 import { isTauri } from '@tauri-apps/api/core';
-import { applyAppearance, onBreakResponse, takeBreakResponse, type BreakResponse } from './lib/api';
+import { applyAppearance, calendarAccess, onBreakResponse, takeBreakResponse, type BreakResponse } from './lib/api';
+import { calendarAccessActionLabel } from './lib/calendarPermission';
+import { useCalendarChanges } from './components/calendar/useCalendarChanges';
 import { withHabits, habitActive, habitHistory, habitStats, discoveredHabits, habitNameKey, scoreHabitHistory } from './lib/habits';
 const HabitsPage = lazy(() => import('./components/habits/HabitsPage').then((m) => ({ default: m.HabitsPage })));
 import { useHabitActions } from './components/habits/useHabitActions';
@@ -833,6 +835,8 @@ export function App() {
     return isLanguageStudyNote(properties) || isLanguageLessonNote(properties);
   }, [languageText]);
   const editingNote = view.kind === 'note' && /\.md$/i.test(view.path) && (view.editing ?? (!periodicPage && !mediaSpec && !languagePage));
+  // The note open in the editor, if one is. Background writers wait until Done.
+  const editingPath = view.kind === 'note' && editingNote ? view.path : undefined;
   const noteSaved = useCallback((path: string, text: string) => {
     const modified = Date.now();
     const size = new TextEncoder().encode(text).length;
@@ -1022,9 +1026,42 @@ export function App() {
 
   // A day, week or month's note: the one it has, or one created with built-in starting text.
   // The calendar and the timer use this too, without opening the note.
+  const calendarPermissionDismissed = settings.calendarPermissionDismissed === true;
+  const setCalendarPermissionDismissed = useCallback((dismissed: boolean) => {
+    setSettings((current) => current.calendarPermissionDismissed === dismissed ? current : { ...current, calendarPermissionDismissed: dismissed });
+    void updateSettings({ calendarPermissionDismissed: dismissed })
+      .then((saved) => setSettings((current) => ({ ...current, calendarPermissionDismissed: saved.calendarPermissionDismissed })))
+      .catch(() => undefined);
+  }, []);
+  const clearCalendarPermissionDismissed = useCallback(() => {
+    if (calendarPermissionDismissed) setCalendarPermissionDismissed(false);
+  }, [calendarPermissionDismissed, setCalendarPermissionDismissed]);
+  const syncCalendarPermissionDismissed = useCallback(() => {
+    if (!calendarPermissionDismissed || !plugins.calendar) return;
+    void calendarAccess().then((access) => {
+      if (access === 'allowed') setCalendarPermissionDismissed(false);
+    }, () => undefined);
+  }, [calendarPermissionDismissed, plugins.calendar, setCalendarPermissionDismissed]);
+  useEffect(() => {
+    if (!calendarPermissionDismissed || !plugins.calendar) return;
+    let active = true;
+    void calendarAccess().then((access) => {
+      if (active && access === 'allowed') setCalendarPermissionDismissed(false);
+    }, () => undefined);
+    return () => { active = false; };
+  }, [calendarPermissionDismissed, plugins.calendar, setCalendarPermissionDismissed]);
+  useCalendarChanges(syncCalendarPermissionDismissed, Boolean(calendarPermissionDismissed && plugins.calendar));
+  const dismissCalendarPermission = useCallback(() => {
+    setCalendarPermissionDismissed(true);
+  }, [setCalendarPermissionDismissed]);
   const changeNote = useNoteWriter(vault, texts, noteSaved);
-  const { create: createPeriodFile, newDayText, pending: missedImport, retry: retryImport, dismiss: dismissImport, retrying: retryingImport } =
-    useDailyCalendarImport(vault, plugins.periodic && plugins.calendar, importRules, categories, calendarTimeZone, changeNote, periodic, recognition, occurrenceNotes);
+  const { create: createPeriodFile, newDayText, pending: missedImport, retry: retryImport, allowCalendars: allowImportCalendars, dismiss: dismissImport, retrying: retryingImport } =
+    useDailyCalendarImport(vault, plugins.periodic && plugins.calendar, importRules, categories, calendarTimeZone, changeNote, periodic, recognition, occurrenceNotes, {
+      editingPath,
+      permissionDismissed: calendarPermissionDismissed,
+      onDismissPermission: dismissCalendarPermission,
+      onPermissionGranted: clearCalendarPermissionDismissed,
+    });
   const ensurePeriodic = useCallback(
     async (
       period: Period,
@@ -1428,9 +1465,6 @@ export function App() {
     },
     [changeDay],
   );
-  // The note open in the editor, if one is. The timer doesn't write into it under the editor's
-  // hands (the editor's next save would be refused); its blocks wait until Done.
-  const editingPath = view.kind === 'note' && editingNote ? view.path : undefined;
   const editing = useRef(editingPath);
   useEffect(() => {
     editing.current = editingPath;
@@ -2743,11 +2777,25 @@ export function App() {
           <Fragment key={tab.id}>
             {plugins.quests && ['home', 'quests', 'statistics', 'summaries', 'note'].includes(view.kind) && (rewardError || scoringIssue) && <p className="note-warning" role="status">{rewardError ? 'Custom XP settings are unavailable. Check Settings → Quests.' : `XP excluded for ${scoringIssue?.[0]} · ${scoringIssue?.[1].rewardProblem}`}</p>}
             {graphPrefs.error && !graphVisible && <p className="note-warning" role="alert">{graphPrefs.error} <button type="button" onClick={graphPrefs.retry}>Retry</button></p>}
-            {plugins.periodic && plugins.calendar && missedImport && <div className="note-warning" role="status">
-              Calendar tasks couldn’t be imported into {formatDate(missedImport.date, 'D MMM YYYY')}. {missedImport.message}{' '}
-              <button type="button" className="quiet-chip" disabled={retryingImport || !plugins.calendar || editingPath === missedImport.path} onClick={() => void retryImport()}>Retry import</button>{' '}
-              <button type="button" className="quiet-chip" disabled={retryingImport} onClick={dismissImport}>Dismiss</button>
-            </div>}
+            {plugins.periodic && plugins.calendar && missedImport && (
+              missedImport.kind === 'permission' ? (
+                <div className="note-warning" role="status" data-testid="calendar-import-banner">
+                  {missedImport.access === 'denied'
+                    ? 'Calendar access is off in macOS.'
+                    : 'Allow calendar access to show your calendars and import today’s tasks.'}{' '}
+                  <button type="button" className="nav-chip is-action" disabled={retryingImport || !plugins.calendar} onClick={() => void allowImportCalendars()}>
+                    {calendarAccessActionLabel(missedImport.access)}
+                  </button>{' '}
+                  <button type="button" className="quiet-chip" disabled={retryingImport} onClick={dismissImport}>Dismiss</button>
+                </div>
+              ) : (
+                <div className="note-warning" role="status" data-testid="calendar-import-banner">
+                  Calendar tasks couldn’t be imported into {formatDate(missedImport.date, 'D MMM YYYY')}. {missedImport.message}{' '}
+                  <button type="button" className="quiet-chip" disabled={retryingImport || !plugins.calendar || editingPath === missedImport.path} onClick={() => void retryImport()}>Retry import</button>{' '}
+                  <button type="button" className="quiet-chip" disabled={retryingImport} onClick={dismissImport}>Dismiss</button>
+                </div>
+              )
+            )}
             <Suspense fallback={null}><PluginRoute view={view} active={plugins} onSettings={() => go({ kind: 'settings', section: 'plugins' })}
               markdownHome={<MarkdownHome name={status.name} files={filesWithMeta} onOpen={openNote} onNew={newNote} onPlugins={() => go({ kind: 'settings', section: 'plugins' })} />}>
             {view.kind === 'home' && (
@@ -2899,6 +2947,10 @@ export function App() {
                 onManageCategories={plugins.periodic ? () => go({ kind: 'settings', section: 'periodic' }) : undefined}
                 planCalendars={planCalendars}
                 onChooseCalendar={chooseCalendar}
+                permissionDismissed={calendarPermissionDismissed}
+                hidePermissionBanner={Boolean(plugins.periodic && plugins.calendar && missedImport?.kind === 'permission')}
+                onDismissPermission={dismissCalendarPermission}
+                onClearPermissionDismissed={clearCalendarPermissionDismissed}
                 warning={calendarWarning}
               />
             )}
