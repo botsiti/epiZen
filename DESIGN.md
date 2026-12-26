@@ -72,10 +72,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 
 ## Components
 
-- **Sidebar**: notes only, with image-only folders hidden. Folders first, numbers in natural
-  order. A note indents one step past its folder's name. Long names end in "…". The selected
-  note gets an accent bar and a soft accent background. Enabled pinned tools use a compact icon strip at the top of either sidebar, with the current
-  destination in accent. The command picker opens enabled tools and the plugin catalog.
+- **Sidebar**: offers three per-vault modes persisted outside the vault (`Classic Tree` by default on existing vaults, `Single-Pane Navigator`, and `Dual-Pane Navigator`) via a quiet segmented switcher, with an independent resizable `--left-sidebar-width` (`272px` classic / `288px` single / `496px` dual) decoupled from `--right-sidebar-width` (`272px`) and automatic `Dual → Single` folding on narrow windows (`main < 520px`). Classic Tree keeps notes only (image-only folders hidden), folders first in natural order, long names ellipsized, and the selected note marked with a `2px` accent bar and soft accent fill. Navigator modes pair a structural Navigation Pane (Shortcuts, Recent, Folders with tabular counts, hierarchical `#tags`, and a bottom-docked collapsible mini-calendar in Dual-Pane) with a virtualized List Pane of calm hairline preview cards (`13.5px` title, `12.5px` 2-line excerpt, `11.5px` tabular metadata, `56×56` `epizen-media://` cover thumbnails only when a cover exists, zero `backdrop-filter`, and `28px` opaque sticky group headers). Enabled pinned tools use a compact icon strip at the top of either sidebar, with the current destination in accent. The command picker opens enabled tools and the plugin catalog.
 - **File actions**: a note or media title opens a filename editor. A right-click on a note in the
   sidebar offers Duplicate, Reveal in Finder, Rename, Move to folder and Delete. Move to folder opens a searchable list. Click a destination or use the arrow keys and Enter to move it. A running focus session follows the note and keeps its elapsed time. Drag a note to a
   folder or to the Files header to move it to the vault root. Folder targets highlight and expand

@@ -105,6 +105,8 @@
 
   --reading-width: 680px;
   --sidebar-width: 272px;
+  --left-sidebar-width: var(--sidebar-width);
+  --right-sidebar-width: 272px;
 
   /* Zero-overshoot optical motion curves & durations. */
   --ease-press: cubic-bezier(0.2, 0, 0, 1);
@@ -212,7 +214,7 @@ code {
  */
 .app {
   display: grid;
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-columns: var(--left-sidebar-width) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
@@ -220,13 +222,13 @@ code {
   overflow: clip;
 }
 
-/* The right sidebar, when it is open, as wide as the left one. */
+/* The right sidebar keeps its own independent width when open. */
 .app.has-right {
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--sidebar-width);
+  grid-template-columns: var(--left-sidebar-width) minmax(0, 1fr) var(--right-sidebar-width);
 }
 
 .app.without-left { grid-template-columns: minmax(0, 1fr); }
-.app.without-left.has-right { grid-template-columns: minmax(0, 1fr) var(--sidebar-width); }
+.app.without-left.has-right { grid-template-columns: minmax(0, 1fr) var(--right-sidebar-width); }
 
 /*
  * The one scroll container for whatever the tab shows. It is positioned so absolutely positioned
@@ -243,6 +245,7 @@ code {
 /* Sidebar */
 
 .sidebar {
+  position: relative;
   min-height: 0;
   overflow-y: auto;
   background: var(--glass-sheen), var(--bg-sidebar);

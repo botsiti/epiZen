@@ -9,6 +9,8 @@ import { builtInPeriodicText } from '../lib/periodic';
 import { NoteMarkdown } from './NoteMarkdown';
 import { NoteView } from './NoteView';
 import { Sidebar } from './Sidebar';
+import { DEFAULT_NAVIGATOR_PREFERENCES } from '../lib/navigator/preferences';
+import type { NoteNavMeta, VaultFile } from '../lib/api';
 import { TimerProvider, useTimerController, useTimerFocusSession, type TimerDeps } from './calendar/useTimer';
 import { DayPage } from './periodic/DayPage';
 import type { PeriodicActions, PeriodicSpec } from './periodic/types';
@@ -245,4 +247,68 @@ it('paints NoteView immediately from known text on tab switch (0ms, no null flas
   act(() => { resolveDisk('# Instant paint\n\nUpdated externally in Obsidian.'); });
   await waitFor(() => expect(screen.getByTestId('note')).toHaveTextContent('Updated externally in Obsidian.'));
   expect(onSaved).toHaveBeenCalledWith('Ideas.md', '# Instant paint\n\nUpdated externally in Obsidian.');
+});
+
+it('mounts at most 32 NoteCard DOM nodes while browsing 10,000 notes in Notebook Navigator', () => {
+  const count = 10_000;
+  const baseMs = Date.UTC(2026, 11, 26, 12, 0, 0);
+  const files: VaultFile[] = [];
+  const navMeta = new Map<string, NoteNavMeta>();
+  for (let i = 0; i < count; i += 1) {
+    const path = `Notes/Note-${i}.md`;
+    const ms = baseMs - i * 60_000;
+    files.push({ path, kind: 'note', created: ms, modified: ms, size: 80 });
+    navMeta.set(path, {
+      path,
+      modified: ms,
+      size: 80,
+      excerpt: `Excerpt for note ${i}`,
+      tags: ['scale'],
+      fmTagCount: 1,
+      props: [],
+      tasksTotal: 0,
+      tasksOpen: 0,
+    });
+  }
+  const noop = () => undefined;
+
+  render(
+    <Sidebar
+      vaultName="Scale Vault"
+      tree={[]}
+      isFolderOpen={() => false}
+      onToggleFolder={noop}
+      onCollapseFolders={noop}
+      onOpenNote={noop}
+      onHome={noop}
+      onNewNote={noop}
+      onOpenFolder={noop}
+      onSettings={noop}
+      onGraph={noop}
+      onCalendar={noop}
+      onLibrary={noop}
+      onQuests={noop}
+      onStatistics={noop}
+      onNoteMenu={noop}
+      navigator={{
+        files,
+        folders: ['Notes'],
+        navMeta,
+        recentFiles: [],
+        todayIso: '2026-12-26',
+        timeZone: 'UTC',
+        prefs: { ...DEFAULT_NAVIGATOR_PREFERENCES, mode: 'dual' },
+        effectiveMode: 'dual',
+        onChangePrefs: noop,
+        onChangeMode: noop,
+        onResizeSidebar: noop,
+        onResetSidebarWidth: noop,
+        onNudgeSidebarWidth: noop,
+      }}
+    />,
+  );
+
+  const mountedCards = screen.getAllByTestId('nav-note-card');
+  expect(mountedCards.length).toBeGreaterThan(0);
+  expect(mountedCards.length).toBeLessThanOrEqual(32);
 });

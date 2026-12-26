@@ -29,13 +29,24 @@ import { appearanceSettings, type Appearance } from './lib/appearance';
 import { applyAppearanceTokens } from './components/settings/windowTheme';
 import { selectedTheme, themeRgb } from './lib/colorThemes';
 import { isTauri } from '@tauri-apps/api/core';
-import { applyAppearance, calendarAccess, onBreakResponse, takeBreakResponse, type BreakResponse } from './lib/api';
+import { applyAppearance, calendarAccess, onBreakResponse, takeBreakResponse, updateNavIndexEntries, type BreakResponse, type NoteNavMeta } from './lib/api';
+import { createNavMetaIndex, extractNoteNavMeta } from './lib/navigator/extractMeta';
+import {
+  clampWidth,
+  LEFT_WIDTH_LIMITS,
+  navigatorPreferences,
+  navigatorPreferencesPatch,
+  relocateNavigatorNotePath,
+  removeNavigatorNotePath,
+  sidebarWidthForMode,
+} from './lib/navigator/preferences';
+import type { NavigatorPreferences, SidebarMode } from './lib/navigator/types';
 import { calendarAccessActionLabel } from './lib/calendarPermission';
 import { useCalendarChanges } from './components/calendar/useCalendarChanges';
 import { withHabits, habitActive, habitHistory, habitStats, discoveredHabits, habitNameKey, scoreHabitHistory } from './lib/habits';
 const HabitsPage = lazy(() => import('./components/habits/HabitsPage').then((m) => ({ default: m.HabitsPage })));
 import { useHabitActions } from './components/habits/useHabitActions';
-import { Fragment, lazy, startTransition, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type UIEvent } from 'react';
+import { Fragment, lazy, startTransition, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type UIEvent } from 'react';
 import { Calendar } from './components/Calendar';
 import { calendarDay, calendarZonePreference, systemCalendarZone } from './lib/calendarZone';
 import { calendarHours, type Hours } from './lib/schedule';
@@ -287,6 +298,12 @@ export function App() {
   }, [vault]);
   const [files, setFiles] = useState<VaultFile[]>([]);
   const [fileMeta, setFileMeta] = useState<ReadonlyMap<string, FileMeta>>(() => new Map());
+  const [navMetaSeed, setNavMetaSeed] = useState<ReadonlyMap<string, NoteNavMeta>>(() => new Map());
+  const [windowWidth, setWindowWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1280));
+  const [liveLeftWidth, setLiveLeftWidth] = useState<number>();
+  const pendingNavCacheUpsertsRef = useRef<Map<string, NoteNavMeta>>(new Map());
+  const pendingNavCacheRemovedRef = useRef<Set<string>>(new Set());
+  const navCacheTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [folders, setFolders] = useState<string[]>([]);
   // The open tabs, each with its own history (src/lib/tabs.ts); the main pane shows the one in front.
   const { ws, update, restore, reset } = useWorkspace();
@@ -409,6 +426,11 @@ export function App() {
       if (cancelled || snapshotGenRef.current !== loadGen) return;
       setFiles(found);
       setFileMeta(new Map());
+      setNavMetaSeed(
+        bootstrapped?.navIndex
+          ? new Map(bootstrapped.navIndex.map((entry) => [entry.path, entry] as const))
+          : new Map(),
+      );
       setFolders(directories);
       setTexts(new Map(read.map((note) => [note.path, note.text])));
       setSettings(stored);
@@ -633,7 +655,102 @@ export function App() {
   const graphMode = center ? 'local' : 'global';
   const inheritedExclusions = status?.state === 'open' ? status.graphExclusions : undefined;
   const isExcludedPath = useMemo(() => excludedFromVault(inheritedExclusions ?? []), [inheritedExclusions]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const scheduleNavCacheFlush = useCallback((root: string) => {
+    if (navCacheTimerRef.current !== null) clearTimeout(navCacheTimerRef.current);
+    navCacheTimerRef.current = setTimeout(() => {
+      navCacheTimerRef.current = null;
+      const upserts = [...pendingNavCacheUpsertsRef.current.values()];
+      const removed = [...pendingNavCacheRemovedRef.current];
+      pendingNavCacheUpsertsRef.current.clear();
+      pendingNavCacheRemovedRef.current.clear();
+      if (!upserts.length && !removed.length) return;
+      void updateNavIndexEntries(root, upserts, removed).catch(() => undefined);
+    }, 1_200);
+  }, []);
+
+  useEffect(() => () => {
+    if (navCacheTimerRef.current !== null) clearTimeout(navCacheTimerRef.current);
+  }, []);
+
   const filesWithMeta = useMemo(() => applyFileMeta(files, fileMeta), [files, fileMeta]);
+  const readNavMetaIndex = useMemo(() => createNavMetaIndex(), []);
+  const navMeta = useMemo(
+    () => readNavMetaIndex(filesWithMeta, texts, navMetaSeed),
+    [readNavMetaIndex, filesWithMeta, texts, navMetaSeed],
+  );
+  const navPrefs = useMemo(() => navigatorPreferences(settings, vault ?? ''), [settings, vault]);
+  const saveNavPrefs = useCallback(
+    (next: NavigatorPreferences) => {
+      if (!vault) return;
+      const patch = navigatorPreferencesPatch(settings, vault, next);
+      setSettings((prev) => ({ ...prev, ...patch }));
+      void updateSettings(patch).catch(() => undefined);
+    },
+    [settings, vault],
+  );
+  // Responsive fold: Dual-Pane folds to Single-Pane when `.main` would shrink below 520px
+  // (<1040px without right sidebar, <1312px with right sidebar) without overwriting saved pref.
+  const minDualWindowWidth = right.open ? 1312 : 1040;
+  const effectiveSidebarMode: SidebarMode =
+    navPrefs.mode === 'dual' && windowWidth < minDualWindowWidth ? 'single' : navPrefs.mode;
+  const activeLeftWidth = liveLeftWidth ?? sidebarWidthForMode(navPrefs, effectiveSidebarMode);
+
+  const handleChangeSidebarMode = useCallback(
+    (mode: SidebarMode) => {
+      setLiveLeftWidth(undefined);
+      saveNavPrefs({ ...navPrefs, mode });
+    },
+    [navPrefs, saveNavPrefs],
+  );
+
+  const persistSidebarWidth = useCallback(
+    (width: number) => {
+      if (effectiveSidebarMode === 'dual') {
+        const clamped = clampWidth(width, LEFT_WIDTH_LIMITS.dual.min, LEFT_WIDTH_LIMITS.dual.max, LEFT_WIDTH_LIMITS.dual.default);
+        saveNavPrefs({ ...navPrefs, leftWidthDual: clamped });
+      } else if (effectiveSidebarMode === 'single') {
+        const clamped = clampWidth(width, LEFT_WIDTH_LIMITS.single.min, LEFT_WIDTH_LIMITS.single.max, LEFT_WIDTH_LIMITS.single.default);
+        saveNavPrefs({ ...navPrefs, leftWidthSingle: clamped });
+      } else {
+        const clamped = clampWidth(width, LEFT_WIDTH_LIMITS.classic.min, LEFT_WIDTH_LIMITS.classic.max, LEFT_WIDTH_LIMITS.classic.default);
+        saveNavPrefs({ ...navPrefs, leftWidthClassic: clamped });
+      }
+    },
+    [effectiveSidebarMode, navPrefs, saveNavPrefs],
+  );
+
+  const handleResizeSidebar = useCallback(
+    (nextWidth: number) => {
+      setLiveLeftWidth(nextWidth);
+      persistSidebarWidth(nextWidth);
+    },
+    [persistSidebarWidth],
+  );
+
+  const handleResetSidebarWidth = useCallback(() => {
+    setLiveLeftWidth(undefined);
+    const fallback =
+      effectiveSidebarMode === 'dual' ? LEFT_WIDTH_LIMITS.dual.default
+        : effectiveSidebarMode === 'single' ? LEFT_WIDTH_LIMITS.single.default
+          : LEFT_WIDTH_LIMITS.classic.default;
+    persistSidebarWidth(fallback);
+  }, [effectiveSidebarMode, persistSidebarWidth]);
+
+  const handleNudgeSidebarWidth = useCallback(
+    (deltaPx: number) => {
+      setLiveLeftWidth(undefined);
+      persistSidebarWidth(sidebarWidthForMode(navPrefs, effectiveSidebarMode) + deltaPx);
+    },
+    [effectiveSidebarMode, navPrefs, persistSidebarWidth],
+  );
+
   const searchVault = useMemo(() => vault && plugins.search ? { root: vault, files: filesWithMeta, texts, exclusions: inheritedExclusions } : undefined, [vault, plugins.search, filesWithMeta, texts, inheritedExclusions]);
   const shownGraph = useGraphProjection(showGraph ? graph : undefined, graphPrefs.views[graphMode], center, inheritedExclusions);
   const local = useGraphProjection(showLocal ? graph : undefined, graphPrefs.views.local, frontNote, inheritedExclusions);
@@ -886,7 +1003,12 @@ export function App() {
     const size = new TextEncoder().encode(text).length;
     setTexts((prev) => upsertTextMap(prev, path, text));
     setFileMeta((prev) => upsertMetaMap(prev, path, { modified, size }));
-  }, []);
+    if (vault && /\.md$/i.test(path)) {
+      pendingNavCacheRemovedRef.current.delete(path);
+      pendingNavCacheUpsertsRef.current.set(path, extractNoteNavMeta(path, text, { modified, size }));
+      scheduleNavCacheFlush(vault);
+    }
+  }, [scheduleNavCacheFlush, vault]);
   const indexSavedNote = useCallback((path: string, text: string) => {
     upsertVaultFile({ path, kind: 'note' }, text);
   }, [upsertVaultFile]);
@@ -1652,6 +1774,11 @@ export function App() {
         await trashNote(path, expected, vault);
         update((previous) => previous.tabs.filter((item) => notePath(currentView(item)) === path).reduce((next, item) => closeTab(next, item.id), previous));
         removeVaultFile(path);
+        const cleanedNav = removeNavigatorNotePath(navPrefs, path);
+        if (cleanedNav !== navPrefs) saveNavPrefs(cleanedNav);
+        pendingNavCacheUpsertsRef.current.delete(path);
+        pendingNavCacheRemovedRef.current.add(path);
+        scheduleNavCacheFlush(vault);
         return;
       }
       const folder = action === 'move' ? name : noteFolder(path);
@@ -1717,6 +1844,16 @@ export function App() {
         next.set(destination, renamedText);
         return next;
       });
+      const relocatedNav = relocateNavigatorNotePath(navPrefs, path, destination);
+      if (relocatedNav !== navPrefs) saveNavPrefs(relocatedNav);
+      const renamedFinalText = linkEdits.find((edit) => edit.path === path)?.text ?? source.text;
+      pendingNavCacheUpsertsRef.current.delete(path);
+      pendingNavCacheRemovedRef.current.add(path);
+      pendingNavCacheUpsertsRef.current.set(
+        destination,
+        extractNoteNavMeta(destination, renamedFinalText, { modified: Date.now(), size: new TextEncoder().encode(renamedFinalText).length }),
+      );
+      scheduleNavCacheFlush(vault);
       // Editors were flushed above. Reload their rewritten links before accepting new edits.
       setNoteVersion((version) => version + 1);
       if (action === 'move') revealExplorerFolder(folder);
@@ -1727,7 +1864,7 @@ export function App() {
       try { flushSync(() => setFileBusy(false)); }
       finally { resumeTimerWrites(); }
     }
-  }, [vault, dailyNaming, locations, timer, catalog, update, go, refresh, removeVaultFile, upsertVaultFile, revealExplorerFolder, closeAllHoverPopovers]);
+  }, [vault, dailyNaming, locations, timer, catalog, update, go, refresh, removeVaultFile, upsertVaultFile, revealExplorerFolder, closeAllHoverPopovers, navPrefs, saveNavPrefs, scheduleNavCacheFlush]);
   const moveFromExplorer = (path: string, folder: string) => {
     if (fileOperation.current) return;
     setFileActionError(undefined);
@@ -2323,7 +2460,23 @@ export function App() {
   const onSidebarStatistics = useCallback((newTab?: boolean) => go({ kind: 'statistics' }, newTab), [go]);
   const onSidebarTriage = useCallback((newTab?: boolean) => go({ kind: 'triage' }, newTab), [go]);
   const onSidebarNoteMenu = useCallback((path: string, x: number, y: number) => { if (!/\.base$/i.test(path)) setNoteMenu({ path, x, y }); }, []);
-  const onSidebarSearchFiles = useCallback((folder?: string) => setFinder({ mode: 'search', folder }), []);
+  const onSidebarSearchFiles = useCallback((folder?: string, initialQuery?: string) => setFinder({ mode: 'search', folder, ...(initialQuery ? { initialQuery } : {}) }), []);
+  const filterNavigatorByDate = useCallback((dayIso: string) => {
+    flushSync(() => {
+      setLeftOpen(true);
+      setFinder(undefined);
+      if (navPrefs.mode === 'classic') {
+        saveNavPrefs({ ...navPrefs, mode: windowWidth >= minDualWindowWidth ? 'dual' : 'single' });
+      }
+    });
+    if (!leftOpen) void updateSettings({ leftSidebarOpen: true }).catch(() => undefined);
+    requestAnimationFrame(() => sidebar.current?.filterNavigatorByDate?.(dayIso));
+  }, [leftOpen, minDualWindowWidth, navPrefs, saveNavPrefs, windowWidth]);
+  const openPeriodicDayIso = useCallback((dayIso: string) => {
+    const parsed = parseDate(dayIso, 'YYYY-MM-DD');
+    if (parsed && plugins.periodic) openPeriodicOrSay('day', parsed);
+  }, [openPeriodicOrSay, plugins.periodic]);
+  void filterNavigatorByDate;
   const onSidebarRevealInFinder = useCallback((path: string) => (vault ? revealFolder(vault, path) : Promise.resolve()), [vault]);
   const onSidebarNewBase = useCallback(
     (folder?: string) => go({ kind: 'new', item: 'base', folder: folder ?? creationFolder(preferences.fileDefaults, 'note', currentNote) }),
@@ -3256,6 +3409,7 @@ export function App() {
         </Suspense>
       </ErrorBoundary>
     ) : (<div className={['app', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
+      style={{ '--left-sidebar-width': `${activeLeftWidth}px` } as CSSProperties}
       onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
       {vaultPanel}
@@ -3381,6 +3535,25 @@ export function App() {
             onOpenCreations={openDayCreations}
           />
         }
+        navigator={{
+          files: filesWithMeta,
+          folders,
+          navMeta,
+          recentFiles: ws.recentFiles ?? [],
+          todayIso: formatDate(now, 'YYYY-MM-DD'),
+          timeZone: calendarTimeZone,
+          prefs: navPrefs,
+          effectiveMode: effectiveSidebarMode,
+          onChangePrefs: saveNavPrefs,
+          onChangeMode: handleChangeSidebarMode,
+          onResizeSidebar: handleResizeSidebar,
+          onResetSidebarWidth: handleResetSidebarWidth,
+          onNudgeSidebarWidth: handleNudgeSidebarWidth,
+          onOpenPeriodicDay: plugins.periodic ? openPeriodicDayIso : undefined,
+          calendarMonthLabel: formatDate(month, 'MMMM YYYY'),
+          onSelectNoteAction: (path, action) => chooseNoteAction(path, action),
+          onFocusEditor: () => { main.current?.focus(); },
+        }}
       />}
       <div className="workspace" ref={workspaceRef}>
         <TabBar

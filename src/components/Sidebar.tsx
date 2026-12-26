@@ -5,6 +5,9 @@ import type { View } from '../lib/tabs';
 import { PreferenceIcon } from './settings/icons';
 import './workspace/creation.css';
 import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import type { NoteNavMeta, VaultFile } from '../lib/api';
+import { clampWidth, LEFT_WIDTH_LIMITS } from '../lib/navigator/preferences';
+import type { NavigatorPreferences, SidebarMode } from '../lib/navigator/types';
 import type { TreeNode } from '../lib/tree';
 import { noteTitle } from '../lib/links';
 import { openClicks } from './workspace/clicks';
@@ -12,6 +15,8 @@ import type { PluginSettings } from '../lib/plugins';
 import { FileMenu, type FileMenuAction } from './workspace/FileMenu';
 import { InlineFolder } from './workspace/InlineFolder';
 import { useNoteDrag } from './workspace/useNoteDrag';
+import { ModeSwitcher } from './navigator/ModeSwitcher';
+import { NotebookNavigator, type NotebookNavigatorHandle } from './navigator/NotebookNavigator';
 
 /** Opens a view; `newTab` for a ⌘-click or a middle click. */
 type Open = (newTab: boolean) => void;
@@ -19,6 +24,31 @@ type Open = (newTab: boolean) => void;
 export interface SidebarCommands {
   newFolder: () => void;
   focusFiles: (selected?: boolean) => void;
+  focusNavigatorFilter?: () => void;
+  filterNavigatorByDate?: (dayIso: string) => void;
+  revealInNavigator?: (path: string) => void;
+}
+
+export interface SidebarNavigatorProps {
+  files: readonly VaultFile[];
+  folders: readonly string[];
+  navMeta: ReadonlyMap<string, NoteNavMeta>;
+  recentFiles: readonly string[];
+  todayIso: string;
+  timeZone?: string;
+  prefs: NavigatorPreferences;
+  effectiveMode: SidebarMode;
+  onChangePrefs: (next: NavigatorPreferences) => void;
+  onChangeMode: (mode: SidebarMode) => void;
+  onResizeSidebar: (nextWidth: number) => void;
+  onResetSidebarWidth: () => void;
+  onNudgeSidebarWidth: (deltaPx: number) => void;
+  onOpenPeriodicDay?: (dayIso: string) => void;
+  calendarMonthLabel?: string;
+  onPeekHoverStart?: (path: string, rect: DOMRect, metaKey: boolean) => void;
+  onPeekHoverEnd?: (path: string) => void;
+  onSelectNoteAction?: (path: string, action: 'rename' | 'delete') => void;
+  onFocusEditor?: () => void;
 }
 
 interface Props {
@@ -42,7 +72,7 @@ interface Props {
   onRevealFolder?: (folder: string) => void;
   onMoveNote?: (path: string, folder: string) => void;
   searchPanel?: ReactNode;
-  onSearchFiles?: (folder?: string) => void;
+  onSearchFiles?: (folder?: string, initialQuery?: string) => void;
   onNewBase?: (folder?: string) => void;
   onRevealInFinder?: (folder: string) => Promise<void>;
   onOpenFolder: () => void;
@@ -58,8 +88,10 @@ interface Props {
   onNoteMenu: (path: string, x: number, y: number) => void;
   /** The focus timer while it runs, at the top. */
   timer?: ReactNode;
-  /** Shown above the notes. */
+  /** Shown above the notes (Classic Tree) or docked bottom (Dual-Pane Navigator). */
   calendar?: ReactNode;
+  /** Optional Notebook Navigator 3-mode rail controller. */
+  navigator?: SidebarNavigatorProps;
 }
 
 export const Sidebar = memo(function Sidebar(props: Props) {
@@ -68,9 +100,13 @@ export const Sidebar = memo(function Sidebar(props: Props) {
   const search = props.plugins?.search === false ? undefined : props.onSearchFiles;
   const [folderFeedback, setFolderFeedback] = useState<{ text: string; failed?: boolean }>();
   const [creating, setCreating] = useState<{ parent: string; trigger?: HTMLButtonElement }>();
+  const [resizingClassic, setResizingClassic] = useState(false);
   const newFolder = useRef<HTMLButtonElement>(null);
   const explorer = useRef<HTMLDivElement>(null);
   const fileTree = useRef<HTMLUListElement>(null);
+  const navHandle = useRef<NotebookNavigatorHandle>(null);
+  const nav = props.navigator;
+  const navActive = Boolean(nav && nav.effectiveMode !== 'classic');
   const drag = useNoteDrag(props.onMoveNote);
   const reveal = props.onRevealFolder;
   useEffect(() => {
@@ -169,6 +205,10 @@ export const Sidebar = memo(function Sidebar(props: Props) {
   useImperativeHandle(ref, () => ({
     newFolder: () => newFolder.current?.click(),
     focusFiles: (focusSelected) => {
+      if (navActive) {
+        navHandle.current?.focusList(focusSelected);
+        return;
+      }
       if (focusSelected && selected) {
         const idx = flatRows.findIndex((row) => row.kind === 'note' && row.path === selected);
         if (idx >= 0 && virtualized) {
@@ -180,7 +220,10 @@ export const Sidebar = memo(function Sidebar(props: Props) {
       target?.focus();
       target?.scrollIntoView?.({ block: 'nearest' });
     },
-  }), [flatRows, selected, virtualized, scrollTreeIndexIntoView]);
+    focusNavigatorFilter: () => navHandle.current?.focusFilter(),
+    filterNavigatorByDate: (dayIso: string) => navHandle.current?.filterByDate(dayIso),
+    revealInNavigator: (path: string) => navHandle.current?.revealNote(path),
+  }), [flatRows, navActive, selected, virtualized, scrollTreeIndexIntoView]);
 
   const onTreeKeyDown = useCallback((event: KeyboardEvent<HTMLUListElement>) => {
     if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -272,11 +315,82 @@ export const Sidebar = memo(function Sidebar(props: Props) {
     ];
   };
 
+  const startClassicResize = useCallback((startX: number) => {
+    if (!nav) return;
+    const startWidth = nav.prefs.leftWidthClassic;
+    setResizingClassic(true);
+    const onMove = (event: PointerEvent) => {
+      const next = clampWidth(
+        startWidth + (event.clientX - startX),
+        LEFT_WIDTH_LIMITS.classic.min,
+        LEFT_WIDTH_LIMITS.classic.max,
+        LEFT_WIDTH_LIMITS.classic.default,
+      );
+      nav.onResizeSidebar(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      setResizingClassic(false);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }, [nav]);
+
   const destinations: PluginDestination[] = [
     ['calendar', onCalendar], ['library', onLibrary], ['quests', onQuests],
     ...(onHabits ? [['habits', onHabits] as const] : []), ['statistics', onStatistics], ['graph', onGraph],
   ];
   const visibleDestinations = destinations.filter(([id]) => props.plugins?.[id] !== false && (props.pluginDisplay?.[id].placement ?? 'left') === 'left');
+
+  if (nav && nav.effectiveMode !== 'classic') {
+    return (
+      <NotebookNavigator
+        ref={navHandle}
+        vaultName={vaultName}
+        files={nav.files}
+        folders={nav.folders}
+        navMeta={nav.navMeta}
+        recentFiles={nav.recentFiles}
+        todayIso={nav.todayIso}
+        timeZone={nav.timeZone}
+        selected={selected}
+        revealedFile={revealedFile}
+        currentView={props.currentView}
+        plugins={plugins}
+        visibleDestinations={visibleDestinations}
+        prefs={nav.prefs}
+        effectiveMode={nav.effectiveMode}
+        onChangePrefs={nav.onChangePrefs}
+        onChangeMode={nav.onChangeMode}
+        onCommands={props.onCommands}
+        onHome={onHome}
+        onTriage={props.onTriage}
+        triageCount={props.triageCount}
+        timer={timer}
+        calendar={calendar}
+        calendarMonthLabel={nav.calendarMonthLabel}
+        searchPanel={props.searchPanel}
+        onSearchFiles={props.onSearchFiles}
+        onOpenNote={onOpenNote}
+        onNewNote={onNewNote}
+        onNewBase={props.onNewBase}
+        onMoveNote={props.onMoveNote}
+        onRevealInFinder={props.onRevealInFinder}
+        onNoteMenu={onNoteMenu}
+        onOpenPeriodicDay={nav.onOpenPeriodicDay}
+        onSettings={onSettings}
+        onOpenFolder={onOpenFolder}
+        onResizeSidebar={nav.onResizeSidebar}
+        onResetSidebarWidth={nav.onResetSidebarWidth}
+        onNudgeSidebarWidth={nav.onNudgeSidebarWidth}
+        onPeekHoverStart={nav.onPeekHoverStart}
+        onPeekHoverEnd={nav.onPeekHoverEnd}
+        onSelectNoteAction={nav.onSelectNoteAction}
+        onFocusEditor={nav.onFocusEditor}
+      />
+    );
+  }
 
   return (
     <nav className="sidebar" aria-label="Notes" onDragEnd={drag.cancel}>
@@ -307,6 +421,7 @@ export const Sidebar = memo(function Sidebar(props: Props) {
         {timer}
         {calendar}
         <div className="explorer-tools" role="toolbar" aria-label="File actions"><span className={drag.over === '' ? 'tree-drop-root is-drop-target' : 'tree-drop-root'} {...drag.dropTarget('')} data-testid="tree-root-drop">{drag.dragged ? 'Vault root' : 'Files'}</span>
+          {nav && <ModeSwitcher mode={nav.prefs.mode} effectiveMode="classic" onChange={nav.onChangeMode} />}
           {search && <button type="button" className="icon-button" onClick={() => search()} title="Search vault" aria-label="Search vault" data-testid="open-search"><PluginIcon name="search" /></button>}
           <button type="button" className="icon-button" onClick={onCollapseFolders} title="Collapse all folders (⌃3)" aria-label="Collapse all folders" aria-keyshortcuts="Control+3" data-testid="collapse-folders">
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m4 6 4-3 4 3M4 10l4 3 4-3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -357,6 +472,25 @@ export const Sidebar = memo(function Sidebar(props: Props) {
           </button>
         </div>
       </div>
+      {nav && (
+        <div
+          className={`sidebar-resizer ${resizingClassic ? 'is-dragging' : ''}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          tabIndex={0}
+          data-testid="sidebar-resizer"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            startClassicResize(event.clientX);
+          }}
+          onDoubleClick={() => nav.onResetSidebarWidth()}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft') { event.preventDefault(); nav.onNudgeSidebarWidth(-16); }
+            else if (event.key === 'ArrowRight') { event.preventDefault(); nav.onNudgeSidebarWidth(16); }
+          }}
+        />
+      )}
     </nav>
   );
 });
