@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { VaultFile } from './api';
-import { buildLinkIndex, plainLine } from './linkIndex';
+import { indexSearchFiles, searchFiles } from './fileSearch';
+import { buildLinkIndex, createLinkIndex, extractSearchFacts, plainLine } from './linkIndex';
+import { linkSpans } from './linkSpans';
 
 it('indexes generated relative and root Markdown links alongside wikilinks', () => {
   const files = ['Folder/Source.md', 'Target with spaces.md', 'Folder/Sibling.md', 'Sibling.md'].map((path) => ({ path, kind: 'note' as const }));
@@ -85,5 +87,100 @@ describe('block-link backlinks', () => {
     const index = buildLinkIndex([...texts].map(([path, text]) => ({ path, text })), files);
     const backlinks = (index.backlinks.get('ADHD.md') ?? []).map((b) => b.from).sort();
     expect(backlinks).toEqual(['Daily.md', 'Rating/music/(No Pussyfooting).md']);
+  });
+});
+
+describe('linear linkSpans scanner & 10k-note link/search performance', () => {
+  it('masks fences, indented code, inline code, HTML/Obsidian/YAML comments, autolinks, and Markdown links linearly', () => {
+    const sample = [
+      '\uFEFF---',
+      '# yaml comment [[Blocked]]',
+      'title: "Keep #not-comment [[Ok]]" # trailing [[Blocked]]',
+      '---',
+      'Inline ``code `[[No]]` #fake`` and `single` plus ![img](<../dir/a b.md> "title")',
+      'Nested [Label [[Inner]]](https://example.com/#frag "t") and <https://example.org/#auto>',
+      '',
+      '    indented [[No]] #indented',
+      '',
+      '~~~ts',
+      'const x = "[[Fenced]] #fenced";',
+      '~~~',
+      '<!-- multi',
+      '[[HtmlComment]] #html --> visible #real/tag',
+      '%% obsidian',
+      '[[ObsComment]] #obs %% tail #second',
+      '',
+      '[ref]: ../Ref.md "keep"',
+      '[^fn]: footnote text should not be a url',
+    ].join('\n');
+
+    const spans = linkSpans(sample);
+    const urls = spans.urls.map(({ from, to }) => sample.slice(from, to));
+    expect(urls).toEqual([
+      '<../dir/a b.md>',
+      'https://example.com/#frag',
+      'https://example.org/#auto',
+      '../Ref.md',
+    ]);
+    expect(spans.wikiBlocked.map(({ from, to }) => sample.slice(from, to))).toEqual([
+      '![img](<../dir/a b.md> "title")',
+      '[Label [[Inner]]](https://example.com/#frag "t")',
+    ]);
+
+    const facts = extractSearchFacts(sample);
+    expect(facts.tags).toEqual(['real/tag', 'second']);
+  });
+
+  it('handles adversarial unmatched brackets in strict O(N) time', () => {
+    const nasty = '['.repeat(40_000) + ' [ok](Target.md)';
+    const t0 = performance.now();
+    const spans = linkSpans(nasty);
+    const ms = performance.now() - t0;
+    expect(spans.urls.map(({ from, to }) => nasty.slice(from, to))).toEqual(['Target.md']);
+    expect(ms).toBeLessThan(50);
+  });
+
+  it('builds 10,000-note link index in < 60ms and cold tag: search in < 40ms', () => {
+    const N = 10_000;
+    const scaleFiles: VaultFile[] = [];
+    const scaleTexts = new Map<string, string>();
+    for (let i = 0; i < N; i += 1) {
+      const path = `Notes/F${i % 40}/Note ${i}.md`;
+      scaleFiles.push({ path, kind: 'note', modified: 1_700_000_000_000 + i, created: 1_700_000_000_000 + i });
+      const next = (i + 1) % N;
+      const body = i % 5 === 0
+        ? `---\ntags: [work/p${i % 10}]\n---\n# Note ${i}\nSee [[Note ${next}]] and [Doc](../Ref.md) \`#ignored\`\n#work/inline\n`
+        : `---\ntags: [work]\n---\n# Note ${i}\nSee [[Note ${next}]] in body.\n`;
+      scaleTexts.set(path, body);
+    }
+
+    // Warm JIT with a small slice so CI timings reflect steady-state execution.
+    const warmFiles = scaleFiles.slice(0, 200);
+    const warmTexts = new Map(warmFiles.map((f) => [f.path, scaleTexts.get(f.path)!]));
+    createLinkIndex()(warmTexts, warmFiles, true);
+    searchFiles(indexSearchFiles(warmFiles, warmTexts, new Map()), { query: 'tag:#work', matchCase: false, sort: 'name-asc' }, []);
+
+    let linksMs = Number.POSITIVE_INFINITY;
+    let links = createLinkIndex()(scaleTexts, scaleFiles, true);
+    for (let run = 0; run < 2; run += 1) {
+      const linkIdx = createLinkIndex();
+      const tLinks0 = performance.now();
+      links = linkIdx(scaleTexts, scaleFiles, true);
+      linksMs = Math.min(linksMs, performance.now() - tLinks0);
+    }
+
+    let tagSearchMs = Number.POSITIVE_INFINITY;
+    let res = searchFiles(indexSearchFiles(scaleFiles, scaleTexts, new Map()), { query: 'tag:#work', matchCase: false, sort: 'name-asc' }, []);
+    for (let run = 0; run < 2; run += 1) {
+      const indexed = indexSearchFiles(scaleFiles, scaleTexts, new Map());
+      const tSearch0 = performance.now();
+      res = searchFiles(indexed, { query: 'tag:#work', matchCase: false, sort: 'name-asc' }, []);
+      tagSearchMs = Math.min(tagSearchMs, performance.now() - tSearch0);
+    }
+
+    expect(links.outgoing.size).toBe(N);
+    expect(res.matches.length).toBe(N);
+    expect(linksMs).toBeLessThan(60);
+    expect(tagSearchMs).toBeLessThan(40);
   });
 });

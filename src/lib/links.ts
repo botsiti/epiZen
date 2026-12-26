@@ -21,34 +21,70 @@ export interface WikilinkMatch extends Wikilink {
   length: number;
 }
 
-// Matches [[...]] and ![[...]] without spanning newlines or nested brackets; alias & fragment
-// splitting is delegated to the unified wikilinkSyntax parser (table `\|` and `^block` aware).
-const WIKILINK = /(!?)\[\[([^[\]\n]+?)\]\]/g;
-
 export function findWikilinks(text: string): WikilinkMatch[] {
-  return Array.from(text.matchAll(WIKILINK), (match) => {
-    const embed = match[1] === '!';
-    const inner = match[2] ?? '';
-    const split = splitWikilinkAlias(inner);
-    const dest = parseWikilinkDestination(inner.slice(split.destFrom, split.destTo));
-    return {
-      target: dest.target,
-      heading: dest.fragmentKind === 'heading' ? dest.heading : undefined,
-      blockId: dest.fragmentKind === 'block' ? dest.blockId : undefined,
-      fragmentDelimiter: dest.fragmentDelimiter,
-      alias: split.alias,
-      escapedPipe: split.escapedPipe || undefined,
-      rawDestination: split.rawDestination,
-      embed,
-      index: match.index,
-      length: match[0].length,
-    };
-  });
+  const out: WikilinkMatch[] = [];
+  const len = text.length;
+  let pos = text.indexOf('[[');
+  while (pos >= 0) {
+    const start = pos + 2;
+    let end = start;
+    let valid = false;
+    while (end < len) {
+      const c = text.charCodeAt(end);
+      if (c === 93 && end + 1 < len && text.charCodeAt(end + 1) === 93) {
+        valid = end > start;
+        break;
+      }
+      if (c === 10 || c === 91 || c === 93) break;
+      end += 1;
+    }
+    if (!valid) {
+      pos = text.indexOf('[[', pos + 2);
+      continue;
+    }
+    const embed = pos > 0 && text.charCodeAt(pos - 1) === 33;
+    const index = embed ? pos - 1 : pos;
+    const length = end + 2 - index;
+    const inner = text.slice(start, end);
+    // Fast path for plain `[[Target]]` with no alias `|`, heading `#`, or block `^`.
+    if (!inner.includes('|') && !inner.includes('#') && !inner.includes('^')) {
+      const trimmed = inner.trim();
+      out.push({
+        target: trimmed,
+        rawDestination: trimmed,
+        embed,
+        index,
+        length,
+      });
+    } else {
+      const split = splitWikilinkAlias(inner);
+      const dest = parseWikilinkDestination(inner.slice(split.destFrom, split.destTo));
+      out.push({
+        target: dest.target,
+        heading: dest.fragmentKind === 'heading' ? dest.heading : undefined,
+        blockId: dest.fragmentKind === 'block' ? dest.blockId : undefined,
+        fragmentDelimiter: dest.fragmentDelimiter,
+        alias: split.alias,
+        escapedPipe: split.escapedPipe || undefined,
+        rawDestination: split.rawDestination,
+        embed,
+        index,
+        length,
+      });
+    }
+    pos = text.indexOf('[[', end + 2);
+  }
+  return out;
 }
 
 const KNOWN_EXTENSION = /\.(md|base|svg|png|jpe?g|gif|webp)$/i;
 
-const normalize = (path: string) => path.normalize('NFC').toLowerCase();
+function normalize(path: string): string {
+  for (let i = 0; i < path.length; i += 1) {
+    if (path.charCodeAt(i) >= 0x80) return path.normalize('NFC').toLowerCase();
+  }
+  return path.toLowerCase();
+}
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
 const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
@@ -124,35 +160,55 @@ export function resolveLink(target: string, files: VaultFile[], fromPath?: strin
  * of scanning every file per link. For backlinks and the graph.
  */
 export function linkResolver(files: VaultFile[]): (target: string, fromPath: string) => VaultFile | undefined {
-  const byName = new Map<string, VaultFile[]>(), bySuffix = new Map<string, VaultFile[]>();
+  const byName = new Map<string, VaultFile | VaultFile[]>(), bySuffix = new Map<string, VaultFile | VaultFile[]>();
   const byPath = new Map<string, VaultFile>(), original = new Map<string, VaultFile>();
-  const add = (index: Map<string, VaultFile[]>, key: string, file: VaultFile) => {
-    const entries = index.get(key);
-    if (entries) entries.push(file); else index.set(key, [file]);
+  const add = (index: Map<string, VaultFile | VaultFile[]>, key: string, file: VaultFile) => {
+    const existing = index.get(key);
+    if (!existing) index.set(key, file);
+    else if (Array.isArray(existing)) existing.push(file);
+    else index.set(key, [existing, file]);
   };
-  for (const file of files) {
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i]!;
     const path = normalize(file.path);
     if (!byPath.has(path)) byPath.set(path, file);
     if (!original.has(path)) original.set(path, file);
-    add(byName, baseName(path), file);
+    const slash = path.lastIndexOf('/');
+    add(byName, slash < 0 ? path : path.slice(slash + 1), file);
     // Index folder suffixes too: [[2026/Plan]] should not scan the entire vault.
-    let suffix = path;
-    while (suffix.includes('/')) { add(bySuffix, suffix, file); suffix = suffix.slice(suffix.indexOf('/') + 1); }
+    let nextSlash = path.indexOf('/');
+    if (nextSlash >= 0) {
+      add(bySuffix, path, file);
+      while (nextSlash >= 0) {
+        const suffix = path.slice(nextSlash + 1);
+        const deeper = suffix.indexOf('/');
+        if (deeper < 0) break;
+        add(bySuffix, suffix, file);
+        nextSlash += 1 + deeper;
+      }
+    }
   }
   return (target, fromPath) => {
     if (!target) return original.get(normalize(fromPath));
-    if (explicit.test(target)) {
+    const first = target.charCodeAt(0);
+    if (first === 47 || (first === 46 && (target.charCodeAt(1) === 47 || (target.charCodeAt(1) === 46 && target.charCodeAt(2) === 47)))) {
       const path = vaultLinkPath(target, fromPath);
       return path ? byPath.get(normalize(path)) ?? byPath.get(withExtension(path, false)) : undefined;
     }
     const normalized = normalize(target);
-    const wanted = KNOWN_EXTENSION.test(target) || byPath.has(normalized) || byName.has(normalized) || bySuffix.has(normalized) ? normalized : `${normalized}.md`;
-    if (wanted.includes('/') && byPath.has(wanted)) return byPath.get(wanted);
-    const candidates = (wanted.includes('/') ? bySuffix : byName).get(wanted) ?? [];
-    if (candidates.length <= 1) return candidates[0];
+    const hasSlash = normalized.includes('/');
+    const wanted = KNOWN_EXTENSION.test(target) || byPath.has(normalized) || byName.has(normalized) || (hasSlash && bySuffix.has(normalized)) ? normalized : `${normalized}.md`;
+    if (hasSlash) {
+      const direct = byPath.get(wanted);
+      if (direct) return direct;
+    }
+    const entry = (hasSlash ? bySuffix : byName).get(wanted);
+    if (!entry) return undefined;
+    if (!Array.isArray(entry)) return entry;
+    if (entry.length <= 1) return entry[0];
     const home = normalize(folderOf(fromPath));
     // Pick without sorting or altering the shared candidates.
-    return candidates.reduce((best, candidate) => {
+    return entry.reduce((best, candidate) => {
       const order = Number(normalize(folderOf(candidate.path)) !== home) - Number(normalize(folderOf(best.path)) !== home)
         || candidate.path.length - best.path.length || candidate.path.localeCompare(best.path);
       return order < 0 ? candidate : best;
