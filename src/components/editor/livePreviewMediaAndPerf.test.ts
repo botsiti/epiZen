@@ -221,7 +221,7 @@ describe('livePreview vault image embeds, YAML properties preview, and large-not
         extensions: [noteMarkdown, createLivePreview()],
       }),
     });
-    forceParsing(view, view.state.doc.length);
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
 
     const initialIndex = view.state.field(previewIndexField);
     const rebuildsAfterOpen = initialIndex.rebuilds;
@@ -265,7 +265,7 @@ describe('livePreview vault image embeds, YAML properties preview, and large-not
         extensions: [noteMarkdown, createLivePreview()],
       }),
     });
-    forceParsing(view, view.state.doc.length);
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
 
     const initialIndex = view.state.field(previewIndexField);
     const rebuildsAfterOpen = initialIndex.rebuilds;
