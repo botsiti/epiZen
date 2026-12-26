@@ -101,6 +101,7 @@ import { NoteActionDialog, NoteMenu, type NoteAction } from './components/worksp
 import { useTrayTaskColors } from './components/tray/useTrayTaskColors';
 const NeighborhoodPanel = lazy(() => import('./components/neighborhood/NeighborhoodPanel').then((m) => ({ default: m.NeighborhoodPanel })));
 const TriageInbox = lazy(() => import('./components/triage/TriageInbox').then((m) => ({ default: m.TriageInbox })));
+const DayCreationsView = lazy(() => import('./components/periodic/DayCreationsView').then((m) => ({ default: m.DayCreationsView })));
 const InlineSynthesisBar = lazy(() => import('./components/editor/InlineSynthesisBar').then((m) => ({ default: m.InlineSynthesisBar })));
 import type { EditorHandle } from './components/Editor';
 import {
@@ -2268,6 +2269,15 @@ export function App() {
   const onSidebarSettings = useCallback((newTab?: boolean) => go({ kind: 'settings' }, newTab), [go]);
   const onSidebarGraph = useCallback((newTab?: boolean) => go({ kind: 'graph' }, newTab), [go]);
   const onSidebarCalendar = useCallback((newTab?: boolean) => go({ kind: 'calendar' }, newTab), [go]);
+  const openDayCreations = useCallback((dateIso: string, newTab?: boolean) => go({ kind: 'day-creations', date: dateIso }, newTab), [go]);
+  const calendarSelected = useMemo(() => {
+    if (view.kind === 'note') return catalog.byPath.get(view.path);
+    if (view.kind === 'day-creations') {
+      const parsed = parseDate(view.date, 'YYYY-MM-DD');
+      if (parsed) return { period: 'day' as const, date: parsed };
+    }
+    return undefined;
+  }, [view, catalog.byPath]);
   const onSidebarLibrary = useCallback((newTab?: boolean) => openLibrary('all', newTab), [openLibrary]);
   const onSidebarQuests = useCallback((newTab?: boolean) => go({ kind: 'quests' }, newTab), [go]);
   const onSidebarHabits = useCallback((newTab?: boolean) => go({ kind: 'habits' }, newTab), [go]);
@@ -2971,6 +2981,7 @@ export function App() {
                 onStartTimer={(date, choice, how) => void startTimer(date, choice, how)}
                 onOpenDay={(date, newTab) => openPeriodicOrSay('day', date, newTab)}
                 dayCreations={dayCreations}
+                onOpenCreations={openDayCreations}
                 onWrite={writeDay}
                 onWriteTask={changeNote}
                 onTaskChanged={taskChanged}
@@ -2986,6 +2997,22 @@ export function App() {
                 onClearPermissionDismissed={clearCalendarPermissionDismissed}
                 warning={calendarWarning}
               />
+            )}
+            {view.kind === 'day-creations' && (
+              <ErrorBoundary label="Day creations" key={view.date}>
+                <Suspense fallback={null}>
+                  <DayCreationsView
+                    dateIso={view.date}
+                    todayIso={todayIso}
+                    dayCreations={dayCreations}
+                    periodicEnabled={plugins.periodic}
+                    onNavigateDate={(nextIso) => go({ kind: 'day-creations', date: nextIso })}
+                    onOpenNote={openNote}
+                    onOpenDay={(date, newTab) => openPeriodicOrSay('day', date, newTab)}
+                    onAddCapture={plugins.periodic ? openQuickEntry : undefined}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             )}
             {view.kind === 'library' && (
               <LibraryView
@@ -3305,11 +3332,12 @@ export function App() {
             month={month}
             onMonthChange={setMonth}
             has={calendarHas}
-            selected={view.kind === 'note' ? catalog.byPath.get(view.path) : undefined}
+            selected={calendarSelected}
             onOpen={openPeriodicOrSay}
             onOpenCalendar={onSidebarCalendar}
             dayCreations={dayCreations}
             onOpenNote={openNote}
+            onOpenCreations={openDayCreations}
           />
         }
       />}
