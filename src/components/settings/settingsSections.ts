@@ -9,7 +9,7 @@ const keywords: Partial<Record<PluginId, string>> = {
   timer: 'pomodoro stopwatch minutes rest short long break cycle auto start melody sound notification statistics',
   library: 'books podcasts movies films music albums library sources artwork',
   quests: 'task categories life spheres rewards points productivity focus timer',
-  calendar: 'time zone timezone daily note import recurring events tasks categories routine calendar-only iCloud',
+  calendar: 'time zone timezone daily note import recurring events tasks categories routine calendar-only iCloud category calendars mapping default calendar personal',
   checkins: 'mood energy focus social sleep',
   language: 'english cefr placement grammar vocabulary speaking writing essay study notes folder daily practice goal feedback',
   synthesis: 'ai inline summarize distill evergreen linked notes daily captures codex openai model effort tokens bulb corner',

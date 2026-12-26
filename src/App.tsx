@@ -59,7 +59,9 @@ import { NewBase } from './components/bases/NewBase';
 import { BasesProvider } from './components/bases/context';
 import { savedPluginDisplays } from './lib/pluginDisplay';
 import { PluginDisplayProvider } from './components/workspace/PluginDisplay';
-import { savedCalendarImport, pluginSettings, effectivePlugins, pluginPreferencesPatch, savedHomeSections, visibleHomeSections, savedCheckIns, savedLanguageSettings, savedSynthesisSettings } from './lib/plugins';
+import { reconcileCategoryCalendars } from './lib/categoryCalendars';
+import { savedCalendarImport, savedCategoryCalendars, pluginSettings, effectivePlugins, pluginPreferencesPatch, savedHomeSections, visibleHomeSections, savedCheckIns, savedLanguageSettings, savedSynthesisSettings } from './lib/plugins';
+import { textIdentity } from './lib/text';
 import type { LanguageAiConfig } from './lib/language/ai';
 import type { LanguageTabFocus } from './components/language/LanguageTab';
 import { SECTIONS, type Section } from './components/settings/settingsSections';
@@ -701,6 +703,7 @@ export function App() {
     return paths;
   }, [recordedDays]);
   const importRules = useMemo(() => savedCalendarImport(settings, vault ?? ''), [settings, vault]);
+  const categoryCalendars = useMemo(() => savedCategoryCalendars(settings, vault ?? ''), [settings, vault]);
   const readLanguageScope = useMemo(() => createLanguageTextsCache(), []);
   const languageScope = useMemo(
     () => readLanguageScope(languageSettings.folders.english, files, texts, Boolean(features.language && vault)),
@@ -1376,17 +1379,26 @@ export function App() {
     async (next: SettingsDraft) => {
       if (status?.state !== 'open') throw new Error('No vault is open.');
       if (next.plugins && plugins.timer && !effectivePlugins(next.plugins).timer && timerBusy.current) throw new Error('Stop the focus timer and resolve its pending saves before disabling this plugin.');
+      const beforeRewards = rewardDocument?.value;
       if (next.rewards) await saveRewards(next.rewards.revision, next.rewards.value);
       const latest = await getSettings();
+      const resolvedCategoryCalendars = next.rewards
+        ? reconcileCategoryCalendars(
+            next.categoryCalendars ?? savedCategoryCalendars(latest, status.root),
+            beforeRewards,
+            next.rewards.value,
+            taskTags(dailyFacts.categories, next.rewards.value),
+          )
+        : next.categoryCalendars;
       const patch = vaultPreferencesPatch(latest, status.root, changedPeriodicLocations(vaultPreferences(latest, status.root).periodic, periodic, next.periodic), next.recognition ?? recognition, next.fileDefaults, next.autoCreateDaily);
       const pluginPatch = next.plugins
-        ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, next.plugins, next.homeSections ?? homeSections, next.features.checkIns, next.pluginDisplay, next.calendarImport, next.language ?? languageSettings, next.synthesis ?? synthesisSettings)
-        : next.language || next.synthesis
-          ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, configuredPlugins, homeSections, undefined, undefined, undefined, next.language, next.synthesis)
+        ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, next.plugins, next.homeSections ?? homeSections, next.features.checkIns, next.pluginDisplay, next.calendarImport, next.language ?? languageSettings, next.synthesis ?? synthesisSettings, resolvedCategoryCalendars)
+        : next.language || next.synthesis || resolvedCategoryCalendars !== undefined
+          ? pluginPreferencesPatch({ ...latest, ...patch }, status.root, configuredPlugins, homeSections, undefined, undefined, undefined, next.language, next.synthesis, resolvedCategoryCalendars)
           : {};
       setSettings(await updateSettings({ ...patch, ...pluginPatch, ...(next.capture ? { capture: next.capture } : {}), ...(next.editor ? { editor: next.editor } : {}), ...(next.calendarTimeZone !== undefined ? { calendarTimeZone: next.calendarTimeZone } : {}), ...(!preferences.complete && settings.libraryFilters === undefined ? { libraryFilters: DEFAULT_FILTERS } : {}), librarySources: next.sources, ...(next.albumStorefront ? { albumStorefront: next.albumStorefront } : {}), lifetimeYears: next.lifetimeYears, birthDate: next.birthDate.trim() || null, podcasts: next.podcasts, periodicFeatures: next.features }));
     },
-    [settings, status, periodic, recognition, homeSections, languageSettings, synthesisSettings, configuredPlugins, plugins.timer, preferences.complete, saveRewards],
+    [settings, status, periodic, recognition, homeSections, languageSettings, synthesisSettings, configuredPlugins, plugins.timer, preferences.complete, saveRewards, rewardDocument, dailyFacts.categories],
   );
   const finishSetup = useCallback(async (next: PeriodicSettings, reading: PeriodicRecognition, create = false) => {
     if (status?.state !== 'open') throw new Error('No vault is open.');
@@ -1718,12 +1730,14 @@ export function App() {
   }, [settings.planCalendars]);
   const chooseCalendar = useCallback(
     (category: string, calendar: string) => {
+      const key = textIdentity(category);
+      if (key && Object.hasOwn(categoryCalendars, key)) return;
       if (planCalendars[category] === calendar) return;
       void updateSettings({ planCalendars: { ...planCalendars, [category]: calendar } })
         .then((saved) => setSettings((current) => ({ ...current, planCalendars: saved.planCalendars })))
         .catch((error: unknown) => setCalendarWarning(`The calendar preference couldn’t be saved. ${reason(error)}`));
     },
-    [planCalendars],
+    [categoryCalendars, planCalendars],
   );
   // Done in the editor, or its tab gone to the back (maybe for another tab's editor) or closed: the
   // blocks that waited for it go in now, once the editor's last save has landed.
@@ -2945,6 +2959,7 @@ export function App() {
                 onDeleteDailyTask={deleteDailyTask}
                 vault={status.name}
                 onManageCategories={plugins.periodic ? () => go({ kind: 'settings', section: 'periodic' }) : undefined}
+                categoryCalendars={categoryCalendars}
                 planCalendars={planCalendars}
                 onChooseCalendar={chooseCalendar}
                 permissionDismissed={calendarPermissionDismissed}
@@ -3009,7 +3024,7 @@ export function App() {
                   onOpenStatistics={plugins.statistics ? () => go({ kind: 'statistics' }) : undefined}
                 />
               )}
-              capture={capturePrefs} wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} />} synthesisAssistant={{ value: reviewSettings, onSave: saveReviewSettings }} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} synthesis={synthesisSettings} sources={sources} albumStorefront={storefront} fileDefaults={preferences.fileDefaults} periodic={periodic} autoCreateDaily={preferences.autoCreateDaily} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
+              capture={capturePrefs} wallpaperLibrary={wallpaperLibrary} calendarImport={importRules} categoryCalendars={categoryCalendars} planCalendars={planCalendars} taskCategories={categories} calendarTimeZone={calendarTimeZone} rewardDocument={rewardDocument} rewardError={rewardError} retryRewards={retryRewards} rewardDate={rewardDate} observedTags={dailyFacts.categories} appearance={appearance} onSaveAppearance={saveAppearance} appearanceError={appearanceError} languageReview={<LanguageReviewSettings value={reviewSettings} onSave={saveReviewSettings} />} synthesisAssistant={{ value: reviewSettings, onSave: saveReviewSettings }} pluginDisplay={pluginDisplay} initialSection={requestedSettingsSection ?? view.section} plugins={configuredPlugins} homeSections={homeSections} language={languageSettings} synthesis={synthesisSettings} sources={sources} albumStorefront={storefront} fileDefaults={preferences.fileDefaults} periodic={periodic} autoCreateDaily={preferences.autoCreateDaily} recognition={recognition} files={files} texts={texts} lifetimeYears={lifetimeYears} birthDate={typeof settings.birthDate === 'string' ? settings.birthDate : ''} podcasts={podcasts} features={features} folders={folders} onSave={saveSettings} />}
             {view.kind === 'problem' && <Problem title={view.title} message={view.message} onBack={back} />}
             </PluginRoute></Suspense>
           </Fragment>

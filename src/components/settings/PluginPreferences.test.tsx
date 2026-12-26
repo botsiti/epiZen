@@ -228,3 +228,29 @@ it('places a sidebar shortcut from the catalog independently of configuration an
   await act(async () => { await flushAll(); });
   expect((save.mock.lastCall![0] as SettingsDraft).pluginDisplay?.graph.placement).toBe('hidden');
 });
+
+it('links from Edit task categories to Settings -> Calendar and finds Calendar via category mapping keywords', async () => {
+  const user = userEvent.setup();
+  render(
+    <SettingsScreen
+      initialSection="periodic"
+      plugins={ALL_PLUGINS}
+      periodic={DEFAULT_PERIODIC}
+      features={DEFAULT_PERIODIC_FEATURES}
+      taskCategories={['code', 'sport']}
+      rewardDocument={{ revision: 0 }}
+      rewardDate="2026-12-26"
+      folders={[]}
+      birthDate=""
+      podcasts={{ artwork: 'show' }}
+      onSave={vi.fn().mockResolvedValue(undefined)}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Assign default calendars in Calendar settings →' }));
+  expect(screen.getByRole('heading', { name: 'Calendar' })).toBeVisible();
+  expect(screen.getByTestId('category-calendar-preferences')).toBeVisible();
+
+  const search = screen.getByLabelText('Search settings');
+  await user.type(search, 'category calendars{Enter}');
+  expect(screen.getByTestId('settings-nav-calendar')).toHaveAttribute('aria-current', 'page');
+});

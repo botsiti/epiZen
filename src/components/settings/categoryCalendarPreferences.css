@@ -1,0 +1,67 @@
+.category-calendar-preferences {
+  border-top: 1px solid var(--hairline);
+  padding-top: 14px;
+  min-width: 0;
+}
+
+.category-calendar-preferences h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.category-calendar-preferences p {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.category-calendar-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.category-calendar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 4px 2px;
+  border-bottom: 1px solid var(--hairline-subtle);
+}
+
+.category-calendar-row:last-child {
+  border-bottom-color: var(--hairline);
+}
+
+.category-calendar-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.category-calendar-name i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.category-calendar-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.category-calendar-row .epizen-select-trigger {
+  flex: 0 1 auto;
+  max-width: min(260px, 60%);
+}

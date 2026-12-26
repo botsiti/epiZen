@@ -71,6 +71,8 @@ interface Props {
   onDeleteDailyTask: DeleteDailyTask;
   /** The open vault's name, which a plan's link in Calendar carries. */
   vault: string;
+  /** Explicit per-vault category-to-calendar mappings configured in Settings -> Calendar. */
+  categoryCalendars?: Record<string, string>;
   /** The Apple Calendar last chosen for each category's plans, by calendar id. */
   planCalendars: Record<string, string>;
   onChooseCalendar: (category: string, calendar: string) => void;
@@ -110,7 +112,7 @@ function occurrenceDay(event: CalendarEvent, zone: string) {
  * Calendar, never minutes in the note. The note's time blocks aren't drawn: they are the timer's
  * record, and the minutes are what counts.
  */
-export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled: configuredTimer = true, periodicEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, planCalendars, onChooseCalendar, warning, permissionDismissed, hidePermissionBanner = false, onDismissPermission, onClearPermissionDismissed }: Props) {
+export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled: configuredTimer = true, periodicEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, categoryCalendars, planCalendars, onChooseCalendar, warning, permissionDismissed, hidePermissionBanner = false, onDismissPermission, onClearPermissionDismissed }: Props) {
   const timerEnabled = periodicEnabled && configuredTimer;
   const toneOf = useTaskColor();
   const display = usePluginDisplay('calendar');
@@ -330,7 +332,7 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
   const taskLink = editingPlan?.link;
   const timing = editingPlan?.event.writable && <EventTimingFields event={editingPlan.event} zone={zone} onSave={editEventNow} />;
   const suggestedCategory = dialog?.kind === 'plan' ? dialog.suggestedCategory : undefined;
-  const suggestedCalendar = suggestedCategory ? calendarFor(suggestedCategory, plans.calendars, planCalendars) : undefined;
+  const suggestedCalendar = suggestedCategory ? calendarFor(suggestedCategory, plans.calendars, planCalendars, categoryCalendars) : undefined;
   const calendarField = editingPlan && (
     <EventCalendarField
       event={editingPlan.event}
@@ -557,7 +559,7 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
           highlight={highlight}
           plans={plans}
           onManageCalendars={setSources}
-          calendarFor={(category) => calendarFor(category, plans.calendars, planCalendars)}
+          calendarFor={(category) => calendarFor(category, plans.calendars, planCalendars, categoryCalendars)}
           calendarOnly={calendarOnly}
           onPlan={plan}
           onMovePlan={async (day, item, start, finish, edge) => {
