@@ -202,6 +202,24 @@ fn writable(event: &EKEvent) -> Result<(), String> {
     }
 }
 
+fn move_across_sources<T, C, D, R>(create: C, delete_source: D, rollback_target: R) -> Result<T, String>
+where
+    C: FnOnce() -> Result<T, String>,
+    D: FnOnce() -> Result<(), String>,
+    R: FnOnce(&T) -> Result<(), String>,
+{
+    let created = create()?;
+    match delete_source() {
+        Ok(()) => Ok(created),
+        Err(delete_err) => match rollback_target(&created) {
+            Ok(()) => Err(delete_err),
+            Err(rollback_err) => Err(format!(
+                "Could not remove the original event ({delete_err}), and rolling back the copy also failed ({rollback_err}). Check both calendars for a duplicate."
+            )),
+        },
+    }
+}
+
 /// The prompt as macOS 13 and earlier ask it.
 #[allow(deprecated)]
 fn ask_before_macos_14(store: &EKEventStore, answered: &RcBlock<dyn Fn(Bool, *mut NSError)>) {
@@ -319,6 +337,9 @@ impl Calendars for EventKit {
                 if let Some(zone) = event_zone(new.time_zone.as_deref())? {
                     made.setTimeZone(Some(&zone));
                 }
+                if new.all_day {
+                    made.setAllDay(true);
+                }
                 made.setStartDate(Some(&date(new.start)));
                 made.setEndDate(Some(&date(new.end)));
                 if let Some(notes) = &new.notes {
@@ -338,10 +359,97 @@ impl Calendars for EventKit {
             if self.access() != Access::Allowed { return Err("Epizen can't use your calendars.".into()); }
             let found = occurrence(store, at)?;
             writable(&found)?;
-            let span = span(&found, at)?;
-            // SAFETY: setters on an event the store just returned, saved inside this call.
+            // SAFETY: getters and setters on events owned by this locked store inside an autorelease pool.
             unsafe {
+                let current_cal = found.calendar().ok_or_else(|| "That event has no calendar.".to_owned())?;
+                let current_cal_id = current_cal.calendarIdentifier().to_string();
+                let target_id = change.calendar.as_deref().filter(|id| *id != current_cal_id);
                 let (start, end, title) = changed(ms(&found.startDate()), ms(&found.endDate()), &found.title().to_string(), change)?;
+
+                if let Some(target_id) = target_id {
+                    let recurring = found.hasRecurrenceRules() || found.isDetached();
+                    if recurring || at.future {
+                        return Err("Repeating events stay on their current calendar.".to_owned());
+                    }
+                    let target_cal = store
+                        .calendarWithIdentifier(&NSString::from_str(target_id))
+                        .ok_or_else(|| "That calendar is gone.".to_owned())?;
+                    if !target_cal.allowsContentModifications() {
+                        return Err(format!("{} can't be changed.", target_cal.title()));
+                    }
+                    let same_source = match (current_cal.source(), target_cal.source()) {
+                        (Some(a), Some(b)) => a.sourceIdentifier() == b.sourceIdentifier(),
+                        _ => false,
+                    };
+                    if same_source {
+                        found.setCalendar(Some(&target_cal));
+                        found.setStartDate(Some(&date(start)));
+                        found.setEndDate(Some(&date(end)));
+                        found.setTitle(Some(&NSString::from_str(&title)));
+                        if let Some(notes) = &change.notes {
+                            found.setNotes(Some(&NSString::from_str(notes)));
+                        }
+                        if let Err(err) = store.saveEvent_span_commit_error(&found, EKSpan::ThisEvent, true) {
+                            store.reset();
+                            return Err(message(&err));
+                        }
+                        return event(&found).ok_or_else(|| "Calendar lost the event's id.".to_owned());
+                    }
+
+                    if found.hasAttendees() {
+                        return Err("Events with attendees can only move between calendars in the same account.".to_owned());
+                    }
+
+                    let (_, saved) = move_across_sources(
+                        || {
+                            let made = EKEvent::eventWithEventStore(store);
+                            made.setCalendar(Some(&target_cal));
+                            made.setTitle(Some(&NSString::from_str(&title)));
+                            made.setAllDay(found.isAllDay());
+                            if let Some(tz) = found.timeZone() {
+                                made.setTimeZone(Some(&tz));
+                            }
+                            made.setStartDate(Some(&date(start)));
+                            made.setEndDate(Some(&date(end)));
+                            if let Some(notes) = &change.notes {
+                                made.setNotes(Some(&NSString::from_str(notes)));
+                            } else if let Some(existing_notes) = found.notes() {
+                                made.setNotes(Some(&existing_notes));
+                            }
+                            if let Some(url) = found.URL() {
+                                made.setURL(Some(&url));
+                            }
+                            if let Some(location) = found.location() {
+                                made.setLocation(Some(&location));
+                            }
+                            made.setAvailability(found.availability());
+                            if let Err(err) = store.saveEvent_span_commit_error(&made, EKSpan::ThisEvent, true) {
+                                store.reset();
+                                return Err(message(&err));
+                            }
+                            let saved = event(&made).ok_or_else(|| "Calendar saved the event without an id.".to_owned())?;
+                            Ok((made, saved))
+                        },
+                        || {
+                            store.removeEvent_span_commit_error(&found, EKSpan::ThisEvent, true).map_err(|err| {
+                                store.reset();
+                                message(&err)
+                            })
+                        },
+                        |(made, saved)| {
+                            let to_remove = store
+                                .eventWithIdentifier(&NSString::from_str(&saved.id))
+                                .unwrap_or_else(|| made.clone());
+                            store.removeEvent_span_commit_error(&to_remove, EKSpan::ThisEvent, true).map_err(|err| {
+                                store.reset();
+                                message(&err)
+                            })
+                        },
+                    )?;
+                    return Ok(saved);
+                }
+
+                let span = span(&found, at)?;
                 found.setStartDate(Some(&date(start)));
                 found.setEndDate(Some(&date(end)));
                 found.setTitle(Some(&NSString::from_str(&title)));
@@ -408,6 +516,38 @@ mod zone_tests {
         assert!(event_zone(None).unwrap().is_none());
         assert_eq!(event_zone(Some("Asia/Tokyo")).unwrap().unwrap().name().to_string(), "Asia/Tokyo");
         assert!(event_zone(Some("Invalid/Zone")).is_err());
+    }
+
+    #[test]
+    fn cross_source_move_rolls_back_target_when_source_delete_fails() {
+        let mut rolled_back = None;
+        let result = move_across_sources(
+            || Ok("new-event-id".to_owned()),
+            || Err("source locked".to_owned()),
+            |id| {
+                rolled_back = Some(id.clone());
+                Ok(())
+            },
+        );
+        assert_eq!(result.unwrap_err(), "source locked");
+        assert_eq!(rolled_back.as_deref(), Some("new-event-id"));
+
+        let double_fail = move_across_sources(
+            || Ok("new-event-id".to_owned()),
+            || Err("source locked".to_owned()),
+            |_| Err("target offline".to_owned()),
+        );
+        let msg = double_fail.unwrap_err();
+        assert!(msg.contains("source locked"));
+        assert!(msg.contains("target offline"));
+        assert!(msg.contains("duplicate"));
+
+        let ok = move_across_sources(
+            || Ok("moved-id".to_owned()),
+            || Ok(()),
+            |_| unreachable!("rollback must not run on success"),
+        );
+        assert_eq!(ok.unwrap(), "moved-id");
     }
     #[cfg(not(feature = "e2e"))]
     #[test]

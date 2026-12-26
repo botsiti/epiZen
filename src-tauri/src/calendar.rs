@@ -70,6 +70,8 @@ pub struct NewEvent {
     pub title: String,
     pub start: i64,
     pub end: i64,
+    #[serde(default)]
+    pub all_day: bool,
     pub notes: Option<String>,
     pub url: Option<String>,
 }
@@ -108,6 +110,8 @@ impl Occurrence {
 /// The identity used by an existing Markdown focus ID before a provider move or detachment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventOrigin {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<String>,
     pub id: String,
     pub start: i64,
 }
@@ -128,6 +132,8 @@ pub struct EventChange {
     pub end: Option<i64>,
     pub title: Option<String>,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub calendar: Option<String>,
 }
 
 pub trait Calendars: Send + Sync {
@@ -322,7 +328,7 @@ impl Calendars for MemoryCalendars {
             title: event.title.clone(),
             start: event.start,
             end: event.end,
-            all_day: false,
+            all_day: event.all_day,
             recurring: false, series_key: None, original_start: None, can_edit_future: false, origin: None,
             notes: event.notes.clone(),
             url: event.url.clone(),
@@ -339,12 +345,28 @@ impl Calendars for MemoryCalendars {
         let index = memory.find(at)?;
         let calendar = memory.events[index].calendar.clone();
         memory.writable(&calendar)?;
-        let event = &memory.events[index];
+        let event = memory.events[index].clone();
         if !event.writable { return Err("This event is read-only.".into()); }
+        let moving = change.calendar.as_deref().filter(|target| *target != calendar);
+        if let Some(target) = moving {
+            if event.recurring || at.future {
+                return Err("Repeating events stay on their current calendar.".into());
+            }
+            memory.writable(target)?;
+        }
         let (start, end, title) = changed(event.start, event.end, &event.title, change)?;
         let mut next = event.clone();
         (next.start, next.end, next.title) = (start, end, title);
         if let Some(notes) = &change.notes { next.notes = Some(notes.clone()); }
+        if let Some(target) = moving {
+            let source_id = memory.calendars.iter().find(|c| c.id == calendar).map(|c| c.source_id.as_str());
+            let target_source_id = memory.calendars.iter().find(|c| c.id == target).map(|c| c.source_id.as_str());
+            next.calendar = target.to_owned();
+            if source_id != target_source_id {
+                next.id = format!("memory-{}", memory.next);
+                memory.next += 1;
+            }
+        }
         if at.future {
             let mut siblings = memory.future(index)?;
             let start_delta = i128::from(start) - i128::from(event.start);
@@ -395,6 +417,7 @@ mod tests {
             title: "sport".to_owned(),
             start,
             end: start + HOUR,
+            all_day: false,
             notes: Some("evening run".to_owned()),
             url: Some("epizen://task?note=a.md&id=20260814-01".to_owned()),
         }
@@ -485,5 +508,100 @@ mod tests {
         // Wrong original_start must still be rejected.
         let wrong_occ = Occurrence { original_start: Some(orig + 86_400_000), ..at.clone() };
         assert!(!wrong_occ.matches_within(&timed_event, 2 * 3_600_000));
+    }
+
+    #[test]
+    fn moves_events_within_and_across_sources_and_guards_invalid_targets() {
+        let mut calendars = MemoryCalendars::demo().calendars().unwrap();
+        calendars.push(CalendarInfo {
+            source: "iCloud".into(),
+            source_id: "demo-icloud".into(),
+            id: "study".into(),
+            title: "Study".into(),
+            color: "#6b8afd".into(),
+            writable: true,
+            default: false,
+        });
+        let start = 1_786_903_200_000;
+        let recurring = Event {
+            id: "rec-1".into(),
+            calendar: "home".into(),
+            title: "Standup".into(),
+            start,
+            end: start + HOUR,
+            all_day: false,
+            recurring: true,
+            series_key: Some("series-1".into()),
+            original_start: Some(start),
+            can_edit_future: true,
+            origin: None,
+            notes: None,
+            url: None,
+            writable: true,
+        };
+        let cal = MemoryCalendars::new(Access::Allowed, calendars, vec![recurring.clone()]);
+        let made = cal.create(&plan("home", start + 2 * HOUR)).unwrap();
+        let occ = Occurrence {
+            id: made.id.clone(),
+            start: made.start,
+            calendar: Some("home".into()),
+            ..Occurrence::default()
+        };
+
+        // Read-only and missing targets are rejected.
+        assert!(cal.update(&occ, &EventChange { calendar: Some("holidays".into()), ..EventChange::default() })
+            .unwrap_err()
+            .contains("can't be changed"));
+        assert!(cal.update(&occ, &EventChange { calendar: Some("gone".into()), ..EventChange::default() })
+            .unwrap_err()
+            .contains("gone"));
+
+        // Recurring events cannot move across calendars.
+        let rec_occ = Occurrence {
+            id: recurring.id.clone(),
+            start: recurring.start,
+            calendar: Some("home".into()),
+            original_start: recurring.original_start,
+            future: false,
+        };
+        assert_eq!(
+            cal.update(&rec_occ, &EventChange { calendar: Some("study".into()), ..EventChange::default() }).unwrap_err(),
+            "Repeating events stay on their current calendar."
+        );
+
+        // Same-source move preserves the event ID.
+        let same_source = cal
+            .update(&occ, &EventChange { calendar: Some("study".into()), ..EventChange::default() })
+            .unwrap();
+        assert_eq!(same_source.calendar, "study");
+        assert_eq!(same_source.id, made.id);
+        assert_eq!(same_source.url, made.url);
+
+        // Cross-source move updates the event ID and preserves fields.
+        let cross_occ = Occurrence {
+            id: same_source.id.clone(),
+            start: same_source.start,
+            calendar: Some("study".into()),
+            ..Occurrence::default()
+        };
+        let cross_source = cal
+            .update(&cross_occ, &EventChange { calendar: Some("work".into()), ..EventChange::default() })
+            .unwrap();
+        assert_eq!(cross_source.calendar, "work");
+        assert_ne!(cross_source.id, same_source.id);
+        assert_eq!(cross_source.notes, made.notes);
+        assert_eq!(cross_source.url, made.url);
+    }
+
+    #[test]
+    fn event_origin_is_backwards_compatible_without_calendar() {
+        let legacy: EventOrigin = serde_json::from_str(r#"{"id":"evt-1","start":42}"#).unwrap();
+        assert_eq!(legacy, EventOrigin { calendar: None, id: "evt-1".into(), start: 42 });
+        assert_eq!(serde_json::to_string(&legacy).unwrap(), r#"{"id":"evt-1","start":42}"#);
+
+        let with_cal = EventOrigin { calendar: Some("home".into()), id: "evt-1".into(), start: 42 };
+        let encoded = serde_json::to_string(&with_cal).unwrap();
+        assert!(encoded.contains(r#""calendar":"home""#));
+        assert_eq!(serde_json::from_str::<EventOrigin>(&encoded).unwrap(), with_cal);
     }
 }

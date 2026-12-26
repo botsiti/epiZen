@@ -57,8 +57,9 @@ function words(value: string) {
 
 /** A reversible, Markdown-safe ID for one occurrence, including repeated events with the same title. */
 export function occurrenceFocusId(event: Pick<CalendarEvent, 'calendar' | 'id' | 'start' | 'origin'>) {
+  const calendar = event.origin?.calendar ?? event.calendar;
   const { id, start } = event.origin ?? event;
-  const bytes = new TextEncoder().encode(JSON.stringify([event.calendar, id, start]));
+  const bytes = new TextEncoder().encode(JSON.stringify([calendar, id, start]));
   return 'cal-' + btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join('')).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 

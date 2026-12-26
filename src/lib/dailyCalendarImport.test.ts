@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import type { CalendarEvent } from './api';
 import { builtInPeriodicText } from './periodic';
 import { parseDay } from './day';
-import { dailyCalendarImport, dailyCalendarTasks, addCalendarTasks, calendarOnlySource, importSources } from './dailyCalendarImport';
+import { dailyCalendarImport, dailyCalendarTasks, addCalendarTasks, calendarOnlySource, importSources, occurrenceFocusId } from './dailyCalendarImport';
 import { taskUrl } from './plans';
 
 const day = new Date(2026, 2, 8);
@@ -80,4 +80,24 @@ it('keeps the Markdown ID after a move and provider detachment even when a sibli
   const occurrences = pick([moved, { ...moved, id: 'detached', origin: { id: sport.id, start: sport.start } }]);
   expect(occurrences).toHaveLength(2);
   expect(occurrences.filter(item => item.focusId === original!.focusId)).toHaveLength(1);
+});
+
+it('keeps occurrenceFocusId stable across calendar moves when origin.calendar is recorded, and remains compatible without it', () => {
+  const originalId = occurrenceFocusId(sport);
+  const movedCalendar = {
+    ...sport,
+    calendar: 'epizen:personal',
+    id: 'epizen:plan:7',
+    start: sport.start + 3600000,
+    origin: { calendar: sport.calendar, id: sport.id, start: sport.start },
+  };
+  expect(occurrenceFocusId(movedCalendar)).toBe(originalId);
+
+  const legacyOrigin = {
+    ...sport,
+    id: 'detached',
+    start: sport.start + 3600000,
+    origin: { id: sport.id, start: sport.start },
+  };
+  expect(occurrenceFocusId(legacyOrigin)).toBe(originalId);
 });

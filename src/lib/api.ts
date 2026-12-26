@@ -442,7 +442,7 @@ export interface CalendarEvent {
   seriesKey?: string;
   originalStart?: number;
   canEditFuture?: boolean;
-  origin?: { id: string; start: number };
+  origin?: { calendar?: string; id: string; start: number };
   /** Where Senioro and Epizen put the task's words; the title is its category. */
   notes?: string | null;
   url?: string | null;
@@ -460,7 +460,7 @@ export interface NewCalendarEvent {
 }
 
 export type Occurrence = Pick<CalendarEvent, 'id' | 'start'> & Partial<Pick<CalendarEvent, 'calendar' | 'originalStart'>>;
-export interface CalendarEventChange { start?: number; end?: number; title?: string; notes?: string }
+export interface CalendarEventChange { start?: number; end?: number; title?: string; notes?: string; calendar?: string }
 const occurrence = ({ id, start, calendar, originalStart }: Occurrence, future = false) => ({
   id, start, ...(calendar === undefined ? {} : { calendar }), ...(originalStart === undefined ? {} : { originalStart }), ...(future ? { future } : {}),
 });
