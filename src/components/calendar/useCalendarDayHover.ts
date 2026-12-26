@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 
 export const HOVER_OPEN_DELAY_MS = 210;
 export const HOVER_SCRUB_DELAY_MS = 60;
 export const HOVER_CLOSE_GRACE_MS = 220;
+
+function isHoverNotePopoverOpen(): boolean {
+  return document.querySelector('[data-hover-popover-depth]') !== null;
+}
 
 /**
  * Recognizes the owner-confirmed Day Creations gestures on calendar days:
@@ -36,6 +40,7 @@ export function useCalendarDayHover({ hasContent, containerRef }: UseCalendarDay
   const activeRef = useRef<CalendarHoverAnchor | undefined>(undefined);
   const openTimerRef = useRef<number | undefined>(undefined);
   const closeTimerRef = useRef<number | undefined>(undefined);
+  const deferredCloseRef = useRef(false);
 
   const clearTimers = useCallback(() => {
     if (openTimerRef.current !== undefined) {
@@ -50,6 +55,7 @@ export function useCalendarDayHover({ hasContent, containerRef }: UseCalendarDay
 
   const dismiss = useCallback(() => {
     clearTimers();
+    deferredCloseRef.current = false;
     activeRef.current = undefined;
     setActive(undefined);
   }, [clearTimers]);
@@ -58,6 +64,11 @@ export function useCalendarDayHover({ hasContent, containerRef }: UseCalendarDay
     if (closeTimerRef.current !== undefined) window.clearTimeout(closeTimerRef.current);
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = undefined;
+      if (isHoverNotePopoverOpen()) {
+        deferredCloseRef.current = true;
+        return;
+      }
+      deferredCloseRef.current = false;
       activeRef.current = undefined;
       setActive(undefined);
     }, HOVER_CLOSE_GRACE_MS);
@@ -104,26 +115,50 @@ export function useCalendarDayHover({ hasContent, containerRef }: UseCalendarDay
   }, [scheduleClose]);
 
   const onPopoverEnter = useCallback(() => {
+    deferredCloseRef.current = false;
     if (closeTimerRef.current !== undefined) {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = undefined;
     }
   }, []);
 
-  const onPopoverLeave = useCallback(() => {
-    if (activeRef.current) {
-      scheduleClose();
+  const onPopoverLeave = useCallback((event?: ReactMouseEvent<HTMLElement>) => {
+    if (!activeRef.current) return;
+    const related = event?.relatedTarget;
+    if (related instanceof Element && related.closest('[data-hover-popover-depth]')) {
+      deferredCloseRef.current = true;
+      return;
     }
+    if (isHoverNotePopoverOpen()) {
+      deferredCloseRef.current = true;
+      return;
+    }
+    scheduleClose();
   }, [scheduleClose]);
 
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') dismiss();
+      if (event.key !== 'Escape') return;
+      if (event.defaultPrevented || isHoverNotePopoverOpen()) return;
+      event.preventDefault();
+      dismiss();
+    };
+    const onMouseMove = (event: MouseEvent) => {
+      if (!deferredCloseRef.current || isHoverNotePopoverOpen()) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('[data-testid="calendar-day-popover"], [data-hover-popover-depth]')) return;
+      if (target && containerRef?.current?.contains(target)) return;
+      deferredCloseRef.current = false;
+      scheduleClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [active, dismiss]);
+    window.addEventListener('mousemove', onMouseMove, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousemove', onMouseMove, true);
+    };
+  }, [active, containerRef, dismiss, scheduleClose]);
 
   useEffect(() => clearTimers, [clearTimers]);
 

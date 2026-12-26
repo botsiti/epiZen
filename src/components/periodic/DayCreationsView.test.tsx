@@ -279,4 +279,87 @@ describe('DayCreationsView editorial showcase', () => {
     fireEvent.click(prevJump);
     expect(onNavigateDate).toHaveBeenCalledWith('2026-06-14');
   });
+
+  it('ignores global shortcuts when a modal or hover popover is open, event is defaultPrevented, or focus is in a sibling sidebar', () => {
+    const snapshot = buildRichVault();
+    const onNavigateDate = vi.fn();
+
+    const { rerender } = render(
+      <div>
+        <aside>
+          <button type="button" data-testid="sidebar-btn">Sidebar Item</button>
+        </aside>
+        <div role="dialog" aria-modal="true" data-testid="blocking-modal">Modal</div>
+        <DayCreationsView
+          dateIso="2026-06-17"
+          todayIso="2026-06-17"
+          dayCreations={snapshot}
+          onNavigateDate={onNavigateDate}
+          onOpenNote={vi.fn()}
+          onOpenDay={vi.fn()}
+        />
+      </div>,
+    );
+
+    // 1. Blocked by aria-modal="true"
+    fireEvent.keyDown(window, { key: '[' });
+    fireEvent.keyDown(window, { key: ']' });
+    fireEvent.keyDown(window, { key: '2' });
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+    expect(onNavigateDate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('dc-section-library')).toBeInTheDocument();
+
+    // 2. Blocked by open HoverNotePopover ([data-hover-popover-depth])
+    rerender(
+      <div>
+        <aside>
+          <button type="button" data-testid="sidebar-btn">Sidebar Item</button>
+        </aside>
+        <article data-hover-popover-depth="1">Hover note</article>
+        <DayCreationsView
+          dateIso="2026-06-17"
+          todayIso="2026-06-17"
+          dayCreations={snapshot}
+          onNavigateDate={onNavigateDate}
+          onOpenNote={vi.fn()}
+          onOpenDay={vi.fn()}
+        />
+      </div>,
+    );
+    fireEvent.keyDown(window, { key: '[' });
+    fireEvent.keyDown(window, { key: '2' });
+    expect(onNavigateDate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('dc-section-library')).toBeInTheDocument();
+
+    // 3. Blocked when focus is inside a sibling sidebar outside DayCreationsView
+    rerender(
+      <div>
+        <aside>
+          <button type="button" data-testid="sidebar-btn">Sidebar Item</button>
+        </aside>
+        <DayCreationsView
+          dateIso="2026-06-17"
+          todayIso="2026-06-17"
+          dayCreations={snapshot}
+          onNavigateDate={onNavigateDate}
+          onOpenNote={vi.fn()}
+          onOpenDay={vi.fn()}
+        />
+      </div>,
+    );
+    const sidebarBtn = screen.getByTestId('sidebar-btn');
+    sidebarBtn.focus();
+    fireEvent.keyDown(sidebarBtn, { key: '[' });
+    fireEvent.keyDown(sidebarBtn, { key: '2' });
+    fireEvent.keyDown(sidebarBtn, { key: 'ArrowLeft', altKey: true });
+    expect(onNavigateDate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('dc-section-library')).toBeInTheDocument();
+
+    // 4. Blocked when event.defaultPrevented is already true
+    sidebarBtn.blur();
+    const prevented = new KeyboardEvent('keydown', { key: '[', cancelable: true });
+    prevented.preventDefault();
+    window.dispatchEvent(prevented);
+    expect(onNavigateDate).not.toHaveBeenCalled();
+  });
 });

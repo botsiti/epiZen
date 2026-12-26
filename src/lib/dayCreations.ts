@@ -236,9 +236,9 @@ interface ParsedCreationValue {
   readonly hasClock: boolean;
 }
 
-const OFFSET_ISO = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d{1,3})?)?([+-]\d{2}:\d{2}|Z)$/;
+const OFFSET_ISO = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?([+-]\d{2}:\d{2}|Z)$/;
 
-function parseFrontmatterCreationValue(value: unknown, zone: string): ParsedCreationValue | undefined {
+export function parseFrontmatterCreationValue(value: unknown, zone: string): ParsedCreationValue | undefined {
   if (value instanceof Date) {
     const ms = value.getTime();
     if (!Number.isFinite(ms)) return undefined;
@@ -258,9 +258,22 @@ function parseFrontmatterCreationValue(value: unknown, zone: string): ParsedCrea
   // 1. ISO timestamp with explicit offset or Z
   const isoMatch = OFFSET_ISO.exec(trimmed);
   if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    const hour = Number(isoMatch[4]);
+    const minute = Number(isoMatch[5]);
+    const second = isoMatch[6] ? Number(isoMatch[6]) : 0;
+    const tz = isoMatch[7]!;
+    if (!isValidCivilDate(y, m, d) || hour > 23 || minute > 59 || second > 59) return undefined;
+    if (tz !== 'Z') {
+      const offH = Number(tz.slice(1, 3));
+      const offM = Number(tz.slice(4, 6));
+      if (offH > 23 || offM > 59) return undefined;
+    }
     const epochMs = Date.parse(trimmed);
     if (Number.isFinite(epochMs)) {
-      if (isoMatch[4] === 'Z') {
+      if (tz === 'Z') {
         const civil = epochToCivil(epochMs, zone);
         return {
           dayIso: civil.dayIso,
@@ -271,10 +284,10 @@ function parseFrontmatterCreationValue(value: unknown, zone: string): ParsedCrea
         };
       }
       return {
-        dayIso: isoMatch[1]!,
+        dayIso: `${isoMatch[1]!}-${isoMatch[2]!}-${isoMatch[3]!}`,
         timestamp: epochMs,
         iso: trimmed,
-        clock: `${isoMatch[2]!}:${isoMatch[3]!}`,
+        clock: `${isoMatch[4]!}:${isoMatch[5]!}`,
         hasClock: true,
       };
     }
