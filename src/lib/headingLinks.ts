@@ -1,6 +1,7 @@
 import type { NoteEdit, NoteText, VaultFile } from './api';
 import { escaped, linkSpans, type Span } from './linkSpans';
 import { findWikilinks, linkResolver, noteTitle } from './links';
+import { getTextMapDelta } from './vaultDelta';
 import { parseHeadingBlockLine } from './blockLinks';
 import { parseWikilinkDestination, splitWikilinkAlias, type FragmentDelimiter, type FragmentKind } from './wikilinkSyntax';
 
@@ -189,25 +190,64 @@ function sameHeadings(a: readonly NoteHeading[], b: readonly NoteHeading[]): boo
  * preserves exact map identity when no headings changed.
  */
 export function createHeadingIndex() {
+  let prevTexts: ReadonlyMap<string, string> | undefined;
   const perPath = new Map<string, { text: string; headings: readonly NoteHeading[] }>();
   let current: Map<string, readonly NoteHeading[]> = new Map();
 
   return (texts: ReadonlyMap<string, string>): HeadingIndex => {
+    const textDelta = getTextMapDelta(prevTexts, texts);
+    prevTexts = texts;
+
     let dirty = false;
-    for (const path of perPath.keys()) {
-      if (!texts.has(path)) {
+    const patchedPaths: string[] = [];
+    if (textDelta) {
+      for (const path of textDelta.removedPaths) {
+        const cached = perPath.get(path);
+        if (!cached) continue;
         perPath.delete(path);
-        dirty = true;
+        if (cached.headings.length) {
+          dirty = true;
+          patchedPaths.push(path);
+        }
+      }
+      for (const path of textDelta.changedPaths) {
+        const text = texts.get(path);
+        if (text === undefined) continue;
+        const cached = perPath.get(path);
+        if (cached && cached.text === text) continue;
+        const headings = extractHeadings(text);
+        perPath.set(path, { text, headings });
+        if (!cached || !sameHeadings(cached.headings, headings)) {
+          dirty = true;
+          patchedPaths.push(path);
+        }
+      }
+    } else {
+      for (const path of perPath.keys()) {
+        if (!texts.has(path)) {
+          perPath.delete(path);
+          dirty = true;
+        }
+      }
+      for (const [path, text] of texts) {
+        const cached = perPath.get(path);
+        if (cached && cached.text === text) continue;
+        const headings = extractHeadings(text);
+        perPath.set(path, { text, headings });
+        if (!cached || !sameHeadings(cached.headings, headings)) dirty = true;
       }
     }
-    for (const [path, text] of texts) {
-      const cached = perPath.get(path);
-      if (cached && cached.text === text) continue;
-      const headings = extractHeadings(text);
-      perPath.set(path, { text, headings });
-      if (!cached || !sameHeadings(cached.headings, headings)) dirty = true;
-    }
     if (!dirty) return current;
+    if (textDelta && patchedPaths.length <= 64) {
+      const next = new Map(current);
+      for (const path of patchedPaths) {
+        const entry = perPath.get(path);
+        if (entry && entry.headings.length) next.set(path, entry.headings);
+        else next.delete(path);
+      }
+      current = next;
+      return current;
+    }
     const next = new Map<string, readonly NoteHeading[]>();
     for (const [path, { headings }] of perPath) {
       if (headings.length) next.set(path, headings);

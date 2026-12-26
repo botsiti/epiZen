@@ -1,5 +1,5 @@
 import type { VaultFile } from './api';
-import { calendarDayStart, calendarInstant, calendarMoment, systemCalendarZone } from './calendarZone';
+import { calendarDayStart, calendarInstant, offsetMsInZone, systemCalendarZone } from './calendarZone';
 import {
   noteExcerpt,
   parseCapturesSection,
@@ -22,6 +22,7 @@ import {
 } from './library';
 import { findWikilinks, linkResolver, markdownLinkTarget, noteFolder, noteTitle } from './links';
 import type { Period } from './periodic';
+import { getFilesDelta, getTextMapDelta } from './vaultDelta';
 
 /** Minimum un-frontmattered file-birth notes within BULK_BURST_WINDOW_MS to auto-collapse as a bulk sync/clone. */
 export const BULK_BURST_MIN_COUNT = 25;
@@ -31,11 +32,6 @@ export const BULK_BURST_WINDOW_MS = 120_000;
 export const OLDER_MTIME_TOLERANCE_MS = 2_000;
 /** Bounded LRU capacity for lazy per-day showcase hydration. */
 export const HYDRATION_LRU_LIMIT = 32;
-
-const DAY_MS = 86_400_000;
-const SPAN_GRID_MS = 30 * DAY_MS;
-const MAX_CACHED_ZONES = 32;
-const MAX_SPANS_PER_ZONE = 128;
 
 export type CreationProvenance =
   | 'frontmatter'
@@ -137,73 +133,11 @@ export interface DayCreationsSnapshot {
   readonly hydrateDayCreations: (dayIso: string) => HydratedDayCreations;
 }
 
-interface OffsetSpan {
-  readonly from: number;
-  readonly to: number;
-  readonly offsetMs: number;
-}
-
-const zoneOffsetCache = new Map<string, OffsetSpan[]>();
-
 const pad2 = (value: number) => (value < 10 ? `0${value}` : `${value}`);
 const pad4 = (value: number) => String(value).padStart(4, '0');
 
-function insertSpan(spans: OffsetSpan[], span: OffsetSpan): void {
-  if (spans.length >= MAX_SPANS_PER_ZONE) spans.shift();
-  let lo = 0;
-  let hi = spans.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (spans[mid]!.from < span.from) lo = mid + 1;
-    else hi = mid;
-  }
-  const existing = spans[lo];
-  if (existing && existing.from === span.from && existing.to === span.to) return;
-  spans.splice(lo, 0, span);
-}
-
-/**
- * Resolves the exact UTC offset for `epochMs` in `zone`, caching verified transition-free
- * intervals from `calendarMoment(...).getTimeZoneTransition('next')`. Cuts 5,000-note cold
- * timezone bucketing from ~15ms of `Intl.DateTimeFormat` allocations to < 0.5ms integer math
- * while remaining exact to the millisecond across every IANA DST transition.
- */
-function offsetMsAt(epochMs: number, zone: string): number {
-  if (zone === 'UTC' || zone === 'Etc/UTC') return 0;
-
-  let spans = zoneOffsetCache.get(zone);
-  if (spans) {
-    for (let i = 0; i < spans.length; i += 1) {
-      const span = spans[i]!;
-      if (epochMs >= span.from && epochMs < span.to) return span.offsetMs;
-    }
-  } else {
-    if (zoneOffsetCache.size >= MAX_CACHED_ZONES) {
-      const oldest = zoneOffsetCache.keys().next().value;
-      if (oldest !== undefined) zoneOffsetCache.delete(oldest);
-    }
-    spans = [];
-    zoneOffsetCache.set(zone, spans);
-  }
-
-  let cursor = Math.floor(epochMs / SPAN_GRID_MS) * SPAN_GRID_MS;
-  for (let step = 0; step < 6; step += 1) {
-    const moment = calendarMoment(cursor, zone);
-    const offsetMs = Math.round(moment.offsetNanoseconds / 1_000_000);
-    const nextTransition = moment.getTimeZoneTransition('next')?.epochMilliseconds;
-    const to = nextTransition !== undefined ? nextTransition : cursor + 180 * DAY_MS;
-    if (to <= cursor) break;
-    insertSpan(spans, { from: cursor, to, offsetMs });
-    if (epochMs >= cursor && epochMs < to) return offsetMs;
-    if (nextTransition === undefined || nextTransition <= cursor) break;
-    cursor = nextTransition;
-  }
-
-  return Math.round(calendarMoment(epochMs, zone).offsetNanoseconds / 1_000_000);
-}
-
 function epochToCivil(epochMs: number, zone: string): { dayIso: string; clock: string } {
-  const shifted = new Date(epochMs + offsetMsAt(epochMs, zone));
+  const shifted = new Date(epochMs + offsetMsInZone(epochMs, zone));
   const year = shifted.getUTCFullYear();
   const month = shifted.getUTCMonth() + 1;
   const date = shifted.getUTCDate();
@@ -900,6 +834,10 @@ export function createDayCreationsIndex() {
   const perDailyCaptures = new Map<string, CachedDailyCaptureRecord>();
   const perLibrary = new Map<string, CachedLibraryRecord>();
   const fallbackLibPerPath = new Map<string, { text: string; entry: MediaEntry | undefined }>();
+  const fileByPath = new Map<string, VaultFile>();
+  const fileIndexByPath = new Map<string, number>();
+  const dailyPathToDay = new Map<string, string>();
+  const libraryPathSet = new Set<string>();
 
   const dayNotes = new Map<string, Set<string>>();
   const dayBulkCount = new Map<string, number>();
@@ -1258,6 +1196,16 @@ export function createDayCreationsIndex() {
 
     const filesChanged = fullReset || prevFiles !== files;
     const periodicChanged = fullReset || prevPeriodicByPath !== periodicByPath || prevPeriodicIndex !== periodicIndex;
+    const filesDelta = !fullReset ? getFilesDelta(prevFiles, files) : null;
+    const textDelta = !fullReset ? getTextMapDelta(prevTexts, texts) : null;
+    const canFastDelta =
+      !fullReset &&
+      !periodicChanged &&
+      input.library === prevLibraryInput &&
+      input.resolveLink === prevResolveLink &&
+      filesDelta !== null &&
+      !filesDelta.structuralChanged &&
+      textDelta !== null;
 
     if (fullReset) {
       prevZone = zone;
@@ -1267,6 +1215,10 @@ export function createDayCreationsIndex() {
       perDailyCaptures.clear();
       perLibrary.clear();
       fallbackLibPerPath.clear();
+      fileByPath.clear();
+      fileIndexByPath.clear();
+      dailyPathToDay.clear();
+      libraryPathSet.clear();
       dayNotes.clear();
       dayBulkCount.clear();
       dayLibrary.clear();
@@ -1287,7 +1239,7 @@ export function createDayCreationsIndex() {
 
     // Track image file set changes (for featured image & capture attachment invalidation).
     let imagesChanged = false;
-    if (filesChanged) {
+    if (filesChanged && !canFastDelta) {
       const nextImages = new Set<string>();
       for (const file of files) {
         if (file.kind === 'image') nextImages.add(file.path);
@@ -1323,167 +1275,8 @@ export function createDayCreationsIndex() {
     const dirtyDays = new Set<string>();
     const dirtyBurstBuckets = new Set<number>();
 
-    // Build file lookup map only when files or library need metadata resolution.
-    const fileByPath = new Map<string, VaultFile>();
-    for (const file of files) {
-      if (file.kind === 'note') fileByPath.set(file.path, file);
-    }
-
-    // 1. Reconcile Library index (all 5 kinds)
-    const libraryPaths = new Set<string>();
-    if (libraryEnabled) {
-      let entries: MediaEntry[];
-      if (input.library) {
-        fallbackLibPerPath.clear();
-        entries = allLibraryEntries(input.library);
-      } else {
-        // Incremental O(Δ) fallback when caller does not supply a prebuilt createLibraryIndex() map.
-        for (const path of fallbackLibPerPath.keys()) {
-          if (!texts.has(path)) fallbackLibPerPath.delete(path);
-        }
-        if (imagesChanged) {
-          for (const [path] of fallbackLibPerPath) {
-            const text = texts.get(path);
-            if (text === undefined) continue;
-            fallbackLibPerPath.set(path, { text, entry: readEntry(path, text, activeResolveLink) });
-          }
-        }
-        for (const [path, text] of texts) {
-          if (!kindOfPath(path)) continue;
-          const cached = fallbackLibPerPath.get(path);
-          if (cached && cached.text === text) continue;
-          fallbackLibPerPath.set(path, { text, entry: readEntry(path, text, activeResolveLink) });
-        }
-        entries = [];
-        for (const { entry } of fallbackLibPerPath.values()) {
-          if (entry) entries.push(entry);
-        }
-      }
-      for (const entry of entries) {
-        if (isExcluded?.(entry.path)) continue;
-        libraryPaths.add(entry.path);
-        const file = fileByPath.get(entry.path);
-        const cached = perLibrary.get(entry.path);
-        if (
-          cached &&
-          cached.entry === entry &&
-          cached.created === file?.created &&
-          cached.modified === file?.modified &&
-          !imagesChanged
-        ) {
-          continue;
-        }
-        // Remove old day contributions for this library entry
-        if (cached) {
-          for (const oldDay of cached.byDay.keys()) {
-            const dayMap = dayLibrary.get(oldDay);
-            if (dayMap) {
-              dayMap.delete(entry.path);
-              if (dayMap.size === 0) dayLibrary.delete(oldDay);
-            }
-            bumpDay(oldDay, dirtyDays);
-          }
-        }
-        const byDay = buildLibraryItemsByDay(entry, file, zone, isExcluded);
-        perLibrary.set(entry.path, { entry, created: file?.created, modified: file?.modified, byDay });
-        for (const [dayIso, rows] of byDay) {
-          let dayMap = dayLibrary.get(dayIso);
-          if (!dayMap) {
-            dayMap = new Map();
-            dayLibrary.set(dayIso, dayMap);
-          }
-          dayMap.set(entry.path, rows);
-          bumpDay(dayIso, dirtyDays);
-        }
-      }
-      // Remove deleted or un-rated library entries
-      for (const [path, cached] of perLibrary) {
-        if (libraryPaths.has(path)) continue;
-        perLibrary.delete(path);
-        for (const oldDay of cached.byDay.keys()) {
-          const dayMap = dayLibrary.get(oldDay);
-          if (dayMap) {
-            dayMap.delete(path);
-            if (dayMap.size === 0) dayLibrary.delete(oldDay);
-          }
-          bumpDay(oldDay, dirtyDays);
-        }
-      }
-    }
-
-    // 2. Reconcile Daily Note registry (`dayDailyPath`) & `### Captures`
-    const nextDailyByDay = new Map<string, string>();
-    if (periodicIndex) {
-      for (const [key, path] of periodicIndex) {
-        if (!key.startsWith('day:')) continue;
-        if (isExcluded?.(path)) continue;
-        const dayIso = key.slice(4);
-        if (DATE_ONLY.test(dayIso)) nextDailyByDay.set(dayIso, path);
-      }
-    } else if (periodicByPath) {
-      for (const [path, periodInfo] of periodicByPath) {
-        if (periodInfo.period !== 'day' || isExcluded?.(path)) continue;
-        const dayIso = formatDate(periodInfo.date, 'YYYY-MM-DD');
-        if (!nextDailyByDay.has(dayIso)) nextDailyByDay.set(dayIso, path);
-      }
-    }
-
-    if (periodicChanged || fullReset) {
-      for (const [oldDay, oldPath] of dayDailyPath) {
-        if (nextDailyByDay.get(oldDay) !== oldPath) {
-          dayDailyPath.delete(oldDay);
-          bumpDay(oldDay, dirtyDays);
-        }
-      }
-      for (const [dayIso, path] of nextDailyByDay) {
-        if (dayDailyPath.get(dayIso) !== path) {
-          dayDailyPath.set(dayIso, path);
-          bumpDay(dayIso, dirtyDays);
-        }
-      }
-    }
-
-    const activeDailyPaths = new Set<string>();
-    for (const [dayIso, dailyPath] of dayDailyPath) {
-      activeDailyPaths.add(dailyPath);
-      const dayText = texts.get(dailyPath);
-      const cached = perDailyCaptures.get(dailyPath);
-      if (cached && cached.text === dayText && cached.dayIso === dayIso && !imagesChanged) {
-        continue;
-      }
-      if (cached && cached.dayIso !== dayIso) {
-        dayCaptures.delete(cached.dayIso);
-        bumpDay(cached.dayIso, dirtyDays);
-      }
-      let items: ActivityItem[] = [];
-      if (dayText && CAPTURES_HEADING_HINT.test(dayText)) {
-        items = parseCapturesSection(dayText, dailyPath, activeFiles, zone, isExcluded, activeResolveLink).items;
-      }
-      const nextRec: CachedDailyCaptureRecord = { text: dayText, dayIso, count: items.length, items };
-      perDailyCaptures.set(dailyPath, nextRec);
-      if (items.length > 0) {
-        dayCaptures.set(dayIso, nextRec);
-      } else {
-        dayCaptures.delete(dayIso);
-      }
-      bumpDay(dayIso, dirtyDays);
-    }
-    for (const [oldPath, cached] of perDailyCaptures) {
-      if (activeDailyPaths.has(oldPath)) continue;
-      perDailyCaptures.delete(oldPath);
-      if (dayCaptures.get(cached.dayIso) === cached) {
-        dayCaptures.delete(cached.dayIso);
-      }
-      bumpDay(cached.dayIso, dirtyDays);
-    }
-
-    // 3. Reconcile ordinary created notes incrementally (`perNote`)
-    const seenNotes = filesChanged && !fullReset ? new Set<string>() : undefined;
-    for (const file of files) {
-      if (file.kind !== 'note') continue;
+    const reconcileSingleNote = (file: VaultFile, libraryPaths: ReadonlySet<string>) => {
       const path = file.path;
-      seenNotes?.add(path);
-
       const text = texts.get(path);
       const excluded = Boolean(isExcluded?.(path));
       const periodicInfo = periodicByPath?.get(path);
@@ -1503,7 +1296,7 @@ export function createDayCreationsIndex() {
         cached.isLibrary === isLibrary &&
         cached.excluded === excluded
       ) {
-        continue;
+        return;
       }
 
       // Compute updated fact (Daily Notes, excluded files, and recognized Library entries stay out of ordinary notes).
@@ -1535,7 +1328,7 @@ export function createDayCreationsIndex() {
         // Invalidate Tier-2 hydration for this day without touching Tier-1 summary counts.
         dayGenerations.set(oldFact.dayIso, (dayGenerations.get(oldFact.dayIso) ?? 0) + 1);
         hydratedCache.delete(oldFact.dayIso);
-        continue;
+        return;
       }
 
       if (cached && oldFact) {
@@ -1560,17 +1353,284 @@ export function createDayCreationsIndex() {
         addNoteToDay(nextFact.dayIso, path, false, dirtyDays);
         if (newBucket !== undefined) addBurstCandidate(newBucket, path, dirtyBurstBuckets);
       }
-    }
+    };
 
-    // Remove deleted note files
-    if (seenNotes) {
-      for (const [path, cached] of perNote) {
-        if (seenNotes.has(path)) continue;
-        perNote.delete(path);
-        if (cached.fact) {
-          removeNoteFromDay(cached.fact.dayIso, path, cached.bulkImported, dirtyDays);
-          if (cached.fact.burstBucket !== undefined) {
-            removeBurstCandidate(cached.fact.burstBucket, path, dirtyBurstBuckets);
+    const reconcileSingleLibraryEntry = (entry: MediaEntry) => {
+      const file = fileByPath.get(entry.path);
+      const cached = perLibrary.get(entry.path);
+      if (
+        cached &&
+        cached.entry === entry &&
+        cached.created === file?.created &&
+        cached.modified === file?.modified &&
+        !imagesChanged
+      ) {
+        return;
+      }
+      if (cached) {
+        for (const oldDay of cached.byDay.keys()) {
+          const dayMap = dayLibrary.get(oldDay);
+          if (dayMap) {
+            dayMap.delete(entry.path);
+            if (dayMap.size === 0) dayLibrary.delete(oldDay);
+          }
+          bumpDay(oldDay, dirtyDays);
+        }
+      }
+      const byDay = buildLibraryItemsByDay(entry, file, zone, isExcluded);
+      perLibrary.set(entry.path, { entry, created: file?.created, modified: file?.modified, byDay });
+      for (const [dayIso, rows] of byDay) {
+        let dayMap = dayLibrary.get(dayIso);
+        if (!dayMap) {
+          dayMap = new Map();
+          dayLibrary.set(dayIso, dayMap);
+        }
+        dayMap.set(entry.path, rows);
+        bumpDay(dayIso, dirtyDays);
+      }
+    };
+
+    if (canFastDelta) {
+      for (const path of filesDelta.metaChangedPaths) {
+        const idx = fileIndexByPath.get(path);
+        if (idx !== undefined) {
+          const updated = files[idx]!;
+          if (updated.kind === 'note') fileByPath.set(path, updated);
+        }
+      }
+      const touched = new Set<string>();
+      for (const path of textDelta.changedPaths) touched.add(path);
+      for (const path of textDelta.removedPaths) touched.add(path);
+      for (const path of filesDelta.metaChangedPaths) touched.add(path);
+
+      for (const path of touched) {
+        // 1. Library O(1) delta (fallback parser when input.library absent, or file meta change on existing library entry)
+        if (libraryEnabled) {
+          if (!input.library && kindOfPath(path)) {
+            const text = texts.get(path);
+            if (text === undefined || isExcluded?.(path)) {
+              fallbackLibPerPath.delete(path);
+              libraryPathSet.delete(path);
+              const cachedLib = perLibrary.get(path);
+              if (cachedLib) {
+                perLibrary.delete(path);
+                for (const oldDay of cachedLib.byDay.keys()) {
+                  const dayMap = dayLibrary.get(oldDay);
+                  if (dayMap) {
+                    dayMap.delete(path);
+                    if (dayMap.size === 0) dayLibrary.delete(oldDay);
+                  }
+                  bumpDay(oldDay, dirtyDays);
+                }
+              }
+            } else {
+              const prevFb = fallbackLibPerPath.get(path);
+              const entry = prevFb && prevFb.text === text ? prevFb.entry : readEntry(path, text, activeResolveLink);
+              fallbackLibPerPath.set(path, { text, entry });
+              if (entry) {
+                libraryPathSet.add(path);
+                reconcileSingleLibraryEntry(entry);
+              } else {
+                libraryPathSet.delete(path);
+                const cachedLib = perLibrary.get(path);
+                if (cachedLib) {
+                  perLibrary.delete(path);
+                  for (const oldDay of cachedLib.byDay.keys()) {
+                    const dayMap = dayLibrary.get(oldDay);
+                    if (dayMap) {
+                      dayMap.delete(path);
+                      if (dayMap.size === 0) dayLibrary.delete(oldDay);
+                    }
+                    bumpDay(oldDay, dirtyDays);
+                  }
+                }
+              }
+            }
+          } else if (input.library) {
+            const cachedLib = perLibrary.get(path);
+            if (cachedLib) reconcileSingleLibraryEntry(cachedLib.entry);
+          }
+        }
+
+        // 2. Daily Captures O(1) delta
+        const dailyDayIso = dailyPathToDay.get(path);
+        if (dailyDayIso !== undefined) {
+          const dayText = texts.get(path);
+          const cached = perDailyCaptures.get(path);
+          if (!cached || cached.text !== dayText || cached.dayIso !== dailyDayIso) {
+            let items: ActivityItem[] = [];
+            if (dayText && CAPTURES_HEADING_HINT.test(dayText)) {
+              items = parseCapturesSection(dayText, path, activeFiles, zone, isExcluded, activeResolveLink).items;
+            }
+            const nextRec: CachedDailyCaptureRecord = { text: dayText, dayIso: dailyDayIso, count: items.length, items };
+            perDailyCaptures.set(path, nextRec);
+            if (items.length > 0) dayCaptures.set(dailyDayIso, nextRec);
+            else dayCaptures.delete(dailyDayIso);
+            bumpDay(dailyDayIso, dirtyDays);
+          }
+        }
+
+        // 3. Ordinary Note O(1) delta
+        const file = fileByPath.get(path);
+        if (file) reconcileSingleNote(file, libraryPathSet);
+      }
+    } else {
+      // Rebuild file lookup maps on structural change / reset.
+      if (filesChanged || fullReset) {
+        fileByPath.clear();
+        fileIndexByPath.clear();
+        for (let i = 0; i < files.length; i += 1) {
+          const file = files[i]!;
+          fileIndexByPath.set(file.path, i);
+          if (file.kind === 'note') fileByPath.set(file.path, file);
+        }
+      }
+
+      // 1. Reconcile Library index (all 5 kinds)
+      const libraryInputsUnchanged =
+        !fullReset && !filesChanged && !imagesChanged && Boolean(input.library) && input.library === prevLibraryInput;
+      if (!libraryInputsUnchanged) {
+        libraryPathSet.clear();
+        if (libraryEnabled) {
+          let entries: MediaEntry[];
+          if (input.library) {
+            fallbackLibPerPath.clear();
+            entries = allLibraryEntries(input.library);
+          } else {
+            // Incremental O(Δ) fallback when caller does not supply a prebuilt createLibraryIndex() map.
+            for (const path of fallbackLibPerPath.keys()) {
+              if (!texts.has(path)) fallbackLibPerPath.delete(path);
+            }
+            if (imagesChanged) {
+              for (const [path] of fallbackLibPerPath) {
+                const text = texts.get(path);
+                if (text === undefined) continue;
+                fallbackLibPerPath.set(path, { text, entry: readEntry(path, text, activeResolveLink) });
+              }
+            }
+            for (const [path, text] of texts) {
+              if (!kindOfPath(path)) continue;
+              const cached = fallbackLibPerPath.get(path);
+              if (cached && cached.text === text) continue;
+              fallbackLibPerPath.set(path, { text, entry: readEntry(path, text, activeResolveLink) });
+            }
+            entries = [];
+            for (const { entry } of fallbackLibPerPath.values()) {
+              if (entry) entries.push(entry);
+            }
+          }
+          for (const entry of entries) {
+            if (isExcluded?.(entry.path)) continue;
+            libraryPathSet.add(entry.path);
+            reconcileSingleLibraryEntry(entry);
+          }
+          // Remove deleted or un-rated library entries
+          for (const [path, cached] of perLibrary) {
+            if (libraryPathSet.has(path)) continue;
+            perLibrary.delete(path);
+            for (const oldDay of cached.byDay.keys()) {
+              const dayMap = dayLibrary.get(oldDay);
+              if (dayMap) {
+                dayMap.delete(path);
+                if (dayMap.size === 0) dayLibrary.delete(oldDay);
+              }
+              bumpDay(oldDay, dirtyDays);
+            }
+          }
+        }
+      }
+
+      // 2. Reconcile Daily Note registry (`dayDailyPath`) & `### Captures`
+      if (periodicChanged || fullReset) {
+        const nextDailyByDay = new Map<string, string>();
+        if (periodicIndex) {
+          for (const [key, path] of periodicIndex) {
+            if (!key.startsWith('day:')) continue;
+            if (isExcluded?.(path)) continue;
+            const dayIso = key.slice(4);
+            if (DATE_ONLY.test(dayIso)) nextDailyByDay.set(dayIso, path);
+          }
+        } else if (periodicByPath) {
+          for (const [path, periodInfo] of periodicByPath) {
+            if (periodInfo.period !== 'day' || isExcluded?.(path)) continue;
+            const dayIso = formatDate(periodInfo.date, 'YYYY-MM-DD');
+            if (!nextDailyByDay.has(dayIso)) nextDailyByDay.set(dayIso, path);
+          }
+        }
+        for (const [oldDay, oldPath] of dayDailyPath) {
+          if (nextDailyByDay.get(oldDay) !== oldPath) {
+            dayDailyPath.delete(oldDay);
+            bumpDay(oldDay, dirtyDays);
+          }
+        }
+        for (const [dayIso, path] of nextDailyByDay) {
+          if (dayDailyPath.get(dayIso) !== path) {
+            dayDailyPath.set(dayIso, path);
+            bumpDay(dayIso, dirtyDays);
+          }
+        }
+        dailyPathToDay.clear();
+        for (const [dayIso, path] of dayDailyPath) dailyPathToDay.set(path, dayIso);
+      }
+
+      const activeDailyPaths = new Set<string>();
+      for (const [dayIso, dailyPath] of dayDailyPath) {
+        activeDailyPaths.add(dailyPath);
+        const dayText = texts.get(dailyPath);
+        const cached = perDailyCaptures.get(dailyPath);
+        if (cached && cached.text === dayText && cached.dayIso === dayIso && !imagesChanged) {
+          continue;
+        }
+        if (cached && cached.dayIso !== dayIso) {
+          dayCaptures.delete(cached.dayIso);
+          bumpDay(cached.dayIso, dirtyDays);
+        }
+        let items: ActivityItem[] = [];
+        if (dayText && CAPTURES_HEADING_HINT.test(dayText)) {
+          items = parseCapturesSection(dayText, dailyPath, activeFiles, zone, isExcluded, activeResolveLink).items;
+        }
+        const nextRec: CachedDailyCaptureRecord = { text: dayText, dayIso, count: items.length, items };
+        perDailyCaptures.set(dailyPath, nextRec);
+        if (items.length > 0) {
+          dayCaptures.set(dayIso, nextRec);
+        } else {
+          dayCaptures.delete(dayIso);
+        }
+        bumpDay(dayIso, dirtyDays);
+      }
+      for (const [oldPath, cached] of perDailyCaptures) {
+        if (activeDailyPaths.has(oldPath)) continue;
+        perDailyCaptures.delete(oldPath);
+        if (dayCaptures.get(cached.dayIso) === cached) {
+          dayCaptures.delete(cached.dayIso);
+        }
+        bumpDay(cached.dayIso, dirtyDays);
+      }
+
+      // 3. Reconcile ordinary created notes incrementally (`perNote`)
+      const seenNotes = filesChanged && !fullReset ? new Set<string>() : undefined;
+      const metaAndRoleStable = !fullReset && !filesChanged && !periodicChanged && libraryInputsUnchanged;
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i]!;
+        if (file.kind !== 'note') continue;
+        seenNotes?.add(file.path);
+        if (metaAndRoleStable) {
+          const cached = perNote.get(file.path);
+          if (cached && cached.text === texts.get(file.path)) continue;
+        }
+        reconcileSingleNote(file, libraryPathSet);
+      }
+
+      // Remove deleted note files
+      if (seenNotes) {
+        for (const [path, cached] of perNote) {
+          if (seenNotes.has(path)) continue;
+          perNote.delete(path);
+          if (cached.fact) {
+            removeNoteFromDay(cached.fact.dayIso, path, cached.bulkImported, dirtyDays);
+            if (cached.fact.burstBucket !== undefined) {
+              removeBurstCandidate(cached.fact.burstBucket, path, dirtyBurstBuckets);
+            }
           }
         }
       }
@@ -1582,6 +1642,11 @@ export function createDayCreationsIndex() {
     // 5. Rebuild DayBucketSummary only for modified days
     if (dirtyDays.size > 0) {
       rebuildDirtySummaries(dirtyDays);
+    }
+
+    // Preserve exact snapshot identity on prose-only edits that leave all day summaries & activeDays untouched.
+    if (!fullReset && currentSnapshot && dirtyDays.size === 0 && !imagesChanged) {
+      return currentSnapshot;
     }
 
     const activeDays = ensureActiveDays();

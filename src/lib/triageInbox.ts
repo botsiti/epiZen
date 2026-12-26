@@ -14,6 +14,7 @@ import {
   normalizeRelationshipFieldInput,
 } from './relationships';
 import { lineEnding } from './text';
+import { getFilesDelta, getTextMapDelta } from './vaultDelta';
 
 export type TriageItemKind = 'capture' | 'note';
 export type EvergreenMaturity = 'seedling' | 'budding' | 'evergreen';
@@ -374,6 +375,10 @@ export function collectTriageItems(input: TriageProjectionInput): TriageItem[] {
 export function createTriageInboxIndex() {
   const captureCache = new Map<string, { text: string; dayIso: string; zone: string; items: TriageCaptureItem[] }>();
   const noteCache = new Map<string, { text: string; inboxKey: string; modified: number | undefined; item: TriageNoteItem | undefined }>();
+  const fileByPath = new Map<string, VaultFile>();
+  const fileIndexByPath = new Map<string, number>();
+  const recentDailyByPath = new Map<string, string>();
+  let periodicPaths = new Set<string>();
 
   let prevFiles: readonly VaultFile[] | undefined;
   let prevTexts: ReadonlyMap<string, string> | undefined;
@@ -382,6 +387,7 @@ export function createTriageInboxIndex() {
   let prevInboxKey: string | undefined;
   let prevZone: string | undefined;
   let prevWindowDays: number | undefined;
+  let prevIsExcluded: ((path: string) => boolean) | undefined;
   let prevResult: readonly TriageItem[] = [];
 
   return (input: TriageProjectionInput): readonly TriageItem[] => {
@@ -398,15 +404,26 @@ export function createTriageInboxIndex() {
       prevTodayIso === input.todayIso &&
       prevInboxKey === inboxKey &&
       prevZone === zone &&
-      prevWindowDays === windowDays
+      prevWindowDays === windowDays &&
+      prevIsExcluded === input.isExcluded
     ) {
       return prevResult;
     }
 
-    const recentDays = collectRecentDailyPaths(input.periodicNotes, input.todayIso, windowDays);
-    const periodicPaths = new Set<string>(input.periodicNotes.values());
-    const activeCapturePaths = new Set<string>();
-    const activeNotePaths = new Set<string>();
+    const filesDelta = getFilesDelta(prevFiles, input.files);
+    const textDelta = getTextMapDelta(prevTexts, input.texts);
+    const canFastDelta =
+      prevFiles !== undefined &&
+      filesDelta !== null &&
+      !filesDelta.structuralChanged &&
+      textDelta !== null &&
+      prevPeriodic === input.periodicNotes &&
+      prevTodayIso === input.todayIso &&
+      prevInboxKey === inboxKey &&
+      prevZone === zone &&
+      prevWindowDays === windowDays &&
+      prevIsExcluded === input.isExcluded;
+
     let cachedResolver: ((target: string, fromPath: string) => VaultFile | undefined) | undefined = input.resolve;
     const getResolver = () => {
       if (!cachedResolver) cachedResolver = linkResolver([...input.files]);
@@ -415,50 +432,121 @@ export function createTriageInboxIndex() {
 
     let anyChanged = prevFiles === undefined;
 
-    for (const { dayIso, path } of recentDays) {
-      if (input.isExcluded?.(path)) continue;
-      const text = input.texts.get(path);
-      if (text === undefined) continue;
-      activeCapturePaths.add(path);
-      const cached = captureCache.get(path);
-      if (cached && cached.text === text && cached.dayIso === dayIso && cached.zone === zone) {
-        continue;
+    if (canFastDelta) {
+      for (const path of filesDelta.metaChangedPaths) {
+        const idx = fileIndexByPath.get(path);
+        if (idx !== undefined) fileByPath.set(path, input.files[idx]!);
       }
-      const parsed = inspectDailyCaptures(dayIso, path, text, getResolver(), zone, input.isExcluded);
-      captureCache.set(path, { text, dayIso, zone, items: parsed });
-      anyChanged = true;
-    }
+      const touched = new Set<string>();
+      for (const path of textDelta.changedPaths) touched.add(path);
+      for (const path of textDelta.removedPaths) touched.add(path);
+      for (const path of filesDelta.metaChangedPaths) touched.add(path);
 
-    for (const path of captureCache.keys()) {
-      if (!activeCapturePaths.has(path)) {
-        captureCache.delete(path);
+      for (const path of touched) {
+        const dailyDayIso = recentDailyByPath.get(path);
+        if (dailyDayIso !== undefined) {
+          const text = input.texts.get(path);
+          if (text === undefined || input.isExcluded?.(path)) {
+            if (captureCache.delete(path)) anyChanged = true;
+          } else {
+            const cached = captureCache.get(path);
+            if (!cached || cached.text !== text || cached.dayIso !== dailyDayIso || cached.zone !== zone) {
+              const parsed = inspectDailyCaptures(dailyDayIso, path, text, getResolver(), zone, input.isExcluded);
+              captureCache.set(path, { text, dayIso: dailyDayIso, zone, items: parsed });
+              anyChanged = true;
+            }
+          }
+          continue;
+        }
+
+        const file = fileByPath.get(path);
+        if (!file || file.kind !== 'note' || !/\.md$/i.test(path) || periodicPaths.has(path) || input.isExcluded?.(path)) {
+          const removed = noteCache.get(path);
+          if (removed) {
+            noteCache.delete(path);
+            if (removed.item) anyChanged = true;
+          }
+          continue;
+        }
+        const text = input.texts.get(path);
+        if (text === undefined) {
+          const removed = noteCache.get(path);
+          if (removed) {
+            noteCache.delete(path);
+            if (removed.item) anyChanged = true;
+          }
+          continue;
+        }
+        const cached = noteCache.get(path);
+        if (cached && cached.text === text && cached.inboxKey === inboxKey && cached.modified === file.modified) {
+          continue;
+        }
+        const candidate = inspectNoteCandidate(file, text, inboxFolders);
+        noteCache.set(path, { text, inboxKey, modified: file.modified, item: candidate });
+        if (cached?.item !== candidate) anyChanged = true;
+      }
+    } else {
+      const recentDays = collectRecentDailyPaths(input.periodicNotes, input.todayIso, windowDays);
+      periodicPaths = new Set<string>(input.periodicNotes.values());
+      recentDailyByPath.clear();
+      for (const { dayIso, path } of recentDays) recentDailyByPath.set(path, dayIso);
+      if (prevFiles !== input.files) {
+        fileByPath.clear();
+        fileIndexByPath.clear();
+        for (let i = 0; i < input.files.length; i += 1) {
+          const file = input.files[i]!;
+          fileByPath.set(file.path, file);
+          fileIndexByPath.set(file.path, i);
+        }
+      }
+      const activeCapturePaths = new Set<string>();
+      const activeNotePaths = new Set<string>();
+
+      for (const { dayIso, path } of recentDays) {
+        if (input.isExcluded?.(path)) continue;
+        const text = input.texts.get(path);
+        if (text === undefined) continue;
+        activeCapturePaths.add(path);
+        const cached = captureCache.get(path);
+        if (cached && cached.text === text && cached.dayIso === dayIso && cached.zone === zone) {
+          continue;
+        }
+        const parsed = inspectDailyCaptures(dayIso, path, text, getResolver(), zone, input.isExcluded);
+        captureCache.set(path, { text, dayIso, zone, items: parsed });
         anyChanged = true;
       }
-    }
 
-    for (const file of input.files) {
-      if (file.kind !== 'note' || !/\.md$/i.test(file.path)) continue;
-      if (periodicPaths.has(file.path) || input.isExcluded?.(file.path)) continue;
-      const text = input.texts.get(file.path);
-      if (text === undefined) continue;
-      activeNotePaths.add(file.path);
-
-      const cached = noteCache.get(file.path);
-      if (cached && cached.text === text && cached.inboxKey === inboxKey && cached.modified === file.modified) {
-        continue;
+      for (const path of captureCache.keys()) {
+        if (!activeCapturePaths.has(path)) {
+          captureCache.delete(path);
+          anyChanged = true;
+        }
       }
-      const candidate = inspectNoteCandidate(file, text, inboxFolders);
-      noteCache.set(file.path, { text, inboxKey, modified: file.modified, item: candidate });
-      if (cached?.item !== candidate) {
-        anyChanged = true;
-      }
-    }
 
-    for (const path of noteCache.keys()) {
-      if (!activeNotePaths.has(path)) {
-        const removed = noteCache.get(path);
-        noteCache.delete(path);
-        if (removed?.item) anyChanged = true;
+      for (const file of input.files) {
+        if (file.kind !== 'note' || !/\.md$/i.test(file.path)) continue;
+        if (periodicPaths.has(file.path) || input.isExcluded?.(file.path)) continue;
+        const text = input.texts.get(file.path);
+        if (text === undefined) continue;
+        activeNotePaths.add(file.path);
+
+        const cached = noteCache.get(file.path);
+        if (cached && cached.text === text && cached.inboxKey === inboxKey && cached.modified === file.modified) {
+          continue;
+        }
+        const candidate = inspectNoteCandidate(file, text, inboxFolders);
+        noteCache.set(file.path, { text, inboxKey, modified: file.modified, item: candidate });
+        if (cached?.item !== candidate) {
+          anyChanged = true;
+        }
+      }
+
+      for (const path of noteCache.keys()) {
+        if (!activeNotePaths.has(path)) {
+          const removed = noteCache.get(path);
+          noteCache.delete(path);
+          if (removed?.item) anyChanged = true;
+        }
       }
     }
 
@@ -469,6 +557,7 @@ export function createTriageInboxIndex() {
     prevInboxKey = inboxKey;
     prevZone = zone;
     prevWindowDays = windowDays;
+    prevIsExcluded = input.isExcluded;
 
     if (!anyChanged) {
       return prevResult;

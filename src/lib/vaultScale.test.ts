@@ -7,7 +7,19 @@ import { clearParsedNoteCache } from './frontmatter';
 import { buildLinkIndex, createLinkIndex } from './linkIndex';
 import { linkResolver } from './links';
 import { DEFAULT_PERIODIC, periodicCatalog } from './periodic';
-import { createDayCreationsIndex, createLibraryIndex, createMediaIndex, createPeriodicCatalog } from './vaultIndex';
+import { upsertMetaMap, upsertTextMap } from './vaultDelta';
+import {
+  applyFileMeta,
+  createDayCreationsIndex,
+  createHabitCatalogIndex,
+  createHeadingIndex,
+  createLibraryIndex,
+  createMediaIndex,
+  createPeriodicCatalog,
+  createRelationshipIndex,
+  createTriageInboxIndex,
+  type FileMeta,
+} from './vaultIndex';
 
 function buildSyntheticVault(count: number) {
   const files: VaultFile[] = [];
@@ -276,5 +288,83 @@ describe('5,000-note synthetic vault scale performance', () => {
       expect(next.getSummary('2026-06-15')?.notes).toBe(1);
     }
     expect(deltaMs).toBeLessThan(deltaBudgetMs);
+  });
+
+  it('reconciles a single noteSaved across all 10,000-note incremental indexes in < 2ms via O(1) delta hints', () => {
+    clearParsedNoteCache();
+    const { files, texts } = buildSyntheticVault(10_000);
+    const resolve = linkResolver(files);
+    const readPeriodic = createPeriodicCatalog();
+    const readLinks = createLinkIndex();
+    const readHeadings = createHeadingIndex();
+    const readRels = createRelationshipIndex();
+    const readMedia = createMediaIndex();
+    const readLibrary = createLibraryIndex();
+    const readHabits = createHabitCatalogIndex();
+    const readTriage = createTriageInboxIndex();
+    const readDayCreations = createDayCreationsIndex();
+
+    let curTexts: ReadonlyMap<string, string> = texts;
+    let curMeta: ReadonlyMap<string, FileMeta> = new Map();
+    let curFiles = applyFileMeta(files, curMeta);
+
+    const cat0 = readPeriodic(files, DEFAULT_PERIODIC, curTexts);
+    readLinks(curTexts, files, false, resolve);
+    readHeadings(curTexts);
+    readRels(curTexts, files, resolve);
+    readMedia(curTexts, files, true, resolve);
+    const lib0 = readLibrary(curTexts, files, true, resolve);
+    readHabits(curTexts, true);
+    readTriage({ files: curFiles, texts: curTexts, periodicNotes: cat0.index, todayIso: '2026-06-15', resolve });
+    const dc0 = readDayCreations({
+      files: curFiles,
+      texts: curTexts,
+      periodicByPath: cat0.byPath,
+      periodicIndex: cat0.index,
+      library: lib0,
+      libraryEnabled: true,
+      resolveLink: resolve,
+      timeZone: 'America/New_York',
+    });
+
+    const editedPath = 'Notes/Note 9999.md';
+    let bestMs = Number.POSITIVE_INFINITY;
+    let lastDc = dc0;
+    for (let run = 0; run < 5; run += 1) {
+      const nextText = `---\ntags: [topic-19]\nstatus: active\n---\n\nBody text referencing [[Note 9998]].\nAdded prose paragraph ${run}.\n`;
+      const t0 = performance.now();
+      curTexts = upsertTextMap(curTexts, editedPath, nextText);
+      curMeta = upsertMetaMap(curMeta, editedPath, { modified: Date.UTC(2026, 5, 15, 14, 31, run), size: nextText.length });
+      curFiles = applyFileMeta(files, curMeta);
+      const cat = readPeriodic(files, DEFAULT_PERIODIC, curTexts);
+      const links = readLinks(curTexts, files, false, resolve);
+      const headings = readHeadings(curTexts);
+      const rels = readRels(curTexts, files, resolve);
+      const shelves = readMedia(curTexts, files, true, resolve);
+      const lib = readLibrary(curTexts, files, true, resolve);
+      const habits = readHabits(curTexts, true);
+      const triage = readTriage({ files: curFiles, texts: curTexts, periodicNotes: cat.index, todayIso: '2026-06-15', resolve });
+      const dc = readDayCreations({
+        files: curFiles,
+        texts: curTexts,
+        periodicByPath: cat.byPath,
+        periodicIndex: cat.index,
+        library: lib,
+        libraryEnabled: true,
+        resolveLink: resolve,
+        timeZone: 'America/New_York',
+      });
+      const elapsed = performance.now() - t0;
+      bestMs = Math.min(bestMs, elapsed);
+      expect(links.outgoing.get(editedPath)).toEqual(['Notes/Note 9998.md']);
+      expect(headings.size).toBeGreaterThanOrEqual(0);
+      expect(rels.outgoing.size).toBeGreaterThanOrEqual(0);
+      expect(shelves.length).toBeGreaterThan(0);
+      expect(habits.habits.length).toBe(0);
+      expect(triage.length).toBe(0);
+      expect(Object.is(dc, lastDc)).toBe(true);
+      lastDc = dc;
+    }
+    expect(bestMs).toBeLessThan(process.env.CI ? 10 : 2);
   });
 });

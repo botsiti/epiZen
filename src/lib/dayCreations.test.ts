@@ -11,6 +11,7 @@ import {
 } from './dayCreations';
 import { day } from './dates';
 import { linkResolver } from './links';
+import { upsertTextMap } from './vaultDelta';
 import { DEFAULT_PERIODIC, periodicCatalog } from './periodic';
 import { excludedFromVault } from './vaultExclusions';
 import { createLibraryIndex } from './vaultIndex';
@@ -387,16 +388,29 @@ A thoughtful architectural sketch exploring light and shadow #systems.
     const june10HydratedBefore = snap1.hydrateDayCreations('2026-06-10');
     expect(june10HydratedBefore.notes[0]?.excerpt).toBe('Second');
 
-    // Edit prose of B.md -> June 1 summary object identity preserved; June 10 hydration refreshes!
+    // Edit prose of B.md -> exact snapshot identity preserved (`Object.is`) AND June 10 hydration refreshes!
     const texts2 = new Map(texts).set('B.md', 'Second note revised with fresh details.');
     const snap2 = reader({ files, texts: texts2, timeZone: 'UTC' });
+    expect(Object.is(snap1, snap2)).toBe(true);
     expect(snap2.getSummary('2026-06-01')).toBe(june1SummaryBefore);
     expect(snap2.hydrateDayCreations('2026-06-10').notes[0]?.excerpt).toBe('Second note revised with fresh details.');
 
+    // Same strict `Object.is` preservation via O(1) `upsertTextMap` delta hint path.
+    const texts3 = upsertTextMap(texts2, 'B.md', 'Third revision via O(1) delta.');
+    const snap3 = reader({ files, texts: texts3, timeZone: 'UTC' });
+    expect(Object.is(snap2, snap3)).toBe(true);
+    expect(snap3.hydrateDayCreations('2026-06-10').notes[0]?.excerpt).toBe('Third revision via O(1) delta.');
+
     // Cache hit returns identical object on repeated hydration of unchanged day
-    const h1 = snap2.hydrateDayCreations('2026-06-01');
-    const h2 = snap2.hydrateDayCreations('2026-06-01');
+    const h1 = snap3.hydrateDayCreations('2026-06-01');
+    const h2 = snap3.hydrateDayCreations('2026-06-01');
     expect(h1).toBe(h2);
+
+    // Changing a note's creation date in frontmatter MUST produce a fresh snapshot with updated buckets.
+    const texts4 = upsertTextMap(texts3, 'B.md', '---\ncreated: 2026-06-12T09:00:00Z\n---\nMoved day.');
+    const snap4 = reader({ files, texts: texts4, timeZone: 'UTC' });
+    expect(Object.is(snap3, snap4)).toBe(false);
+    expect(snap4.activeDays).toEqual(['2026-06-01', '2026-06-12', '2026-06-25']);
   });
 
   it('extracts markdown and wikilink featured images while ignoring external URLs and code fences', () => {
