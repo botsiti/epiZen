@@ -519,3 +519,17 @@ export {
   type RelationshipIndex,
 } from './relationships';
 export { createTriageInboxIndex, type TriageItem } from './triageInbox';
+export {
+  BULK_BURST_MIN_COUNT,
+  BULK_BURST_WINDOW_MS,
+  createDayCreationsIndex,
+  extractFeaturedImage,
+  extractNoteTags,
+  type CreationProvenance,
+  type DayBucketSummary,
+  type DayCreationLibraryItem,
+  type DayCreationNoteItem,
+  type DayCreationsInput,
+  type DayCreationsSnapshot,
+  type HydratedDayCreations,
+} from './dayCreations';

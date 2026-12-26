@@ -357,6 +357,7 @@ export function App() {
   const view = currentView(tab);
   const main = useRef<HTMLElement>(null);
   const calendarTimeZone = useMemo(() => calendarZonePreference(settings.calendarTimeZone), [settings.calendarTimeZone]);
+  const effectiveTimeZone = useMemo(() => calendarTimeZone ?? systemCalendarZone(), [calendarTimeZone]);
   const now = useToday(calendarTimeZone);
   const localToday = useToday();
   const todayCheckTick = useTodayCheckTick();
@@ -768,9 +769,9 @@ export function App() {
       libraryEnabled: plugins.library,
       isExcluded: isExcludedPath,
       resolveLink: resolveVaultLink,
-      timeZone: systemCalendarZone(),
+      timeZone: effectiveTimeZone,
     });
-  }, [activePeriodicDateKey, activeDayPath, activeDayText, files, texts, library, plugins.library, isExcludedPath, resolveVaultLink]);
+  }, [activePeriodicDateKey, activeDayPath, activeDayText, files, texts, library, plugins.library, isExcludedPath, resolveVaultLink, effectiveTimeZone]);
   const periodicPage = useMemo((): PeriodicSpec | undefined => {
     if (view.kind !== 'note' || !activePeriodic) return undefined;
     const source = texts.get(view.path);
