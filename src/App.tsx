@@ -215,7 +215,7 @@ import {
 import { renameLinkEdits } from './lib/rename';
 import { DEFAULT_FILTERS, genreCounts, hiddenColumns, isLibraryLayout, kindOfPath, type LibraryLayout, type LibraryTab, type ListColumn , libraryTemplateText } from './lib/library';
 import type { LibraryFilters } from './lib/library';
-import { applyFileMeta, createHabitCatalogIndex, createLanguageTextsCache, createLibraryIndex, createMediaIndex, createPeriodicCatalog, createQuestIndex, type FileMeta } from './lib/vaultIndex';
+import { applyFileMeta, createDayCreationsIndex, createHabitCatalogIndex, createLanguageTextsCache, createLibraryIndex, createMediaIndex, createPeriodicCatalog, createQuestIndex, type FileMeta } from './lib/vaultIndex';
 import { removeFileList, removeMetaMap, removeTextMap, renameCandidateNeedles, upsertFileList, upsertFolderList, upsertTextMap, type VaultDelta } from './lib/vaultDelta';
 import { podcastSettings } from './lib/podcasts';
 import { linkResolver, noteFolder, noteTitle, vaultLinkPath } from './lib/links';
@@ -772,6 +772,21 @@ export function App() {
       timeZone: effectiveTimeZone,
     });
   }, [activePeriodicDateKey, activeDayPath, activeDayText, files, texts, library, plugins.library, isExcludedPath, resolveVaultLink, effectiveTimeZone]);
+  const readDayCreations = useMemo(() => createDayCreationsIndex(), []);
+  const dayCreations = useMemo(
+    () => readDayCreations({
+      files: filesWithMeta,
+      texts,
+      periodicByPath: catalog.byPath,
+      periodicIndex: periodicNotes,
+      library: plugins.library ? library : undefined,
+      libraryEnabled: plugins.library,
+      isExcluded: isExcludedPath,
+      resolveLink: resolveVaultLink,
+      timeZone: effectiveTimeZone,
+    }),
+    [readDayCreations, filesWithMeta, texts, catalog.byPath, periodicNotes, library, plugins.library, isExcludedPath, resolveVaultLink, effectiveTimeZone],
+  );
   const periodicPage = useMemo((): PeriodicSpec | undefined => {
     if (view.kind !== 'note' || !activePeriodic) return undefined;
     const source = texts.get(view.path);
@@ -863,6 +878,7 @@ export function App() {
   // The note open in the editor, if one is. Background writers wait until Done.
   const editingPath = view.kind === 'note' && editingNote ? view.path : undefined;
   const noteSaved = useCallback((path: string, text: string) => {
+    if (typeof text !== 'string') return;
     const modified = Date.now();
     const size = new TextEncoder().encode(text).length;
     setTexts((prev) => upsertTextMap(prev, path, text));
@@ -1516,7 +1532,7 @@ export function App() {
       void whenSaved()
         .then(() => readNote(todayPath, vault))
         .then((fresh) => {
-          if (!cancelled && fresh !== knownTodayText) noteSaved(todayPath, fresh);
+          if (!cancelled && typeof fresh === 'string' && fresh !== knownTodayText) noteSaved(todayPath, fresh);
         })
         .catch(() => undefined);
     };
@@ -2977,7 +2993,8 @@ export function App() {
                 resolveTaskPath={resolveTaskPath}
                 categories={categories}
                 onStartTimer={(date, choice, how) => void startTimer(date, choice, how)}
-                onOpenDay={(date) => openPeriodicOrSay('day', date)}
+                onOpenDay={(date, newTab) => openPeriodicOrSay('day', date, newTab)}
+                dayCreations={dayCreations}
                 onWrite={writeDay}
                 onWriteTask={changeNote}
                 onTaskChanged={taskChanged}
@@ -3315,6 +3332,8 @@ export function App() {
             selected={view.kind === 'note' ? catalog.byPath.get(view.path) : undefined}
             onOpen={openPeriodicOrSay}
             onOpenCalendar={onSidebarCalendar}
+            dayCreations={dayCreations}
+            onOpenNote={openNote}
           />
         }
       />}

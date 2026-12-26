@@ -545,9 +545,28 @@ section.timer-card[data-density="compact"] { padding: 8px 10px; gap: 3px; }
 
 .cal-total {
   grid-column: 1 / -1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   min-height: 15px;
   color: var(--text-muted);
   font: 11px var(--font-ui);
+}
+
+.cal-day-creations-cue {
+  display: inline-block;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgb(var(--accent-rgb) / 56%);
+}
+
+.cal-day-head.has-rich-creations .cal-day-creations-cue {
+  width: 7px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--accent);
 }
 
 .cal-body {

@@ -1,0 +1,279 @@
+/* Calendar Day Hover Preview Card — opaque composite floating surface, zero backdrop-filter. */
+
+.calendar-day-popover {
+  position: fixed;
+  z-index: 46;
+  width: min(320px, calc(100vw - 24px));
+  background: var(--glass-sheen), var(--surface-floating-opaque, color-mix(in srgb, var(--palette-surface) 94%, var(--text) 6%));
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--rim-specular), var(--shadow-float);
+  color: var(--text);
+  animation: popover-in var(--dur-fast) var(--ease-popover);
+}
+
+.calendar-day-popover.is-right {
+  transform-origin: left top;
+}
+
+.calendar-day-popover.is-below {
+  transform-origin: center top;
+}
+
+/* Invisible pointer corridor bridging the 10px gap to the sidebar calendar. */
+.calendar-day-popover.is-right::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -12px;
+  width: 12px;
+}
+
+.calendar-day-popover.is-below::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -8px;
+  height: 8px;
+}
+
+.cal-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 12px 12px 10px 14px;
+  border-bottom: 1px solid var(--hairline-subtle);
+  border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+}
+
+.cal-pop-date-group {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cal-pop-date {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: lining-nums tabular-nums;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.cal-pop-weekday {
+  font-size: 12.5px;
+  color: var(--text-faint);
+}
+
+.cal-pop-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cal-pop-count {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cal-pop-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-press), background-color var(--dur-fast) var(--ease-press);
+}
+
+.cal-pop-expand:hover {
+  color: var(--text);
+  background: var(--surface-interactive-hover);
+}
+
+.cal-pop-expand:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.cal-pop-list {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  gap: 1px;
+}
+
+.cal-pop-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-press);
+}
+
+.cal-pop-row:hover {
+  background: var(--surface-interactive-hover);
+}
+
+.cal-pop-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.cal-pop-lead {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  min-height: 22px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.cal-pop-thumb {
+  display: block;
+  border-radius: var(--radius-xs);
+  object-fit: cover;
+  background: var(--surface-recessed);
+}
+
+.cal-pop-thumb.is-square {
+  width: 22px;
+  height: 22px;
+}
+
+.cal-pop-thumb.is-portrait {
+  width: 18px;
+  height: 27px;
+}
+
+.cal-pop-thumb.is-landscape {
+  width: 22px;
+  height: 13px;
+}
+
+.cal-pop-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.cal-pop-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.28;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cal-pop-meta {
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cal-pop-trail {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.cal-pop-trail.is-rating {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.cal-pop-bulk-note {
+  margin: 0;
+  padding: 2px 14px 10px;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.cal-pop-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 14px;
+  border: 0;
+  border-top: 1px solid var(--hairline-subtle);
+  border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-press), background-color var(--dur-fast) var(--ease-press);
+}
+
+.cal-pop-footer:hover {
+  color: var(--text);
+  background: var(--surface-interactive);
+}
+
+.cal-pop-footer:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.cal-pop-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-faint);
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calendar-day-popover,
+  .cal-pop-expand,
+  .cal-pop-row,
+  .cal-pop-footer {
+    animation: none;
+    transition: none;
+  }
+}
+
+:root[data-motion="off"] .calendar-day-popover,
+:root[data-motion="off"] .cal-pop-expand,
+:root[data-motion="off"] .cal-pop-row,
+:root[data-motion="off"] .cal-pop-footer {
+  animation: none;
+  transition: none;
+}

@@ -8,6 +8,7 @@ import { calendarOnlySource, occurrenceFocusId, occurrenceTask, dailyCalendarTas
 import { textIdentity } from '../../lib/text';
 import { formatMinutes, parseDay, type DaySubtask, type TimeBlock } from '../../lib/day';
 import type { CalendarEvent, CalendarEventChange } from '../../lib/api';
+import type { DayCreationsSnapshot } from '../../lib/dayCreations';
 import { allDayOn, calendarFor, parseTaskUrl, planText, planTimes, plansOn, taskUrl, type PlanBlock, type TaskLink } from '../../lib/plans';
 import { rollup, type DayEntry } from '../../lib/rollup';
 import { calendarDay, calendarDayStart, calendarQueryRange, systemCalendarZone } from '../../lib/calendarZone';
@@ -61,8 +62,12 @@ interface Props {
   /** Starts the timer on a task: as the timer card is set, or as a right-click asked. */
   onStartTimer: (date: Date, choice: TaskChoice, how?: FocusHow) => void;
   /** Opens a day's page. */
-  onOpenDay: (date: Date) => void;
-  onOpenLinkedNote?: (path: string) => void;
+  onOpenDay: (date: Date, newTab?: boolean) => void;
+  onOpenLinkedNote?: (path: string, newTab?: boolean) => void;
+  /** Shared incremental day creations index for day header cues and hover preview card. */
+  dayCreations?: DayCreationsSnapshot;
+  /** Opens the Day Creations visual showcase for a civil date (`⌘⇧Click`, `⌥Click`, or popover action). */
+  onOpenCreations?: (dateIso: string, newTab?: boolean) => void;
   /** Changes a day's note, creating it with built-in starting text first. The note's path once the change is in it. */
   onWrite: (date: Date, edit: (text: string) => string, failed: string) => Promise<string | undefined>;
   onWriteTask: (path: string, edit: (text: string) => string) => Promise<unknown>;
@@ -112,7 +117,7 @@ function occurrenceDay(event: CalendarEvent, zone: string) {
  * Calendar, never minutes in the note. The note's time blocks aren't drawn: they are the timer's
  * record, and the minutes are what counts.
  */
-export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled: configuredTimer = true, periodicEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, categoryCalendars, planCalendars, onChooseCalendar, warning, permissionDismissed, hidePermissionBanner = false, onDismissPermission, onClearPermissionDismissed }: Props) {
+export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled: configuredTimer = true, periodicEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, dayCreations, onOpenCreations, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, categoryCalendars, planCalendars, onChooseCalendar, warning, permissionDismissed, hidePermissionBanner = false, onDismissPermission, onClearPermissionDismissed }: Props) {
   const timerEnabled = periodicEnabled && configuredTimer;
   const toneOf = useTaskColor();
   const display = usePluginDisplay('calendar');
@@ -583,6 +588,8 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
           onEditPlan={(plan) => { dialogSession.current += 1; eventSession.current = { event: plan.event, pending: Promise.resolve() }; activeTaskRef.current = plan.task; setDialog({ kind: 'plan', plan, sessionId: dialogSession.current }); }}
           onOpenDay={onOpenDay}
           onOpenLinkedNote={onOpenLinkedNote}
+          dayCreations={dayCreations}
+          onOpenCreations={onOpenCreations}
           onHead={(day) => {
             if (!single) show('day', day);
             else if (periodicEnabled) onOpenDay(day);
