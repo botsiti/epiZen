@@ -46,4 +46,10 @@ describe('the CSS', () => {
     expect(ambient).toContain('transform');
     expect(ambient).not.toContain('background-position');
   });
+
+  it('isolates virtualized navigator note cards with CSS layout/style/paint containment', () => {
+    const navCss = readFileSync(join(src, 'components/navigator/navigator.css'), 'utf8');
+    const cardRule = rules(navCss).find(({ selector }) => selector === '.nav-card');
+    expect(cardRule?.body).toMatch(/contain\s*:\s*layout\s+style\s+paint/);
+  });
 });

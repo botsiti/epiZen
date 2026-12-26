@@ -56,7 +56,9 @@ export function useNavigatorKeyboard({
 }: UseNavigatorKeyboardOptions) {
   const [focusedPath, setFocusedPath] = useState<string | undefined>(selectedPath);
   const [focusRequest, setFocusRequest] = useState<{ path: string; token: number }>();
+  const [navFocusRequest, setNavFocusRequest] = useState<{ key: string; token: number }>();
   const focusTokenRef = useRef(0);
+  const navFocusTokenRef = useRef(0);
   const pendingNavFocusKeyRef = useRef<string | undefined>(undefined);
 
   const requestCardFocus = useCallback((path: string) => {
@@ -83,10 +85,12 @@ export function useNavigatorKeyboard({
     (preferPath?: string) => {
       if (effectiveMode === 'single') setSinglePaneView('list');
       setActivePane('list');
+      const hasNote = (candidate?: string): boolean =>
+        Boolean(candidate && rows.some((r) => r.kind === 'note' && r.item.path === candidate));
       const target =
-        preferPath
-        ?? focusedPath
-        ?? selectedPath
+        (hasNote(preferPath) ? preferPath : undefined)
+        ?? (hasNote(focusedPath) ? focusedPath : undefined)
+        ?? (hasNote(selectedPath) ? selectedPath : undefined)
         ?? rows.find((r): r is Extract<NavigatorListRow, { kind: 'note' }> => r.kind === 'note')?.item.path;
       if (target) {
         requestCardFocus(target);
@@ -102,6 +106,8 @@ export function useNavigatorKeyboard({
       if (effectiveMode === 'single') setSinglePaneView('nav');
       setActivePane('nav');
       pendingNavFocusKeyRef.current = navKey;
+      navFocusTokenRef.current += 1;
+      setNavFocusRequest({ key: navKey, token: navFocusTokenRef.current });
       requestAnimationFrame(() => {
         const node = navKey === '__FIRST__'
           ? (navScrollRef.current?.querySelector<HTMLElement>('[role="treeitem"][aria-selected="true"]')
@@ -110,8 +116,6 @@ export function useNavigatorKeyboard({
         if (node) {
           pendingNavFocusKeyRef.current = undefined;
           node.focus();
-        } else {
-          navScrollRef.current?.focus();
         }
       });
     },
@@ -145,8 +149,25 @@ export function useNavigatorKeyboard({
     [filterQuery, focusListPane, focusNavPane, setFilterOpen, setFilterQuery],
   );
 
+  const scrollNavRowIntoView = useCallback(
+    (flatRows: readonly NavFlatRow[], targetKey: string, layout?: PrefixLayout) => {
+      if (!layout) return;
+      const scroller = navScrollRef.current;
+      if (!scroller) return;
+      const flatIdx = flatRows.findIndex((r) => r.key === targetKey);
+      if (flatIdx < 0) return;
+      const viewH = scroller.clientHeight > 0 ? scroller.clientHeight : 640;
+      const nextTop = scrollIndexSafely(layout, flatIdx, scroller.scrollTop, viewH, 0, 'nearest');
+      if (nextTop !== scroller.scrollTop) {
+        scroller.scrollTop = nextTop;
+        scroller.dispatchEvent(new Event('scroll'));
+      }
+    },
+    [navScrollRef],
+  );
+
   const onNavKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLDivElement>, flatRows: readonly NavFlatRow[]) => {
+    (event: KeyboardEvent<HTMLDivElement>, flatRows: readonly NavFlatRow[], layout?: PrefixLayout) => {
       if (event.nativeEvent.isComposing) return;
       const active = document.activeElement as HTMLElement | null;
       if (active?.tagName === 'INPUT') return;
@@ -190,7 +211,9 @@ export function useNavigatorKeyboard({
           }
           const slash = currentRow.node.path.lastIndexOf('/');
           if (slash > 0) {
-            focusNavPane(`folder:${currentRow.node.path.slice(0, slash)}`);
+            const parentKey = `folder:${currentRow.node.path.slice(0, slash)}`;
+            scrollNavRowIntoView(flatRows, parentKey, layout);
+            focusNavPane(parentKey);
           }
           return;
         }
@@ -201,7 +224,9 @@ export function useNavigatorKeyboard({
           }
           const slash = currentRow.node.tag.lastIndexOf('/');
           if (slash > 0) {
-            focusNavPane(`tag:${currentRow.node.tag.slice(0, slash).toLowerCase()}`);
+            const parentKey = `tag:${currentRow.node.tag.slice(0, slash).toLowerCase()}`;
+            scrollNavRowIntoView(flatRows, parentKey, layout);
+            focusNavPane(parentKey);
           }
           return;
         }
@@ -245,10 +270,13 @@ export function useNavigatorKeyboard({
         else if (event.key === 'Home') nextIdx = 0;
         else if (event.key === 'End') nextIdx = navigable.length - 1;
         const target = navigable[nextIdx];
-        if (target) focusNavPane(target.key);
+        if (target) {
+          scrollNavRowIntoView(flatRows, target.key, layout);
+          focusNavPane(target.key);
+        }
       }
     },
-    [focusListPane, focusNavPane, onFocusEditor, onOpenNote, onRemoveShortcut, onSelectScope, onToggleFolder, onToggleTag],
+    [focusListPane, focusNavPane, onFocusEditor, onOpenNote, onRemoveShortcut, onSelectScope, onToggleFolder, onToggleTag, scrollNavRowIntoView],
   );
 
   const onListKeyDown = useCallback(
@@ -385,6 +413,7 @@ export function useNavigatorKeyboard({
   return {
     focusedPath,
     focusRequest,
+    navFocusRequest,
     setFocusedPath,
     onFilterKeyDown,
     onNavKeyDown,

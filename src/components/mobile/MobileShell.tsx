@@ -213,6 +213,7 @@ export function MobileShell({
           />
         ) : (
           <MobileNotesBrowser
+            vaultRoot={vaultRoot}
             files={files}
             folders={folders}
             texts={texts}

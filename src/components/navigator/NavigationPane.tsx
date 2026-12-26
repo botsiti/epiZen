@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -18,7 +19,8 @@ import type {
   NavigatorShortcut,
   TagTreeNode,
 } from '../../lib/navigator/types';
-import { buildPrefixSums, computeVirtualRange } from '../../lib/navigator/virtualWindow';
+import { buildPrefixSums, computeVirtualRange, type PrefixLayout } from '../../lib/navigator/virtualWindow';
+import { InlineFolder } from '../workspace/InlineFolder';
 import type { useNoteDrag } from '../workspace/useNoteDrag';
 
 const NAV_VIRTUAL_THRESHOLD = 80;
@@ -65,8 +67,12 @@ export interface NavigationPaneProps {
   onNudgeSplitResize?: (deltaPx: number) => void;
   isSplitting?: boolean;
   navScrollRef?: RefObject<HTMLDivElement | null>;
-  onKeyDown?: (event: KeyboardEvent<HTMLDivElement>, rows: readonly NavFlatRow[]) => void;
+  navFocusRequest?: { key: string; token: number };
+  onKeyDown?: (event: KeyboardEvent<HTMLDivElement>, rows: readonly NavFlatRow[], layout?: PrefixLayout) => void;
   onFocusPane?: () => void;
+  creatingFolder?: { parent: string; trigger?: HTMLButtonElement };
+  onCreateFolder?: (path: string) => Promise<void>;
+  onCloseFolderDraft?: () => void;
 }
 
 function isScopeRowSelected(row: NavFlatRow, scope: NavigatorScope): boolean {
@@ -111,13 +117,18 @@ export const NavigationPane = memo(function NavigationPane({
   onNudgeSplitResize,
   isSplitting,
   navScrollRef,
+  navFocusRequest,
   onKeyDown,
   onFocusPane,
+  creatingFolder,
+  onCreateFolder,
+  onCloseFolderDraft,
 }: NavigationPaneProps) {
   const internalScrollRef = useRef<HTMLDivElement>(null);
   const scrollRef = navScrollRef ?? internalScrollRef;
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(640);
+  const appliedNavFocusTokenRef = useRef(0);
 
   const flatRows = useMemo<NavFlatRow[]>(() => {
     const rows: NavFlatRow[] = [];
@@ -211,11 +222,39 @@ export const NavigationPane = memo(function NavigationPane({
     };
   }, [scrollRef, virtualized]);
 
+  const maxScroll = layout ? Math.max(0, layout.totalHeight - viewportHeight) : 0;
+  const effectiveScrollTop = layout ? Math.min(scrollTop, maxScroll) : 0;
+
+  useLayoutEffect(() => {
+    if (!layout) return;
+    if (scrollRef.current && scrollRef.current.scrollTop > maxScroll) {
+      scrollRef.current.scrollTop = maxScroll;
+    }
+    if (scrollTop <= maxScroll) return;
+    const raf = requestAnimationFrame(() => {
+      setScrollTop((prev) => (prev > maxScroll ? maxScroll : prev));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [layout, maxScroll, scrollRef, scrollTop]);
+
   const range = useMemo(
-    () => (layout ? computeVirtualRange(layout, scrollTop, viewportHeight, 8) : undefined),
-    [layout, scrollTop, viewportHeight],
+    () => (layout ? computeVirtualRange(layout, effectiveScrollTop, viewportHeight, 8) : undefined),
+    [layout, effectiveScrollTop, viewportHeight],
   );
   const visibleRows = range ? flatRows.slice(range.start, range.end) : flatRows;
+
+  // Focus virtualized navigation row deterministically once its DOM element mounts after scroll.
+  useEffect(() => {
+    if (!navFocusRequest || navFocusRequest.token <= appliedNavFocusTokenRef.current) return;
+    const node = navFocusRequest.key === '__FIRST__'
+      ? (scrollRef.current?.querySelector<HTMLElement>('[role="treeitem"][aria-selected="true"]')
+          ?? scrollRef.current?.querySelector<HTMLElement>('[role="treeitem"]'))
+      : scrollRef.current?.querySelector<HTMLElement>(`[data-nav-key="${CSS.escape(navFocusRequest.key)}"]`);
+    if (node) {
+      appliedNavFocusTokenRef.current = navFocusRequest.token;
+      node.focus({ preventScroll: true });
+    }
+  }, [navFocusRequest, range, scrollRef]);
 
   const activateShortcut = useCallback(
     (s: NavigatorShortcut, newTab: boolean) => {
@@ -232,7 +271,7 @@ export const NavigationPane = memo(function NavigationPane({
       className="nav-pane"
       data-testid="nav-navigation-pane"
       onFocusCapture={onFocusPane}
-      onKeyDown={(event) => onKeyDown?.(event, flatRows)}
+      onKeyDown={(event) => onKeyDown?.(event, flatRows, layout)}
     >
       <div
         ref={scrollRef}
@@ -242,6 +281,18 @@ export const NavigationPane = memo(function NavigationPane({
         data-scroll-root="true"
         tabIndex={-1}
       >
+        {creatingFolder && onCreateFolder && onCloseFolderDraft && (
+          <ul className="nav-folder-draft" role="none">
+            <InlineFolder
+              key={creatingFolder.parent}
+              parent={creatingFolder.parent}
+              depth={creatingFolder.parent ? creatingFolder.parent.split('/').length : 0}
+              onCreate={onCreateFolder}
+              onClose={onCloseFolderDraft}
+            />
+          </ul>
+        )}
+
         {range && range.topSpacer > 0 && <div style={{ height: `${range.topSpacer}px` }} aria-hidden="true" />}
 
         {visibleRows.map((row) => {
@@ -310,6 +361,7 @@ export const NavigationPane = memo(function NavigationPane({
           }
 
           if (row.kind === 'shortcut') {
+            const hoverNotePath = row.shortcut.kind === 'note' ? row.shortcut.path : undefined;
             return (
               <div
                 key={row.key}
@@ -319,11 +371,14 @@ export const NavigationPane = memo(function NavigationPane({
                 className={`nav-row ${selected ? 'is-selected' : ''} ${focusedClass}`}
                 style={{ paddingLeft: '8px' }}
                 data-nav-key={row.key}
+                data-hover-note={hoverNotePath}
+                data-wikilink={hoverNotePath ? `/${hoverNotePath}` : undefined}
                 data-testid="nav-shortcut-row"
                 onClick={(event) => activateShortcut(row.shortcut, event.metaKey || event.ctrlKey)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
+                  if (event.key === ' ') {
                     event.preventDefault();
+                    event.stopPropagation();
                     activateShortcut(row.shortcut, event.metaKey || event.ctrlKey);
                   }
                 }}

@@ -43,28 +43,10 @@ import { NavigatorHeader } from './NavigatorHeader';
 import { useNavigatorKeyboard } from './useNavigatorKeyboard';
 import './navigator.css';
 
-export interface NotePeekRequest {
-  path: string;
-  anchorRect: DOMRect;
-  source: 'navigator-card';
-}
-
-const PEEK_DWELL_MS = 220;
-
 type Open = (newTab: boolean) => void;
 
-let nextRowVersion = 1;
-const rowVersions = new WeakMap<object, number>();
-function versionOfRows(rows: object): number {
-  let ver = rowVersions.get(rows);
-  if (ver === undefined) {
-    ver = nextRowVersion++;
-    rowVersions.set(rows, ver);
-  }
-  return ver;
-}
-
 export interface NotebookNavigatorHandle {
+  newFolder: () => void;
   focusFilter: () => void;
   focusList: (selected?: boolean) => void;
   filterByDate: (dayIso: string) => void;
@@ -100,6 +82,8 @@ export interface NotebookNavigatorProps {
   onSearchFiles?: (folder?: string, initialQuery?: string) => void;
   onOpenNote: (path: string, newTab: boolean) => void;
   onNewNote: (folder?: string) => void;
+  folderParent?: string;
+  onCreateFolder?: (path: string) => Promise<void>;
   onNewBase?: (folder?: string) => void;
   onMoveNote?: (path: string, folder: string) => void;
   onRevealInFinder?: (folder: string) => Promise<void>;
@@ -107,10 +91,10 @@ export interface NotebookNavigatorProps {
   onOpenPeriodicDay?: (dayIso: string) => void;
   onSettings: Open;
   onOpenFolder: () => void;
+  onPreviewSidebarWidth?: (nextWidth: number) => void;
   onResizeSidebar?: (nextWidth: number) => void;
   onResetSidebarWidth?: () => void;
   onNudgeSidebarWidth?: (deltaPx: number) => void;
-  onNotePeekRequest?: (request: NotePeekRequest) => void;
   onSelectNoteAction?: (path: string, action: 'rename' | 'delete') => void;
   onFocusEditor?: () => void;
 }
@@ -144,6 +128,8 @@ export const NotebookNavigator = memo(function NotebookNavigator({
   onSearchFiles,
   onOpenNote,
   onNewNote,
+  folderParent,
+  onCreateFolder,
   onNewBase,
   onMoveNote,
   onRevealInFinder,
@@ -151,10 +137,10 @@ export const NotebookNavigator = memo(function NotebookNavigator({
   onOpenPeriodicDay,
   onSettings,
   onOpenFolder,
+  onPreviewSidebarWidth,
   onResizeSidebar,
   onResetSidebarWidth,
   onNudgeSidebarWidth,
-  onNotePeekRequest,
   onSelectNoteAction,
   onFocusEditor,
 }: NotebookNavigatorProps) {
@@ -168,6 +154,7 @@ export const NotebookNavigator = memo(function NotebookNavigator({
 
   const [folderMenu, setFolderMenu] = useState<{ path: string; x: number; y: number; trigger: HTMLButtonElement }>();
   const [tagMenu, setTagMenu] = useState<{ tag: string; x: number; y: number; trigger: HTMLButtonElement }>();
+  const [creatingFolder, setCreatingFolder] = useState<{ parent: string; trigger?: HTMLButtonElement }>();
   const [feedback, setFeedback] = useState<{ text: string; failed?: boolean }>();
   const [splitting, setSplitting] = useState(false);
   const [resizingOuter, setResizingOuter] = useState(false);
@@ -177,8 +164,15 @@ export const NotebookNavigator = memo(function NotebookNavigator({
   const navScrollRef = useRef<HTMLDivElement>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
   const intentQueueRef = useRef<ScrollIntentQueue>(new ScrollIntentQueue());
-  const hoveredCardRef = useRef<{ path: string; rect: DOMRect } | null>(null);
-  const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rowVersionRef = useRef<{ rows: readonly unknown[] | null; ver: number }>({ rows: null, ver: 0 });
+  const prevDeferredQueryRef = useRef(deferredQuery);
+  const splitCleanupRef = useRef<(() => void) | null>(null);
+  const outerCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => {
+    splitCleanupRef.current?.();
+    outerCleanupRef.current?.();
+  }, []);
 
   const drag = useNoteDrag(onMoveNote);
 
@@ -248,7 +242,19 @@ export const NotebookNavigator = memo(function NotebookNavigator({
     [filteredItems, scope.kind, prefs.groupBy, prefs.sort, prefs.density, todayIso, collapsedGroups],
   );
 
-  const indexVersion = useMemo(() => versionOfRows(rows), [rows]);
+  if (rowVersionRef.current.rows !== rows) {
+    rowVersionRef.current = { rows, ver: rowVersionRef.current.ver + 1 };
+  }
+  const indexVersion = rowVersionRef.current.ver;
+
+  // Synchronize scroll-to-top with `useDeferredValue(filterQuery)` once the filtered rows actually settle.
+  useEffect(() => {
+    if (prevDeferredQueryRef.current !== deferredQuery) {
+      prevDeferredQueryRef.current = deferredQuery;
+      intentQueueRef.current.enqueue({ reason: 'top', indexVersion, targetIndex: 0, align: 'start' });
+      if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+    }
+  }, [deferredQuery, indexVersion]);
 
   const showFolderInCard = useMemo(() => {
     if (scope.kind === 'all' || scope.kind === 'tag' || scope.kind === 'recent' || scope.kind === 'query') return true;
@@ -257,13 +263,26 @@ export const NotebookNavigator = memo(function NotebookNavigator({
 
   const handleSelectScope = useCallback(
     (nextScope: NavigatorScope) => {
+      const sameScope =
+        nextScope.kind === scope.kind
+        && (nextScope.kind !== 'folder' || (scope.kind === 'folder' && nextScope.path === scope.path))
+        && (nextScope.kind !== 'tag' || (scope.kind === 'tag' && nextScope.tag === scope.tag))
+        && (nextScope.kind !== 'query' || (scope.kind === 'query' && nextScope.query === scope.query));
       setScope(nextScope);
-      intentQueueRef.current.enqueue({ reason: 'folder-nav', indexVersion: indexVersion + 1, targetIndex: 0, align: 'start' });
+      intentQueueRef.current.enqueue({
+        reason: 'folder-nav',
+        indexVersion: sameScope ? indexVersion : indexVersion + 1,
+        targetIndex: 0,
+        align: 'start',
+      });
+      if (sameScope && listScrollRef.current) {
+        listScrollRef.current.scrollTop = 0;
+      }
       if (effectiveMode === 'single') {
         setSinglePaneView('list');
       }
     },
-    [effectiveMode, indexVersion],
+    [effectiveMode, indexVersion, scope],
   );
 
   const handleAppendTagFilter = useCallback((tag: string) => {
@@ -349,61 +368,27 @@ export const NotebookNavigator = memo(function NotebookNavigator({
     [onChangePrefs, prefs],
   );
 
-  const cancelPeekTimer = useCallback(() => {
-    if (peekTimerRef.current !== null) {
-      clearTimeout(peekTimerRef.current);
-      peekTimerRef.current = null;
-    }
-  }, []);
-
-  const schedulePeek = useCallback(
-    (path: string, rect: DOMRect) => {
-      if (!onNotePeekRequest || drag.dragged) return;
-      cancelPeekTimer();
-      peekTimerRef.current = setTimeout(() => {
-        peekTimerRef.current = null;
-        if (hoveredCardRef.current?.path === path) {
-          onNotePeekRequest({ path, anchorRect: rect, source: 'navigator-card' });
-        }
-      }, PEEK_DWELL_MS);
-    },
-    [cancelPeekTimer, drag.dragged, onNotePeekRequest],
-  );
-
-  const handlePeekHoverStart = useCallback(
-    (path: string, rect: DOMRect, metaKey: boolean) => {
-      hoveredCardRef.current = { path, rect };
-      if (metaKey) schedulePeek(path, rect);
-    },
-    [schedulePeek],
-  );
-
-  const handlePeekHoverEnd = useCallback(
-    (path: string) => {
-      if (hoveredCardRef.current?.path === path) hoveredCardRef.current = null;
-      cancelPeekTimer();
-    },
-    [cancelPeekTimer],
-  );
-
-  useEffect(() => {
-    if (!onNotePeekRequest) return;
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Meta' && hoveredCardRef.current) {
-        schedulePeek(hoveredCardRef.current.path, hoveredCardRef.current.rect);
+  const beginFolderDraft = useCallback(
+    (parent: string, trigger?: HTMLButtonElement) => {
+      if (!onCreateFolder) return;
+      if (effectiveMode === 'single') setSinglePaneView('nav');
+      setActivePane('nav');
+      if (prefs.collapsedSections.includes('folders')) {
+        onChangePrefs({
+          ...prefs,
+          collapsedSections: prefs.collapsedSections.filter((id) => id !== 'folders'),
+        });
       }
-    };
-    const onKeyUp = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Meta') cancelPeekTimer();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      cancelPeekTimer();
-    };
-  }, [cancelPeekTimer, onNotePeekRequest, schedulePeek]);
+      setCreatingFolder({ parent, trigger });
+    },
+    [effectiveMode, onChangePrefs, onCreateFolder, prefs],
+  );
+
+  const closeFolderDraft = useCallback(() => {
+    const trigger = creatingFolder?.trigger;
+    setCreatingFolder(undefined);
+    trigger?.focus();
+  }, [creatingFolder]);
 
   const keyboard = useNavigatorKeyboard({
     effectiveMode,
@@ -430,6 +415,10 @@ export const NotebookNavigator = memo(function NotebookNavigator({
   useImperativeHandle(
     ref,
     () => ({
+      newFolder: () => {
+        const parent = scope.kind === 'folder' ? scope.path : (folderParent ?? '');
+        beginFolderDraft(parent);
+      },
       focusFilter: () => {
         setFilterOpen(true);
         if (effectiveMode === 'single') setSinglePaneView('list');
@@ -454,14 +443,22 @@ export const NotebookNavigator = memo(function NotebookNavigator({
         });
       },
       filterByDate: (dayIso: string) => {
+        const nextQuery = `@c:${dayIso}`;
         setScope({ kind: 'all' });
         setFilterOpen(true);
-        setFilterQuery(`@c:${dayIso}`);
+        setFilterQuery(nextQuery);
         if (effectiveMode === 'single') setSinglePaneView('list');
-        intentQueueRef.current.enqueue({ reason: 'folder-nav', indexVersion: indexVersion + 1, targetIndex: 0, align: 'start' });
+        if (deferredQuery === nextQuery && listScrollRef.current) {
+          listScrollRef.current.scrollTop = 0;
+        }
+        // `deferredQuery` effect enqueues scroll-to-top once the filtered rows actually settle.
       },
       revealNote: (path: string) => {
         const folder = noteFolder(path);
+        const targetScope: NavigatorScope = folder ? { kind: 'folder', path: folder } : { kind: 'all' };
+        const sameScope =
+          targetScope.kind === scope.kind
+          && (targetScope.kind !== 'folder' || (scope.kind === 'folder' && targetScope.path === scope.path));
         if (folder) {
           const ancestors: string[] = [];
           let acc = '';
@@ -472,28 +469,33 @@ export const NotebookNavigator = memo(function NotebookNavigator({
           if (ancestors.length > 0) {
             onChangePrefs({ ...prefs, expandedFolders: [...prefs.expandedFolders, ...ancestors] });
           }
-          setScope({ kind: 'folder', path: folder });
-        } else {
-          setScope({ kind: 'all' });
         }
+        setScope(targetScope);
         if (effectiveMode === 'single') setSinglePaneView('list');
         intentQueueRef.current.enqueue({
           reason: 'reveal',
-          indexVersion: indexVersion + 1,
+          indexVersion: sameScope ? indexVersion : indexVersion + 1,
           targetKey: `note:${path}`,
           align: 'center',
         });
       },
     }),
-    [effectiveMode, indexVersion, onChangePrefs, prefs, selected, setActivePane],
+    [beginFolderDraft, deferredQuery, effectiveMode, folderParent, indexVersion, onChangePrefs, prefs, scope, selected],
   );
 
   // Inner Dual-Pane split drag resizer
   const startSplitResize = useCallback(
     (startX: number) => {
+      splitCleanupRef.current?.();
       const startWidth = prefs.navPaneWidth;
       setSplitting(true);
       let latest = startWidth;
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+        if (splitCleanupRef.current === cleanup) splitCleanupRef.current = null;
+      };
       const onMove = (event: PointerEvent) => {
         latest = clampWidth(
           startWidth + (event.clientX - startX),
@@ -504,41 +506,64 @@ export const NotebookNavigator = memo(function NotebookNavigator({
         setLiveNavWidth(latest);
       };
       const onUp = () => {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
+        cleanup();
         setSplitting(false);
         setLiveNavWidth(undefined);
         if (latest !== prefs.navPaneWidth) {
           onChangePrefs({ ...prefs, navPaneWidth: latest });
         }
       };
+      const onCancel = () => {
+        cleanup();
+        setSplitting(false);
+        setLiveNavWidth(undefined);
+      };
+      splitCleanupRef.current = cleanup;
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
     },
     [onChangePrefs, prefs],
   );
 
-  // Outer left-rail drag resizer
+  // Outer left-rail drag resizer: previews via CSS custom property on pointermove (zero IPC/React renders)
+  // and commits a single settings persistence call on pointerup.
   const startOuterResize = useCallback(
     (startX: number) => {
-      if (!onResizeSidebar) return;
+      if (!onResizeSidebar && !onPreviewSidebarWidth) return;
+      outerCleanupRef.current?.();
       const limits = effectiveMode === 'dual' ? LEFT_WIDTH_LIMITS.dual : LEFT_WIDTH_LIMITS.single;
       const startWidth = effectiveMode === 'dual' ? prefs.leftWidthDual : prefs.leftWidthSingle;
       setResizingOuter(true);
       let latest = startWidth;
-      const onMove = (event: PointerEvent) => {
-        latest = clampWidth(startWidth + (event.clientX - startX), limits.min, limits.max, limits.default);
-        onResizeSidebar(latest);
-      };
-      const onUp = () => {
+      const cleanup = () => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
-        setResizingOuter(false);
+        window.removeEventListener('pointercancel', onCancel);
+        if (outerCleanupRef.current === cleanup) outerCleanupRef.current = null;
       };
+      const onMove = (event: PointerEvent) => {
+        latest = clampWidth(startWidth + (event.clientX - startX), limits.min, limits.max, limits.default);
+        onPreviewSidebarWidth?.(latest);
+      };
+      const onUp = () => {
+        cleanup();
+        setResizingOuter(false);
+        if (latest !== startWidth) {
+          onResizeSidebar?.(latest);
+        }
+      };
+      const onCancel = () => {
+        cleanup();
+        setResizingOuter(false);
+        onPreviewSidebarWidth?.(startWidth);
+      };
+      outerCleanupRef.current = cleanup;
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
     },
-    [effectiveMode, onResizeSidebar, prefs.leftWidthDual, prefs.leftWidthSingle],
+    [effectiveMode, onPreviewSidebarWidth, onResizeSidebar, prefs.leftWidthDual, prefs.leftWidthSingle],
   );
 
   const search = plugins?.search === false ? undefined : onSearchFiles;
@@ -554,6 +579,7 @@ export const NotebookNavigator = memo(function NotebookNavigator({
     return [
       [
         { label: 'New note…', run: () => onNewNote(path) },
+        ...(onCreateFolder ? [{ label: 'New folder…', run: () => beginFolderDraft(path, target.trigger), disabled: Boolean(creatingFolder) }] : []),
         ...(onNewBase ? [{ label: 'New base…', run: () => onNewBase(path) }] : []),
         {
           label: isShortcut ? 'Remove from Shortcuts' : 'Add to Shortcuts',
@@ -638,8 +664,6 @@ export const NotebookNavigator = memo(function NotebookNavigator({
         onDragStart={drag.start}
         onClickTag={handleClickCardTag}
         onFocusCard={keyboard.setFocusedPath}
-        onPeekHoverStart={onNotePeekRequest ? handlePeekHoverStart : undefined}
-        onPeekHoverEnd={onNotePeekRequest ? handlePeekHoverEnd : undefined}
         listScrollRef={listScrollRef}
         intentQueue={intentQueueRef.current}
         onKeyDown={keyboard.onListKeyDown}
@@ -690,8 +714,12 @@ export const NotebookNavigator = memo(function NotebookNavigator({
       }
       isSplitting={splitting}
       navScrollRef={navScrollRef}
+      navFocusRequest={keyboard.navFocusRequest}
       onKeyDown={keyboard.onNavKeyDown}
       onFocusPane={() => setActivePane('nav')}
+      creatingFolder={creatingFolder}
+      onCreateFolder={onCreateFolder}
+      onCloseFolderDraft={closeFolderDraft}
     />
   );
 
