@@ -20,22 +20,21 @@ import type { DeleteDailyTask, TaskChange, TaskChoice } from './calendar/types';
 import { formatValue, parseNote, type ParsedNote, type Properties } from '../lib/frontmatter';
 import { isMediaNote, logMediaActivity, removeMediaActivity, setMediaMetadataField, type KindSpec } from '../lib/library';
 import {
-  extractHeadings,
   type HeadingIndex,
   type NoteHeading,
 } from '../lib/headingLinks';
 import { noteFolder, noteTitle } from '../lib/links';
-import { rawOffsetToCmOffset } from '../lib/blockIdInsert';
-import { registerLiveEditor } from '../lib/editorRegistry';
+import { broadcastExternalSync, getLiveEditors } from '../lib/editorRegistry';
 import { createBlockPickerSource, createNoteLinkAdapters } from '../lib/noteLinkAdapters';
-import { flushBeforeClose, isDiskConflict, registerNoteDraft, serializeByPath, trackSave, whenSaved } from '../lib/saving';
-import { lineEnding } from '../lib/text';
+import { isDiskConflict, serializeByPath, trackSave, whenPathSaved, whenSaved } from '../lib/saving';
 import type { EditorPreferences } from '../lib/editorPreferences';
 import { NoteViewToggle } from './editor/NoteViewToggle';
 import { SynthesisTrigger } from './editor/SynthesisIcon';
+import { useNoteEditorSession, type PendingEditorHandoff } from './editor/useNoteEditorSession';
 import type { SearchLocation } from '../lib/fileSearch';
-import type { EditorView } from '@codemirror/view';
 import { Editor, type EditorHandle } from './Editor';
+
+export type { PendingEditorHandoff };
 import { NoteTitle } from './workspace/NoteTitle';
 import { MediaPage } from './library/MediaPage';
 import { NoteMarkdown, type HeadingJump } from './NoteMarkdown';
@@ -78,6 +77,10 @@ interface NoteProps {
   synthesisActive?: boolean;
   /** Live CodeMirror editor handle for cursor-aware synthesis insertion. */
   editorRef?: Ref<EditorHandle>;
+  /** Pending lossless handoff from a promoted floating hover editor (`⤢`). */
+  pendingHandoff?: PendingEditorHandoff;
+  /** Clears `pendingHandoff` once consumed by the target editor/view. */
+  onConsumeHandoff?: () => void;
 }
 
 interface ViewProps extends NoteProps {
@@ -135,10 +138,16 @@ interface ViewProps extends NoteProps {
 /** Loads a note from the vault and shows it, or edits it. */
 export function NoteView(props: ViewProps) {
   const { path, files, onOpenLink, editing, onEditingChange, onSaved, onUnsaved, linkTargets, periodic, media, onOpenNote, onOpenPeriod, known, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onRefreshVault, onOpenSettings } = props;
-  const { onDeleteDailyTask, onAddCapture, focusControls, onNoteAction } = props;
-  // Paint immediately from in-memory `known` on tab switch (0ms, zero blank flash) while
-  // background `readNote` reconciles any external disk edits back to App state.
-  const [note, setNote] = useState<{ path: string; text?: string; error?: string }>(() => ({ path, text: known }));
+  const { onDeleteDailyTask, onAddCapture, focusControls, onNoteAction, pendingHandoff, onConsumeHandoff } = props;
+  const matchingHandoff = pendingHandoff && pendingHandoff.path === path && (pendingHandoff.root ?? '') === (vaultRoot ?? '')
+    ? pendingHandoff
+    : undefined;
+  // Paint immediately from matching handoff or in-memory `known` on tab switch (0ms, zero blank flash)
+  // while background `readNote` reconciles any external disk edits back to App state.
+  const [note, setNote] = useState<{ path: string; text?: string; error?: string }>(() => ({
+    path,
+    text: matchingHandoff ? matchingHandoff.draftText : known,
+  }));
   // When the app learns a new text for this note (the timer wrote a block into it while it is
   // open), show that one and build the next change on it.
   const [seen, setSeen] = useState(known);
@@ -176,6 +185,7 @@ export function NoteView(props: ViewProps) {
           latest.current = next;
           setNote({ path, text: next });
           onSaved(path, next);
+          broadcastExternalSync(vaultRoot, path, next, undefined, { previousBaseline: base });
           setChangeError(undefined);
           written?.();
           settled?.();
@@ -373,16 +383,19 @@ export function NoteView(props: ViewProps) {
     [change, onEditingChange, props.onOpenSynthesis, props.synthesisActive, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onSaved, onRefreshVault, onOpenSettings, onAddCapture, focusControls, onNoteAction],
   );
 
-  // Read once the saves under way have landed: the editor this note was last open in (here, or in
-  // another tab) may still be writing what was typed. Sync external disk edits back to App state.
+  // Read once the saves under way for this path have landed: the editor this note was last open in
+  // (here, in another tab, or in a hover popover) may still be writing what was typed.
+  // Sync external disk edits back to App state without clobbering an active dirty/failed editor.
   useEffect(() => {
     let cancelled = false;
-    whenSaved()
+    whenPathSaved(vaultRoot, path)
       .then(() => readNote(path, vaultRoot))
       .then((text) => {
         if (cancelled) return;
+        if (getLiveEditors(vaultRoot, path).some((entry) => entry.isDirty() || entry.isBusyOrFailed())) return;
         latest.current = text;
         setNote((prev) => (prev.path === path && prev.text === text && prev.error === undefined ? prev : { path, text }));
+        broadcastExternalSync(vaultRoot, path, text);
         if (knownRef.current !== undefined && text !== knownRef.current) onSavedRef.current(path, text);
       })
       .catch((err: unknown) => !cancelled && setNote({ path, error: String(err) }));
@@ -390,6 +403,13 @@ export function NoteView(props: ViewProps) {
       cancelled = true;
     };
   }, [path, vaultRoot]);
+
+  // If a clean non-editing handoff targets this note in reading mode, consume it once mounted.
+  useEffect(() => {
+    if (!editing && matchingHandoff && !matchingHandoff.wasEditing) {
+      onConsumeHandoff?.();
+    }
+  }, [editing, matchingHandoff, onConsumeHandoff]);
 
   // Re-read the open note when the window regains focus (outside raw editing) so external edits
   // made in Obsidian or another editor immediately update rollups, stats, XP, Home, Tray and MCP.
@@ -458,6 +478,8 @@ export function NoteView(props: ViewProps) {
         onOpenSynthesis={props.onOpenSynthesis}
         synthesisActive={props.synthesisActive}
         editorRef={props.editorRef}
+        pendingHandoff={matchingHandoff}
+        onConsumeHandoff={onConsumeHandoff}
       />
     );
   }
@@ -634,8 +656,6 @@ export function NoteView(props: ViewProps) {
   return plainNote;
 }
 
-type SaveState = { kind: 'idle' | 'saving' | 'saved' } | { kind: 'failed'; message: string };
-
 interface EditorProps extends NoteProps {
   onRename: () => void;
   text: string;
@@ -652,172 +672,30 @@ interface EditorProps extends NoteProps {
  * meanwhile, saving stops and says so; nothing is overwritten, and the text that wasn't saved
  * is never dropped without a word: Done stays put, and leaving hands it to `onUnsaved`.
  */
-function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, texts, onOpenLink, onSaved, onHeadingSettled, onExternalNoteUpdated, onDone, onUnsaved, linkTargets, onRename, onOpenSynthesis, synthesisActive, editorRef }: EditorProps) {
-  // Decided once: saves keep the note's line ending, so it can't change under the editor.
-  const [separator] = useState(() => lineEnding(text));
-  const [state, setState] = useState<SaveState>({ kind: 'idle' });
-  const saved = useRef(text);
-  const latest = useRef(text);
-  const reader = useRef<(() => string) | undefined>(undefined);
-  const dirty = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const running = useRef<Promise<void> | undefined>(undefined);
-  const draining = useRef(false);
-  const failure = useRef<string | undefined>(undefined);
-  const mounted = useRef(true);
-  const initialHeadings = useRef<readonly NoteHeading[]>(extractHeadings(text));
-  const report = useRef({ onSaved, onUnsaved, onHeadingSettled });
-  useEffect(() => {
-    report.current = { onSaved, onUnsaved, onHeadingSettled };
-  }, [onSaved, onUnsaved, onHeadingSettled]);
-  useEffect(() => {
-    // Set here too: StrictMode runs this cleanup once before the editor is really gone.
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, texts, onOpenLink, onSaved, onHeadingSettled, onExternalNoteUpdated, onDone, onUnsaved, linkTargets, onRename, onOpenSynthesis, synthesisActive, editorRef, pendingHandoff, onConsumeHandoff }: EditorProps) {
+  const session = useNoteEditorSession({
+    role: 'main',
+    path,
+    vaultRoot,
+    text,
+    handoff: pendingHandoff,
+    onConsumeHandoff,
+    onSaved,
+    onUnsaved,
+    onHeadingSettled,
+  });
+  const { initialText, separator, state, setView, markDirty, save, settleHeadings, syncSiblingsBeforeEdit, hasFailure } = session;
 
-  const materialize = useCallback(() => {
-    if (dirty.current && reader.current) {
-      latest.current = reader.current();
-      dirty.current = false;
-    }
-    return latest.current;
-  }, []);
-
-  // Idle timer writes at most one snapshot, then re-arms if typing happened during I/O.
-  // Explicit flushes (Cmd+S, Done, unmount, app close) pass `drainAll = true` and drain until clean.
-  const save = useCallback((drainAll = false): Promise<void> => {
-    clearTimeout(timer.current);
-    timer.current = undefined;
-    if (drainAll) {
-      draining.current = true;
-      // Materialize synchronously before any unmount destroys the CodeMirror view.
-      materialize();
-    }
-    if (running.current) return running.current;
-    const execute = async () => {
-      try {
-        while (failure.current === undefined) {
-          const next = materialize();
-          if (next === saved.current) break;
-          if (mounted.current) setState({ kind: 'saving' });
-          try {
-            await serializeByPath(vaultRoot, path, () => writeNote(path, next, saved.current, vaultRoot));
-            saved.current = next;
-            report.current.onSaved(next);
-            if (mounted.current && !dirty.current && latest.current === next) setState({ kind: 'saved' });
-          } catch (err) {
-            failure.current = String(err);
-            if (mounted.current) setState({ kind: 'failed', message: failure.current });
-            break;
-          }
-          if (!draining.current) break;
-        }
-        const current = materialize();
-        if (failure.current !== undefined && !mounted.current && current !== saved.current) {
-          report.current.onUnsaved(current, failure.current);
-        }
-      } finally {
-        const shouldRearm = !draining.current && failure.current === undefined && (dirty.current || latest.current !== saved.current);
-        draining.current = false;
-        running.current = undefined;
-        if (shouldRearm && mounted.current) {
-          clearTimeout(timer.current);
-          timer.current = setTimeout(() => { void save(false); }, 600);
-        }
-      }
-    };
-    const active = execute();
-    running.current = active;
-    return active;
-  }, [materialize, path, vaultRoot]);
-  const unsaved = useCallback(() => (failure.current === undefined ? undefined : path), [path]);
-
-  // Register this editor path across tabs so background/agent writes never clobber a draft.
-  const draftHandle = useRef<ReturnType<typeof registerNoteDraft> | undefined>(undefined);
-  useEffect(() => {
-    const handle = registerNoteDraft(path, 'editing');
-    draftHandle.current = handle;
-    return () => {
-      handle.release();
-      if (draftHandle.current === handle) draftHandle.current = undefined;
-    };
-  }, [path]);
-  useEffect(() => {
-    const nextState = state.kind === 'failed' ? 'unsaved' : state.kind === 'saving' ? 'saving' : dirty.current || latest.current !== saved.current ? 'dirty' : 'editing';
-    draftHandle.current?.update(nextState);
-  }, [state.kind]);
-  const settleHeadings = useCallback((): Promise<void> => {
-    if (failure.current !== undefined) return Promise.resolve();
-    const before = initialHeadings.current;
-    const after = extractHeadings(saved.current);
-    initialHeadings.current = after;
-    const result = report.current.onHeadingSettled?.(path, before, after);
-    return result ? Promise.resolve(result) : Promise.resolve();
-  }, [path]);
-
-  // Leaving the note saves what is left, or hands it on if it can't be saved.
-  // Tracked, so a quit right after leaving waits for this save too.
-  useEffect(() => () => {
-    clearTimeout(timer.current);
-    void trackSave(save(true).then(() => settleHeadings()).then(() => unsaved()), 'note', path);
-  }, [path, save, settleHeadings, unsaved]);
-  // So does closing the window or quitting, which never unmounts the editor.
-  useEffect(() => flushBeforeClose(() => save(true).then(() => settleHeadings()).then(() => unsaved())), [save, settleHeadings, unsaved]);
-
-  const markDirty = useCallback((read: () => string) => {
-    draftHandle.current?.update('dirty');
-    reader.current = read;
-    dirty.current = true;
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => { void save(false); }, 600);
-  }, [save]);
   // Done closes the editor only once everything typed is in the note.
   const done = () =>
     void save(true).then(async () => {
-      if (failure.current === undefined) {
+      if (!hasFailure()) {
         await settleHeadings();
         onDone();
       }
     });
 
   const [blockNotice, setBlockNotice] = useState<string>();
-  const cmViewRef = useRef<EditorView | null>(null);
-  const saveForRegistry = useRef(save);
-  useEffect(() => { saveForRegistry.current = save; }, [save]);
-
-  useEffect(() => {
-    if (!separator) return;
-    return registerLiveEditor({
-      root: vaultRoot,
-      path,
-      isSlice: false,
-      getSnapshot: () => {
-        const view = cmViewRef.current;
-        if (!view) return latest.current;
-        const text = view.state.doc.toString();
-        return separator === '\n' ? text : text.replaceAll('\n', separator);
-      },
-      isDirty: () => dirty.current || latest.current !== saved.current,
-      isBusyOrFailed: () => failure.current !== undefined || state.kind === 'saving',
-      applyRawInsert: (rawFrom, rawTo, insert) => {
-        const view = cmViewRef.current;
-        if (!view) return false;
-        const cmDoc = view.state.doc.toString();
-        const rawDoc = separator === '\n' ? cmDoc : cmDoc.replaceAll('\n', separator);
-        const cmFrom = rawOffsetToCmOffset(rawDoc, rawFrom, separator);
-        const cmTo = rawOffsetToCmOffset(rawDoc, rawTo, separator);
-        view.dispatch({ changes: { from: cmFrom, to: cmTo, insert }, userEvent: 'input.blockid' });
-        return true;
-      },
-      flushSave: async () => {
-        await saveForRegistry.current(true);
-        return failure.current === undefined;
-      },
-    });
-  }, [vaultRoot, path, separator, state.kind]);
 
   const { headingsFor, resolvePreviewLink, resolvePreviewAsset } = useMemo(
     () => createNoteLinkAdapters({ path, vaultRoot, files, headings, texts }),
@@ -846,16 +724,23 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
   const folder = noteFolder(path);
   const label = { idle: '', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];
   return (
-    <article className="note is-editing" data-editing-mode={editingMode} data-testid="note-editor" data-path={path} onKeyDownCapture={(event) => {
-      if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.nativeEvent.isComposing) return;
-      if (event.code === 'KeyS' || event.key.toLowerCase() === 's') {
-        event.preventDefault(); event.stopPropagation();
-        if (!event.repeat) void save(true);
-      } else if (event.code === 'KeyE' || event.key.toLowerCase() === 'e' || event.key === 'Enter') {
-        event.preventDefault(); event.stopPropagation();
-        if (!event.repeat) done();
-      }
-    }}>
+    <article
+      className="note is-editing"
+      data-editing-mode={editingMode}
+      data-testid="note-editor"
+      data-path={path}
+      onFocusCapture={() => { void syncSiblingsBeforeEdit(); }}
+      onKeyDownCapture={(event) => {
+        if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.nativeEvent.isComposing) return;
+        if (event.code === 'KeyS' || event.key.toLowerCase() === 's') {
+          event.preventDefault(); event.stopPropagation();
+          if (!event.repeat) void save(true);
+        } else if (event.code === 'KeyE' || event.key.toLowerCase() === 'e' || event.key === 'Enter') {
+          event.preventDefault(); event.stopPropagation();
+          if (!event.repeat) done();
+        }
+      }}
+    >
       <header className="note-header">
         {folder && <p className="eyebrow">{folder}</p>}
         <div className="title-row">
@@ -879,8 +764,8 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
         </p>
       )}
       {separator ? (
-        <Editor editorRef={editorRef} onViewReady={(view) => { cmViewRef.current = view; }} formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
-          initial={text} searchLocation={searchLocation} scrollToHeading={scrollToHeading} lineSeparator={separator} onDirty={markDirty}
+        <Editor path={path} editorRef={editorRef} onViewReady={setView} formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
+          initial={initialText} searchLocation={searchLocation} scrollToHeading={scrollToHeading} lineSeparator={separator} onDirty={markDirty}
           linkTargets={linkTargets} headingsFor={headingsFor} blockSource={blockSource} resolvePreviewLink={resolvePreviewLink} resolvePreviewAsset={resolvePreviewAsset} previewRevision={texts ?? headings} />
       ) : (
         <p className="note-warning" data-testid="mixed-line-endings">

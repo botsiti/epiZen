@@ -95,6 +95,39 @@ export async function whenSaved(): Promise<void> {
   await Promise.allSettled([...inflight.keys(), ...pathQueues.values()]);
 }
 
+/**
+ * Resolves once queued and in-flight saves targeting `(root, path)` have settled, without waiting
+ * on unrelated files. When `root` is omitted, matches any vault root for `path`.
+ */
+export async function whenPathSaved(root: string | undefined, path: string): Promise<void> {
+  const norm = path.normalize('NFC').toLowerCase();
+  const seen = new Set<Promise<unknown>>();
+  for (;;) {
+    const pending: Promise<unknown>[] = [];
+    for (const [key, promise] of pathQueues) {
+      if (seen.has(promise)) continue;
+      const sep = key.indexOf('\0');
+      if (sep < 0) continue;
+      const keyRoot = key.slice(0, sep);
+      const keyPath = key.slice(sep + 1);
+      if (root !== undefined && keyRoot !== root) continue;
+      if (keyPath.normalize('NFC').toLowerCase() === norm) {
+        seen.add(promise);
+        pending.push(promise);
+      }
+    }
+    for (const [save, inflightPath] of inflightPaths) {
+      if (seen.has(save)) continue;
+      if (inflightPath.normalize('NFC').toLowerCase() === norm) {
+        seen.add(save);
+        pending.push(save);
+      }
+    }
+    if (!pending.length) return;
+    await Promise.allSettled(pending);
+  }
+}
+
 /** Resolves once per-path serialized note writes currently queued (for `root` or all) have settled. */
 export async function whenPathQueuesIdle(root?: string): Promise<void> {
   if (root === undefined) {

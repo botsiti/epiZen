@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { flushAll, flushBeforeClose, trackSave, whenSaved } from './saving';
+import { flushAll, flushBeforeClose, trackSave, whenPathSaved, whenSaved } from './saving';
 
 describe('flushAll', () => {
   it('waits for every registered save and lists the notes that could not be saved', async () => {
@@ -162,5 +162,59 @@ describe('root-scoped vault operation gate', () => {
     expect(isAlreadyExistsError({ code: 'Exists' })).toBe(true);
     expect(isAlreadyExistsError(new Error('a file with this name already exists: Daily/2026.md'))).toBe(true);
     expect(isAlreadyExistsError(new Error('disk full'))).toBe(false);
+  });
+});
+
+describe('whenPathSaved', () => {
+  it('waits only for the target (root, path) queue and matching inflight path saves, ignoring unrelated paths', async () => {
+    let releaseOtherQueue!: () => void;
+    let releaseOtherInflight!: (path: string | undefined) => void;
+    let releaseTargetQueue1!: () => void;
+    let releaseTargetQueue2!: () => void;
+    let releaseTargetInflight!: (path: string | undefined) => void;
+
+    const otherQueueGate = new Promise<void>((resolve) => { releaseOtherQueue = resolve; });
+    const targetQueue1Gate = new Promise<void>((resolve) => { releaseTargetQueue1 = resolve; });
+    const targetQueue2Gate = new Promise<void>((resolve) => { releaseTargetQueue2 = resolve; });
+
+    const otherQueue = serializeByPath('/vault-a', 'Other.md', () => otherQueueGate);
+    const otherRootQueue = serializeByPath('/vault-b', 'Target.md', () => new Promise<void>(() => undefined));
+    void trackSave(new Promise((resolve) => { releaseOtherInflight = resolve; }), 'note', 'Elsewhere.md');
+
+    const targetQueue1 = serializeByPath('/vault-a', 'Target.md', () => targetQueue1Gate);
+    const targetInflight = trackSave(
+      new Promise((resolve) => { releaseTargetInflight = resolve; }),
+      'note',
+      'Target.md',
+    );
+
+    let done = false;
+    const waiting = whenPathSaved('/vault-a', 'Target.md').then(() => { done = true; });
+    await Promise.resolve();
+    expect(done).toBe(false);
+
+    // Chain a second write on Target.md while the first is still running.
+    const targetQueue2 = serializeByPath('/vault-a', 'Target.md', () => targetQueue2Gate);
+
+    releaseTargetQueue1();
+    await targetQueue1;
+    await Promise.resolve();
+    expect(done).toBe(false);
+
+    releaseTargetInflight(undefined);
+    await targetInflight;
+    await Promise.resolve();
+    expect(done).toBe(false);
+
+    releaseTargetQueue2();
+    await targetQueue2;
+    await waiting;
+    // Resolved without waiting on Other.md, Elsewhere.md, or /vault-b's Target.md!
+    expect(done).toBe(true);
+
+    releaseOtherQueue();
+    releaseOtherInflight(undefined);
+    await otherQueue;
+    void otherRootQueue;
   });
 });

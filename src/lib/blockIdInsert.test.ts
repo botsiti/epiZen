@@ -105,6 +105,7 @@ describe('assignOrReuseBlockId ownership and CAS concurrency protocol', () => {
     const unregister = registerLiveEditor({
       root: '/v',
       path: 'ADHD.md',
+      role: 'main',
       isSlice: false,
       getSnapshot: () => liveDoc,
       isDirty: () => dirty,
