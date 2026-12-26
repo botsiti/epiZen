@@ -35,6 +35,7 @@
   --surface-elevated: color-mix(in srgb, var(--palette-surface) 88%, var(--text) 12%);
   --surface-recessed: color-mix(in srgb, var(--palette-sidebar) 72%, var(--palette-bg));
   --surface-floating: color-mix(in srgb, var(--palette-surface) 92%, var(--text) 8%);
+  --surface-floating-opaque: color-mix(in srgb, var(--palette-surface) 94%, var(--text) 6%);
   --surface-interactive: rgb(var(--scheme-tint) / 4.5%);
   --surface-interactive-hover: rgb(var(--scheme-tint) / 8%);
   --surface-interactive-active: rgb(var(--scheme-tint) / 12%);

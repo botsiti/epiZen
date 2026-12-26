@@ -398,6 +398,7 @@ function TreeItems({ nodes, depth, selected, isOpen, toggle, onOpenNote, onNoteM
             onDragStart={(event) => drag.start(event, node.path)}
             data-testid="tree-note"
             data-path={node.path}
+            data-hover-note={/\.md$/i.test(node.path) ? node.path : undefined}
           >
             <span className="tree-label">{node.name}</span>
           </button>
@@ -536,6 +537,7 @@ function VirtualTreeItems({ rows, window, selected, toggle, onOpenNote, onNoteMe
                 onDragStart={(event) => drag.start(event, row.path)}
                 data-testid="tree-note"
                 data-path={row.path}
+                data-hover-note={/\.md$/i.test(row.path) ? row.path : undefined}
               >
                 <span className="tree-label">{row.node.name}</span>
               </button>

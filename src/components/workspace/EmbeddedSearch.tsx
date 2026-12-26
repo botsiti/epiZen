@@ -25,7 +25,7 @@ function QueryResults({ vault, query, onOpen }: Props) {
   const [limit, setLimit] = useState(50);
   return <>
     {result.error ? <p role="status">{result.error}</p> : <>
-      <ul>{result.matches.slice(0, limit).map(({ path }) => <li key={path}><a href="#" className="wikilink" {...openClicks((newTab) => onOpen(path, newTab))}>{path}</a></li>)}</ul>
+      <ul>{result.matches.slice(0, limit).map(({ path }) => <li key={path}><a href="#" className="wikilink" data-wikilink={'/' + path} {...openClicks((newTab) => onOpen(path, newTab))}>{path}</a></li>)}</ul>
       {result.matches.length > limit && <button type="button" onClick={() => setLimit(limit + 50)}>Show more files</button>}
       {result.busy ? <p role="status">Searching…</p> : !result.matches.length && <p>No matching files.</p>}
     </>}

@@ -202,7 +202,7 @@ export const NoteMarkdown = memo(function NoteMarkdown({ path, body, vaultRoot, 
       target.classList.remove('is-heading-target');
     };
   }, [scrollToHeading, body]);
-  return <Context.Provider value={ctx}><div ref={containerRef} className="note-body">{rendered}</div></Context.Provider>;
+  return <Context.Provider value={ctx}><div ref={containerRef} className="note-body" data-from-path={path}>{rendered}</div></Context.Provider>;
 });
 function EmbedLink({ target, found, onOpen }: { target: string; found: boolean; onOpen: (newTab: boolean) => void }): ReactNode {
   return <a href="#" className={found ? 'wikilink' : 'wikilink is-missing'} data-wikilink={target} {...openClicks(onOpen)}>{target}</a>;

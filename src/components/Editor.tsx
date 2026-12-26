@@ -272,10 +272,11 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
   // Built once per mount: the parent remounts the editor (with `key`) to show another note.
   const setup = useRef({ initial, lineSeparator, extensions, empty, documentMode, passive, autoFocus, path });
   useEffect(() => {
-    const { initial: doc, lineSeparator: separator, extensions: extra = [], empty: hint, documentMode: docMode, passive: isPassive, autoFocus: shouldAutoFocus } = setup.current;
+    const { initial: doc, lineSeparator: separator, extensions: extra = [], empty: hint, documentMode: docMode, passive: isPassive, autoFocus: shouldAutoFocus, path: initialPath } = setup.current;
     livePlugin.current = createLivePreview({
       resolveLink: (destination, docText) => previewLinkResolver.current?.(destination, docText),
       resolveAsset: (target) => previewAssetResolver.current?.(target),
+      fromPath: initialPath,
       documentMode: docMode,
       passive: isPassive,
       onOpenLink: (target) => openWiki.current?.(target),

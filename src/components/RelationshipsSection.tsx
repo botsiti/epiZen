@@ -237,6 +237,8 @@ export const RelationshipsSection = memo(function RelationshipsSection({
                       type="button"
                       className="relationship-chip-link"
                       title={item.path ?? item.rawTarget}
+                      data-wikilink={item.path ? '/' + item.path + (item.heading ? '#' + item.heading : '') : item.rawTarget}
+                      data-from-path={notePath}
                       {...openClicks((newTab) => onOpen(item.rawTarget, notePath, newTab))}
                     >
                       <span>{item.title}</span>
@@ -278,6 +280,8 @@ export const RelationshipsSection = memo(function RelationshipsSection({
                       type="button"
                       className="relationship-chip-link"
                       title={item.path ?? item.rawTarget}
+                      data-wikilink={item.path ? '/' + item.path : item.rawTarget}
+                      data-from-path={notePath}
                       {...openClicks((newTab) => onOpen(item.path ?? item.rawTarget, notePath, newTab))}
                     >
                       <span>{item.title}</span>

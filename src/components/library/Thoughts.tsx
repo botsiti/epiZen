@@ -114,7 +114,7 @@ export function Thoughts({
   );
 
   return (
-    <section className="card glass rise media-text media-thoughts" style={order(2)} data-testid="media-text">
+    <section className="card glass rise media-text media-thoughts" style={order(2)} data-testid="media-text" data-from-path={path}>
       {editing && separator ? (
         <ThoughtsEditor
           path={path}

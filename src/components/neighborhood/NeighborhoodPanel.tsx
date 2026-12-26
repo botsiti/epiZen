@@ -283,6 +283,7 @@ export const NeighborhoodPanel = memo(function NeighborhoodPanel({
                         type="button"
                         className="neighborhood-item-btn"
                         title={item.path ?? item.rawTarget}
+                        data-wikilink={!item.missing && item.path ? '/' + item.path + (item.heading ? '#' + item.heading : '') : undefined}
                         onMouseEnter={() => { if (flatIndex >= 0) setFocusedIndex(flatIndex); }}
                         onClick={(event) => {
                           if (flatIndex >= 0) setFocusedIndex(flatIndex);

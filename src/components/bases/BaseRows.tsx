@@ -17,7 +17,7 @@ export function BaseRows({ rows, path, summaryRows = rows, view, sort, onSort, o
   const open = (target: string, from: string) => openClicks((newTab) => onOpen(target, from, newTab));
   const cell = (row: BaseRow, property: string): ReactNode => {
     try {
-      if (['file.name', 'file.path', 'file.file'].includes(property)) return <a href="#" className="wikilink" title={row.path} {...open(row.path, path)}>{property === 'file.path' ? row.path : noteTitle(row.path)}</a>;
+      if (['file.name', 'file.path', 'file.file'].includes(property)) return <a href="#" className="wikilink" title={row.path} data-wikilink={'/' + row.path} data-from-path={path} {...open(row.path, path)}>{property === 'file.path' ? row.path : noteTitle(row.path)}</a>;
       return <BaseCell value={view.value(row, property)} from={row.path} onOpen={onOpen} />;
     } catch (error) { return <span className="base-value-error" title={String(error)}>Formula error</span>; }
   };
@@ -29,7 +29,7 @@ export function BaseRows({ rows, path, summaryRows = rows, view, sort, onSort, o
   };
   if (view.type === 'cards') return <div className="base-card-grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${view.cardSize}px), 1fr))` }}>{rows.map((row) => <article className="base-card" key={row.path} data-path={row.path}>
     {view.image && <Cover row={row} view={view} />}
-    <div className="base-card-content">{view.columns.map((column, index) => <div className={index ? 'base-card-property' : 'base-card-title'} key={column.property}>{index > 0 && <span>{column.label}</span>}{cell(row, column.property)}</div>)}{!view.columns.length && <a href="#" {...open(row.path, row.path)}>{noteTitle(row.path)}</a>}</div>
+    <div className="base-card-content">{view.columns.map((column, index) => <div className={index ? 'base-card-property' : 'base-card-title'} key={column.property}>{index > 0 && <span>{column.label}</span>}{cell(row, column.property)}</div>)}{!view.columns.length && <a href="#" data-wikilink={'/' + row.path} data-from-path={row.path} {...open(row.path, row.path)}>{noteTitle(row.path)}</a>}</div>
   </article>)}</div>;
   if (view.type === 'list') return <ol className={`base-list base-list-${view.listMarker}`}>{rows.map((row) => <li key={row.path} data-path={row.path}>{view.columns.map((column, index) => <span className={view.indent && index > 0 ? 'base-list-detail' : undefined} key={column.property}>{index > 0 && !view.indent && <span className="base-list-separator">{view.listSeparator}</span>}{cell(row, column.property)}</span>)}</li>)}</ol>;
   const suggestions = editing ? [...new Set(summaryRows.flatMap((row) => {
@@ -73,7 +73,7 @@ function Cover({ row, view }: { row: BaseRow; view: BaseView }) {
 export function BaseCell({ value, from, onOpen }: { value: Value; from: string; onOpen: Open }): ReactNode {
   if (value === null || value === '' || Array.isArray(value) && !value.length) return <span className="base-empty">—</span>;
   if (Array.isArray(value)) return <span className="base-values">{value.map((item, index) => <span key={index}><BaseCell value={item} from={from} onOpen={onOpen} /></span>)}</span>;
-  if (kind(value, 'link') || kind(value, 'file')) { const path = textValue(ownValue(value, 'path')); return <a href="#" className="wikilink" {...openClicks((newTab) => onOpen(path, from, newTab))}>{textValue(ownValue(value, 'label')) || noteTitle(path)}</a>; }
+  if (kind(value, 'link') || kind(value, 'file')) { const path = textValue(ownValue(value, 'path')); return <a href="#" className="wikilink" data-wikilink={path} data-from-path={from} {...openClicks((newTab) => onOpen(path, from, newTab))}>{textValue(ownValue(value, 'label')) || noteTitle(path)}</a>; }
   if (kind(value, 'date')) { const iso = textValue(ownValue(value, 'iso')); return <time className="base-date" dateTime={iso} title={iso}>{iso.slice(0, 10)}</time>; }
   if (typeof value === 'boolean') return <span aria-label={value ? 'Checked' : 'Unchecked'}>{value ? '☑' : '☐'}</span>;
   if (typeof value === 'number') return Number(value.toFixed(4)).toLocaleString('en-US', { maximumFractionDigits: 4, useGrouping: false });
@@ -83,5 +83,5 @@ export function BaseCell({ value, from, onOpen }: { value: Value; from: string; 
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return <time className="base-date" dateTime={text}>{text}</time>;
   const links = findWikilinks(text); if (!links.length) return text;
   const parts: ReactNode[] = []; let last = 0;
-  for (const link of links) { parts.push(text.slice(last, link.index), <a href="#" key={link.index} className="wikilink" {...openClicks((newTab) => onOpen(link.target, from, newTab))}>{link.alias ?? link.target}</a>); last = link.index + link.length; } parts.push(text.slice(last)); return parts;
+  for (const link of links) { parts.push(text.slice(last, link.index), <a href="#" key={link.index} className="wikilink" data-wikilink={link.rawDestination ?? link.target} data-from-path={from} {...openClicks((newTab) => onOpen(link.target, from, newTab))}>{link.alias ?? link.target}</a>); last = link.index + link.length; } parts.push(text.slice(last)); return parts;
 }
