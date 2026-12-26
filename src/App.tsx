@@ -303,7 +303,8 @@ export function App() {
   const [fileMeta, setFileMeta] = useState<ReadonlyMap<string, FileMeta>>(() => new Map());
   const [navMetaSeed, setNavMetaSeed] = useState<ReadonlyMap<string, NoteNavMeta>>(() => new Map());
   const [windowWidth, setWindowWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1280));
-  const [liveLeftWidth, setLiveLeftWidth] = useState<number>();
+  const appShellRef = useRef<HTMLDivElement>(null);
+  const pendingNavCacheVaultRef = useRef<string | undefined>(undefined);
   const pendingNavCacheUpsertsRef = useRef<Map<string, NoteNavMeta>>(new Map());
   const pendingNavCacheRemovedRef = useRef<Set<string>>(new Set());
   const navCacheTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -344,6 +345,10 @@ export function App() {
   const fileOperation = useRef(false);
   const [fileBusy, setFileBusy] = useState(false);
   const [settings, setSettings] = useState<Settings>({});
+  const settingsRef = useRef<Settings>(settings);
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
   // A palette change must not rehydrate the vault, its plugins or a running timer.
   const [appearance, setAppearance] = useState(() => appearanceSettings(undefined));
   const wallpaperLibrary = useWallpapers(status?.state === 'open', (id) => setAppearance((current) =>
@@ -676,22 +681,59 @@ export function App() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  const scheduleNavCacheFlush = useCallback((root: string) => {
-    if (navCacheTimerRef.current !== null) clearTimeout(navCacheTimerRef.current);
-    navCacheTimerRef.current = setTimeout(() => {
+  const flushPendingNavCache = useCallback((expectedRoot?: string) => {
+    if (navCacheTimerRef.current !== null) {
+      clearTimeout(navCacheTimerRef.current);
       navCacheTimerRef.current = null;
-      const upserts = [...pendingNavCacheUpsertsRef.current.values()];
-      const removed = [...pendingNavCacheRemovedRef.current];
-      pendingNavCacheUpsertsRef.current.clear();
-      pendingNavCacheRemovedRef.current.clear();
-      if (!upserts.length && !removed.length) return;
-      void updateNavIndexEntries(root, upserts, removed).catch(() => undefined);
-    }, 1_200);
+    }
+    const targetRoot = pendingNavCacheVaultRef.current ?? expectedRoot;
+    const upserts = [...pendingNavCacheUpsertsRef.current.values()];
+    const removed = [...pendingNavCacheRemovedRef.current];
+    pendingNavCacheUpsertsRef.current.clear();
+    pendingNavCacheRemovedRef.current.clear();
+    pendingNavCacheVaultRef.current = undefined;
+    if (targetRoot && (!expectedRoot || targetRoot === expectedRoot) && (upserts.length || removed.length)) {
+      void updateNavIndexEntries(targetRoot, upserts, removed).catch(() => undefined);
+    }
   }, []);
 
-  useEffect(() => () => {
+  const scheduleNavCacheFlush = useCallback((root: string) => {
+    if (pendingNavCacheVaultRef.current && pendingNavCacheVaultRef.current !== root) {
+      // Never allow stale buffered entries from a previous vault to flush into the newly active vault.
+      pendingNavCacheUpsertsRef.current.clear();
+      pendingNavCacheRemovedRef.current.clear();
+    }
+    pendingNavCacheVaultRef.current = root;
     if (navCacheTimerRef.current !== null) clearTimeout(navCacheTimerRef.current);
-  }, []);
+    navCacheTimerRef.current = setTimeout(() => {
+      flushPendingNavCache(root);
+    }, 1_200);
+  }, [flushPendingNavCache]);
+
+  const queueNavCacheChange = useCallback(
+    (root: string, upsert?: NoteNavMeta, removePath?: string) => {
+      if (pendingNavCacheVaultRef.current && pendingNavCacheVaultRef.current !== root) {
+        pendingNavCacheUpsertsRef.current.clear();
+        pendingNavCacheRemovedRef.current.clear();
+      }
+      pendingNavCacheVaultRef.current = root;
+      if (removePath) {
+        pendingNavCacheUpsertsRef.current.delete(removePath);
+        pendingNavCacheRemovedRef.current.add(removePath);
+      }
+      if (upsert) {
+        pendingNavCacheRemovedRef.current.delete(upsert.path);
+        pendingNavCacheUpsertsRef.current.set(upsert.path, upsert);
+      }
+      scheduleNavCacheFlush(root);
+    },
+    [scheduleNavCacheFlush],
+  );
+
+  // Flush & isolate pending nav cache deltas whenever the open vault changes or component unmounts.
+  useEffect(() => () => {
+    flushPendingNavCache(vault);
+  }, [flushPendingNavCache, vault]);
 
   const filesWithMeta = useMemo(() => applyFileMeta(files, fileMeta), [files, fileMeta]);
   const readNavMetaIndex = useMemo(() => createNavMetaIndex(), []);
@@ -703,22 +745,26 @@ export function App() {
   const saveNavPrefs = useCallback(
     (next: NavigatorPreferences) => {
       if (!vault) return;
-      const patch = navigatorPreferencesPatch(settings, vault, next);
+      const patch = navigatorPreferencesPatch(settingsRef.current, vault, next);
       setSettings((prev) => ({ ...prev, ...patch }));
       void updateSettings(patch).catch(() => undefined);
     },
-    [settings, vault],
+    [vault],
   );
   // Responsive fold: Dual-Pane folds to Single-Pane when `.main` would shrink below 520px
   // (<1040px without right sidebar, <1312px with right sidebar) without overwriting saved pref.
   const minDualWindowWidth = right.open ? 1312 : 1040;
   const effectiveSidebarMode: SidebarMode =
     navPrefs.mode === 'dual' && windowWidth < minDualWindowWidth ? 'single' : navPrefs.mode;
-  const activeLeftWidth = liveLeftWidth ?? sidebarWidthForMode(navPrefs, effectiveSidebarMode);
+  const activeLeftWidth = sidebarWidthForMode(navPrefs, effectiveSidebarMode);
+
+  // Keep imperative drag-preview CSS variable synchronized whenever mode/auto-fold/prefs change.
+  useEffect(() => {
+    appShellRef.current?.style.setProperty('--left-sidebar-width', `${activeLeftWidth}px`);
+  }, [activeLeftWidth]);
 
   const handleChangeSidebarMode = useCallback(
     (mode: SidebarMode) => {
-      setLiveLeftWidth(undefined);
       saveNavPrefs({ ...navPrefs, mode });
     },
     [navPrefs, saveNavPrefs],
@@ -740,16 +786,19 @@ export function App() {
     [effectiveSidebarMode, navPrefs, saveNavPrefs],
   );
 
+  // Zero React renders & zero IPC calls during drag: mutate CSS custom property directly on `.app`.
+  const handlePreviewSidebarWidth = useCallback((nextWidth: number) => {
+    appShellRef.current?.style.setProperty('--left-sidebar-width', `${nextWidth}px`);
+  }, []);
+
   const handleResizeSidebar = useCallback(
     (nextWidth: number) => {
-      setLiveLeftWidth(nextWidth);
       persistSidebarWidth(nextWidth);
     },
     [persistSidebarWidth],
   );
 
   const handleResetSidebarWidth = useCallback(() => {
-    setLiveLeftWidth(undefined);
     const fallback =
       effectiveSidebarMode === 'dual' ? LEFT_WIDTH_LIMITS.dual.default
         : effectiveSidebarMode === 'single' ? LEFT_WIDTH_LIMITS.single.default
@@ -759,7 +808,6 @@ export function App() {
 
   const handleNudgeSidebarWidth = useCallback(
     (deltaPx: number) => {
-      setLiveLeftWidth(undefined);
       persistSidebarWidth(sidebarWidthForMode(navPrefs, effectiveSidebarMode) + deltaPx);
     },
     [effectiveSidebarMode, navPrefs, persistSidebarWidth],
@@ -1018,11 +1066,9 @@ export function App() {
     setTexts((prev) => upsertTextMap(prev, path, text));
     setFileMeta((prev) => upsertMetaMap(prev, path, { modified, size }));
     if (vault && /\.md$/i.test(path)) {
-      pendingNavCacheRemovedRef.current.delete(path);
-      pendingNavCacheUpsertsRef.current.set(path, extractNoteNavMeta(path, text, { modified, size }));
-      scheduleNavCacheFlush(vault);
+      queueNavCacheChange(vault, extractNoteNavMeta(path, text, { modified, size }));
     }
-  }, [scheduleNavCacheFlush, vault]);
+  }, [queueNavCacheChange, vault]);
   const indexSavedNote = useCallback((path: string, text: string) => {
     upsertVaultFile({ path, kind: 'note' }, text);
   }, [upsertVaultFile]);
@@ -1154,6 +1200,7 @@ export function App() {
           const unsaved = await flushAll();
           if (unsaved.length) throw new Error('Save or recover your unsaved changes before switching vaults.');
           await whenPathQueuesIdle();
+          flushPendingNavCache(vault);
           let changed: boolean;
           if (relocating) changed = await relocateVault(operation.root, operation.kind === 'rename' ? operation.name : undefined);
           else if (operation.kind === 'recent') changed = (await openRecentVault(operation.root)).state === 'open';
@@ -1186,7 +1233,7 @@ export function App() {
     } finally {
       fileOperation.current = false;
     }
-  }, [vault, ws.tabs, reset, resetExplorer, closeAllHoverPopovers]);
+  }, [flushPendingNavCache, vault, ws.tabs, reset, resetExplorer, closeAllHoverPopovers]);
 
   // Add in the library already emitted an incremental file/cover delta via `onDelta`; just open it.
   const mediaCreated = useCallback(
@@ -1808,9 +1855,7 @@ export function App() {
         removeVaultFile(path);
         const cleanedNav = removeNavigatorNotePath(navPrefs, path);
         if (cleanedNav !== navPrefs) saveNavPrefs(cleanedNav);
-        pendingNavCacheUpsertsRef.current.delete(path);
-        pendingNavCacheRemovedRef.current.add(path);
-        scheduleNavCacheFlush(vault);
+        queueNavCacheChange(vault, undefined, path);
         return;
       }
       const folder = action === 'move' ? name : noteFolder(path);
@@ -1879,13 +1924,11 @@ export function App() {
       const relocatedNav = relocateNavigatorNotePath(navPrefs, path, destination);
       if (relocatedNav !== navPrefs) saveNavPrefs(relocatedNav);
       const renamedFinalText = linkEdits.find((edit) => edit.path === path)?.text ?? source.text;
-      pendingNavCacheUpsertsRef.current.delete(path);
-      pendingNavCacheRemovedRef.current.add(path);
-      pendingNavCacheUpsertsRef.current.set(
-        destination,
+      queueNavCacheChange(
+        vault,
         extractNoteNavMeta(destination, renamedFinalText, { modified: Date.now(), size: new TextEncoder().encode(renamedFinalText).length }),
+        path,
       );
-      scheduleNavCacheFlush(vault);
       // Editors were flushed above. Reload their rewritten links before accepting new edits.
       setNoteVersion((version) => version + 1);
       if (action === 'move') revealExplorerFolder(folder);
@@ -1896,7 +1939,7 @@ export function App() {
       try { flushSync(() => setFileBusy(false)); }
       finally { resumeTimerWrites(); }
     }
-  }, [vault, dailyNaming, locations, timer, catalog, update, go, refresh, removeVaultFile, upsertVaultFile, revealExplorerFolder, closeAllHoverPopovers, navPrefs, saveNavPrefs, scheduleNavCacheFlush]);
+  }, [vault, dailyNaming, locations, timer, catalog, update, go, refresh, removeVaultFile, upsertVaultFile, revealExplorerFolder, closeAllHoverPopovers, navPrefs, saveNavPrefs, queueNavCacheChange]);
   const moveFromExplorer = (path: string, folder: string) => {
     if (fileOperation.current) return;
     setFileActionError(undefined);
@@ -3455,7 +3498,7 @@ export function App() {
           />
         </Suspense>
       </ErrorBoundary>
-    ) : (<div className={['app', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
+    ) : (<div ref={appShellRef} className={['app', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
       style={{ '--left-sidebar-width': `${activeLeftWidth}px` } as CSSProperties}
       onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
@@ -3593,6 +3636,7 @@ export function App() {
           effectiveMode: effectiveSidebarMode,
           onChangePrefs: saveNavPrefs,
           onChangeMode: handleChangeSidebarMode,
+          onPreviewSidebarWidth: handlePreviewSidebarWidth,
           onResizeSidebar: handleResizeSidebar,
           onResetSidebarWidth: handleResetSidebarWidth,
           onNudgeSidebarWidth: handleNudgeSidebarWidth,

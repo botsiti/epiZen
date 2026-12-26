@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VaultFile } from '../../lib/api';
 import { formatDate, today } from '../../lib/dates';
@@ -484,6 +484,176 @@ describe('MobileShell', () => {
     } finally {
       Object.defineProperty(window, 'visualViewport', { configurable: true, value: originalVV });
     }
+  });
+
+  it('keeps draft open with inline Retry/Copy recovery when Back flush fails, then closes once Retry succeeds (P0-6)', async () => {
+    const { files, texts, resolvePeriodicPath } = buildFixture();
+    let shouldFail = true;
+    const onSaveNote = vi.fn().mockImplementation(() => (
+      shouldFail ? Promise.reject(new Error('Disk full')) : Promise.resolve()
+    ));
+
+    render(
+      <MobileShell
+        vaultName="Epizen Vault"
+        vaultRoot="/mobile/vault-p06"
+        isNativeMobile
+        files={files}
+        texts={texts}
+        habits={[]}
+        linkTargets={[]}
+        resolvePeriodicPath={resolvePeriodicPath}
+        onSavePeriodicNote={vi.fn()}
+        onSaveNote={onSaveNote}
+        onCreateNote={vi.fn()}
+        onOpenModuleView={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('mobile-tab-notes'));
+    fireEvent.click(screen.getByTestId('mobile-note-item-Welcome'));
+    fireEvent.click(screen.getByTestId('mobile-note-edit-btn'));
+
+    // Modify draft, then immediately tap Back while save fails
+    fireEvent.change(screen.getByTestId('mock-editor-input'), {
+      target: { value: '# Welcome\n\nUnsaved precious thought.' },
+    });
+    fireEvent.click(screen.getByTestId('mobile-note-back'));
+
+    // Detail view MUST remain open with inline error + Retry + Copy draft
+    const err = await screen.findByTestId('mobile-note-save-error');
+    expect(err).toHaveTextContent('Disk full');
+    expect(screen.getByTestId('mobile-note-detail')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-note-save-retry')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-note-save-copy')).toBeInTheDocument();
+
+    // Retry once disk succeeds -> error clears and Back cleanly exits to list
+    shouldFail = false;
+    fireEvent.click(screen.getByTestId('mobile-note-save-retry'));
+    await waitFor(() => expect(screen.queryByTestId('mobile-note-save-error')).toBeNull());
+    fireEvent.click(screen.getByTestId('mobile-note-back'));
+    await waitFor(() => expect(screen.queryByTestId('mobile-note-detail')).toBeNull());
+    expect(screen.getByTestId('mobile-notes-browser')).toBeInTheDocument();
+  });
+
+  it('prevents stale v1 reload across rapid Back -> Reopen and sends expected === v2 on follow-up edits (P0-6)', async () => {
+    const { files, texts, resolvePeriodicPath } = buildFixture();
+    let resolveFirstSave!: () => void;
+    let callIdx = 0;
+    const onSaveNote = vi.fn().mockImplementation(() => {
+      callIdx += 1;
+      if (callIdx === 1) {
+        return new Promise<void>((resolve) => {
+          resolveFirstSave = resolve;
+        });
+      }
+      return Promise.resolve();
+    });
+
+    render(
+      <MobileShell
+        vaultName="Epizen Vault"
+        vaultRoot="/mobile/vault-p06-reopen"
+        isNativeMobile
+        files={files}
+        texts={texts}
+        habits={[]}
+        linkTargets={[]}
+        resolvePeriodicPath={resolvePeriodicPath}
+        onSavePeriodicNote={vi.fn()}
+        onSaveNote={onSaveNote}
+        onCreateNote={vi.fn()}
+        onOpenModuleView={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('mobile-tab-notes'));
+    fireEvent.click(screen.getByTestId('mobile-note-item-Welcome'));
+    fireEvent.click(screen.getByTestId('mobile-note-edit-btn'));
+
+    // Edit v1 -> v2 and tap Back (starts deferred save and awaits it before closing)
+    fireEvent.change(screen.getByTestId('mock-editor-input'), {
+      target: { value: '# Welcome\n\nVersion 2' },
+    });
+    fireEvent.click(screen.getByTestId('mobile-note-back'));
+    await waitFor(() => expect(onSaveNote).toHaveBeenCalledTimes(1));
+    expect(onSaveNote).toHaveBeenLastCalledWith(
+      'Welcome.md',
+      '# Welcome\n\nVersion 2',
+      '# Welcome\n\nPlain Markdown notes.',
+    );
+
+    // Finish first save (notice parent `texts` Map still has stale v1!)
+    act(() => {
+      resolveFirstSave();
+    });
+    await waitFor(() => expect(screen.getByTestId('mobile-notes-browser')).toBeInTheDocument());
+
+    // Immediately reopen Welcome.md: must show Version 2 (NOT stale v1)
+    fireEvent.click(screen.getByTestId('mobile-note-item-Welcome'));
+    const input = screen.getByTestId<HTMLTextAreaElement>('mock-editor-input');
+    expect(input.value).toBe('# Welcome\n\nVersion 2');
+
+    // Follow-up edit v2 -> v3 must pass expected === Version 2
+    fireEvent.click(screen.getByTestId('mobile-note-edit-btn'));
+    fireEvent.change(input, { target: { value: '# Welcome\n\nVersion 3' } });
+    fireEvent.click(screen.getByTestId('mobile-note-edit-btn'));
+    await waitFor(() => expect(onSaveNote).toHaveBeenCalledTimes(2));
+    expect(onSaveNote).toHaveBeenLastCalledWith(
+      'Welcome.md',
+      '# Welcome\n\nVersion 3',
+      '# Welcome\n\nVersion 2',
+    );
+  });
+
+  it('guards mixed CRLF/LF notes read-only and virtualizes 400 mobile notes with zero gap drift (P0-6, P1-16)', async () => {
+    const baseMs = Date.UTC(2026, 11, 26, 12, 0, 0);
+    const files: VaultFile[] = [];
+    const texts = new Map<string, string>();
+    for (let i = 0; i < 400; i += 1) {
+      const path = `Bulk/Note-${String(i).padStart(3, '0')}.md`;
+      const ms = baseMs - i * 60_000;
+      files.push({ path, kind: 'note', created: ms, modified: ms, size: 40 });
+      texts.set(
+        path,
+        i === 0 ? 'Mixed\r\nline endings\nhere' : `# Note ${i}\n\nSummary body line for mobile card ${i}.`,
+      );
+    }
+    const resolvePeriodicPath = (_p: MobilePeriod, d: Date) => `Periodic/Daily/${formatDate(d, 'YYYY-MM-DD')}.md`;
+
+    render(
+      <MobileShell
+        vaultName="Bulk Mobile"
+        vaultRoot="/mobile/vault-bulk"
+        isNativeMobile
+        files={files}
+        texts={texts}
+        habits={[]}
+        linkTargets={[]}
+        resolvePeriodicPath={resolvePeriodicPath}
+        onSavePeriodicNote={vi.fn()}
+        onSaveNote={vi.fn()}
+        onCreateNote={vi.fn()}
+        onOpenModuleView={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('mobile-tab-notes'));
+    const list = screen.getByTestId('mobile-notes-browser').querySelector<HTMLDivElement>('.mobile-note-list')!;
+    // Scroll to the bottom of the 400-note virtualized list (fixed wrapper height matches prefix sums 1:1)
+    list.scrollTop = 46_000;
+    fireEvent.scroll(list);
+    expect(await screen.findByTestId('mobile-note-item-Note-399')).toBeInTheDocument();
+
+    // Filtering down to Note-000 clamps scrollTop back to 0 and shows Note-000 immediately
+    fireEvent.change(screen.getByTestId('mobile-notes-search'), { target: { value: 'Note-000' } });
+    const mixedItem = await screen.findByTestId('mobile-note-item-Note-000');
+    expect(list.scrollTop).toBe(0);
+
+    // Opening mixed-EOL note shows read-only notice and disables Edit button
+    fireEvent.click(mixedItem);
+    expect(screen.getByTestId('mobile-note-mixed-eol')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-note-edit-btn')).toBeDisabled();
   });
 });
 

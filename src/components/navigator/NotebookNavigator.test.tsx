@@ -1,12 +1,12 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { NoteNavMeta, VaultFile } from '../../lib/api';
 import { extractNoteNavMeta } from '../../lib/navigator/extractMeta';
 import { DEFAULT_NAVIGATOR_PREFERENCES } from '../../lib/navigator/preferences';
 import type { NavigatorPreferences, SidebarMode } from '../../lib/navigator/types';
 import { buildTree } from '../../lib/tree';
-import { Sidebar, type SidebarNavigatorProps } from '../Sidebar';
+import { Sidebar, type SidebarCommands, type SidebarNavigatorProps } from '../Sidebar';
 import { setVaultImageProtocolMode, setVaultImageScope } from '../useVaultImage';
 
 vi.mock('../../lib/api', async (importOriginal) => {
@@ -197,5 +197,239 @@ describe('NotebookNavigator 3-mode sidebar', () => {
     render(<Harness initialMode="dual" forcedEffectiveMode="single" />);
     expect(screen.getByTestId('notebook-navigator')).toHaveAttribute('data-navigator-mode', 'single');
     expect(screen.getByTestId('sidebar-mode-dual')).toHaveAttribute('title', expect.stringContaining('folded'));
+  });
+
+  it('clamps virtualizer scrollTop when list shrinks from 500 -> 0 -> 5 notes so topSpacer never strands blank space (P1-12)', async () => {
+    const baseMs = Date.UTC(2026, 11, 26, 14, 0, 0);
+    const files: VaultFile[] = [];
+    const navMeta = new Map<string, NoteNavMeta>();
+    for (let i = 0; i < 500; i += 1) {
+      const path = `Notes/Bulk-${String(i).padStart(3, '0')}.md`;
+      const ms = baseMs - i * 60_000;
+      const text = `---\ntags: [${i < 5 ? 'keep' : 'other'}]\n---\nBody ${i}\n`;
+      const file: VaultFile = { path, kind: 'note', created: ms, modified: ms, size: text.length };
+      files.push(file);
+      navMeta.set(path, extractNoteNavMeta(path, text, file));
+    }
+    const folders = ['Notes'];
+    const tree = buildTree(files, folders);
+
+    function BulkHarness() {
+      const [prefs, setPrefs] = useState<NavigatorPreferences>({
+        ...DEFAULT_NAVIGATOR_PREFERENCES,
+        mode: 'dual',
+      });
+      const noop = () => undefined;
+      return (
+        <Sidebar
+          vaultName="Bulk Vault"
+          tree={tree}
+          isFolderOpen={() => true}
+          onToggleFolder={noop}
+          onCollapseFolders={noop}
+          onOpenNote={noop}
+          onHome={noop}
+          onNewNote={noop}
+          onOpenFolder={noop}
+          onSettings={noop}
+          onGraph={noop}
+          onCalendar={noop}
+          onLibrary={noop}
+          onQuests={noop}
+          onStatistics={noop}
+          onNoteMenu={noop}
+          navigator={{
+            files,
+            folders,
+            navMeta,
+            recentFiles: [],
+            todayIso: '2026-12-26',
+            timeZone: 'UTC',
+            prefs,
+            effectiveMode: 'dual',
+            onChangePrefs: setPrefs,
+            onChangeMode: (mode) => setPrefs((p) => ({ ...p, mode })),
+            onResizeSidebar: noop,
+            onResetSidebarWidth: noop,
+            onNudgeSidebarWidth: noop,
+          }}
+        />
+      );
+    }
+
+    render(<BulkHarness />);
+    const scroller = screen.getByTestId<HTMLDivElement>('nav-list-pane');
+    scroller.scrollTop = 20_000;
+    fireEvent.scroll(scroller);
+    await act(async () => { await new Promise((r) => requestAnimationFrame(r)); });
+
+    // Filter down to 0 matches, then backspace/switch to 5 matches (#keep)
+    fireEvent.click(screen.getByTestId('nav-toggle-filter'));
+    const filterInput = screen.getByTestId('nav-filter-input');
+    fireEvent.change(filterInput, { target: { value: 'zzzz-no-match' } });
+    expect(screen.queryAllByTestId('nav-note-card')).toHaveLength(0);
+
+    fireEvent.change(filterInput, { target: { value: '#keep' } });
+    const cards = await screen.findAllByTestId('nav-note-card');
+    expect(cards).toHaveLength(5);
+    expect(cards[0]).toHaveAttribute('data-path', 'Notes/Bulk-000.md');
+    expect(scroller.scrollTop).toBe(0);
+    // No huge top spacer left stranded at the top of the list
+    expect(scroller.querySelector('[aria-hidden="true"][style*="height"]')).toBeNull();
+  });
+
+  it('previews sidebar resize without committing IPC per pointermove, commits once on pointerup, handles pointercancel and unmount cleanup (P1-14, P2-1)', () => {
+    const { files, folders, navMeta, tree } = buildFixture();
+    const onPreview = vi.fn();
+    const onResize = vi.fn();
+    const noop = () => undefined;
+
+    function ResizeHarness({ mode }: { mode: SidebarMode }) {
+      return (
+        <Sidebar
+          vaultName="Resize Vault"
+          tree={tree}
+          isFolderOpen={() => true}
+          onToggleFolder={noop}
+          onCollapseFolders={noop}
+          onOpenNote={noop}
+          onHome={noop}
+          onNewNote={noop}
+          onOpenFolder={noop}
+          onSettings={noop}
+          onGraph={noop}
+          onCalendar={noop}
+          onLibrary={noop}
+          onQuests={noop}
+          onStatistics={noop}
+          onNoteMenu={noop}
+          navigator={{
+            files,
+            folders,
+            navMeta,
+            recentFiles: [],
+            todayIso: '2026-12-26',
+            timeZone: 'UTC',
+            prefs: { ...DEFAULT_NAVIGATOR_PREFERENCES, mode },
+            effectiveMode: mode,
+            onChangePrefs: noop,
+            onChangeMode: noop,
+            onPreviewSidebarWidth: onPreview,
+            onResizeSidebar: onResize,
+            onResetSidebarWidth: noop,
+            onNudgeSidebarWidth: noop,
+          }}
+        />
+      );
+    }
+
+    // 1. Dual-Pane mode: 20 pointermoves -> 20 previews, 0 commits during drag, 1 commit on pointerup
+    const { unmount } = render(<ResizeHarness mode="dual" />);
+    const resizer = screen.getByTestId('sidebar-resizer');
+    fireEvent.pointerDown(resizer, { button: 0, clientX: 496 });
+    for (let i = 1; i <= 20; i += 1) {
+      fireEvent(window, new MouseEvent('pointermove', { clientX: 496 + i * 2 }));
+    }
+    expect(onPreview).toHaveBeenCalledTimes(20);
+    expect(onResize).not.toHaveBeenCalled();
+
+    fireEvent(window, new MouseEvent('pointerup', { clientX: 536 }));
+    expect(onResize).toHaveBeenCalledTimes(1);
+    expect(onResize).toHaveBeenLastCalledWith(536);
+
+    // 2. pointercancel restores start width via preview and never commits
+    onPreview.mockClear();
+    onResize.mockClear();
+    fireEvent.pointerDown(resizer, { button: 0, clientX: 496 });
+    fireEvent(window, new MouseEvent('pointermove', { clientX: 540 }));
+    fireEvent(window, new MouseEvent('pointercancel'));
+    expect(onResize).not.toHaveBeenCalled();
+    expect(onPreview).toHaveBeenLastCalledWith(496);
+
+    // 3. Unmounting mid-drag removes window listeners cleanly
+    onPreview.mockClear();
+    onResize.mockClear();
+    fireEvent.pointerDown(resizer, { button: 0, clientX: 496 });
+    unmount();
+    fireEvent(window, new MouseEvent('pointermove', { clientX: 560 }));
+    fireEvent(window, new MouseEvent('pointerup', { clientX: 560 }));
+    expect(onPreview).not.toHaveBeenCalled();
+    expect(onResize).not.toHaveBeenCalled();
+
+    // 4. Classic Tree mode follows the exact same zero-IPC-during-drag contract
+    render(<ResizeHarness mode="classic" />);
+    const classicResizer = screen.getByTestId('sidebar-resizer');
+    const classicStart = DEFAULT_NAVIGATOR_PREFERENCES.leftWidthClassic;
+    fireEvent.pointerDown(classicResizer, { button: 0, clientX: classicStart });
+    for (let i = 1; i <= 10; i += 1) {
+      fireEvent(window, new MouseEvent('pointermove', { clientX: classicStart + i * 4 }));
+    }
+    expect(onPreview).toHaveBeenCalledTimes(10);
+    expect(onResize).not.toHaveBeenCalled();
+    fireEvent(window, new MouseEvent('pointerup', { clientX: classicStart + 40 }));
+    expect(onResize).toHaveBeenCalledTimes(1);
+    expect(onResize).toHaveBeenLastCalledWith(classicStart + 40);
+  });
+
+  it('wires newFolder() command in Dual-Pane and Single-Pane navigator modes (P2-10)', async () => {
+    const { files, folders, navMeta, tree } = buildFixture();
+    const onCreateFolder = vi.fn().mockResolvedValue(undefined);
+
+    function FolderHarness({ initialMode }: { initialMode: SidebarMode }) {
+      const ref = useRef<SidebarCommands>(null);
+      const [prefs, setPrefs] = useState<NavigatorPreferences>({
+        ...DEFAULT_NAVIGATOR_PREFERENCES,
+        mode: initialMode,
+      });
+      const noop = () => undefined;
+      return (
+        <>
+          <button type="button" onClick={() => ref.current?.newFolder()}>Trigger New Folder</button>
+          <Sidebar
+            ref={ref}
+            vaultName="Folder Vault"
+            tree={tree}
+            isFolderOpen={() => true}
+            onToggleFolder={noop}
+            onCollapseFolders={noop}
+            onOpenNote={noop}
+            onHome={noop}
+            onNewNote={noop}
+            onCreateFolder={onCreateFolder}
+            onOpenFolder={noop}
+            onSettings={noop}
+            onGraph={noop}
+            onCalendar={noop}
+            onLibrary={noop}
+            onQuests={noop}
+            onStatistics={noop}
+            onNoteMenu={noop}
+            navigator={{
+              files,
+              folders,
+              navMeta,
+              recentFiles: [],
+              todayIso: '2026-12-26',
+              timeZone: 'UTC',
+              prefs,
+              effectiveMode: prefs.mode,
+              onChangePrefs: setPrefs,
+              onChangeMode: (mode) => setPrefs((p) => ({ ...p, mode })),
+              onResizeSidebar: noop,
+              onResetSidebarWidth: noop,
+              onNudgeSidebarWidth: noop,
+            }}
+          />
+        </>
+      );
+    }
+
+    render(<FolderHarness initialMode="single" />);
+    // In Single-Pane mode, newFolder() flips to NavigationPane and shows the inline folder input
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger New Folder' }));
+    const input = await screen.findByLabelText('Folder name');
+    fireEvent.change(input, { target: { value: 'Projects' } });
+    fireEvent.submit(input.closest('form')!);
+    expect(onCreateFolder).toHaveBeenCalledWith('Projects');
   });
 });

@@ -12,7 +12,6 @@ export interface NoteCardProps {
   todayIso: string;
   timeZone?: string;
   sortByCreated: boolean;
-  isScrolling: boolean;
   canMove: boolean;
   onOpenNote: (path: string, newTab: boolean) => void;
   onNoteMenu: (path: string, x: number, y: number) => void;
@@ -32,7 +31,6 @@ export const NoteCard = memo(function NoteCard({
   todayIso,
   timeZone,
   sortByCreated,
-  isScrolling,
   canMove,
   onOpenNote,
   onNoteMenu,
@@ -43,7 +41,7 @@ export const NoteCard = memo(function NoteCard({
   onPeekHoverEnd,
 }: NoteCardProps) {
   const [thumbFailedUrl, setThumbFailedUrl] = useState<string>();
-  const thumb = useVaultImage(item.coverPath, Boolean(item.coverPath) && !isScrolling, 112, item.coverModified);
+  const thumb = useVaultImage(item.coverPath, Boolean(item.coverPath), 112, item.coverModified);
   const showThumb = Boolean(item.coverPath && thumb.url && !thumb.failed && thumbFailedUrl !== thumb.url);
 
   const dateIso = sortByCreated ? item.createdDay : item.modifiedDay;
@@ -83,7 +81,6 @@ export const NoteCard = memo(function NoteCard({
       data-path={item.path}
       data-hover-note={item.path}
       data-wikilink={`/${item.path}`}
-      data-suppress-hover={isScrolling ? 'true' : undefined}
       onClick={handleClick}
       onAuxClick={handleAuxClick}
       onFocus={() => onFocusCard?.(item.path)}
@@ -97,7 +94,8 @@ export const NoteCard = memo(function NoteCard({
         onDragStart?.(event, item.path);
       }}
       onMouseEnter={(event) => {
-        if (isScrolling || !onPeekHoverStart) return;
+        if (!event.metaKey || !onPeekHoverStart) return;
+        if (event.currentTarget.closest('[data-suppress-hover="true"]')) return;
         onPeekHoverStart(item.path, event.currentTarget.getBoundingClientRect(), event.metaKey);
       }}
       onMouseLeave={() => onPeekHoverEnd?.(item.path)}

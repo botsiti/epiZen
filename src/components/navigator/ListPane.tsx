@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -85,7 +86,6 @@ export const ListPane = memo(function ListPane({
   const scrollRef = listScrollRef ?? internalRef;
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(640);
-  const [isScrolling, setIsScrolling] = useState(false);
   const scrollIdleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appliedFocusTokenRef = useRef(0);
 
@@ -97,11 +97,14 @@ export const ListPane = memo(function ListPane({
     if (el.clientHeight > 0) setViewportHeight(el.clientHeight);
     let raf = 0;
     const onScroll = () => {
-      setIsScrolling(true);
+      // Mutate DOM attribute directly on scroll host — zero React re-renders per scroll start/stop.
+      if (el.dataset.suppressHover !== 'true') {
+        el.dataset.suppressHover = 'true';
+      }
       if (scrollIdleTimer.current !== null) clearTimeout(scrollIdleTimer.current);
       scrollIdleTimer.current = setTimeout(() => {
         scrollIdleTimer.current = null;
-        setIsScrolling(false);
+        delete el.dataset.suppressHover;
       }, SCROLL_IDLE_MS);
       if (raf) return;
       raf = requestAnimationFrame(() => {
@@ -122,8 +125,25 @@ export const ListPane = memo(function ListPane({
       ro?.disconnect();
       if (raf) cancelAnimationFrame(raf);
       if (scrollIdleTimer.current !== null) clearTimeout(scrollIdleTimer.current);
+      delete el.dataset.suppressHover;
     };
   }, [scrollRef]);
+
+  // Clamp scrollTop whenever the list shrinks (e.g. 5,000 -> 0 -> 10 notes) so topSpacer never strands blank space.
+  const maxScroll = Math.max(0, layout.totalHeight - viewportHeight);
+  const effectiveScrollTop = Math.min(scrollTop, maxScroll);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && el.scrollTop > maxScroll) {
+      el.scrollTop = maxScroll;
+    }
+    if (scrollTop <= maxScroll) return;
+    const raf = requestAnimationFrame(() => {
+      setScrollTop((prev) => (prev > maxScroll ? maxScroll : prev));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [maxScroll, scrollTop, scrollRef]);
 
   // Drain version-gated scroll intents whenever the projected row list version advances.
   useEffect(() => {
@@ -139,8 +159,8 @@ export const ListPane = memo(function ListPane({
   }, [intentQueue, indexVersion, layout, rows, scrollRef, viewportHeight]);
 
   const range = useMemo(
-    () => computeVirtualRange(layout, scrollTop, viewportHeight, 6),
-    [layout, scrollTop, viewportHeight],
+    () => computeVirtualRange(layout, effectiveScrollTop, viewportHeight, 6),
+    [layout, effectiveScrollTop, viewportHeight],
   );
   const visibleRows = useMemo(
     () => rows.slice(range.start, range.end),
@@ -248,7 +268,6 @@ export const ListPane = memo(function ListPane({
                 todayIso={todayIso}
                 timeZone={timeZone}
                 sortByCreated={sortByCreated}
-                isScrolling={isScrolling}
                 canMove={canMove}
                 onOpenNote={onOpenNote}
                 onNoteMenu={onNoteMenu}

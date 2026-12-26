@@ -1,6 +1,10 @@
 /* Notebook Navigator — Bear/Apple Notes-calm Dual-Pane & Single-Pane left rail.
  * Strict zero backdrop-filter (test/css-guards.test.ts) and single scroller per pane (test/scroll-guards.test.ts). */
 
+.sidebar {
+  overflow-x: hidden;
+}
+
 .sidebar.is-navigator {
   overflow: hidden;
   padding: 0;
@@ -11,9 +15,9 @@
 .sidebar-resizer {
   position: absolute;
   top: 0;
-  right: -4px;
+  right: 0;
   bottom: 0;
-  width: 8px;
+  width: 6px;
   z-index: 12;
   cursor: col-resize;
   touch-action: none;
@@ -24,10 +28,16 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 3px;
-  width: 1px;
+  right: 0;
+  width: 2px;
   background: transparent;
   transition: background-color var(--dur-fast) var(--ease-press);
+}
+
+.nav-folder-draft {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0 4px;
 }
 
 .sidebar-resizer:hover::after,
@@ -637,6 +647,7 @@
   border-bottom: 1px solid var(--hairline-subtle);
   background: transparent;
   overflow: hidden;
+  contain: layout style paint;
   transition: background-color var(--dur-fast) var(--ease-press);
 }
 

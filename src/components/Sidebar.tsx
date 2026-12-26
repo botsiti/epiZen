@@ -16,7 +16,7 @@ import { FileMenu, type FileMenuAction } from './workspace/FileMenu';
 import { InlineFolder } from './workspace/InlineFolder';
 import { useNoteDrag } from './workspace/useNoteDrag';
 import { ModeSwitcher } from './navigator/ModeSwitcher';
-import { NotebookNavigator, type NotebookNavigatorHandle, type NotePeekRequest } from './navigator/NotebookNavigator';
+import { NotebookNavigator, type NotebookNavigatorHandle } from './navigator/NotebookNavigator';
 
 /** Opens a view; `newTab` for a ⌘-click or a middle click. */
 type Open = (newTab: boolean) => void;
@@ -40,12 +40,12 @@ export interface SidebarNavigatorProps {
   effectiveMode: SidebarMode;
   onChangePrefs: (next: NavigatorPreferences) => void;
   onChangeMode: (mode: SidebarMode) => void;
+  onPreviewSidebarWidth?: (nextWidth: number) => void;
   onResizeSidebar: (nextWidth: number) => void;
   onResetSidebarWidth: () => void;
   onNudgeSidebarWidth: (deltaPx: number) => void;
   onOpenPeriodicDay?: (dayIso: string) => void;
   calendarMonthLabel?: string;
-  onNotePeekRequest?: (request: NotePeekRequest) => void;
   onSelectNoteAction?: (path: string, action: 'rename' | 'delete') => void;
   onFocusEditor?: () => void;
 }
@@ -104,6 +104,8 @@ export const Sidebar = memo(function Sidebar(props: Props) {
   const explorer = useRef<HTMLDivElement>(null);
   const fileTree = useRef<HTMLUListElement>(null);
   const navHandle = useRef<NotebookNavigatorHandle>(null);
+  const classicResizeCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => { classicResizeCleanupRef.current?.(); }, []);
   const nav = props.navigator;
   const navActive = Boolean(nav && nav.effectiveMode !== 'classic');
   const drag = useNoteDrag(props.onMoveNote);
@@ -202,7 +204,13 @@ export const Sidebar = memo(function Sidebar(props: Props) {
   }, [treeWindow, flatRows]);
 
   useImperativeHandle(ref, () => ({
-    newFolder: () => newFolder.current?.click(),
+    newFolder: () => {
+      if (navActive) {
+        navHandle.current?.newFolder();
+        return;
+      }
+      newFolder.current?.click();
+    },
     focusFiles: (focusSelected) => {
       if (navActive) {
         navHandle.current?.focusList(focusSelected);
@@ -316,24 +324,41 @@ export const Sidebar = memo(function Sidebar(props: Props) {
 
   const startClassicResize = useCallback((startX: number) => {
     if (!nav) return;
+    classicResizeCleanupRef.current?.();
     const startWidth = nav.prefs.leftWidthClassic;
     setResizingClassic(true);
+    let latest = startWidth;
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      if (classicResizeCleanupRef.current === cleanup) classicResizeCleanupRef.current = null;
+    };
     const onMove = (event: PointerEvent) => {
-      const next = clampWidth(
+      latest = clampWidth(
         startWidth + (event.clientX - startX),
         LEFT_WIDTH_LIMITS.classic.min,
         LEFT_WIDTH_LIMITS.classic.max,
         LEFT_WIDTH_LIMITS.classic.default,
       );
-      nav.onResizeSidebar(next);
+      nav.onPreviewSidebarWidth?.(latest);
     };
     const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      cleanup();
       setResizingClassic(false);
+      if (latest !== startWidth) {
+        nav.onResizeSidebar(latest);
+      }
     };
+    const onCancel = () => {
+      cleanup();
+      setResizingClassic(false);
+      nav.onPreviewSidebarWidth?.(startWidth);
+    };
+    classicResizeCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
   }, [nav]);
 
   const destinations: PluginDestination[] = [
@@ -373,6 +398,8 @@ export const Sidebar = memo(function Sidebar(props: Props) {
         onSearchFiles={props.onSearchFiles}
         onOpenNote={onOpenNote}
         onNewNote={onNewNote}
+        folderParent={props.folderParent}
+        onCreateFolder={onCreateFolder}
         onNewBase={props.onNewBase}
         onMoveNote={props.onMoveNote}
         onRevealInFinder={props.onRevealInFinder}
@@ -380,10 +407,10 @@ export const Sidebar = memo(function Sidebar(props: Props) {
         onOpenPeriodicDay={nav.onOpenPeriodicDay}
         onSettings={onSettings}
         onOpenFolder={onOpenFolder}
+        onPreviewSidebarWidth={nav.onPreviewSidebarWidth}
         onResizeSidebar={nav.onResizeSidebar}
         onResetSidebarWidth={nav.onResetSidebarWidth}
         onNudgeSidebarWidth={nav.onNudgeSidebarWidth}
-        onNotePeekRequest={nav.onNotePeekRequest}
         onSelectNoteAction={nav.onSelectNoteAction}
         onFocusEditor={nav.onFocusEditor}
       />

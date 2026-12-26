@@ -90,4 +90,14 @@ describe('the app shell scroll invariants', () => {
     );
     expect(offenders).toEqual([]);
   });
+
+  it('keeps the sidebar resizer flush inside the rail and mobile virtual list gap-free', () => {
+    const navCss = read('components/navigator/navigator.css');
+    const resizer = declarations(navCss, '.sidebar-resizer');
+    expect(last(resizer, 'right')).toBe('0');
+    const mobileCss = read('components/mobile/mobile.css');
+    const mobileList = declarations(mobileCss, '.mobile-note-list');
+    expect(last(mobileList, 'gap')).toBeUndefined();
+    expect(last(mobileList, 'min-height')).toBe('0');
+  });
 });
