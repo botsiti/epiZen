@@ -75,8 +75,8 @@ export function resetSearchWorker() {
 
 function syncExclusions(state: PersistentWorkerState, exclusions: readonly string[]): void {
   if (!sameExclusions(state.exclusions, exclusions)) {
-    state.exclusions = exclusions;
     state.worker.postMessage({ type: 'exclusions', exclusions });
+    state.exclusions = exclusions;
   }
 }
 
@@ -151,6 +151,7 @@ function ensureSyncedWorker(root: string, snapshot: SearchSnapshot): Worker {
 
     if (canUseDelta) {
       const upserts: SearchStoreEntry[] = [];
+      const pendingTracked: { tracked: TrackedFileEntry; nextFile: VaultFile }[] = [];
       for (const path of touchedPaths) {
         const tracked = active.filesByPath.get(path);
         if (!tracked) continue;
@@ -159,15 +160,17 @@ function ensureSyncedWorker(root: string, snapshot: SearchSnapshot): Worker {
         const prevText = active.lastTexts.get(path) ?? active.lastExtra.get(path);
         const nextText = texts.get(path) ?? extra.get(path);
         if (!sameFileMeta(tracked.file, nextFile) || prevText !== nextText) {
-          tracked.file = nextFile;
+          pendingTracked.push({ tracked, nextFile });
           upserts.push({ file: nextFile, text: nextText });
         }
       }
+      // Deliver worker messages BEFORE committing tracked snapshot state so a failed postMessage retries cleanly.
+      if (upserts.length) active.worker.postMessage({ type: 'upsert', entries: upserts });
+      for (const item of pendingTracked) item.tracked.file = item.nextFile;
       active.lastFiles = files;
       active.lastTexts = texts;
       active.lastExtra = extra;
       syncStats.deltaSyncCount += 1;
-      if (upserts.length) active.worker.postMessage({ type: 'upsert', entries: upserts });
       syncExclusions(active, exclusions);
       return active.worker;
     }
@@ -178,6 +181,8 @@ function ensureSyncedWorker(root: string, snapshot: SearchSnapshot): Worker {
   const checkRemovals = files !== active.lastFiles;
   const seen = checkRemovals ? new Set<string>() : undefined;
   const upserts: SearchStoreEntry[] = [];
+  const pendingUpsertEntries: { path: string; entry: TrackedFileEntry }[] = [];
+  const pendingIndexUpdates: { entry: TrackedFileEntry; index: number }[] = [];
   for (let i = 0; i < files.length; i += 1) {
     const file = files[i]!;
     syncStats.entriesExamined += 1;
@@ -186,10 +191,10 @@ function ensureSyncedWorker(root: string, snapshot: SearchSnapshot): Worker {
     const prevEntry = active.filesByPath.get(file.path);
     const prevText = prevEntry ? (active.lastTexts.get(file.path) ?? active.lastExtra.get(file.path)) : undefined;
     if (!prevEntry || !sameFileMeta(prevEntry.file, file) || prevText !== nextText) {
-      active.filesByPath.set(file.path, { file, index: i });
+      pendingUpsertEntries.push({ path: file.path, entry: { file, index: i } });
       upserts.push({ file, text: nextText });
     } else if (prevEntry.index !== i) {
-      prevEntry.index = i;
+      pendingIndexUpdates.push({ entry: prevEntry, index: i });
     }
   }
 
@@ -197,18 +202,24 @@ function ensureSyncedWorker(root: string, snapshot: SearchSnapshot): Worker {
   if (seen) {
     for (const path of active.filesByPath.keys()) {
       if (!seen.has(path)) {
-        active.filesByPath.delete(path);
         removed.push(path);
       }
     }
   }
 
+  // Commit each stage ONLY after the corresponding worker.postMessage succeeds.
+  if (removed.length) {
+    active.worker.postMessage({ type: 'remove', paths: removed });
+    for (const path of removed) active.filesByPath.delete(path);
+  }
+  if (upserts.length) {
+    active.worker.postMessage({ type: 'upsert', entries: upserts });
+  }
+  for (const item of pendingUpsertEntries) active.filesByPath.set(item.path, item.entry);
+  for (const item of pendingIndexUpdates) item.entry.index = item.index;
   active.lastFiles = files;
   active.lastTexts = texts;
   active.lastExtra = extra;
-
-  if (removed.length) active.worker.postMessage({ type: 'remove', paths: removed });
-  if (upserts.length) active.worker.postMessage({ type: 'upsert', entries: upserts });
   syncExclusions(active, exclusions);
   return active.worker;
 }

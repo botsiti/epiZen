@@ -383,4 +383,102 @@ describe('persistent delta-synced Search Worker client', () => {
     expect(terminateCount).toBe(3);
     expect(messages.map((m) => ('type' in m ? m.type : 'legacy'))).toEqual(['init', 'query']);
   });
+
+  it('retries cleanly without silently dropping updates when worker.postMessage throws on delta, fallback, or exclusions', async () => {
+    let failOnceType: string | null = null;
+    const messages: SearchWorkerRequest[] = [];
+
+    class ThrowingMockWorker {
+      store = createSearchStore();
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      terminate() { /* noop */ }
+      postMessage(data: SearchWorkerRequest) {
+        if ('type' in data && failOnceType === data.type) {
+          failOnceType = null;
+          throw new Error(`simulated postMessage failure on ${data.type}`);
+        }
+        messages.push(data);
+        if ('type' in data) {
+          if (data.type === 'init') this.store.init(data.files, data.texts, data.extra, data.exclusions);
+          else if (data.type === 'upsert') this.store.upsert(data.entries);
+          else if (data.type === 'remove') this.store.remove(data.paths);
+          else if (data.type === 'exclusions') this.store.setExclusions(data.exclusions);
+          else if (data.type === 'query') {
+            const result = this.store.search(data.options);
+            queueMicrotask(() => this.onmessage?.(new MessageEvent('message', { data: { id: data.id, result } })));
+          }
+        }
+      }
+    }
+    vi.stubGlobal('Worker', ThrowingMockWorker);
+
+    const fA: VaultFile = { path: 'A.md', kind: 'note', modified: 1 };
+    const fB: VaultFile = { path: 'B.md', kind: 'note', modified: 2 };
+    const files1 = [fA, fB];
+    const texts1 = new Map([['A.md', 'hello'], ['B.md', 'beta']]);
+    const extra = new Map<string, string>();
+
+    const run = (files: VaultFile[], texts: ReadonlyMap<string, string>, query: string, exclusions: readonly string[] = []) =>
+      new Promise<{ paths: string[]; error?: string }>((resolve) => {
+        runPersistentSearch({
+          root: '/vault-retry',
+          snapshot: { files, texts, extra, exclusions },
+          options: { query, matchCase: false, sort: 'name-asc' },
+          timeoutMs: 5000,
+          foreground: true,
+          onResult: (res) => resolve({ paths: res.matches.map((m) => m.path), error: res.error }),
+        });
+      });
+
+    expect((await run(files1, texts1, 'content:hello')).paths).toEqual(['A.md']);
+
+    // 1. Delta path failure on `upsert`: error returned, state NOT committed, retry with SAME snapshot succeeds!
+    const texts2 = upsertTextMap(texts1, 'A.md', 'updated_delta_needle');
+    failOnceType = 'upsert';
+    const failedDelta = await run(files1, texts2, 'content:updated_delta_needle');
+    expect(failedDelta.error).toContain('could not start');
+
+    messages.length = 0;
+    const retriedDelta = await run(files1, texts2, 'content:updated_delta_needle');
+    expect(retriedDelta.error).toBeUndefined();
+    expect(retriedDelta.paths).toEqual(['A.md']);
+    expect(messages.map((m) => ('type' in m ? m.type : 'legacy'))).toEqual(['upsert', 'query']);
+
+    // 2. Fallback path failure on `remove`: retry re-sends both `remove` and `upsert`.
+    const files2 = [fA];
+    const texts3 = new Map([['A.md', 'fallback_after_remove_throw']]);
+    failOnceType = 'remove';
+    const failedRemove = await run(files2, texts3, 'content:fallback_after_remove_throw');
+    expect(failedRemove.error).toContain('could not start');
+
+    messages.length = 0;
+    const retriedRemove = await run(files2, texts3, 'content:fallback_after_remove_throw');
+    expect(retriedRemove.paths).toEqual(['A.md']);
+    expect((await run(files2, texts3, 'content:beta')).paths).toEqual([]);
+    expect(messages.map((m) => ('type' in m ? m.type : 'legacy'))).toEqual(['remove', 'upsert', 'query', 'query']);
+
+    // 3. Fallback path failure on `upsert` AFTER `remove` succeeded: retry does not re-remove, delivers `upsert`.
+    const fC: VaultFile = { path: 'C.md', kind: 'note', modified: 3 };
+    const files3 = [fC];
+    const texts4 = new Map([['C.md', 'fallback_upsert_retry']]);
+    failOnceType = 'upsert';
+    const failedFallbackUpsert = await run(files3, texts4, 'content:fallback_upsert_retry');
+    expect(failedFallbackUpsert.error).toContain('could not start');
+
+    messages.length = 0;
+    const retriedFallbackUpsert = await run(files3, texts4, 'content:fallback_upsert_retry');
+    expect(retriedFallbackUpsert.paths).toEqual(['C.md']);
+    expect(messages.map((m) => ('type' in m ? m.type : 'legacy'))).toEqual(['upsert', 'query']);
+
+    // 4. Exclusions failure on unchanged fast path: retry still sends `exclusions`.
+    failOnceType = 'exclusions';
+    const failedExcl = await run(files3, texts4, 'C', ['C.md']);
+    expect(failedExcl.error).toContain('could not start');
+
+    messages.length = 0;
+    const retriedExcl = await run(files3, texts4, 'C', ['C.md']);
+    expect(retriedExcl.paths).toEqual([]);
+    expect(messages.map((m) => ('type' in m ? m.type : 'legacy'))).toEqual(['exclusions', 'query']);
+  });
 });
