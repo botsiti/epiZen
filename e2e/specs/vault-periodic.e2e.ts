@@ -7,6 +7,7 @@ import { DEMO_VAULT, FIXTURES, vaultCopy } from '../paths';
 import {
   clickInPage,
   foldersOf,
+  nextFrame,
   openFolders,
   openNote,
   prepareWindow,
@@ -40,7 +41,12 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     await expect($('.sphere-map')).toBeDisplayed();
     await screenshot('100-quests');
     await $('.quest-page-head .nav-chip').click();
-    await $('[aria-label="Previous month"]').click();
+    const displayedMonth = $('.insight-navigation strong');
+    const currentMonth = await displayedMonth.getText();
+    await clickInPage('#quest-log [aria-label="Previous month"]');
+    await expect(displayedMonth).not.toHaveText(currentMonth);
+    await scrollIntoView('#quest-log');
+    await nextFrame();
     await screenshot('100-quest-log');
     await browser.setWindowSize(1024, 820);
     await $('[data-testid="open-statistics"]').click();
@@ -614,10 +620,13 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     await expect($('[data-month="2026-09"]')).toHaveText(expect.stringContaining('A month of useful work.'));
     await screenshot('124-summaries-overview');
     await scrollIntoView('[data-month="2026-09"]');
+    await expect($('[data-month="2026-09"] h3')).toBeDisplayedInViewport();
+    await nextFrame();
     await screenshot('121-summaries');
     await $('[data-testid="open-quests"]').click();
     await $('[data-testid="quest-xp-summary"]').waitForDisplayed();
     await scrollIntoView('[data-testid="quest-xp-summary"]');
+    await nextFrame();
     await screenshot('125-quest-xp');
     await $('[data-testid="sidebar-vault"]').click();
     await $('[data-testid="open-summaries"]').click();
@@ -801,6 +810,8 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     await expect($('[data-month="2026-09"]')).toHaveText(expect.stringContaining('150,000 RUB'));
     await expect($('[data-month="2026-09"]')).toHaveText(expect.stringContaining('Choose a quieter place.'));
     await scrollIntoView('[data-month="2026-09"]');
+    await expect($('[data-month="2026-09"] .summaries-decisions')).toBeDisplayedInViewport();
+    await nextFrame();
     await screenshot('136-summaries-decisions');
   });
 
@@ -884,6 +895,7 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     const monthKey = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
     await scrollIntoView(`[data-month="${monthKey}"]`);
     await expect($(`[data-month="${monthKey}"] [data-metric="mood"]`)).toHaveAttribute('data-status', 'yellow');
+    await nextFrame();
     await screenshot('144-summary-bands');
     const changes = diffSnapshots(before, snapshotVault(root));
     expect(changes.filter((change) => !change.endsWith(definition) && !change.endsWith(todayPath))).toEqual([]);

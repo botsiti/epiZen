@@ -2625,8 +2625,7 @@ button.heatmap-cell:hover {
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 186px;
+  contain: layout style paint;
   border-color: var(--hairline-subtle);
   transition: border-color var(--ease), opacity var(--ease);
 }
