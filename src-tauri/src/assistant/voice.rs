@@ -2,12 +2,84 @@
 use serde::{Deserialize, Serialize};
 use super::{Assistant, ConnectionStatus, workspace_only};
 
-#[derive(Clone, Copy, Deserialize, Serialize, PartialEq)]
+pub const VOICE_CLOUD_CONSENT_VERSION: u32 = 1;
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum VoiceProvider { Local, Openai, Openrouter }
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct VoiceSettings { pub provider: VoiceProvider, pub model: String }
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VoiceCloudConsent {
+    pub provider: VoiceProvider,
+    pub version: u32,
+    pub accepted_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VoiceSettings {
+    pub provider: VoiceProvider,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_consent: Option<VoiceCloudConsent>,
+}
+
+pub fn default_voice_settings() -> VoiceSettings {
+    VoiceSettings {
+        provider: VoiceProvider::Local,
+        model: String::new(),
+        cloud_consent: None,
+    }
+}
+
+pub fn recipient_name(provider: VoiceProvider) -> &'static str {
+    match provider {
+        VoiceProvider::Local => "on-device macOS Speech Recognition",
+        VoiceProvider::Openai => "OpenAI API (api.openai.com)",
+        VoiceProvider::Openrouter => "OpenRouter (openrouter.ai) and the selected transcription provider",
+    }
+}
+
+pub fn has_cloud_consent(voice: &VoiceSettings) -> bool {
+    if voice.provider == VoiceProvider::Local {
+        return true;
+    }
+    voice.cloud_consent.as_ref().is_some_and(|consent| {
+        if consent.provider != voice.provider
+            || consent.version != VOICE_CLOUD_CONSENT_VERSION
+            || consent.accepted_at.trim().is_empty()
+        {
+            return false;
+        }
+        if voice.provider == VoiceProvider::Openrouter {
+            let active_model = voice.model.trim();
+            return !active_model.is_empty()
+                && validate_model(active_model).is_ok()
+                && consent.model.as_deref() == Some(active_model);
+        }
+        true
+    })
+}
+
+pub fn require_cloud_consent(voice: &VoiceSettings) -> Result<(), String> {
+    if has_cloud_consent(voice) {
+        return Ok(());
+    }
+    if voice.provider == VoiceProvider::Openrouter && !voice.model.trim().is_empty() {
+        return Err(format!(
+            "Confirm first-use cloud audio consent before uploading recordings to OpenRouter (openrouter.ai) and the upstream provider for {}.",
+            voice.model.trim()
+        ));
+    }
+    Err(format!(
+        "Confirm first-use cloud audio consent before uploading recordings to {}.",
+        recipient_name(voice.provider)
+    ))
+}
 
 pub fn key(assistant: &Assistant, provider: VoiceProvider) -> Result<Option<String>, String> {
     if provider == VoiceProvider::Local { return Ok(None); }
@@ -82,5 +154,70 @@ mod tests {
     fn model_names_accept_provider_prefixes_but_cannot_inject_multipart_headers() {
         assert!(validate_model("microsoft/mai-transcribe-2").is_ok());
         for model in ["", "a\r\nb", "name\"", "name with spaces"] { assert!(validate_model(model).is_err()); }
+    }
+    #[test]
+    fn cloud_consent_requires_matching_recipient_and_version_while_local_requires_none() {
+        let local = default_voice_settings();
+        assert_eq!(local.provider, VoiceProvider::Local);
+        assert!(has_cloud_consent(&local));
+        assert!(require_cloud_consent(&local).is_ok());
+
+        let unconsented_openai = VoiceSettings { provider: VoiceProvider::Openai, model: "gpt-transcribe".into(), cloud_consent: None };
+        let err = require_cloud_consent(&unconsented_openai).unwrap_err();
+        assert!(err.contains("OpenAI API"));
+
+        let wrong_recipient = VoiceSettings {
+            provider: VoiceProvider::Openrouter,
+            model: "openai/whisper-1".into(),
+            cloud_consent: Some(VoiceCloudConsent {
+                provider: VoiceProvider::Openai,
+                version: VOICE_CLOUD_CONSENT_VERSION,
+                accepted_at: "2026-12-29T12:00:00Z".into(),
+                model: None,
+            }),
+        };
+        let router_err = require_cloud_consent(&wrong_recipient).unwrap_err();
+        assert!(router_err.contains("OpenRouter"));
+        assert!(router_err.contains("openai/whisper-1"));
+
+        // Unscoped OpenRouter consent (missing model) must be rejected.
+        let unscoped_router = VoiceSettings {
+            provider: VoiceProvider::Openrouter,
+            model: "openai/whisper-1".into(),
+            cloud_consent: Some(VoiceCloudConsent {
+                provider: VoiceProvider::Openrouter,
+                version: VOICE_CLOUD_CONSENT_VERSION,
+                accepted_at: "2026-12-29T12:00:00Z".into(),
+                model: None,
+            }),
+        };
+        assert!(require_cloud_consent(&unscoped_router).is_err());
+
+        // Stale OpenRouter consent bound to a different model/upstream must be rejected.
+        let switched_model = VoiceSettings {
+            provider: VoiceProvider::Openrouter,
+            model: "microsoft/mai-transcribe-2".into(),
+            cloud_consent: Some(VoiceCloudConsent {
+                provider: VoiceProvider::Openrouter,
+                version: VOICE_CLOUD_CONSENT_VERSION,
+                accepted_at: "2026-12-29T12:00:00Z".into(),
+                model: Some("openai/whisper-1".into()),
+            }),
+        };
+        let switched_err = require_cloud_consent(&switched_model).unwrap_err();
+        assert!(switched_err.contains("microsoft/mai-transcribe-2"));
+
+        // Matching OpenRouter model consent is accepted.
+        let valid_router = VoiceSettings {
+            provider: VoiceProvider::Openrouter,
+            model: "openai/whisper-1".into(),
+            cloud_consent: Some(VoiceCloudConsent {
+                provider: VoiceProvider::Openrouter,
+                version: VOICE_CLOUD_CONSENT_VERSION,
+                accepted_at: "2026-12-29T12:00:00Z".into(),
+                model: Some("openai/whisper-1".into()),
+            }),
+        };
+        assert!(require_cloud_consent(&valid_router).is_ok());
     }
 }

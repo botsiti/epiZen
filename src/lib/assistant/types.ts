@@ -75,7 +75,7 @@ export function assistantSettings(value: unknown): AssistantSettings {
   const text = (key: 'model' | 'inboxFolder') => typeof saved[key] === 'string' && saved[key].trim() ? saved[key] : DEFAULT_ASSISTANT[key];
   return {
     provider: saved.provider === 'openai' || saved.provider === undefined && saved.enabled === true ? 'openai' : 'codex',
-    voice: voiceSettings(saved.voice, saved.provider === 'openai' || saved.provider === undefined && saved.enabled === true ? 'openai' : 'local'),
+    voice: voiceSettings(saved.voice, 'local'),
     enabled: saved.enabled === true,
     effort: saved.effort === 'low' || saved.effort === 'medium' || saved.effort === 'high' || saved.effort === 'xhigh' ? saved.effort : 'default',
     model: text('model'), inboxFolder: text('inboxFolder'),

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
-import type { VoiceSettings } from '../../lib/assistant/voice';
+import { useCallback, useEffect, useId, useRef, useState, type JSX } from 'react';
+import { openExternalUrl } from '../../lib/api';
+import { voiceProviderDisclosure, type VoiceSettings } from '../../lib/assistant/voice';
 import {
   cefrBandRank,
   countWords,
@@ -57,6 +58,7 @@ export interface PracticeStudioProps {
   settings: LanguageSettings;
   aiConfig: LanguageAiConfig;
   voiceSettings?: VoiceSettings;
+  onAcceptVoiceConsent?: (next: VoiceSettings) => Promise<void> | void;
   showStudyNotes: boolean;
   busyAction?: LanguageBusyAction;
   aiNotice?: LanguageAiNotice;
@@ -83,6 +85,7 @@ export function PracticeStudio({
   settings,
   aiConfig,
   voiceSettings,
+  onAcceptVoiceConsent,
   showStudyNotes,
   busyAction,
   aiNotice,
@@ -149,7 +152,29 @@ export function PracticeStudio({
     return Promise.resolve();
   }, []);
 
-  const voice = useVoice(handleVoiceTranscript, aiConfig.provider, voiceSettings);
+  const voiceConsentTitleId = useId();
+  const [voiceConsentChecked, setVoiceConsentChecked] = useState(false);
+  const voice = useVoice(handleVoiceTranscript, aiConfig.provider, voiceSettings, undefined, onAcceptVoiceConsent);
+  const voiceConsentKey = voice.pendingCloudConsent
+    ? `${voice.pendingCloudConsent.provider}:${voice.pendingCloudConsent.model}`
+    : '';
+  const [seenConsentKey, setSeenConsentKey] = useState(voiceConsentKey);
+  if (voiceConsentKey !== seenConsentKey) {
+    setSeenConsentKey(voiceConsentKey);
+    setVoiceConsentChecked(false);
+  }
+  useEffect(() => {
+    if (!voice.pendingCloudConsent) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        voice.cancelCloudConsent();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [voice]);
 
   useEffect(() => {
     if (voice.phase === 'recording') {
@@ -742,6 +767,91 @@ export function PracticeStudio({
           onAppendToStudyNote={onAppendToStudyNote}
         />
       )}
+      {voice.pendingCloudConsent && (() => {
+        const disclosure = voiceProviderDisclosure(voice.pendingCloudConsent.provider, voice.pendingCloudConsent.model);
+        return (
+          <div
+            className="lang-voice-consent-backdrop"
+            role="presentation"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) voice.cancelCloudConsent();
+            }}
+          >
+            <div
+              className="lang-voice-consent-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={voiceConsentTitleId}
+              data-testid="voice-cloud-consent-modal"
+            >
+              <h3 id={voiceConsentTitleId} className="lang-voice-consent-title">
+                Upload voice recording to {disclosure.shortRecipient}?
+              </h3>
+              <p className="lang-voice-consent-copy">
+                <strong>Recipient:</strong> {disclosure.recipientName} (<code>{disclosure.endpointLabel}</code>).
+              </p>
+              <p className="lang-voice-consent-copy">{disclosure.summary}</p>
+              <p className="lang-voice-consent-note">
+                You can keep audio on this Mac at any time by choosing On-device dictation in Settings → Language.
+              </p>
+              <div className="lang-voice-consent-links">
+                {disclosure.privacyLinks.map((link) => (
+                  <a
+                    key={link.url}
+                    href={link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="lang-voice-consent-link"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      void openExternalUrl(link.url).catch(() => undefined);
+                    }}
+                  >
+                    {link.label}
+                  </a>
+                ))}
+              </div>
+              <label className="lang-voice-consent-optin">
+                <input
+                  type="checkbox"
+                  checked={voiceConsentChecked}
+                  disabled={voice.consentSaving}
+                  onChange={(event) => setVoiceConsentChecked(event.target.checked)}
+                  data-testid="voice-consent-checkbox"
+                />
+                <span>
+                  I consent to uploading my voice recordings to {disclosure.recipientName} for transcription.
+                </span>
+              </label>
+              {voice.consentError && (
+                <p className="form-error" role="alert" data-testid="voice-consent-error">
+                  {voice.consentError}
+                </p>
+              )}
+              <div className="lang-chip-row lang-voice-consent-actions">
+                <button
+                  type="button"
+                  className="nav-chip"
+                  disabled={voice.consentSaving}
+                  onClick={voice.cancelCloudConsent}
+                  data-testid="voice-consent-cancel"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={!voiceConsentChecked || voice.consentSaving}
+                  onClick={() => void voice.confirmCloudConsent()}
+                  data-testid="voice-consent-confirm"
+                >
+                  {voice.consentSaving ? 'Saving…' : `Upload & remember ${disclosure.shortRecipient}`}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </section>
   );
 }

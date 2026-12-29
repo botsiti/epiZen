@@ -5,6 +5,7 @@ import type { AssistantSettings } from '../../lib/assistant/types';
 import {
   MAX_SYNTHESIS_MAX_TOKENS,
   MIN_SYNTHESIS_MAX_TOKENS,
+  synthesisProviderDisclosure,
   type SynthesisDefaultPreset,
   type SynthesisSettings as SynthesisPreferences,
 } from '../../lib/synthesisSettings';
@@ -15,6 +16,7 @@ import { SettingRow } from './SettingRow';
 interface Props {
   value: SynthesisPreferences;
   onChange: (next: SynthesisPreferences) => void;
+  onResetConsent?: () => Promise<void>;
   assistant?: AssistantSettings;
   onSaveAssistant?: (next: AssistantSettings) => Promise<void>;
 }
@@ -36,7 +38,7 @@ const PRESET_OPTIONS: readonly { value: SynthesisDefaultPreset; label: string }[
 ];
 
 /** Dedicated Settings → Synthesis panel: shared AI provider credentials + per-vault synthesis preferences. */
-export function SynthesisSettings({ value, onChange, assistant, onSaveAssistant }: Props) {
+export function SynthesisSettings({ value, onChange, onResetConsent, assistant, onSaveAssistant }: Props) {
   const [seenAssistant, setSeenAssistant] = useState(assistant);
   const [provider, setProvider] = useState(assistant?.enabled ? assistant.provider : 'offline');
   const [model, setModel] = useState(assistant?.model ?? 'gpt-6.1-sol');
@@ -101,7 +103,7 @@ export function SynthesisSettings({ value, onChange, assistant, onSaveAssistant 
       {assistant && onSaveAssistant && (
         <fieldset className="preferences-card" disabled={busy}>
           <h3>AI provider</h3>
-          <p>Shared with Language review. Notes stay local until you start a synthesis.</p>
+          <p>Shared with Language review. Notes stay local until you confirm consent and run a synthesis, which can include the active note (including journal/daily fields), periodic Daily notes (up to 7 Daily notes for Daily/Weekly/Distill, or Daily notes across the active month for Monthly notes within the token budget), and linked notes. Switching providers asks for consent again.</p>
           <label>
             Provider
             <Select
@@ -244,6 +246,40 @@ export function SynthesisSettings({ value, onChange, assistant, onSaveAssistant 
               })
             }
           />
+        </SettingRow>
+        <SettingRow
+          title="Synthesis data consent"
+          description={
+            value.consent
+              ? `Confirmed for ${synthesisProviderDisclosure(value.consent.provider).recipientName}. Switching providers prompts again.`
+              : 'Not confirmed yet. Epizen asks for explicit consent before sending notes for synthesis.'
+          }
+        >
+          {value.consent ? (
+            <button
+              type="button"
+              className="quiet-button"
+              data-testid="synthesis-reset-consent-btn"
+              disabled={busy}
+              onClick={() => {
+                if (onResetConsent) {
+                  setBusy(true);
+                  setError('');
+                  setStatus('');
+                  void onResetConsent()
+                    .then(() => setStatus('Synthesis consent reset.'))
+                    .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+                    .finally(() => setBusy(false));
+                } else {
+                  onChange({ ...value, consent: undefined });
+                }
+              }}
+            >
+              Reset consent
+            </button>
+          ) : (
+            <span className="faint" data-testid="synthesis-consent-status">Required on first use</span>
+          )}
         </SettingRow>
       </div>
     </div>

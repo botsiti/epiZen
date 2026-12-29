@@ -39,6 +39,7 @@ export interface PeriodicSpec {
     texts: ReadonlyMap<string, string>;
     aiConfig: LanguageAiConfig;
     voiceSettings?: VoiceSettings;
+    onAcceptVoiceConsent?: (next: VoiceSettings) => Promise<void> | void;
   };
   period: Period;
   features?: PeriodicFeatures;

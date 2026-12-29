@@ -19,6 +19,7 @@
 //!      (paired with `android:allowBackup="false"` and `dataExtractionRules` excluding `git-sync/`
 //!      on Android; zeroized in memory via `Zeroizing<String>`).
 
+use crate::net::Net;
 use crate::{Settings, Shared, SharedSettings, Vault, VaultError, run_blocking_result};
 use flate2::read::GzDecoder;
 use futures_util::stream::{self, StreamExt};
@@ -34,9 +35,7 @@ use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
-const GITHUB_API_HOST: &str = "api.github.com";
-const GITHUB_CODELOAD_HOST: &str = "codeload.github.com";
-const GITHUB_API_BASE: &str = "https://api.github.com";
+
 const MAX_SYNC_FILE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_JSON_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_BLOB_JSON_BYTES: usize = (MAX_SYNC_FILE_BYTES * 4 / 3) + 64 * 1024;
@@ -49,7 +48,6 @@ const PUSH_TREE_BATCH_SIZE: usize = 200;
 const BLOB_CONCURRENCY: usize = 8;
 const MAX_SUBTREE_FETCHES: usize = 500;
 const MAX_TREE_ENTRIES: usize = 25_000;
-const USER_AGENT: &str = "Epizen-Sync/1.0";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -199,38 +197,14 @@ pub fn validate_git_sha(sha: &str) -> Result<&str, String> {
 }
 
 /// Strictly validates that a URL targets `https://api.github.com` with no credentials or custom port.
+#[cfg(test)]
 pub fn validate_github_api_url(raw: &str) -> Result<reqwest::Url, String> {
-    validate_allowed_github_url(raw, &[GITHUB_API_HOST])
+    crate::net::check_github_api_url(raw)
 }
 
+#[cfg(test)]
 fn validate_tarball_redirect_url(raw: &str) -> Result<reqwest::Url, String> {
-    validate_allowed_github_url(raw, &[GITHUB_API_HOST, GITHUB_CODELOAD_HOST])
-}
-
-fn validate_allowed_github_url(raw: &str, allowed_hosts: &[&str]) -> Result<reqwest::Url, String> {
-    if raw.is_empty() || raw.len() > 2048 || raw.chars().any(char::is_control) {
-        return Err("Invalid GitHub API URL.".into());
-    }
-    let parsed = reqwest::Url::parse(raw).map_err(|_| "Invalid GitHub API URL.".to_owned())?;
-    if parsed.scheme() != "https" {
-        return Err("Git sync requires HTTPS.".into());
-    }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("GitHub API URLs may not contain embedded credentials.".into());
-    }
-    if parsed.port().is_some() {
-        return Err("Git sync only connects to the default HTTPS port.".into());
-    }
-    match parsed.host_str() {
-        Some(host)
-            if allowed_hosts
-                .iter()
-                .any(|allowed| host.eq_ignore_ascii_case(allowed)) =>
-        {
-            Ok(parsed)
-        }
-        _ => Err("Git sync only communicates with api.github.com.".into()),
-    }
+    crate::net::check_github_tarball_redirect_url(raw)
 }
 
 pub fn validate_repo_part(value: &str, label: &str) -> Result<String, String> {
@@ -1563,28 +1537,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, m, d)
 }
 
-fn build_http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .https_only(true)
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(USER_AGENT)
-        .build()
-        .map_err(|err| format!("Couldn’t initialize HTTPS client: {}", err.without_url()))
-}
 
-fn format_reqwest_error(err: reqwest::Error) -> String {
-    let clean = err.without_url();
-    if clean.is_timeout() {
-        return "GitHub request timed out. Check your internet connection and try again.".into();
-    }
-    if clean.is_connect() {
-        return "Couldn’t reach api.github.com. You appear to be offline or blocked by a firewall."
-            .into();
-    }
-    format!("GitHub request failed: {clean}")
-}
 
 async fn read_response_bytes_capped(
     mut resp: reqwest::Response,
@@ -1648,19 +1601,13 @@ fn parse_retry_after_secs(headers: &reqwest::header::HeaderMap) -> Option<u64> {
 }
 
 async fn github_request_raw(
-    client: &reqwest::Client,
+    net: &Net,
     method: reqwest::Method,
     path: &str,
     token: Option<&str>,
     body: Option<serde_json::Value>,
     max_bytes: usize,
 ) -> Result<serde_json::Value, GithubHttpError> {
-    let url = validate_github_api_url(&format!("{GITHUB_API_BASE}{path}")).map_err(|message| {
-        GithubHttpError {
-            status: 0,
-            message,
-        }
-    })?;
     let payload_bytes = match body {
         Some(payload) => Some(serde_json::to_vec(&payload).map_err(|err| GithubHttpError {
             status: 0,
@@ -1670,22 +1617,10 @@ async fn github_request_raw(
     };
 
     for attempt in 0..3u8 {
-        let mut req = client
-            .request(method.clone(), url.clone())
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28");
-        if let Some(tok) = token.filter(|t| !t.trim().is_empty()) {
-            req = req.header("Authorization", format!("Bearer {}", tok.trim()));
-        }
-        if let Some(ref bytes) = payload_bytes {
-            req = req
-                .header("Content-Type", "application/json")
-                .body(bytes.clone());
-        }
-        let resp = req.send().await.map_err(|err| GithubHttpError {
-            status: 0,
-            message: format_reqwest_error(err),
-        })?;
+        let resp = net
+            .github_api_send(method.clone(), path, token, payload_bytes.as_deref())
+            .await
+            .map_err(|message| GithubHttpError { status: 0, message })?;
         let status = resp.status();
         let headers = resp.headers().clone();
 
@@ -1744,7 +1679,7 @@ async fn github_request_raw(
 }
 
 async fn github_request(
-    client: &reqwest::Client,
+    client: &Net,
     method: reqwest::Method,
     path: &str,
     token: Option<&str>,
@@ -1827,7 +1762,7 @@ fn parse_remote_tree_response(val: serde_json::Value) -> Result<RemoteTreeScan, 
 }
 
 async fn fetch_remote_tree_by_subtrees(
-    client: &reqwest::Client,
+    client: &Net,
     config: &VaultSyncConfig,
     token: Option<&str>,
     root_tree_sha: &str,
@@ -1895,7 +1830,7 @@ async fn fetch_remote_tree_by_subtrees(
 }
 
 async fn fetch_remote_head_and_tree(
-    client: &reqwest::Client,
+    client: &Net,
     config: &VaultSyncConfig,
     token: Option<&str>,
 ) -> Result<RemoteHeadState, String> {
@@ -1987,7 +1922,7 @@ fn decode_git_blob_json(val: serde_json::Value) -> Result<Vec<u8>, String> {
 }
 
 async fn fetch_blob_bytes(
-    client: &reqwest::Client,
+    client: &Net,
     config: &VaultSyncConfig,
     token: Option<&str>,
     blob_sha: &str,
@@ -2013,47 +1948,15 @@ async fn fetch_blob_bytes(
 /// redirect) and extracts only the requested vault-relative paths in memory with strict path
 /// confinement, symlink rejection, and byte caps.
 async fn fetch_tarball_wanted_files(
-    client: &reqwest::Client,
+    client: &Net,
     config: &VaultSyncConfig,
     token: Option<&str>,
     commit_sha: &str,
     wanted: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
     validate_git_sha(commit_sha)?;
-    let initial_url = validate_github_api_url(&format!(
-        "{GITHUB_API_BASE}/repos/{}/{}/tarball/{commit_sha}",
-        config.owner, config.repo
-    ))?;
-
-    let mut req = client
-        .get(initial_url)
-        .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28");
-    if let Some(tok) = token.filter(|t| !t.trim().is_empty()) {
-        req = req.header("Authorization", format!("Bearer {}", tok.trim()));
-    }
-    let resp = req.send().await.map_err(format_reqwest_error)?;
-
-    let final_resp = if resp.status().is_redirection() {
-        let loc = resp
-            .headers()
-            .get(reqwest::header::LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .ok_or("GitHub tarball redirect missing Location header.")?;
-        let redirect_url = validate_tarball_redirect_url(loc)?;
-        // Never forward Authorization header to codeload if redirected (codeload URL has signed token or public access)
-        let mut r2 = client.get(redirect_url.clone());
-        if redirect_url
-            .host_str()
-            .is_some_and(|h| h.eq_ignore_ascii_case(GITHUB_API_HOST))
-            && let Some(tok) = token.filter(|t| !t.trim().is_empty())
-        {
-            r2 = r2.header("Authorization", format!("Bearer {}", tok.trim()));
-        }
-        r2.send().await.map_err(format_reqwest_error)?
-    } else {
-        resp
-    };
+    let path = format!("/repos/{}/{}/tarball/{commit_sha}", config.owner, config.repo);
+    let final_resp = client.github_tarball_send(&path, token).await?;
 
     if !final_resp.status().is_success() {
         return Err(format!(
@@ -2263,7 +2166,7 @@ struct PullExecution {
 }
 
 async fn run_pull_with_client(
-    client: &reqwest::Client,
+    client: &Net,
     vault_root: &Path,
     config_dir: &Path,
     config: &mut VaultSyncConfig,
@@ -2609,7 +2512,7 @@ async fn run_pull_with_client(
 }
 
 async fn bootstrap_empty_repo(
-    client: &reqwest::Client,
+    client: &Net,
     vault_root: &Path,
     config: &mut VaultSyncConfig,
     token: &str,
@@ -2693,7 +2596,7 @@ struct PreloadedPushState {
 }
 
 async fn run_push_with_client(
-    client: &reqwest::Client,
+    client: &Net,
     vault_root: &Path,
     config_dir: &Path,
     config: &mut VaultSyncConfig,
@@ -3043,10 +2946,12 @@ pub async fn git_sync_status(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn git_sync_connect(
     window: tauri::WebviewWindow,
     state: Shared<'_>,
     settings: SharedSettings<'_>,
+    net: tauri::State<'_, Net>,
     owner: String,
     repo: String,
     branch: String,
@@ -3081,9 +2986,9 @@ pub async fn git_sync_connect(
     );
 
     // Verify repository accessibility over HTTPS against api.github.com before saving.
-    let client = build_http_client()?;
+    let client = net.inner();
     github_request(
-        &client,
+        client,
         reqwest::Method::GET,
         &format!("/repos/{owner}/{repo}"),
         effective_token.as_deref().map(String::as_str),
@@ -3138,6 +3043,7 @@ pub async fn git_sync_pull(
     window: tauri::WebviewWindow,
     state: Shared<'_>,
     settings: SharedSettings<'_>,
+    net: tauri::State<'_, Net>,
 ) -> Result<GitSyncResult, String> {
     require_main_window(&window)?;
     let root = current_vault_root(&state)?;
@@ -3155,9 +3061,9 @@ pub async fn git_sync_pull(
         })
         .await?
     };
-    let client = build_http_client()?;
+    let client = net.inner();
     let pull = run_pull_with_client(
-        &client,
+        client,
         Path::new(&root),
         &config_dir,
         &mut cfg,
@@ -3184,6 +3090,7 @@ pub async fn git_sync_push(
     window: tauri::WebviewWindow,
     state: Shared<'_>,
     settings: SharedSettings<'_>,
+    net: tauri::State<'_, Net>,
     commit_message: Option<String>,
 ) -> Result<GitSyncResult, String> {
     require_main_window(&window)?;
@@ -3203,9 +3110,9 @@ pub async fn git_sync_push(
         })
         .await?
     };
-    let client = build_http_client()?;
+    let client = net.inner();
     let (pushed, commit_sha) = run_push_with_client(
-        &client,
+        client,
         Path::new(&root),
         &config_dir,
         &mut cfg,
@@ -3232,6 +3139,7 @@ pub async fn git_sync_now(
     window: tauri::WebviewWindow,
     state: Shared<'_>,
     settings: SharedSettings<'_>,
+    net: tauri::State<'_, Net>,
     commit_message: Option<String>,
 ) -> Result<GitSyncResult, String> {
     require_main_window(&window)?;
@@ -3252,9 +3160,9 @@ pub async fn git_sync_now(
     };
 
     // Single shared HTTPS client, single remote tree fetch, and single local scan across pull+push.
-    let client = build_http_client()?;
+    let client = net.inner();
     let pull = run_pull_with_client(
-        &client,
+        client,
         Path::new(&root),
         &config_dir,
         &mut cfg,
@@ -3268,7 +3176,7 @@ pub async fn git_sync_now(
     let mut pushed = 0usize;
     if let Some(tok) = token.as_deref().filter(|t| !t.trim().is_empty()) {
         let (p_count, pushed_sha) = run_push_with_client(
-            &client,
+            client,
             Path::new(&root),
             &config_dir,
             &mut cfg,

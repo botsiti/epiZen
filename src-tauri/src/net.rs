@@ -1,7 +1,8 @@
-//! The library's lookups: an album's, film's, book's or podcast episode's details and its
-//! cover, from a fixed list of public services that need no account. This is the only code that
-//! goes on the network: public library lookups and user-triggered authenticated assistant
-//! requests.
+//! Epizen's sole app-owned network boundary:
+//! - public library lookups (`HOSTS` / `HOST_SUFFIXES`),
+//! - opt-in YouTube capture enrichment (`YOUTUBE_HOSTS`, off by default),
+//! - user-triggered authenticated assistant and cloud voice requests (`api.openai.com`, `openrouter.ai`),
+//! - user-configured GitHub vault sync (`api.github.com` and auth-stripped single-hop tarball redirects to `codeload.github.com`).
 //!
 //! Every URL, and every redirect, must be `https` to one of [`HOSTS`] (or a subdomain in
 //! [`HOST_SUFFIXES`]); anything else is refused before a connection is made. Answers are capped
@@ -68,6 +69,13 @@ pub const YOUTUBE_OEMBED_MAX_BYTES: usize = 64 * 1024;
 const YOUTUBE_TIMEOUT: Duration = Duration::from_secs(4);
 const YOUTUBE_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const YOUTUBE_MAX_REDIRECTS: usize = 2;
+
+/// Strict allowlist for optional GitHub vault sync (`src-tauri/src/git_sync.rs`).
+pub const GITHUB_API_HOST: &str = "api.github.com";
+pub const GITHUB_CODELOAD_HOST: &str = "codeload.github.com";
+pub const GITHUB_API_BASE: &str = "https://api.github.com";
+pub const GITHUB_TIMEOUT: Duration = Duration::from_secs(30);
+pub const GITHUB_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -584,11 +592,72 @@ pub fn store_youtube_thumbnail(
 }
 
 /// The HTTP clients and per-provider pacing/cooldown schedules shared by lookups.
+/// Strictly validates that a URL targets `https://api.github.com` with no credentials or custom port.
+pub fn check_github_api_url(raw: &str) -> Result<Url, String> {
+    check_allowed_github_url(raw, &[GITHUB_API_HOST])
+}
+
+/// Strictly validates a single-hop GitHub tarball redirect target (`api.github.com` or `codeload.github.com`).
+pub fn check_github_tarball_redirect_url(raw: &str) -> Result<Url, String> {
+    check_allowed_github_url(raw, &[GITHUB_API_HOST, GITHUB_CODELOAD_HOST])
+}
+
+fn check_allowed_github_url(raw: &str, allowed_hosts: &[&str]) -> Result<Url, String> {
+    if raw.is_empty() || raw.len() > 2048 || raw.chars().any(char::is_control) {
+        return Err("Invalid GitHub API URL.".into());
+    }
+    let parsed = Url::parse(raw).map_err(|_| "Invalid GitHub API URL.".to_owned())?;
+    if parsed.scheme() != "https" {
+        return Err("Git sync requires HTTPS.".into());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("GitHub API URLs may not contain embedded credentials.".into());
+    }
+    if parsed.port().is_some() {
+        return Err("Git sync only connects to the default HTTPS port.".into());
+    }
+    match parsed.host_str() {
+        Some(host)
+            if allowed_hosts
+                .iter()
+                .any(|allowed| host.eq_ignore_ascii_case(allowed)) =>
+        {
+            Ok(parsed)
+        }
+        _ => Err("Git sync only communicates with api.github.com.".into()),
+    }
+}
+
+/// Returns true only when `url` is `https://api.github.com` (default port, no userinfo),
+/// ensuring GitHub Personal Access Tokens are never forwarded to `codeload.github.com` or other hosts.
+pub fn github_should_send_auth(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url
+            .host_str()
+            .is_some_and(|host| host.eq_ignore_ascii_case(GITHUB_API_HOST))
+}
+
+pub fn format_github_reqwest_error(err: reqwest::Error) -> String {
+    let clean = err.without_url();
+    if clean.is_timeout() {
+        return "GitHub request timed out. Check your internet connection and try again.".into();
+    }
+    if clean.is_connect() {
+        return "Couldn’t reach api.github.com. You appear to be offline or blocked by a firewall."
+            .into();
+    }
+    format!("GitHub request failed: {clean}")
+}
+
 pub struct Net {
     client: OnceLock<Client>,
     json_client: OnceLock<Client>,
     assistant_client: OnceLock<Client>,
     youtube_client: OnceLock<Client>,
+    github_client: OnceLock<Client>,
     assistant_requests: Mutex<()>,
     /// Per-host spacing and Retry-After cooldown windows.
     providers: Mutex<HashMap<String, ProviderSchedule>>,
@@ -606,6 +675,7 @@ impl Net {
             json_client: OnceLock::new(),
             assistant_client: OnceLock::new(),
             youtube_client: OnceLock::new(),
+            github_client: OnceLock::new(),
             assistant_requests: Mutex::new(()),
             providers: Mutex::new(HashMap::new()),
             #[cfg(feature = "e2e")]
@@ -662,6 +732,87 @@ impl Net {
             .build()?;
         let _ = self.assistant_client.set(built);
         Ok(self.assistant_client.get().expect("assistant client initialized"))
+    }
+
+    fn github_client(&self) -> Result<&Client, String> {
+        if let Some(client) = self.github_client.get() {
+            return Ok(client);
+        }
+        let built = Client::builder()
+            .https_only(true)
+            .connect_timeout(GITHUB_CONNECT_TIMEOUT)
+            .timeout(GITHUB_TIMEOUT)
+            .redirect(redirect::Policy::none())
+            .user_agent(USER_AGENT)
+            .build()
+            .map_err(|err| format!("Couldn’t initialize HTTPS client: {}", err.without_url()))?;
+        let _ = self.github_client.set(built);
+        Ok(self.github_client.get().expect("github client initialized"))
+    }
+
+    /// Sends one authenticated or unauthenticated HTTPS request strictly to `api.github.com`
+    /// with redirects disabled (`Policy::none()`) and bounded connect/request timeouts.
+    pub async fn github_api_send(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&[u8]>,
+    ) -> Result<reqwest::Response, String> {
+        let url = check_github_api_url(&format!("{GITHUB_API_BASE}{path}"))?;
+        if cfg!(any(test, feature = "e2e")) {
+            return Err("Real GitHub sync network access is disabled in tests.".to_owned());
+        }
+        let client = self.github_client()?;
+        let mut req = client
+            .request(method, url.clone())
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28");
+        if github_should_send_auth(&url)
+            && let Some(tok) = token.filter(|t| !t.trim().is_empty())
+        {
+            req = req.header("Authorization", format!("Bearer {}", tok.trim()));
+        }
+        if let Some(bytes) = body {
+            req = req
+                .header("Content-Type", "application/json")
+                .body(bytes.to_vec());
+        }
+        req.send().await.map_err(format_github_reqwest_error)
+    }
+
+    /// Sends a GitHub commit tarball GET to `api.github.com` and follows at most one validated
+    /// redirect (`api.github.com` or `codeload.github.com`), stripping `Authorization` for
+    /// `codeload.github.com` and refusing any second redirect.
+    pub async fn github_tarball_send(
+        &self,
+        path: &str,
+        token: Option<&str>,
+    ) -> Result<reqwest::Response, String> {
+        let resp = self
+            .github_api_send(reqwest::Method::GET, path, token, None)
+            .await?;
+        if resp.status().is_redirection() {
+            let loc = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or("GitHub tarball redirect missing Location header.")?;
+            let redirect_url = check_github_tarball_redirect_url(loc)?;
+            let mut r2 = self.github_client()?.get(redirect_url.clone());
+            if github_should_send_auth(&redirect_url)
+                && let Some(tok) = token.filter(|t| !t.trim().is_empty())
+            {
+                r2 = r2.header("Authorization", format!("Bearer {}", tok.trim()));
+            }
+            let second = r2.send().await.map_err(format_github_reqwest_error)?;
+            if second.status().is_redirection() {
+                return Err("GitHub tarball returned too many redirects.".into());
+            }
+            Ok(second)
+        } else {
+            Ok(resp)
+        }
     }
 
     fn youtube_client(&self) -> Result<&Client, NetError> {
@@ -1422,5 +1573,37 @@ mod tests {
             assert!(find_cached_youtube_thumbnail(&vault2, "dQw4w9WgXcQ").is_err());
             assert!(store_youtube_thumbnail(&vault2, "dQw4w9WgXcQ", jpeg_one).is_err());
         }
+    }
+
+    #[test]
+    fn github_sync_routing_enforces_hosts_auth_scoping_timeouts_and_blocks_test_network() {
+        let api_url = check_github_api_url("https://api.github.com/repos/org/notes").unwrap();
+        assert!(github_should_send_auth(&api_url));
+        assert!(check_github_api_url("http://api.github.com/repos/org/notes").is_err());
+        assert!(check_github_api_url("https://codeload.github.com/org/notes").is_err());
+        assert!(check_github_api_url("https://api.github.com:8443/repos/org/notes").is_err());
+        assert!(check_github_api_url("https://user:pass@api.github.com/repos/org/notes").is_err());
+
+        let codeload_url = check_github_tarball_redirect_url(
+            "https://codeload.github.com/org/notes/legacy.tar.gz/0123456789abcdef0123456789abcdef01234567",
+        )
+        .unwrap();
+        assert!(!github_should_send_auth(&codeload_url));
+        assert!(check_github_tarball_redirect_url("https://evil.example/tarball").is_err());
+
+        assert_eq!(GITHUB_CONNECT_TIMEOUT, Duration::from_secs(10));
+        assert_eq!(GITHUB_TIMEOUT, Duration::from_secs(30));
+
+        let net = Net::new().unwrap();
+        assert!(net.github_client().is_ok());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let api_err = rt
+            .block_on(net.github_api_send(reqwest::Method::GET, "/repos/org/notes", Some("ghp_test"), None))
+            .unwrap_err();
+        assert!(api_err.contains("disabled in tests"));
+        let tarball_err = rt
+            .block_on(net.github_tarball_send("/repos/org/notes/tarball/0123456789abcdef0123456789abcdef01234567", Some("ghp_test")))
+            .unwrap_err();
+        assert!(tarball_err.contains("disabled in tests"));
     }
 }

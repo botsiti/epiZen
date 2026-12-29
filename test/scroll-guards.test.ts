@@ -76,7 +76,7 @@ describe('the app shell scroll invariants', () => {
   const DAILY_SHEETS = ['components/periodic', 'components/habits', 'components/language'];
   const BOUNDED = new Set([
     '.composer-category-menu', '.wizard-body', '.quest-dialog-body', '.lang-conflict-banner .unsaved-text',
-    '.habit-icon-results', '.habits-dialog > [role="dialog"]',
+    '.habit-icon-results', '.habits-dialog > [role="dialog"]', '.lang-voice-consent-dialog',
   ]);
 
   it('adds no full-height or unbounded vertical scroller to the Daily Note page', () => {

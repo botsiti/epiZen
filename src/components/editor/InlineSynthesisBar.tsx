@@ -1,15 +1,24 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { openExternalUrl } from '../../lib/api';
 import {
   buildSynthesisContext,
   runInlineSynthesis,
   SYNTHESIS_PRESETS,
   type BuildSynthesisContextInput,
+  type SynthesisContextBundle,
   type SynthesisOutput,
   type SynthesisPort,
   type SynthesisPresetId,
 } from '../../lib/assistant/synthesis';
-import type { AssistantSettings } from '../../lib/assistant/types';
-import { resolveSynthesisPreset, type SynthesisDefaultPreset } from '../../lib/synthesisSettings';
+import type { AssistantProvider, AssistantSettings } from '../../lib/assistant/types';
+import {
+  createSynthesisConsent,
+  hasSynthesisConsent,
+  resolveSynthesisPreset,
+  synthesisProviderDisclosure,
+  type SynthesisConsent,
+  type SynthesisDefaultPreset,
+} from '../../lib/synthesisSettings';
 import { Select, type SelectOption } from '../Select';
 import { useAssistantModels } from '../useAssistantModels';
 import { SynthesisIcon } from './SynthesisIcon';
@@ -17,10 +26,21 @@ import './inlineSynthesis.css';
 
 export const INLINE_SYNTHESIS_SHORTCUT_LABEL = '⇧⌘K';
 
+interface PendingSynthesisRequest {
+  preset: SynthesisPresetId | undefined;
+  promptText: string;
+  context: SynthesisContextBundle;
+  provider: AssistantProvider;
+}
+
 export interface InlineSynthesisBarProps {
   contextInput: Omit<BuildSynthesisContextInput, 'preset'>;
   settings: Pick<AssistantSettings, 'enabled' | 'provider' | 'model' | 'effort'>;
   defaultPreset?: SynthesisDefaultPreset;
+  /** Persisted per-vault synthesis consent for the currently configured provider. */
+  consent?: SynthesisConsent;
+  /** Persists explicit opt-in consent before sending note content to an external AI provider. */
+  onAcceptConsent?: (consent: SynthesisConsent) => Promise<void> | void;
   /** Optional custom port for deterministic testing. */
   port?: SynthesisPort;
   /** True only in active edit mode; in Reading mode "Insert" is hidden to protect frontmatter. */
@@ -41,6 +61,8 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
   contextInput,
   settings,
   defaultPreset = 'auto',
+  consent,
+  onAcceptConsent,
   port,
   canInsertAtCursor = true,
   onInsertAtCursor,
@@ -51,6 +73,7 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
 }: InlineSynthesisBarProps) {
   const isDaily = contextInput.activePeriod?.period === 'day';
   const contextDetailsId = useId();
+  const consentTitleId = useId();
   const [selectedPreset, setSelectedPreset] = useState<SynthesisPresetId | undefined>(
     () => resolveSynthesisPreset(defaultPreset, Boolean(contextInput.activePeriod)),
   );
@@ -64,6 +87,28 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
   const [preview, setPreview] = useState<SynthesisOutput | undefined>();
   const abortRef = useRef<AbortController | undefined>(undefined);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // Sync persisted consent prop into local state so subsequent sends in the same mount succeed immediately
+  // after opt-in while external revocations or provider changes re-gate immediately.
+  const [seenConsent, setSeenConsent] = useState<SynthesisConsent | undefined>(consent);
+  const [acceptedConsent, setAcceptedConsent] = useState<SynthesisConsent | undefined>(consent);
+  if (consent !== seenConsent) {
+    setSeenConsent(consent);
+    setAcceptedConsent(consent);
+  }
+
+  // Pending send waiting for explicit first-use or provider-change consent.
+  const [pendingConsent, setPendingConsent] = useState<PendingSynthesisRequest | undefined>();
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [consentSaving, setConsentSaving] = useState(false);
+  const [consentError, setConsentError] = useState<string | undefined>();
+
+  // If the configured provider changes while the consent modal is open, cancel the stale prompt immediately.
+  if (pendingConsent && (!settings.enabled || pendingConsent.provider !== settings.provider)) {
+    setPendingConsent(undefined);
+    setConsentChecked(false);
+    setConsentError(undefined);
+  }
 
   // Panel-only model override: resets automatically on close (unmount), note/vault change, or provider/default change.
   const overrideScope = `${settings.provider}\0${contextInput.notePath}\0${settings.model}`;
@@ -122,13 +167,36 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
 
   const handleDiscard = useCallback(() => {
     cancelInFlight();
+    setPendingConsent(undefined);
+    setConsentChecked(false);
+    setConsentError(undefined);
     onClose();
   }, [cancelInFlight, onClose]);
+
+  const handleCancelConsent = useCallback(() => {
+    if (consentSaving) return;
+    setPendingConsent(undefined);
+    setConsentChecked(false);
+    setConsentError(undefined);
+  }, [consentSaving]);
+
+  useEffect(() => {
+    if (!pendingConsent) return;
+    const onModalKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        handleCancelConsent();
+      }
+    };
+    window.addEventListener('keydown', onModalKeyDown, true);
+    return () => window.removeEventListener('keydown', onModalKeyDown, true);
+  }, [pendingConsent, handleCancelConsent]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
-      // Do not dismiss InlineSynthesisBar when a modal dialog (e.g. Command Palette, Quick Entry) sits above it.
+      // Do not dismiss InlineSynthesisBar when a modal dialog (e.g. Consent Modal, Command Palette, Quick Entry) sits above it.
       if (document.querySelector('[aria-modal="true"]') !== null) return;
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -140,7 +208,11 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
   }, [handleDiscard]);
 
   const executeSynthesis = useCallback(
-    async (preset: SynthesisPresetId | undefined, promptText: string) => {
+    async (
+      preset: SynthesisPresetId | undefined,
+      promptText: string,
+      preparedContext?: SynthesisContextBundle,
+    ) => {
       cancelInFlight();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -149,7 +221,9 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
       setSetupHint(undefined);
       setCopied(false);
 
-      const activeContext = preset === selectedPreset ? context : buildSynthesisContext({ ...contextInput, preset });
+      const activeContext =
+        preparedContext
+        ?? (preset === selectedPreset ? context : buildSynthesisContext({ ...contextInput, preset }));
       const effectiveSettings = effectiveModel === settings.model ? settings : { ...settings, model: effectiveModel };
       try {
         const result = await runInlineSynthesis(
@@ -182,14 +256,56 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
     [cancelInFlight, context, contextInput, effectiveModel, port, selectedPreset, settings],
   );
 
+  const requestSynthesis = useCallback(
+    (preset: SynthesisPresetId | undefined, promptText: string) => {
+      const activeContext =
+        preset === selectedPreset ? context : buildSynthesisContext({ ...contextInput, preset });
+      // Gate before any send when an external AI provider is enabled and the note is eligible to be sent.
+      if (settings.enabled && !activeContext.excluded && !hasSynthesisConsent(acceptedConsent, settings.provider)) {
+        setError(undefined);
+        setSetupHint(undefined);
+        setConsentError(undefined);
+        setConsentChecked(false);
+        setPendingConsent({
+          preset,
+          promptText,
+          context: activeContext,
+          provider: settings.provider,
+        });
+        return;
+      }
+      void executeSynthesis(preset, promptText, activeContext);
+    },
+    [acceptedConsent, context, contextInput, executeSynthesis, selectedPreset, settings.enabled, settings.provider],
+  );
+
+  const handleConfirmConsent = async () => {
+    if (!pendingConsent || !consentChecked || consentSaving) return;
+    setConsentSaving(true);
+    setConsentError(undefined);
+    const nextConsent = createSynthesisConsent(pendingConsent.provider);
+    try {
+      await onAcceptConsent?.(nextConsent);
+      setAcceptedConsent(nextConsent);
+      const toRun = pendingConsent;
+      setPendingConsent(undefined);
+      setConsentChecked(false);
+      void executeSynthesis(toRun.preset, toRun.promptText, toRun.context);
+    } catch (err) {
+      setConsentError(err instanceof Error ? err.message : 'Couldn’t save your consent preference.');
+    } finally {
+      setConsentSaving(false);
+    }
+  };
+
   const handlePresetClick = (presetId: SynthesisPresetId) => {
     setSelectedPreset(presetId);
-    void executeSynthesis(presetId, customPrompt);
+    requestSynthesis(presetId, customPrompt);
   };
 
   const handleRunSubmit = () => {
     const presetToRun = selectedPreset ?? (customPrompt.trim() ? undefined : resolveSynthesisPreset(defaultPreset, Boolean(contextInput.activePeriod)));
-    void executeSynthesis(presetToRun, customPrompt);
+    requestSynthesis(presetToRun, customPrompt);
   };
 
   const runAction = async (action: () => Promise<void> | void) => {
@@ -215,6 +331,8 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
       setError('Couldn’t copy to clipboard.');
     }
   };
+
+  const disclosure = pendingConsent ? synthesisProviderDisclosure(pendingConsent.provider) : undefined;
 
   return (
     <div className="inline-synthesis-host" data-synthesis-bar="true" data-testid="inline-synthesis-bar">
@@ -451,6 +569,140 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
           </div>
         )}
       </section>
+
+      {pendingConsent && disclosure && (
+        <div
+          className="inline-synthesis-consent-backdrop"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) handleCancelConsent();
+          }}
+        >
+          <div
+            className="inline-synthesis-consent-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={consentTitleId}
+            data-testid="synthesis-consent-modal"
+          >
+            <h2 id={consentTitleId} className="inline-synthesis-consent-title">
+              {disclosure.heading}
+            </h2>
+            <p className="inline-synthesis-consent-copy">
+              <strong>Recipient:</strong> {disclosure.recipientName}. {disclosure.transportSummary}
+            </p>
+            <p className="inline-synthesis-consent-note">{disclosure.contrastNote}</p>
+
+            <div className="inline-synthesis-consent-scope">
+              <p className="inline-synthesis-consent-scope-heading">What Inline Synthesis can send:</p>
+              <ul>
+                <li>
+                  <strong>Active note</strong> — full note body and selected text, including personal journal and daily
+                  fields (such as sleep, mood, gratitude, reflections, and stream-of-consciousness entries).
+                </li>
+                <li>
+                  {contextInput.activePeriod?.period === 'month' ? (
+                    <>
+                      <strong>Daily notes from the entire active month</strong> — all Daily notes in the active month
+                      (up to 31 days, within the token budget) for Monthly notes, or up to 7 Daily notes for
+                      Daily/Weekly notes and Distill.
+                    </>
+                  ) : (
+                    <>
+                      <strong>Periodic Daily notes</strong> — up to 7 Daily notes for Daily/Weekly notes or Distill, or
+                      Daily notes from the entire active month (up to 31 days, within the token budget) when
+                      synthesizing a Monthly note.
+                    </>
+                  )}
+                </li>
+                <li>
+                  <strong>Linked neighborhood notes</strong> — excerpts from outgoing links, backlinks, and typed
+                  frontmatter relationships (excluded folders are omitted).
+                </li>
+              </ul>
+              <p className="inline-synthesis-consent-meta" data-testid="synthesis-consent-source-summary">
+                {(() => {
+                  const total = pendingConsent.context.includedSources.length;
+                  const extraDailyCount = pendingConsent.context.includedSources.filter(
+                    (source) => source.relation === 'Daily reflection',
+                  ).length;
+                  const dailyDetail =
+                    extraDailyCount > 0
+                      ? contextInput.activePeriod?.period === 'month'
+                        ? `including ${extraDailyCount} Daily ${extraDailyCount === 1 ? 'note' : 'notes'} from the active month, `
+                        : `including ${extraDailyCount} prior Daily ${extraDailyCount === 1 ? 'note' : 'notes'}, `
+                      : '';
+                  const titles = pendingConsent.context.includedSources
+                    .slice(0, 4)
+                    .map((source) => source.title)
+                    .join(', ');
+                  const overflow = total > 4 ? ` and ${total - 4} more` : '';
+                  return `This request gathers ${total} ${total === 1 ? 'source' : 'sources'} (${dailyDetail}~${pendingConsent.context.estimatedTokens.toLocaleString()} tokens): ${titles}${overflow}`;
+                })()}
+              </p>
+            </div>
+
+            <div className="inline-synthesis-consent-links">
+              {disclosure.privacyLinks.map((link) => (
+                <a
+                  key={link.url}
+                  href={link.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-synthesis-consent-link"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void openExternalUrl(link.url).catch(() => undefined);
+                  }}
+                >
+                  {link.label}
+                </a>
+              ))}
+            </div>
+
+            <label className="inline-synthesis-consent-optin">
+              <input
+                type="checkbox"
+                checked={consentChecked}
+                disabled={consentSaving}
+                onChange={(event) => setConsentChecked(event.target.checked)}
+                data-testid="synthesis-consent-checkbox"
+              />
+              <span>
+                I understand this note context will be sent to {disclosure.shortRecipient} and want to enable Inline
+                Synthesis with this provider.
+              </span>
+            </label>
+
+            {consentError && (
+              <p className="inline-synthesis-error" role="alert" data-testid="synthesis-consent-error">
+                {consentError}
+              </p>
+            )}
+
+            <div className="inline-synthesis-consent-actions">
+              <button
+                type="button"
+                className="inline-synthesis-btn"
+                disabled={consentSaving}
+                onClick={handleCancelConsent}
+                data-testid="synthesis-consent-cancel"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="inline-synthesis-btn is-primary"
+                disabled={!consentChecked || consentSaving}
+                onClick={() => void handleConfirmConsent()}
+                data-testid="synthesis-consent-confirm"
+              >
+                {consentSaving ? 'Saving…' : `Continue with ${disclosure.shortRecipient}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 });

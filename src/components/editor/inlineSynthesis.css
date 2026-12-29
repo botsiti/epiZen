@@ -422,3 +422,119 @@
   gap: var(--space-2);
   flex-wrap: wrap;
 }
+
+.inline-synthesis-consent-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  background: rgba(8, 10, 14, 0.62);
+}
+
+.inline-synthesis-consent-dialog {
+  width: min(540px, 100%);
+  max-height: min(86vh, 680px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-floating);
+  box-shadow: var(--rim-specular), var(--shadow-float);
+  color: var(--text);
+}
+
+.inline-synthesis-consent-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.inline-synthesis-consent-copy,
+.inline-synthesis-consent-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.inline-synthesis-consent-copy strong {
+  color: var(--text);
+}
+
+.inline-synthesis-consent-scope {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-subtle);
+  background: var(--surface-recessed);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.inline-synthesis-consent-scope-heading {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.inline-synthesis-consent-scope ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inline-synthesis-consent-scope li strong {
+  color: var(--text);
+}
+
+.inline-synthesis-consent-meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.inline-synthesis-consent-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  font-size: 12.5px;
+}
+
+.inline-synthesis-consent-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.inline-synthesis-consent-optin {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.inline-synthesis-consent-optin input {
+  margin-top: 2px;
+  flex: none;
+}
+
+.inline-synthesis-consent-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}

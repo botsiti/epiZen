@@ -71,12 +71,19 @@ Start a terminal agent in the vault. In Codex, try `$english grammar past perfec
 
 ## Your vault stays yours
 
-Notes remain plain Obsidian-compatible Markdown. There is no app-managed account, database,
-sync or execution of Obsidian plugins. Settings live outside the vault.
-Calendar access uses local EventKit. Epizen contacts external services for requested Library lookups,
-Language review and optional transcription. Language practice works offline. In Settings → Language,
-choose a ChatGPT subscription through the installed Codex CLI or a separately billed OpenAI API key
-for review. Choose dictation separately. API credentials stay in macOS Keychain.
+Notes remain plain Obsidian-compatible Markdown. There is no Epizen-managed account, hosted cloud,
+database or execution of Obsidian plugins. Settings live outside the vault.
+Optional GitHub repository sync lets you connect your own repository and Personal Access Token
+(stored outside the vault) over `api.github.com`; all app-owned HTTPS requests route through
+`src-tauri/src/net.rs`. Calendar access uses local EventKit. Epizen contacts external services only
+for requested Library lookups, opt-in YouTube capture metadata (off by default), optional GitHub
+vault sync, user-triggered Language review and Inline Synthesis (gated behind explicit first-use and
+provider-switch consent), and optional cloud voice transcription. Language practice works offline.
+In Settings → Language or Settings → Synthesis, choose a consumer ChatGPT subscription through the
+installed Codex CLI or a separately billed OpenAI API key. Dictation defaults to on-device macOS
+Speech Recognition; optional cloud transcription (OpenAI API or OpenRouter, up to 20 MB per
+recording) requires explicit selection and first-use audio consent naming the recipient. API
+credentials stay in macOS Keychain.
 
 The [feature guide](docs/FEATURES.md) covers setup, limits and keyboard shortcuts.
 

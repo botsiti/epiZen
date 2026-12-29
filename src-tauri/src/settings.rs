@@ -55,25 +55,13 @@ pub struct Settings {
 const LAST_VAULT: &str = "lastVault";
 const CAPTURE_SETTINGS: &str = "capture";
 
-fn default_true() -> bool {
-    true
-}
-
 /// Capture preferences stored under `"capture"` in `settings.json`.
-/// Missing keys default to `true` for backward compatibility with older settings files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Missing keys default to `false` so saving YouTube links stays offline unless explicitly enabled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureSettings {
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub fetch_youtube_metadata: bool,
-}
-
-impl Default for CaptureSettings {
-    fn default() -> Self {
-        Self {
-            fetch_youtube_metadata: true,
-        }
-    }
 }
 
 impl Settings {
@@ -555,18 +543,24 @@ mod tests {
     }
 
     #[test]
-    fn capture_settings_default_to_true_and_persist_toggle_cleanly() {
+    fn capture_settings_default_to_false_and_persist_toggle_cleanly() {
         let dir = tempfile::tempdir().unwrap();
         let settings = Settings::new(dir.path());
-        // Absent settings.json defaults to enabled.
-        assert_eq!(settings.capture_settings(), CaptureSettings { fetch_youtube_metadata: true });
+        // Absent settings.json defaults to offline (disabled).
+        assert_eq!(settings.capture_settings(), CaptureSettings { fetch_youtube_metadata: false });
 
-        // Older settings.json without a "capture" object still defaults to enabled.
+        // Older settings.json without a "capture" object defaults to disabled.
         settings.update(object(json!({ "theme": "dark" }))).unwrap();
-        assert!(settings.capture_settings().fetch_youtube_metadata);
+        assert!(!settings.capture_settings().fetch_youtube_metadata);
 
-        // Empty "capture" object defaults missing boolean field to true.
+        // Empty "capture" object defaults missing boolean field to false.
         settings.update(object(json!({ "capture": {} }))).unwrap();
+        assert!(!settings.capture_settings().fetch_youtube_metadata);
+
+        // Explicit opt-in persists and reads back as true.
+        settings
+            .update(object(json!({ "capture": { "fetchYoutubeMetadata": true } })))
+            .unwrap();
         assert!(settings.capture_settings().fetch_youtube_metadata);
 
         // Explicit false persists and reads back as false.
@@ -575,15 +569,9 @@ mod tests {
             .unwrap();
         assert!(!settings.capture_settings().fetch_youtube_metadata);
 
-        // Explicit true re-enables.
-        settings
-            .update(object(json!({ "capture": { "fetchYoutubeMetadata": true } })))
-            .unwrap();
-        assert!(settings.capture_settings().fetch_youtube_metadata);
-
-        // Malformed "capture" value falls back safely to default true.
+        // Malformed "capture" value falls back safely to default false.
         settings.update(object(json!({ "capture": "invalid" }))).unwrap();
-        assert!(settings.capture_settings().fetch_youtube_metadata);
+        assert!(!settings.capture_settings().fetch_youtube_metadata);
     }
 
     #[test]

@@ -100,6 +100,7 @@ interface Props {
   homeSections?: HomeSections;
   language?: LanguageSettings;
   synthesis?: SynthesisPreferences;
+  onResetSynthesisConsent?: () => Promise<void>;
   periodic: PeriodicSettings;
   autoCreateDaily?: boolean;
   birthDate: string;
@@ -117,13 +118,27 @@ interface Props {
   onSave: (settings: SettingsDraft) => Promise<void>;
 }
 
-export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, categoryCalendars, planCalendars, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, synthesisAssistant, periodic, autoCreateDaily = true, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, synthesis, sources = DEFAULT_SOURCES, albumStorefront = DEFAULT_STOREFRONT, fileDefaults = DEFAULT_FILE_PREFERENCES, navigatorPrefs, files = [], texts = new Map(), onSave }: Props) {
+export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, categoryCalendars, planCalendars, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, synthesisAssistant, periodic, autoCreateDaily = true, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, synthesis, onResetSynthesisConsent, sources = DEFAULT_SOURCES, albumStorefront = DEFAULT_STOREFRONT, fileDefaults = DEFAULT_FILE_PREFERENCES, navigatorPrefs, files = [], texts = new Map(), onSave }: Props) {
   const id = useId();
   const heading = useRef<HTMLElement>(null);
   const [section, setSection] = useState<Section>(initialSection ?? (plugins ? 'plugins' : 'periodic'));
   const [seenSection, setSeenSection] = useState(initialSection);
   if (initialSection !== seenSection) { setSeenSection(initialSection); if (initialSection) setSection(initialSection); }
   const [pluginDraft, setPluginDraft] = useState<PluginConfiguration>(() => ({ enabled: plugins ?? ALL_PLUGINS, home: homeSections, checks: checkInSettings(features.checkIns), display: pluginDisplay ?? pluginDisplays(), language: language ?? DEFAULT_LANGUAGE_SETTINGS, synthesis: synthesis ?? DEFAULT_SYNTHESIS_SETTINGS }));
+  const synthesisConsentKey = synthesis?.consent ? `${synthesis.consent.provider}:${synthesis.consent.version}:${synthesis.consent.acceptedAt}` : '';
+  const [seenSynthesisConsentKey, setSeenSynthesisConsentKey] = useState(synthesisConsentKey);
+  if (synthesisConsentKey !== seenSynthesisConsentKey) {
+    setSeenSynthesisConsentKey(synthesisConsentKey);
+    setPluginDraft((prev) => ({
+      ...prev,
+      synthesis: normalizeSynthesisSettings({
+        maxTokens: prev.synthesis.maxTokens,
+        defaultPreset: prev.synthesis.defaultPreset,
+        showCornerIcon: prev.synthesis.showCornerIcon,
+        ...(synthesis?.consent ? { consent: synthesis.consent } : {}),
+      }),
+    }));
+  }
   const [selectedPeriod, setSelectedPeriod] = useState<Period>('day');
   const [query, setQuery] = useState('');
   const [draft, setDraft] = useState(periodic);
@@ -192,7 +207,16 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
     try {
       const nextFeatures = plugins ? { ...featureDraft, habits: pluginDraft.enabled.habits, thoughtRecords: pluginDraft.enabled.cbt, checkIns: { ...pluginDraft.checks, enabled: pluginDraft.enabled.checkins } } : featureDraft;
       const nextLanguage = normalizeLanguageSettings(pluginDraft.language);
-      const nextSynthesis = normalizeSynthesisSettings(pluginDraft.synthesis);
+      const nextSynthesis = normalizeSynthesisSettings(
+        onResetSynthesisConsent
+          ? {
+              maxTokens: pluginDraft.synthesis.maxTokens,
+              defaultPreset: pluginDraft.synthesis.defaultPreset,
+              showCornerIcon: pluginDraft.synthesis.showCornerIcon,
+              ...(synthesis?.consent ? { consent: synthesis.consent } : {}),
+            }
+          : pluginDraft.synthesis,
+      );
       await onSave({ ...(captureDraft ? { capture: captureDraft } : {}), ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(categoryCalendarsDraft !== undefined ? { categoryCalendars: categoryCalendarsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage, synthesis: nextSynthesis } : { ...(language ? { language: nextLanguage } : {}), ...(synthesis ? { synthesis: nextSynthesis } : {}) }), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, autoCreateDaily: autoDailyDraft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft, ...(navDraft ? { navigator: navDraft } : {}) });
       if (rewards) deferredRewardsRef.current = false;
       if (revisionRef.current === startedRevision) {
@@ -327,6 +351,7 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
             ? <SynthesisSettings
                 value={pluginDraft.synthesis}
                 onChange={(next) => { setPluginDraft({ ...pluginDraft, synthesis: next }); changed(); }}
+                onResetConsent={onResetSynthesisConsent}
                 assistant={synthesisAssistant?.value}
                 onSaveAssistant={synthesisAssistant?.onSave}
               />
@@ -421,7 +446,7 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
               <div>
                 <SettingRow
                   title="Fetch YouTube titles and thumbnails for captures"
-                  description="Looks up the video title and channel on save and caches the thumbnail locally in _attachments/thumbs."
+                  description="Off by default. When enabled, looks up the video title and channel on youtube.com and caches the thumbnail from i.ytimg.com in _attachments/thumbs on save."
                 >
                   <input
                     type="checkbox"

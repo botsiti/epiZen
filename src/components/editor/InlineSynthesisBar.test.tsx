@@ -7,6 +7,7 @@ import { PROPOSE_NOTE_SYNTHESIS_TOOL, type SynthesisPort } from '../../lib/assis
 import { createLinkIndex } from '../../lib/linkIndex';
 import { linkResolver } from '../../lib/links';
 import { createRelationshipIndex } from '../../lib/relationships';
+import { createSynthesisConsent, type SynthesisConsent } from '../../lib/synthesisSettings';
 import { InlineSynthesisBar } from './InlineSynthesisBar';
 
 vi.mock('../../lib/api', async (importOriginal) => {
@@ -25,6 +26,7 @@ vi.mock('../../lib/api', async (importOriginal) => {
         stale: false,
       }),
     ),
+    openExternalUrl: vi.fn(() => Promise.resolve()),
     updateSettings: vi.fn(),
   };
 });
@@ -164,6 +166,7 @@ describe('InlineSynthesisBar component', () => {
           todayIso: '2026-12-25',
         }}
         settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'default' }}
+        consent={createSynthesisConsent('codex')}
         port={port}
         canInsertAtCursor={false}
         onInsertAtCursor={vi.fn()}
@@ -213,6 +216,7 @@ describe('InlineSynthesisBar component', () => {
       <InlineSynthesisBar
         contextInput={baseContextInput}
         settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }}
+        consent={createSynthesisConsent('codex')}
         port={port}
         onInsertAtCursor={onInsertAtCursor}
         onAppendSection={onAppendSection}
@@ -280,6 +284,7 @@ describe('InlineSynthesisBar component', () => {
       <InlineSynthesisBar
         contextInput={baseContextInput}
         settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }}
+        consent={createSynthesisConsent('codex')}
         port={port}
         onInsertAtCursor={onInsertAtCursor}
         onAppendSection={onAppendSection}
@@ -376,6 +381,7 @@ describe('InlineSynthesisBar modal isolation, shortcut suppression & Reading mod
       <InlineSynthesisBar
         contextInput={baseContextInput}
         settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }}
+        consent={createSynthesisConsent('codex')}
         port={port}
         canInsertAtCursor={false}
         onInsertAtCursor={vi.fn()}
@@ -405,6 +411,7 @@ describe('InlineSynthesisBar modal isolation, shortcut suppression & Reading mod
       <InlineSynthesisBar
         contextInput={baseContextInput}
         settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'default' }}
+        consent={createSynthesisConsent('codex')}
         port={port}
         onInsertAtCursor={vi.fn()}
         onAppendSection={vi.fn()}
@@ -450,6 +457,7 @@ describe('InlineSynthesisBar modal isolation, shortcut suppression & Reading mod
       <InlineSynthesisBar
         contextInput={{ ...baseContextInput, notePath: 'Notes/Systems Thinking.md' }}
         settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'default' }}
+        consent={createSynthesisConsent('codex')}
         port={port}
         onInsertAtCursor={vi.fn()}
         onAppendSection={vi.fn()}
@@ -467,6 +475,7 @@ describe('InlineSynthesisBar modal isolation, shortcut suppression & Reading mod
       <InlineSynthesisBar
         contextInput={{ ...baseContextInput, notePath: 'Notes/Systems Thinking.md' }}
         settings={{ enabled: true, provider: 'openai', model: 'gpt-6.1-sol', effort: 'default' }}
+        consent={createSynthesisConsent('openai')}
         port={port}
         onInsertAtCursor={vi.fn()}
         onAppendSection={vi.fn()}
@@ -484,6 +493,7 @@ describe('InlineSynthesisBar modal isolation, shortcut suppression & Reading mod
       <InlineSynthesisBar
         contextInput={baseContextInput}
         settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'default' }}
+        consent={createSynthesisConsent('codex')}
         port={port}
         onInsertAtCursor={vi.fn()}
         onAppendSection={vi.fn()}
@@ -496,5 +506,320 @@ describe('InlineSynthesisBar modal isolation, shortcut suppression & Reading mod
     // Second Escape when picker is closed closes InlineSynthesisBar
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('InlineSynthesisBar pre-send consent gate', () => {
+  it('gates first preset send on a Daily note with full recipient, multi-note scope, privacy links, explicit opt-in, and safe cancellation', async () => {
+    const user = userEvent.setup();
+    const { openExternalUrl } = await import('../../lib/api');
+    const port = makeSuccessPort();
+    const onAcceptConsent = vi.fn<(c: SynthesisConsent) => Promise<void>>().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+
+    const dailyFiles: VaultFile[] = [
+      { path: 'Daily/2026-12-25.md', kind: 'note' },
+      { path: 'Daily/2026-12-24.md', kind: 'note' },
+      { path: 'Notes/Systems Thinking.md', kind: 'note' },
+    ];
+    const dailyText = [
+      '---',
+      'sleep: 7.5',
+      'mood: 4',
+      'related_to: "[[Systems Thinking]]"',
+      '---',
+      'Gratitude practice: Quiet morning walk.',
+      '### Captures',
+      '- 09:00 Stream of consciousness reflection [captured:: 2026-12-25T09:00:00Z] ^cap-222222222222',
+    ].join('\n');
+    const priorDailyText = '> [!tldr]\n> Earlier reflection on steady sleep.\n';
+    const dailyTexts = new Map<string, string>([
+      ['Daily/2026-12-25.md', dailyText],
+      ['Daily/2026-12-24.md', priorDailyText],
+      ['Notes/Systems Thinking.md', 'Leverage points shift system behavior.'],
+    ]);
+    const dailyResolve = linkResolver(dailyFiles);
+    const periodicNotes = new Map<string, string>([
+      ['day:2026-12-25', 'Daily/2026-12-25.md'],
+      ['day:2026-12-24', 'Daily/2026-12-24.md'],
+    ]);
+
+    render(
+      <InlineSynthesisBar
+        contextInput={{
+          notePath: 'Daily/2026-12-25.md',
+          noteText: dailyText,
+          files: dailyFiles,
+          texts: dailyTexts,
+          links: createLinkIndex()(dailyTexts, dailyFiles, false, dailyResolve),
+          relationships: createRelationshipIndex()(dailyTexts, dailyFiles, dailyResolve),
+          periodicNotes,
+          activePeriod: { period: 'day', date: new Date(2026, 11, 25) },
+          todayIso: '2026-12-25',
+        }}
+        settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'default' }}
+        onAcceptConsent={onAcceptConsent}
+        port={port}
+        onInsertAtCursor={vi.fn()}
+        onAppendSection={vi.fn()}
+        onCreateEvergreen={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+
+    // Clicking a preset must NOT transmit before explicit opt-in consent.
+    await user.click(screen.getByTestId('synthesis-preset-distill'));
+    expect(port.connection).not.toHaveBeenCalled();
+    expect(port.respond).not.toHaveBeenCalled();
+    expect(onAcceptConsent).not.toHaveBeenCalled();
+
+    const modal = screen.getByTestId('synthesis-consent-modal');
+    expect(modal).toHaveAttribute('aria-modal', 'true');
+    expect(modal).toHaveTextContent(/Consumer ChatGPT via Codex CLI/i);
+    expect(modal).toHaveTextContent(/--ephemeral/i);
+    expect(modal).toHaveTextContent(/store: false/i);
+    expect(modal).toHaveTextContent(/OpenAI API/i);
+    expect(modal).toHaveTextContent(/Active note/i);
+    expect(modal).toHaveTextContent(/sleep, mood, gratitude/i);
+    expect(modal).toHaveTextContent(/up to 7 Daily notes/i);
+    expect(modal).toHaveTextContent(/entire active month/i);
+    expect(modal).toHaveTextContent(/Linked neighborhood notes/i);
+    expect(screen.getByTestId('synthesis-consent-source-summary')).toHaveTextContent(/3 sources/i);
+
+    // Privacy links are present and open externally.
+    const privacyLink = screen.getByRole('link', { name: 'OpenAI Privacy Policy' });
+    expect(privacyLink).toHaveAttribute('href', 'https://openai.com/policies/privacy-policy');
+    await user.click(privacyLink);
+    expect(openExternalUrl).toHaveBeenCalledWith('https://openai.com/policies/privacy-policy');
+
+    // Confirm button starts disabled until explicit opt-in checkbox is checked.
+    const confirmBtn = screen.getByTestId('synthesis-consent-confirm');
+    const optInCheckbox = screen.getByTestId('synthesis-consent-checkbox');
+    expect(optInCheckbox).not.toBeChecked();
+    expect(confirmBtn).toBeDisabled();
+
+    // Cancel closes the consent modal safely without sending or closing the bar.
+    await user.click(screen.getByTestId('synthesis-consent-cancel'));
+    expect(screen.queryByTestId('synthesis-consent-modal')).toBeNull();
+    expect(port.respond).not.toHaveBeenCalled();
+    expect(onAcceptConsent).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Escape while modal is open cancels ONLY the consent modal (keeps bar open).
+    await user.click(screen.getByTestId('synthesis-preset-tensions'));
+    expect(screen.getByTestId('synthesis-consent-modal')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('synthesis-consent-modal')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(port.respond).not.toHaveBeenCalled();
+
+    // Checking explicit opt-in and confirming persists consent and immediately executes the preset send.
+    await user.click(screen.getByTestId('synthesis-preset-distill'));
+    await user.click(screen.getByTestId('synthesis-consent-checkbox'));
+    expect(screen.getByTestId('synthesis-consent-confirm')).toBeEnabled();
+    await user.click(screen.getByTestId('synthesis-consent-confirm'));
+
+    expect(onAcceptConsent).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'codex',
+      version: 1,
+    }));
+    expect(screen.queryByTestId('synthesis-consent-modal')).toBeNull();
+    expect(port.respond).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('synthesis-preview')).toBeInTheDocument();
+
+    // Subsequent preset sends on the same consented provider proceed directly without re-prompting.
+    await user.click(screen.getByTestId('synthesis-preset-tensions'));
+    expect(screen.queryByTestId('synthesis-consent-modal')).toBeNull();
+    expect(port.respond).toHaveBeenCalledTimes(2);
+  });
+
+  it('re-gates before sending when switching providers between Codex CLI and OpenAI API, and gates Enter/Synthesize submits', async () => {
+    const user = userEvent.setup();
+    const port = makeSuccessPort();
+    let storedConsent: SynthesisConsent | undefined;
+    const onAcceptConsent = vi.fn((next: SynthesisConsent) => {
+      storedConsent = next;
+      return Promise.resolve();
+    });
+
+    const { rerender } = render(
+      <InlineSynthesisBar
+        contextInput={baseContextInput}
+        settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'default' }}
+        consent={storedConsent}
+        onAcceptConsent={onAcceptConsent}
+        port={port}
+        onInsertAtCursor={vi.fn()}
+        onAppendSection={vi.fn()}
+        onCreateEvergreen={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // Pressing Enter in the prompt input on first use opens consent modal without sending.
+    const input = screen.getByTestId('synthesis-prompt-input');
+    await user.type(input, 'Summarize feedback loops{Enter}');
+    expect(port.respond).not.toHaveBeenCalled();
+    expect(screen.getByTestId('synthesis-consent-modal')).toHaveTextContent(/Consumer ChatGPT via Codex CLI/i);
+
+    // Accept Codex consent.
+    await user.click(screen.getByTestId('synthesis-consent-checkbox'));
+    await user.click(screen.getByTestId('synthesis-consent-confirm'));
+    expect(port.respond).toHaveBeenCalledTimes(1);
+    expect(storedConsent?.provider).toBe('codex');
+
+    // Switch provider to OpenAI API while prior consent was for Codex -> must re-gate before sending!
+    rerender(
+      <InlineSynthesisBar
+        contextInput={baseContextInput}
+        settings={{ enabled: true, provider: 'openai', model: 'gpt-6.1-sol', effort: 'default' }}
+        consent={storedConsent}
+        onAcceptConsent={onAcceptConsent}
+        port={port}
+        onInsertAtCursor={vi.fn()}
+        onAppendSection={vi.fn()}
+        onCreateEvergreen={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByTestId('synthesis-run-btn'));
+    expect(port.respond).toHaveBeenCalledTimes(1);
+    const openaiModal = screen.getByTestId('synthesis-consent-modal');
+    expect(openaiModal).toHaveTextContent(/OpenAI API \(api\.openai\.com\)/i);
+    expect(openaiModal).toHaveTextContent(/store: false/i);
+    expect(screen.getByRole('link', { name: 'OpenAI API Data & Enterprise Privacy' })).toHaveAttribute(
+      'href',
+      'https://openai.com/enterprise-privacy',
+    );
+
+    // Switching provider back while consent modal is open cancels the stale prompt safely.
+    rerender(
+      <InlineSynthesisBar
+        contextInput={baseContextInput}
+        settings={{ enabled: true, provider: 'codex', model: 'gpt-6.1-sol', effort: 'default' }}
+        consent={undefined}
+        onAcceptConsent={onAcceptConsent}
+        port={port}
+        onInsertAtCursor={vi.fn()}
+        onAppendSection={vi.fn()}
+        onCreateEvergreen={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId('synthesis-consent-modal')).toBeNull();
+    expect(port.respond).toHaveBeenCalledTimes(1);
+
+    // Switch back to OpenAI API and confirm -> sends with OpenAI API.
+    rerender(
+      <InlineSynthesisBar
+        contextInput={baseContextInput}
+        settings={{ enabled: true, provider: 'openai', model: 'gpt-6.1-sol', effort: 'default' }}
+        consent={storedConsent}
+        onAcceptConsent={onAcceptConsent}
+        port={port}
+        onInsertAtCursor={vi.fn()}
+        onAppendSection={vi.fn()}
+        onCreateEvergreen={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByTestId('synthesis-preset-evergreen'));
+    await user.click(screen.getByTestId('synthesis-consent-checkbox'));
+    await user.click(screen.getByTestId('synthesis-consent-confirm'));
+    expect(port.respond).toHaveBeenCalledTimes(2);
+    expect(port.respond).toHaveBeenLastCalledWith(
+      expect.objectContaining({ provider: 'openai' }),
+      expect.any(AbortSignal),
+    );
+    expect(storedConsent?.provider).toBe('openai');
+  });
+
+  it('does not send when persisting consent fails', async () => {
+    const user = userEvent.setup();
+    const port = makeSuccessPort();
+    const onAcceptConsent = vi.fn().mockRejectedValue(new Error('Settings file is read-only.'));
+
+    render(
+      <InlineSynthesisBar
+        contextInput={baseContextInput}
+        settings={{ enabled: true, provider: 'openai', model: 'gpt-6.1-sol', effort: 'default' }}
+        onAcceptConsent={onAcceptConsent}
+        port={port}
+        onInsertAtCursor={vi.fn()}
+        onAppendSection={vi.fn()}
+        onCreateEvergreen={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByTestId('synthesis-preset-neighborhood'));
+    await user.click(screen.getByTestId('synthesis-consent-checkbox'));
+    await user.click(screen.getByTestId('synthesis-consent-confirm'));
+
+    expect(screen.getByTestId('synthesis-consent-error')).toHaveTextContent('Settings file is read-only.');
+    expect(port.respond).not.toHaveBeenCalled();
+  });
+
+  it('preserves full Monthly note synthesis scope and accurately discloses whole-month Daily notes before sending', async () => {
+    const user = userEvent.setup();
+    const port = makeSuccessPort();
+    const monthlyPath = 'Monthly/2026-12.md';
+    const monthlyFiles: VaultFile[] = [{ path: monthlyPath, kind: 'note' }];
+    const monthlyTexts = new Map<string, string>([
+      [monthlyPath, '# December 2026\nMonthly themes and reflections.'],
+    ]);
+    const periodicNotes = new Map<string, string>();
+    for (let day = 1; day <= 12; day += 1) {
+      const iso = `2026-12-${String(day).padStart(2, '0')}`;
+      const path = `Daily/${iso}.md`;
+      monthlyFiles.push({ path, kind: 'note' });
+      monthlyTexts.set(
+        path,
+        `> [!tldr]\n> Day ${day} highlight.\n\n### Captures\n- 09:00 Capture ${day} [captured:: ${iso}T09:00:00Z] ^cap-${String(day).padStart(12, '0')}`,
+      );
+      periodicNotes.set(`day:${iso}`, path);
+    }
+    const monthlyResolve = linkResolver(monthlyFiles);
+
+    render(
+      <InlineSynthesisBar
+        contextInput={{
+          notePath: monthlyPath,
+          noteText: monthlyTexts.get(monthlyPath)!,
+          files: monthlyFiles,
+          texts: monthlyTexts,
+          links: createLinkIndex()(monthlyTexts, monthlyFiles, false, monthlyResolve),
+          relationships: createRelationshipIndex()(monthlyTexts, monthlyFiles, monthlyResolve),
+          periodicNotes,
+          activePeriod: { period: 'month', date: new Date(2026, 11, 1) },
+          todayIso: '2026-12-12',
+        }}
+        settings={{ enabled: true, provider: 'openai', model: 'gpt-6.1-sol', effort: 'default' }}
+        port={port}
+        onInsertAtCursor={vi.fn()}
+        onAppendSection={vi.fn()}
+        onCreateEvergreen={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByTestId('synthesis-run-btn'));
+    expect(port.respond).not.toHaveBeenCalled();
+
+    const modal = screen.getByTestId('synthesis-consent-modal');
+    expect(modal).toHaveTextContent(/Daily notes from the entire active month/i);
+    expect(modal).toHaveTextContent(/up to 31 days/i);
+    expect(modal).not.toHaveTextContent(/Up to 7 prior Daily notes/i);
+    expect(screen.getByTestId('synthesis-consent-source-summary')).toHaveTextContent(/13 sources/i);
+    expect(screen.getByTestId('synthesis-consent-source-summary')).toHaveTextContent(/12 Daily notes from the active month/i);
+
+    // After explicit opt-in, Monthly synthesis proceeds with all 12 Daily notes preserved in the payload.
+    await user.click(screen.getByTestId('synthesis-consent-checkbox'));
+    await user.click(screen.getByTestId('synthesis-consent-confirm'));
+    expect(port.respond).toHaveBeenCalledTimes(1);
+    const req = (port.respond as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as { input: Array<{ content: string }> };
+    const payload = JSON.parse(req.input[0]!.content) as { periodicReflections: unknown[] };
+    expect(payload.periodicReflections).toHaveLength(12);
   });
 });
