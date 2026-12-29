@@ -40,6 +40,14 @@ if (existsSync(iosIconsSrc) && existsSync(iosIconsDest)) {
   }
 }
 
+// Stage dark LaunchScreen (#121416) and PrivacyInfo.xcprivacy BEFORE xcodegen generate
+// so XcodeGen registers PrivacyInfo.xcprivacy in epizen.xcodeproj Copy Bundle Resources on fresh builds.
+const privacyManifestSrc = resolve(tauriDir, 'PrivacyInfo.xcprivacy');
+const privacyManifestDest = resolve(appleDir, 'epizen_iOS/PrivacyInfo.xcprivacy');
+mkdirSync(dirname(privacyManifestDest), { recursive: true });
+copyFileSync(launchScreenSrc, launchScreenDest);
+copyFileSync(privacyManifestSrc, privacyManifestDest);
+
 // Allow direct simulator xcodebuild when Rust staticlib was already built cleanly by this script
 if (existsSync(projectYmlPath)) {
   const yml = readFileSync(projectYmlPath, 'utf8');
@@ -51,11 +59,12 @@ if (existsSync(projectYmlPath)) {
     writeFileSync(projectYmlPath, patched);
   }
   run('xcodegen', ['generate'], { cwd: appleDir });
+  const pbxprojPath = resolve(appleDir, 'epizen.xcodeproj/project.pbxproj');
+  const pbxproj = readFileSync(pbxprojPath, 'utf8');
+  if (!pbxproj.includes('PrivacyInfo.xcprivacy in Resources')) {
+    throw new Error('Generated Xcode project is missing PrivacyInfo.xcprivacy in Copy Bundle Resources.');
+  }
 }
-
-// Apply dark LaunchScreen (#121416)
-copyFileSync(launchScreenSrc, launchScreenDest);
-copyFileSync(resolve(tauriDir, 'PrivacyInfo.xcprivacy'), resolve(appleDir, 'epizen_iOS/PrivacyInfo.xcprivacy'));
 
 // Apply Info.plist overlay (Documents in place, File Sharing, iCloud Drive, epizen:// scheme, Dark UI)
 const overlay = JSON.parse(readFileSync(overlayPath, 'utf8'));
@@ -123,5 +132,9 @@ run(
 const appPath = resolve(derivedData, 'Build/Products/debug-iphonesimulator/Epizen.app');
 if (!existsSync(appPath)) {
   throw new Error(`Expected iOS Simulator app at ${appPath}`);
+}
+const bundledPrivacy = resolve(appPath, 'PrivacyInfo.xcprivacy');
+if (!existsSync(bundledPrivacy) || !readFileSync(bundledPrivacy).equals(readFileSync(privacyManifestSrc))) {
+  throw new Error(`Built iOS app is missing or mismatched PrivacyInfo.xcprivacy at ${bundledPrivacy}`);
 }
 console.log(`Built iOS Simulator app: ${appPath}`);

@@ -40,4 +40,17 @@ describe('Apple privacy disclosures, manifest bundling, and Rust network boundar
     expect(gitSync).toContain('github_api_send');
     expect(gitSync).toContain('github_tarball_send');
   });
+
+  it('stages iOS PrivacyInfo.xcprivacy before xcodegen generate and verifies bundled manifests on iOS and macOS', () => {
+    const iosScript = readFileSync(resolve('scripts/mobile-ios-sim.mjs'), 'utf8');
+    const copyIndex = iosScript.indexOf('copyFileSync(privacyManifestSrc, privacyManifestDest)');
+    const xcodegenIndex = iosScript.indexOf("run('xcodegen'");
+    expect(copyIndex).toBeGreaterThan(-1);
+    expect(xcodegenIndex).toBeGreaterThan(copyIndex);
+    expect(iosScript).toContain('PrivacyInfo.xcprivacy in Resources');
+    expect(iosScript).toContain("resolve(appPath, 'PrivacyInfo.xcprivacy')");
+
+    const releaseScript = readFileSync(resolve('scripts/package-release.mjs'), 'utf8');
+    expect(releaseScript).toContain("destination !== 'PrivacyInfo.xcprivacy'");
+  });
 });
