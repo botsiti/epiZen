@@ -77,6 +77,7 @@ import { savedPluginDisplays } from './lib/pluginDisplay';
 import { PluginDisplayProvider } from './components/workspace/PluginDisplay';
 import { reconcileCategoryCalendars } from './lib/categoryCalendars';
 import { savedCalendarImport, savedCategoryCalendars, pluginSettings, effectivePlugins, pluginPreferencesPatch, savedHomeSections, visibleHomeSections, savedCheckIns, savedLanguageSettings, savedSynthesisSettings } from './lib/plugins';
+import { synthesisConsentPatch, type SynthesisConsent } from './lib/synthesisSettings';
 import { textIdentity } from './lib/text';
 import type { LanguageAiConfig } from './lib/language/ai';
 import type { LanguageTabFocus } from './components/language/LanguageTab';
@@ -632,7 +633,18 @@ export function App() {
   const reviewSettings = useMemo(() => vaultReviewSettings(settings, status?.state === 'open' ? status.root : ''), [settings, status]);
   const saveReviewSettings = useCallback(async (assistant: typeof reviewSettings) => {
     if (status?.state !== 'open') throw new Error('No vault is open.');
-    setSettings(await updateSettings(reviewPreferencesPatch(await getSettings(), status.root, assistant)));
+    const latest = await getSettings();
+    const previous = vaultReviewSettings(latest, status.root);
+    let patch = reviewPreferencesPatch(latest, status.root, assistant);
+    if (!assistant.enabled || previous.provider !== assistant.provider) {
+      patch = synthesisConsentPatch({ ...latest, ...patch }, status.root, undefined);
+    }
+    setSettings(await updateSettings(patch));
+  }, [status]);
+  const saveSynthesisConsent = useCallback(async (consent: SynthesisConsent) => {
+    if (status?.state !== 'open') throw new Error('No vault is open.');
+    const latest = await getSettings();
+    setSettings(await updateSettings(synthesisConsentPatch(latest, status.root, consent)));
   }, [status]);
   const homeSections = useMemo(() => savedHomeSections(settings, status?.state === 'open' ? status.root : ''), [settings, status]);
   const languageSettings = useMemo(() => savedLanguageSettings(settings, status?.state === 'open' ? status.root : ''), [settings, status]);
@@ -3376,6 +3388,8 @@ export function App() {
                     contextInput={synthesisContextInput}
                     settings={reviewSettings}
                     defaultPreset={synthesisSettings.defaultPreset}
+                    consent={synthesisSettings.consent}
+                    onAcceptConsent={saveSynthesisConsent}
                     canInsertAtCursor={editingNote}
                     onInsertAtCursor={handleSynthesisInsertAtCursor}
                     onAppendSection={handleSynthesisAppendSection}

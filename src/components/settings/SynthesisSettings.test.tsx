@@ -5,6 +5,7 @@ import { assistantConnection, assistantModels, setAssistantKey } from '../../lib
 import { DEFAULT_ASSISTANT, reviewPreferencesPatch, vaultReviewSettings, type AssistantSettings } from '../../lib/assistant/types';
 import { DEFAULT_PERIODIC, DEFAULT_PERIODIC_FEATURES } from '../../lib/periodic';
 import { ALL_PLUGINS, DEFAULT_SYNTHESIS_SETTINGS } from '../../lib/plugins';
+import { createSynthesisConsent } from '../../lib/synthesisSettings';
 import { flushAll } from '../../lib/saving';
 import { SettingsScreen, type SettingsDraft } from './SettingsScreen';
 
@@ -212,5 +213,34 @@ describe('Settings → Synthesis Core Plugin', () => {
     await user.click(screen.getByTestId('synthesis-provider-select'));
     await user.click(screen.getByRole('option', { name: 'ChatGPT via Codex CLI' }));
     expect(await screen.findByTestId('assistant-model-cache-note')).toHaveTextContent('From Codex’s local cache');
+  });
+
+  it('displays saved synthesis consent recipient and lets the user reset consent', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn<(draft: SettingsDraft) => Promise<void>>().mockResolvedValue(undefined);
+
+    render(
+      <SettingsScreen
+        initialSection="synthesis"
+        plugins={ALL_PLUGINS}
+        synthesis={{ ...DEFAULT_SYNTHESIS_SETTINGS, consent: createSynthesisConsent('codex') }}
+        synthesisAssistant={{ value: { ...DEFAULT_ASSISTANT, enabled: true, provider: 'codex' }, onSave: vi.fn() }}
+        periodic={DEFAULT_PERIODIC}
+        features={DEFAULT_PERIODIC_FEATURES}
+        birthDate=""
+        podcasts={{ artwork: 'show' }}
+        folders={[]}
+        onSave={onSave}
+      />,
+    );
+
+    expect(screen.getByText(/Consumer ChatGPT via Codex CLI/i)).toBeVisible();
+    await user.click(screen.getByTestId('synthesis-reset-consent-btn'));
+    await act(async () => {
+      await flushAll();
+    });
+
+    expect(onSave.mock.lastCall?.[0]?.synthesis?.consent).toBeUndefined();
+    expect(screen.getByTestId('synthesis-consent-status')).toHaveTextContent(/Required on first use/i);
   });
 });

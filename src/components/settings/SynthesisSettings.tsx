@@ -5,6 +5,7 @@ import type { AssistantSettings } from '../../lib/assistant/types';
 import {
   MAX_SYNTHESIS_MAX_TOKENS,
   MIN_SYNTHESIS_MAX_TOKENS,
+  synthesisProviderDisclosure,
   type SynthesisDefaultPreset,
   type SynthesisSettings as SynthesisPreferences,
 } from '../../lib/synthesisSettings';
@@ -101,7 +102,7 @@ export function SynthesisSettings({ value, onChange, assistant, onSaveAssistant 
       {assistant && onSaveAssistant && (
         <fieldset className="preferences-card" disabled={busy}>
           <h3>AI provider</h3>
-          <p>Shared with Language review. Notes stay local until you start a synthesis.</p>
+          <p>Shared with Language review. Notes stay local until you confirm consent and run a synthesis, which can include the active note (including journal/daily fields), up to 7 prior Daily notes, and linked notes. Switching providers asks for consent again.</p>
           <label>
             Provider
             <Select
@@ -244,6 +245,27 @@ export function SynthesisSettings({ value, onChange, assistant, onSaveAssistant 
               })
             }
           />
+        </SettingRow>
+        <SettingRow
+          title="Synthesis data consent"
+          description={
+            value.consent
+              ? `Confirmed for ${synthesisProviderDisclosure(value.consent.provider).recipientName}. Switching providers prompts again.`
+              : 'Not confirmed yet. Epizen asks for explicit consent before sending notes for synthesis.'
+          }
+        >
+          {value.consent ? (
+            <button
+              type="button"
+              className="quiet-button"
+              data-testid="synthesis-reset-consent-btn"
+              onClick={() => onChange({ ...value, consent: undefined })}
+            >
+              Reset consent
+            </button>
+          ) : (
+            <span className="faint" data-testid="synthesis-consent-status">Required on first use</span>
+          )}
         </SettingRow>
       </div>
     </div>
