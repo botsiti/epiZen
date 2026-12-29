@@ -3,6 +3,7 @@ import { autocompletion, type CompletionSource } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { findBlockMatch } from '../lib/blockLinks';
 import { createLivePreview, livePreviewRefreshEffect, noteMarkdown, previewConfigFacet, type LivePreviewAssetResolver, type LivePreviewDocumentMode, type LivePreviewLinkResolver } from './editor/livePreview';
+import { createSelfDocHandle } from './editor/previewIndex';
 import { extractHeadings, findHeadingMatch } from '../lib/headingLinks';
 import { findTableAtPos, findTableCellAtPos, serializeGfmTable, updateTableCell } from '../lib/gfmTables';
 import type { HeadingJump } from './NoteMarkdown';
@@ -282,17 +283,22 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
 
   const applyHeadingJump = useCallback((view: EditorView, jump: HeadingJump) => {
     if (consumedJumpRef.current === jump.token) return;
-    const docText = view.state.doc.toString();
+    const selfDoc = createSelfDocHandle(view.state);
     let targetFrom: number | undefined;
     let targetTo: number | undefined;
     if (jump.blockId) {
-      const match = findBlockMatch(docText, jump.blockId);
+      const match = selfDoc.findSelfBlock
+        ? selfDoc.findSelfBlock(jump.blockId)
+        : findBlockMatch(selfDoc.getText(), jump.blockId);
       if (match.status === 'found') {
         targetFrom = Math.min(match.block.from, view.state.doc.length);
         targetTo = Math.min(match.block.to, view.state.doc.length);
       }
     } else if (jump.heading) {
-      const matched = findHeadingMatch(extractHeadings(docText), jump.heading);
+      const selfHeadings = selfDoc.getSelfHeadings
+        ? selfDoc.getSelfHeadings()
+        : extractHeadings(selfDoc.getText());
+      const matched = findHeadingMatch(selfHeadings, jump.heading);
       if (matched) {
         const line = view.state.doc.line(Math.min(matched.line, view.state.doc.lines));
         targetFrom = line.from;

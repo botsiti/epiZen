@@ -11,6 +11,7 @@ import {
 } from './livePreviewRenderer';
 import {
   computeActiveBlocks,
+  createSelfDocHandle,
   findOwnedBlockAt,
   findOverlappingBlockRange,
   isRangeActive,
@@ -77,15 +78,15 @@ class CalloutWidget extends WidgetType {
 
   override toDOM(view: EditorView): HTMLElement {
     const config = view.state.facet(previewConfigFacet);
-    let docText: string | undefined;
+    const index = view.state.field(previewIndexField, false);
     const cleanups: (() => void)[] = [];
     const card = renderCalloutCard(
       this.rawSource,
       {
         state: view.state,
         resolveLink: config.resolveLink,
-        currentDoc: () => (docText ??= view.state.doc.toString()),
-        linkReferences: view.state.field(previewIndexField, false)?.linkReferences,
+        currentDoc: createSelfDocHandle(view.state, index),
+        linkReferences: index?.linkReferences,
       },
       cleanups,
     );

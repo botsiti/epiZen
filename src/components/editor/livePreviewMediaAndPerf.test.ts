@@ -1,14 +1,16 @@
 /* @vitest-environment jsdom */
-import { forceParsing } from '@codemirror/language';
-import { EditorState } from '@codemirror/state';
+import { forceParsing, syntaxTree } from '@codemirror/language';
+import { EditorState, Text } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { VaultFile } from '../../lib/api';
+import { extractNoteBlocks, findBlockMatch } from '../../lib/blockLinks';
+import { extractHeadings } from '../../lib/headingLinks';
 import { createNoteLinkAdapters } from '../../lib/noteLinkAdapters';
 import { clearVaultImageCache, vaultImageCacheStats } from '../useVaultImage';
-import { createLivePreview, noteMarkdown, previewIndexField } from './livePreview';
-import type { LivePreviewAssetResolver } from './previewIndex';
+import { createLivePreview, livePreviewRefreshEffect, noteMarkdown, previewIndexField } from './livePreview';
+import { createSelfDocHandle, type LivePreviewAssetResolver } from './previewIndex';
 import { useExternalPreviewRevision } from './useNoteEditorSession';
 
 const readImageMock = vi.fn(() =>
@@ -394,5 +396,411 @@ describe('livePreview vault image embeds, YAML properties preview, and large-not
     const files2: VaultFile[] = [...files1, { path: 'C.md', kind: 'note' }];
     rerender({ files: files2, headings: headingsSelf, texts: textsExt });
     expect(result.current).toBe(initialRev + 2);
+  });
+
+  it('avoids state.doc.toString() flattening with real resolveLink wired across keystrokes, caret moves, and refreshes on 10k lines', () => {
+    const lines: string[] = [
+      '---',
+      'title: Real Resolver 10k Fixture',
+      '---',
+      '',
+      '# Top Overview',
+      '',
+      'Visible links: [[OtherNote]], [Local](OtherNote), [[#Section 1]], [[#^anchor-top]], [[#Target Heading]], [[#^blk-live]].',
+      '',
+      'Anchored paragraph text for tooltip preview ^anchor-top',
+      '',
+      '## Target Heading',
+      '',
+      'Target paragraph for live block anchor tests.',
+      '',
+    ];
+    let sec = 1;
+    while (lines.length < 10_000) {
+      lines.push(`## Section ${sec}`);
+      lines.push('');
+      lines.push(`Paragraph ${sec} with **bold** and [[#Section 1]] and [[OtherNote]].`);
+      lines.push('');
+      lines.push(`> [!note] Callout ${sec}`);
+      lines.push(`> Callout body ${sec}`);
+      lines.push('');
+      lines.push('---');
+      lines.push('');
+      sec += 1;
+    }
+    const doc = lines.slice(0, 10_000).join('\n') + '\n';
+    const files: VaultFile[] = [
+      { path: 'Big.md', kind: 'note' },
+      { path: 'OtherNote.md', kind: 'note' },
+    ];
+    const adapters = createNoteLinkAdapters({
+      path: 'Big.md',
+      vaultRoot: '/vault',
+      files,
+      texts: new Map([['OtherNote.md', '# Other\nBody\n']]),
+    });
+
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [
+          noteMarkdown,
+          createLivePreview({
+            fromPath: 'Big.md',
+            resolveLink: adapters.resolvePreviewLink,
+          }),
+        ],
+      }),
+    });
+
+    // Spy on full-document Rope flattening AFTER initial open (ignore tiny 1-char `inserted.toString()` slices).
+    const origToString = Object.getOwnPropertyDescriptor(Text.prototype, 'toString')?.value as (this: Text) => string;
+    let fullDocFlattens = 0;
+    const toStringSpy = vi.spyOn(Text.prototype, 'toString').mockImplementation(function (this: Text) {
+      if (this.length > 256) fullDocFlattens += 1;
+      return origToString.call(this);
+    });
+    try {
+      const initial = view.state.field(previewIndexField);
+      expect(initial.rebuilds).toBe(1);
+
+      // Verify initial link resolutions in DOM with real resolveLink wired.
+      const linkByDest = (dest: string) =>
+        view!.dom.querySelector<HTMLElement>(`[data-wikilink="${dest}"]`);
+      expect(linkByDest('OtherNote')?.classList.contains('cm-note-link-missing')).toBe(false);
+      expect(linkByDest('#Section 1')?.classList.contains('cm-note-link-missing-heading')).toBe(false);
+      expect(linkByDest('#^anchor-top')?.classList.contains('cm-note-link-missing-heading')).toBe(false);
+      expect(linkByDest('#^anchor-top')?.getAttribute('title')).toContain('Anchored paragraph text');
+      expect(linkByDest('#Target Heading')?.classList.contains('cm-note-link-missing-heading')).toBe(false);
+      expect(linkByDest('#^blk-live')?.classList.contains('cm-note-link-missing-heading')).toBe(true);
+
+      // 1. 30 caret moves across prose lines -> ZERO Text.prototype.toString() calls!
+      for (let i = 0; i < 30; i += 1) {
+        const pos = view.state.doc.line(20 + i * 250).from;
+        view.dispatch({ selection: { anchor: pos } });
+      }
+      expect(fullDocFlattens).toBe(0);
+
+      // 2. Viewport / external refresh dispatches -> ZERO Text.prototype.toString() calls!
+      for (let i = 0; i < 5; i += 1) {
+        view.dispatch({ effects: livePreviewRefreshEffect.of() });
+      }
+      expect(fullDocFlattens).toBe(0);
+
+      // 3. 50 mid-doc keystrokes at line 5000 with real resolveLink wired -> ZERO Text.prototype.toString() calls!
+      const beforeEdits = view.state.field(previewIndexField);
+      let pos = view.state.doc.line(5000).to;
+      for (let i = 0; i < 50; i += 1) {
+        view.dispatch({ changes: { from: pos, to: pos, insert: 'a' }, selection: { anchor: pos + 1 } });
+        pos += 1;
+      }
+      const afterEdits = view.state.field(previewIndexField);
+      expect(afterEdits.incrementalUpdates - beforeEdits.incrementalUpdates).toBe(50);
+      expect(afterEdits.rebuilds).toBe(1);
+      expect(fullDocFlattens).toBe(0);
+
+      // Move caret back out of the top links so decorations stay rendered while testing live anchor edits.
+      view.dispatch({ selection: { anchor: view.state.doc.line(30).from } });
+
+      // 4. Rename `## Target Heading` -> `## Renamed Heading`: anchor immediately updates with ZERO toString()!
+      const targetHeadingLine = view.state.doc.line(11);
+      expect(targetHeadingLine.text).toBe('## Target Heading');
+      view.dispatch({
+        changes: { from: targetHeadingLine.from, to: targetHeadingLine.to, insert: '## Renamed Heading' },
+      });
+      expect(linkByDest('#Target Heading')?.classList.contains('cm-note-link-missing-heading')).toBe(true);
+      expect(fullDocFlattens).toBe(0);
+
+      // Rename back -> immediately valid again!
+      const renamedLine = view.state.doc.line(11);
+      view.dispatch({
+        changes: { from: renamedLine.from, to: renamedLine.to, insert: '## Target Heading' },
+      });
+      expect(linkByDest('#Target Heading')?.classList.contains('cm-note-link-missing-heading')).toBe(false);
+      expect(fullDocFlattens).toBe(0);
+
+      // 5. Add inline ` ^blk-live`, duplicate via standalone `^blk-live` after blank line, edit text, then remove -> ZERO toString()!
+      const targetParaLine = view.state.doc.line(13);
+      expect(targetParaLine.text).toBe('Target paragraph for live block anchor tests.');
+      view.dispatch({
+        changes: { from: targetParaLine.to, to: targetParaLine.to, insert: ' ^blk-live' },
+      });
+      expect(linkByDest('#^blk-live')?.classList.contains('cm-note-link-missing-heading')).toBe(false);
+      expect(linkByDest('#^blk-live')?.getAttribute('title')).toContain('Target paragraph for live block anchor tests.');
+      expect(fullDocFlattens).toBe(0);
+
+      // Add a duplicate standalone `^blk-live` after a later paragraph separated by 1 blank line.
+      const dupLine = view.state.doc.line(17);
+      view.dispatch({
+        changes: { from: dupLine.to, to: dupLine.to, insert: '\n\n^blk-live' },
+      });
+      expect(linkByDest('#^blk-live')?.classList.contains('cm-note-link-missing-heading')).toBe(true);
+      expect(linkByDest('#^blk-live')?.getAttribute('title')).toContain('Duplicate block ID ^blk-live');
+      expect(fullDocFlattens).toBe(0);
+
+      // Remove the duplicate standalone `^blk-live` -> valid again!
+      const insertedStart = dupLine.to;
+      view.dispatch({
+        changes: { from: insertedStart, to: insertedStart + '\n\n^blk-live'.length, insert: '' },
+      });
+      expect(linkByDest('#^blk-live')?.classList.contains('cm-note-link-missing-heading')).toBe(false);
+      expect(fullDocFlattens).toBe(0);
+
+      // Remove original ` ^blk-live` -> missing again!
+      const paraNow = view.state.doc.line(13);
+      view.dispatch({
+        changes: { from: paraNow.to - ' ^blk-live'.length, to: paraNow.to, insert: '' },
+      });
+      expect(linkByDest('#^blk-live')?.classList.contains('cm-note-link-missing-heading')).toBe(true);
+      expect(fullDocFlattens).toBe(0);
+    } finally {
+      toStringSpy.mockRestore();
+    }
+  });
+
+  it('memoizes slice-mode overlaySelfDoc by revision and never calls getText for non-self links', () => {
+    const files: VaultFile[] = [
+      { path: 'Film.md', kind: 'note' },
+      { path: 'Other.md', kind: 'note' },
+    ];
+    const adapters = createNoteLinkAdapters({
+      path: 'Film.md',
+      vaultRoot: '/vault',
+      files,
+      texts: new Map([['Other.md', '# Other\nParagraph ^ext1\n']]),
+      overlaySelfDoc: (slice) => `---\ntitle: Film\n---\n\n# Notes\n\n${slice}`,
+    });
+
+    const getTextRev1 = vi.fn(() => '## Scene One\n\nThought line ^t1\n');
+    const handle1 = { revision: 1, getText: getTextRev1 };
+
+    // External link never materializes self text.
+    const ext = adapters.resolvePreviewLink('Other#^ext1', handle1);
+    expect(ext.noteExists).toBe(true);
+    expect(ext.missingBlock).toBe(false);
+    expect(getTextRev1).not.toHaveBeenCalled();
+
+    // Repeated self-heading and self-block lookups on the same revision materialize at most once per cache.
+    expect(adapters.resolvePreviewLink('#Scene One', handle1).missingHeading).toBe(false);
+    expect(adapters.resolvePreviewLink('#Scene One', handle1).missingHeading).toBe(false);
+    expect(adapters.resolvePreviewLink('#^t1', handle1).missingBlock).toBe(false);
+    expect(adapters.resolvePreviewLink('#^t1', handle1).missingBlock).toBe(false);
+    const callsAtRev1 = getTextRev1.mock.calls.length;
+    expect(callsAtRev1).toBeLessThanOrEqual(2);
+    expect(adapters.resolvePreviewLink('#Scene One', handle1).missingHeading).toBe(false);
+    expect(adapters.resolvePreviewLink('#^t1', handle1).missingBlock).toBe(false);
+    expect(getTextRev1.mock.calls.length).toBe(callsAtRev1);
+
+    // Revision bump refreshes both headings and blocks cleanly.
+    const handle2 = { revision: 2, getText: () => '## Scene Two\n\nUpdated ^t2\n' };
+    expect(adapters.resolvePreviewLink('#Scene One', handle2).missingHeading).toBe(true);
+    expect(adapters.resolvePreviewLink('#Scene Two', handle2).missingHeading).toBe(false);
+    expect(adapters.resolvePreviewLink('#^t1', handle2).missingBlock).toBe(true);
+    expect(adapters.resolvePreviewLink('#^t2', handle2).missingBlock).toBe(false);
+  });
+
+  it('keeps self heading and ^block-id caches accurate on edits past indexedTreeTo near/inside unparsed multiline fences', () => {
+    const lines: string[] = [
+      '---',
+      'title: Unparsed Fence Parity',
+      '---',
+      '',
+      'Links: [[#^blk-far]] and [[#Python comment 2]].',
+      '',
+    ];
+    for (let i = 1; i <= 1500; i += 1) {
+      lines.push(`Filler paragraph ${i} keeping line 3000+ past initial lazy Lezer parse frontier.`);
+      lines.push('');
+    }
+    const targetFenceStart = lines.length + 1;
+    lines.push('```ts');
+    lines.push('const a = 1;');
+    lines.push('');
+    lines.push('const b = 2;');
+    lines.push('```');
+    lines.push('');
+    const targetParaLineNo = lines.length + 1;
+    lines.push('Target paragraph ^blk-far');
+    lines.push('');
+    lines.push('```python');
+    lines.push('x = 1');
+    lines.push('');
+    const pythonCommentLineNo = lines.length + 1;
+    lines.push('# Python comment');
+    lines.push('```');
+    lines.push('');
+
+    const doc = lines.join('\n');
+    const files: VaultFile[] = [{ path: 'Note.md', kind: 'note' }];
+    const adapters = createNoteLinkAdapters({ path: 'Note.md', vaultRoot: '/vault', files });
+
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [
+          noteMarkdown,
+          createLivePreview({ fromPath: 'Note.md', resolveLink: adapters.resolvePreviewLink }),
+        ],
+      }),
+    });
+
+    // Confirm target region is strictly past initial lazy parse frontier.
+    expect(syntaxTree(view.state).length).toBeLessThan(view.state.doc.line(targetFenceStart).from);
+
+    // Prime both self caches via initial live preview resolution.
+    expect(adapters.resolvePreviewLink('#^blk-far', createSelfDocHandle(view.state)).missingBlock).toBe(false);
+
+    // (a) Edit paragraph immediately after unparsed multiline fence containing blank lines.
+    const paraLine = view.state.doc.line(targetParaLineNo);
+    expect(paraLine.text).toBe('Target paragraph ^blk-far');
+    view.dispatch({ changes: { from: paraLine.from + 16, to: paraLine.from + 16, insert: '!' } });
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
+    expect(adapters.resolvePreviewLink('#^blk-far', createSelfDocHandle(view.state)).missingBlock).toBe(false);
+    expect(findBlockMatch(view.state.doc.toString(), 'blk-far').status).toBe('found');
+
+    // (b) Now test editing `# Python comment` inside an unparsed multiline fence (fresh unparsed view).
+    view.destroy();
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [
+          noteMarkdown,
+          createLivePreview({ fromPath: 'Note.md', resolveLink: adapters.resolvePreviewLink }),
+        ],
+      }),
+    });
+    expect(syntaxTree(view.state).length).toBeLessThan(view.state.doc.line(targetFenceStart).from);
+    // Prime selfHeadingsCache before editing inside the unparsed python fence.
+    expect(createSelfDocHandle(view.state).getSelfHeadings?.()).toEqual(extractHeadings(doc));
+
+    const pyLine = view.state.doc.line(pythonCommentLineNo);
+    expect(pyLine.text).toBe('# Python comment');
+    view.dispatch({ changes: { from: pyLine.to, to: pyLine.to, insert: ' 2' } });
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
+
+    const selfHeadings = createSelfDocHandle(view.state).getSelfHeadings?.() ?? [];
+    expect(selfHeadings).toEqual(extractHeadings(view.state.doc.toString()));
+    expect(selfHeadings.some((h) => h.text.includes('Python comment'))).toBe(false);
+    expect(adapters.resolvePreviewLink('#Python comment 2', createSelfDocHandle(view.state)).missingHeading).toBe(true);
+  });
+
+  it('ignores comment tokens inside inline code spans in extractSelfBlocksFromDoc, matching extractNoteBlocks', () => {
+    const doc = [
+      '# Top',
+      '',
+      'Link: [[#^blk-after]] and [[#^blk-after-pct]].',
+      '',
+      'Explain HTML comment token `<!--` in inline code.',
+      '',
+      'Important paragraph ^blk-after',
+      '',
+      'Explain Obsidian comment token `%%` in inline code.',
+      '',
+      'Second paragraph ^blk-after-pct',
+      '',
+    ].join('\n');
+
+    const files: VaultFile[] = [{ path: 'InlineCode.md', kind: 'note' }];
+    const adapters = createNoteLinkAdapters({ path: 'InlineCode.md', vaultRoot: '/vault', files });
+
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [
+          noteMarkdown,
+          createLivePreview({ fromPath: 'InlineCode.md', resolveLink: adapters.resolvePreviewLink }),
+        ],
+      }),
+    });
+
+    const handle = createSelfDocHandle(view.state);
+    const fullBlocks = extractNoteBlocks(doc);
+    expect(handle.findSelfBlock?.('blk-after').status).toBe('found');
+    expect(handle.findSelfBlock?.('blk-after').status).toBe(findBlockMatch(fullBlocks, 'blk-after').status);
+    expect(handle.findSelfBlock?.('blk-after-pct').status).toBe('found');
+    expect(handle.findSelfBlock?.('blk-after-pct').status).toBe(findBlockMatch(fullBlocks, 'blk-after-pct').status);
+    expect(adapters.resolvePreviewLink('#^blk-after', handle).missingBlock).toBe(false);
+    expect(adapters.resolvePreviewLink('#^blk-after-pct', handle).missingBlock).toBe(false);
+  });
+
+  it('keeps self-block updates bounded after parsed fenced code blocks and reuses cache when all block IDs precede edit', () => {
+    const lines: string[] = [
+      '---',
+      'title: Bounded Post-Fence Self Blocks',
+      '---',
+      '',
+      'Visible link: [[#^blk1]].',
+      '',
+      '```ts',
+      'const a = 1;',
+      '```',
+      '',
+      'Target paragraph ^blk1',
+      '',
+    ];
+    while (lines.length < 5_000) {
+      lines.push(`Filler line ${lines.length} for 5k bounded work verification.`);
+      lines.push('');
+    }
+    const doc = lines.join('\n');
+    const files: VaultFile[] = [{ path: 'FenceAfter.md', kind: 'note' }];
+    const adapters = createNoteLinkAdapters({ path: 'FenceAfter.md', vaultRoot: '/vault', files });
+
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [
+          noteMarkdown,
+          createLivePreview({ fromPath: 'FenceAfter.md', resolveLink: adapters.resolvePreviewLink }),
+        ],
+      }),
+    });
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
+    expect(adapters.resolvePreviewLink('#^blk1', createSelfDocHandle(view.state)).missingBlock).toBe(false);
+
+    const origLine = Object.getOwnPropertyDescriptor(Text.prototype, 'line')?.value as (this: Text, n: number) => ReturnType<Text['line']>;
+    let lineCalls = 0;
+    const lineSpy = vi.spyOn(Text.prototype, 'line').mockImplementation(function (this: Text, n: number) {
+      lineCalls += 1;
+      return origLine.call(this, n);
+    });
+
+    try {
+      // 10 single-char keystrokes inside `Target paragraph ^blk1` right after parsed ```ts fence.
+      let editPos = view.state.doc.line(11).from + 6;
+      for (let i = 0; i < 10; i += 1) {
+        view.dispatch({ changes: { from: editPos, to: editPos, insert: 'x' } });
+        editPos += 1;
+      }
+      // Must NOT rescan all 5,000 lines per keystroke!
+      expect(lineCalls).toBeLessThan(1_500);
+      expect(adapters.resolvePreviewLink('#^blk1', createSelfDocHandle(view.state)).missingBlock).toBe(false);
+
+      // Edits strictly after all `^block-id` blocks preserve `selfBlocksCache` reference identity (zero rebuilds).
+      const cacheBeforeTailEdit = view.state.field(previewIndexField).selfBlocksCache;
+      const tailLine = view.state.doc.line(4_000);
+      view.dispatch({ changes: { from: tailLine.to, to: tailLine.to, insert: ' tail' } });
+      expect(view.state.field(previewIndexField).selfBlocksCache).toBe(cacheBeforeTailEdit);
+    } finally {
+      lineSpy.mockRestore();
+    }
   });
 });

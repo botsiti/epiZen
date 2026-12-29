@@ -12,7 +12,7 @@ import {
   renderMermaidDiagram,
   revokeMermaidSvgBlobUrl,
 } from './mermaidLoader';
-import type { LivePreviewLinkResolver } from './previewIndex';
+import type { LivePreviewDocInput, LivePreviewLinkResolver } from './previewIndex';
 
 export interface RelativeSpan {
   relFrom: number;
@@ -156,7 +156,7 @@ const SAFE_LINK_SCHEME = /^(?:https?:|mailto:)/i;
 export interface InlineRenderContext {
   state: EditorState;
   resolveLink?: LivePreviewLinkResolver;
-  currentDoc: () => string;
+  currentDoc: LivePreviewDocInput;
   linkReferences?: ReadonlySet<string>;
 }
 
@@ -223,7 +223,7 @@ export function renderInlineMapped(
       const rawInner = token.slice(2, -2);
       const split = splitWikilinkAlias(rawInner);
       const destination = split.rawDestination;
-      const info = ctx?.resolveLink?.(destination, ctx.currentDoc());
+      const info = ctx?.resolveLink?.(destination, ctx.currentDoc);
       const span = document.createElement('span');
       const classes = ['cm-note-link'];
       if (info && !info.noteExists) classes.push('cm-note-link-missing');

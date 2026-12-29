@@ -20,12 +20,14 @@ import {
 import { highlightInk, studyTag } from '../../lib/highlights';
 import { splitWikilinkAlias } from '../../lib/wikilinkSyntax';
 import {
+  createSelfDocHandle,
   findOwnedBlockAt,
   findOverlappingTableRange,
   livePreviewRefreshEffect,
   mergeSpans,
   previewConfigFacet,
   previewIndexField,
+  type LivePreviewDocInput,
   type LivePreviewLinkResolver,
   type Span,
 } from './previewIndex';
@@ -77,7 +79,7 @@ const SAFE_LINK_SCHEME = /^(?:https?:|mailto:)/i;
 
 interface CellInlineContext {
   resolveLink?: LivePreviewLinkResolver;
-  currentDoc: () => string;
+  currentDoc: LivePreviewDocInput;
 }
 
 /** Render inline Markdown formatting inside an unfocused table cell without innerHTML. */
@@ -142,7 +144,7 @@ function appendInlineTokens(parent: Node, text: string, ctx?: CellInlineContext)
       const rawInner = token.slice(2, -2);
       const split = splitWikilinkAlias(rawInner);
       const destination = split.rawDestination;
-      const info = ctx?.resolveLink?.(destination, ctx.currentDoc());
+      const info = ctx?.resolveLink?.(destination, ctx.currentDoc);
       const span = document.createElement('span');
       const classes = ['live-table-wikilink', 'cm-note-link'];
       if (info && !info.noteExists) classes.push('cm-note-link-missing');
@@ -443,10 +445,9 @@ class TableController {
     display.dataset.row = String(rowIndex);
     display.dataset.col = String(colIndex);
     const resolveLink = this.view.state.facet(previewConfigFacet).resolveLink;
-    let docText: string | undefined;
     renderInlineMarkdown(display, value, resolveLink ? {
       resolveLink,
-      currentDoc: () => (docText ??= this.view.state.doc.toString()),
+      currentDoc: createSelfDocHandle(this.view.state),
     } : undefined);
   }
 

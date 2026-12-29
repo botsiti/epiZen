@@ -193,7 +193,7 @@ function splitLinesWithOffsets(text: string): LineEntry[] {
 }
 
 /** Strips HTML (`<!-- ... -->`) and Obsidian (`%% ... %%`) comment segments on a line while tracking multiline state. */
-function maskCommentsOnLine(
+export function maskCommentsOnLine(
   line: string,
   state: { inHtml: boolean; inObsidian: boolean },
 ): string {

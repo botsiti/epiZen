@@ -1,27 +1,52 @@
 import type { VaultFile } from '../../lib/api';
 import type { SearchOptions, SearchResult, SearchStoreEntry } from '../../lib/fileSearch';
+import { getFilesDelta, getTextMapDelta } from '../../lib/vaultDelta';
 import type { SearchSnapshot, SearchWorkerResponse } from './fileSearch.worker';
 import { scheduleSearch } from './searchWorkers';
+
+interface TrackedFileEntry {
+  file: VaultFile;
+  index: number;
+}
 
 interface PersistentWorkerState {
   root: string;
   worker: Worker;
-  filesByPath: Map<string, VaultFile>;
-  textSigByPath: Map<string, string | undefined>;
+  filesByPath: Map<string, TrackedFileEntry>;
+  lastFiles: readonly VaultFile[];
+  lastTexts: ReadonlyMap<string, string>;
+  lastExtra: ReadonlyMap<string, string>;
   exclusions: readonly string[];
 }
 
-/** Compact content fingerprint so main thread does not retain a duplicate copy of every note string. */
-function textSignature(text: string | undefined): string | undefined {
-  if (text === undefined) return undefined;
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    h1 = Math.imul(h1 ^ code, 0x01000193);
-    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b);
-  }
-  return `${text.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+export interface SearchWorkerSyncStats {
+  initCount: number;
+  unchangedHits: number;
+  deltaSyncCount: number;
+  fullScanCount: number;
+  entriesExamined: number;
+}
+
+const syncStats: SearchWorkerSyncStats = {
+  initCount: 0,
+  unchangedHits: 0,
+  deltaSyncCount: 0,
+  fullScanCount: 0,
+  entriesExamined: 0,
+};
+
+/** Returns cumulative main-thread worker sync work counters (for performance regression diagnostics). */
+export function getSearchWorkerSyncStats(): Readonly<SearchWorkerSyncStats> {
+  return { ...syncStats };
+}
+
+/** Resets main-thread worker sync work counters (used in tests). */
+export function resetSearchWorkerSyncStats(): void {
+  syncStats.initCount = 0;
+  syncStats.unchangedHits = 0;
+  syncStats.deltaSyncCount = 0;
+  syncStats.fullScanCount = 0;
+  syncStats.entriesExamined = 0;
 }
 
 let active: PersistentWorkerState | undefined;
@@ -48,52 +73,154 @@ export function resetSearchWorker() {
   }
 }
 
+function syncExclusions(state: PersistentWorkerState, exclusions: readonly string[]): void {
+  if (!sameExclusions(state.exclusions, exclusions)) {
+    state.worker.postMessage({ type: 'exclusions', exclusions });
+    state.exclusions = exclusions;
+  }
+}
+
 function ensureSyncedWorker(root: string, snapshot: SearchSnapshot): Worker {
   const { files, texts, extra, exclusions } = snapshot;
   if (!active || active.root !== root) {
     resetSearchWorker();
     const worker = new Worker(new URL('./fileSearch.worker.ts', import.meta.url), { type: 'module' });
-    const filesByPath = new Map<string, VaultFile>();
-    const textSigByPath = new Map<string, string | undefined>();
-    for (const file of files) {
-      filesByPath.set(file.path, file);
-      textSigByPath.set(file.path, textSignature(texts.get(file.path) ?? extra.get(file.path)));
+    const filesByPath = new Map<string, TrackedFileEntry>();
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i]!;
+      filesByPath.set(file.path, { file, index: i });
     }
-    active = { root, worker, filesByPath, textSigByPath, exclusions };
-    worker.postMessage({ type: 'init', files, texts, extra, exclusions });
+    try {
+      worker.postMessage({ type: 'init', files, texts, extra, exclusions });
+    } catch (err) {
+      worker.terminate();
+      throw err;
+    }
+    active = {
+      root,
+      worker,
+      filesByPath,
+      lastFiles: files,
+      lastTexts: texts,
+      lastExtra: extra,
+      exclusions,
+    };
+    syncStats.initCount += 1;
+    syncStats.entriesExamined += files.length;
     return worker;
   }
 
-  // Delta sync against the live worker: transfer only changed/removed paths!
-  const seen = new Set<string>();
-  const upserts: SearchStoreEntry[] = [];
-  for (const file of files) {
-    seen.add(file.path);
-    const text = texts.get(file.path) ?? extra.get(file.path);
-    const sig = textSignature(text);
-    const prevFile = active.filesByPath.get(file.path);
-    const prevSig = active.textSigByPath.get(file.path);
-    if (!prevFile || !sameFileMeta(prevFile, file) || prevSig !== sig) {
-      active.filesByPath.set(file.path, file);
-      active.textSigByPath.set(file.path, sig);
-      upserts.push({ file, text });
-    }
+  // O(1) fast path: unchanged vault snapshot references across search keystrokes.
+  const sameExtra = active.lastExtra === extra || (active.lastExtra.size === 0 && extra.size === 0);
+  if (active.lastFiles === files && active.lastTexts === texts && sameExtra) {
+    active.lastExtra = extra;
+    syncStats.unchangedHits += 1;
+    syncExclusions(active, exclusions);
+    return active.worker;
   }
-  const removed: string[] = [];
-  for (const path of active.filesByPath.keys()) {
-    if (!seen.has(path)) {
-      active.filesByPath.delete(path);
-      active.textSigByPath.delete(path);
-      removed.push(path);
+
+  // O(K) incremental delta sync when monotonic vault deltas are available for files and texts.
+  const filesDelta = getFilesDelta(active.lastFiles, files);
+  const textDelta = getTextMapDelta(active.lastTexts, texts);
+  if (filesDelta !== null && textDelta !== null && !filesDelta.structuralChanged) {
+    const touchedPaths = new Set<string>();
+    for (const path of filesDelta.metaChangedPaths) touchedPaths.add(path);
+    for (const path of textDelta.changedPaths) touchedPaths.add(path);
+    for (const path of textDelta.removedPaths) touchedPaths.add(path);
+    if (!sameExtra) {
+      for (const [path, prevVal] of active.lastExtra) {
+        if (extra.get(path) !== prevVal) touchedPaths.add(path);
+      }
+      for (const [path, nextVal] of extra) {
+        if (active.lastExtra.get(path) !== nextVal) touchedPaths.add(path);
+      }
+    }
+
+    let canUseDelta = true;
+    if (files !== active.lastFiles) {
+      for (const path of touchedPaths) {
+        const tracked = active.filesByPath.get(path);
+        if (!tracked) continue;
+        const candidate = files[tracked.index];
+        if (!candidate || candidate.path !== path) {
+          canUseDelta = false;
+          break;
+        }
+      }
+    }
+
+    if (canUseDelta) {
+      const upserts: SearchStoreEntry[] = [];
+      const pendingTracked: { tracked: TrackedFileEntry; nextFile: VaultFile }[] = [];
+      for (const path of touchedPaths) {
+        const tracked = active.filesByPath.get(path);
+        if (!tracked) continue;
+        syncStats.entriesExamined += 1;
+        const nextFile = files === active.lastFiles ? tracked.file : files[tracked.index]!;
+        const prevText = active.lastTexts.get(path) ?? active.lastExtra.get(path);
+        const nextText = texts.get(path) ?? extra.get(path);
+        if (!sameFileMeta(tracked.file, nextFile) || prevText !== nextText) {
+          pendingTracked.push({ tracked, nextFile });
+          upserts.push({ file: nextFile, text: nextText });
+        }
+      }
+      // Deliver worker messages BEFORE committing tracked snapshot state so a failed postMessage retries cleanly.
+      if (upserts.length) active.worker.postMessage({ type: 'upsert', entries: upserts });
+      for (const item of pendingTracked) item.tracked.file = item.nextFile;
+      active.lastFiles = files;
+      active.lastTexts = texts;
+      active.lastExtra = extra;
+      syncStats.deltaSyncCount += 1;
+      syncExclusions(active, exclusions);
+      return active.worker;
     }
   }
 
-  if (removed.length) active.worker.postMessage({ type: 'remove', paths: removed });
-  if (upserts.length) active.worker.postMessage({ type: 'upsert', entries: upserts });
-  if (!sameExclusions(active.exclusions, exclusions)) {
-    active.exclusions = exclusions;
-    active.worker.postMessage({ type: 'exclusions', exclusions });
+  // Fallback reconciliation for structural adds/deletes or missing delta hints (no char-by-char re-hashing).
+  syncStats.fullScanCount += 1;
+  const checkRemovals = files !== active.lastFiles;
+  const seen = checkRemovals ? new Set<string>() : undefined;
+  const upserts: SearchStoreEntry[] = [];
+  const pendingUpsertEntries: { path: string; entry: TrackedFileEntry }[] = [];
+  const pendingIndexUpdates: { entry: TrackedFileEntry; index: number }[] = [];
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i]!;
+    syncStats.entriesExamined += 1;
+    seen?.add(file.path);
+    const nextText = texts.get(file.path) ?? extra.get(file.path);
+    const prevEntry = active.filesByPath.get(file.path);
+    const prevText = prevEntry ? (active.lastTexts.get(file.path) ?? active.lastExtra.get(file.path)) : undefined;
+    if (!prevEntry || !sameFileMeta(prevEntry.file, file) || prevText !== nextText) {
+      pendingUpsertEntries.push({ path: file.path, entry: { file, index: i } });
+      upserts.push({ file, text: nextText });
+    } else if (prevEntry.index !== i) {
+      pendingIndexUpdates.push({ entry: prevEntry, index: i });
+    }
   }
+
+  const removed: string[] = [];
+  if (seen) {
+    for (const path of active.filesByPath.keys()) {
+      if (!seen.has(path)) {
+        removed.push(path);
+      }
+    }
+  }
+
+  // Commit each stage ONLY after the corresponding worker.postMessage succeeds.
+  if (removed.length) {
+    active.worker.postMessage({ type: 'remove', paths: removed });
+    for (const path of removed) active.filesByPath.delete(path);
+  }
+  if (upserts.length) {
+    active.worker.postMessage({ type: 'upsert', entries: upserts });
+  }
+  for (const item of pendingUpsertEntries) active.filesByPath.set(item.path, item.entry);
+  for (const item of pendingIndexUpdates) item.entry.index = item.index;
+  active.lastFiles = files;
+  active.lastTexts = texts;
+  active.lastExtra = extra;
+  syncExclusions(active, exclusions);
   return active.worker;
 }
 
