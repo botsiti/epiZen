@@ -82,9 +82,13 @@ Contributors can follow the [Core Plugin guide](module-design.md#add-or-change-a
 ## Language practice and external agents
 
 Language exercises and saved study notes work offline. In Settings → Language, choose a review
-provider if you want feedback on a submission. Codex uses its own ChatGPT login. OpenAI API
-usage is billed separately. Choose the dictation provider independently. On-device recognition
-requires a supported language and macOS permission.
+provider if you want feedback on a submission. Codex uses its own consumer ChatGPT login; OpenAI API
+usage is billed separately. Inline Synthesis asks for explicit first-use and provider-switch consent
+before sending the active note, up to 7 prior Daily notes, and linked notes. Dictation defaults to
+on-device macOS Speech Recognition even when using OpenAI API for text review; on-device recognition
+requires a supported language and macOS permission. Optional cloud audio transcription (OpenAI API or
+OpenRouter, up to 20 MB per recording) requires explicit selection and first-use audio consent naming
+the recipient.
 
 The optional [agent connector](agent-connector.md) gives a local agent scoped access to the
 current vault. Changing vaults ends the session. Check each agent’s privacy settings before sharing notes.
@@ -161,9 +165,9 @@ Workspace commands pause in modal dialogs. Settings → Hotkeys includes a searc
 ## Compatibility and limits
 
 - The 0.27.0 universal macOS archive contains Apple Silicon and Intel executables. Each release states the signing status of its download.
-- Notes remain ordinary Markdown. No app-managed account, sync, database or Obsidian plugin execution.
-- Optional API features require the user’s account/model access and may incur provider charges.
-- Microphone, local Speech Recognition and Calendar features depend on macOS permissions and support.
+- Notes remain ordinary Markdown. No Epizen-managed account, hosted cloud, database or Obsidian plugin execution. Optional GitHub vault sync uses your own repository and token (routed through `src-tauri/src/net.rs`), and optional YouTube capture metadata/thumbnail enrichment is off by default.
+- Optional API and cloud audio features require your account/model access, explicit first-use consent, and may incur provider charges.
+- Microphone, on-device Speech Recognition and Calendar features depend on macOS permissions and support; microphone audio stays on this Mac unless you explicitly select and consent to a cloud transcription provider.
 - Physical microphone and account-specific paid-provider behaviour cannot be proven by offline tests;
   release notes distinguish automated, native, live and deferred validation.
 

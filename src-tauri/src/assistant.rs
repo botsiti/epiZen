@@ -348,33 +348,74 @@ pub struct AudioMeta {
     voice: Option<voice::VoiceSettings>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TranscriptionRoute {
+    Local,
+    Cloud {
+        provider: voice::VoiceProvider,
+        endpoint: &'static str,
+        model: String,
+    },
+}
+
+/// Resolves the transcription route strictly: missing voice settings ALWAYS fall back to
+/// `VoiceProvider::Local` (even for OpenAI API review accounts), and cloud upload routes require
+/// explicit recipient-matched first-use consent before reading any key or building a request.
+pub(crate) fn resolve_transcription_route(
+    voice: Option<voice::VoiceSettings>,
+    _provider: Option<Provider>,
+) -> Result<TranscriptionRoute, String> {
+    let voice = voice.unwrap_or_else(voice::default_voice_settings);
+    if voice.provider == voice::VoiceProvider::Local {
+        return Ok(TranscriptionRoute::Local);
+    }
+    voice::require_cloud_consent(&voice)?;
+    voice::validate_model(&voice.model)?;
+    let endpoint = if voice.provider == voice::VoiceProvider::Openrouter {
+        "openrouter/transcriptions"
+    } else {
+        "audio/transcriptions"
+    };
+    Ok(TranscriptionRoute::Cloud {
+        provider: voice.provider,
+        endpoint,
+        model: voice.model,
+    })
+}
+
 #[tauri::command]
 pub async fn assistant_transcribe(window: tauri::WebviewWindow, assistant: crate::SharedAssistant<'_>, net: State<'_, Net>, settings: crate::SharedSettings<'_>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     workspace_only(&window)?;
     let (meta, audio_slice): (AudioMeta, &[u8]) = crate::extract_raw_ipc(&request)?;
     let AudioMeta { request_id, mime, provider, voice } = meta;
-    let voice = voice.unwrap_or(voice::VoiceSettings { provider: if provider.unwrap_or_default() == Provider::Codex { voice::VoiceProvider::Local } else { voice::VoiceProvider::Openai }, model: "gpt-transcribe".to_owned() });
+    let route = resolve_transcription_route(voice, provider)?;
     let pending = assistant.begin(request_id)?;
-    let model = if voice.provider == voice::VoiceProvider::Local { "local" } else { &voice.model };
+    let model = match &route {
+        TranscriptionRoute::Local => "local",
+        TranscriptionRoute::Cloud { model, .. } => model.as_str(),
+    };
     validate_audio_input(audio_slice, &mime, model)?;
     #[cfg(any(test, feature = "e2e"))]
     if audio_slice.starts_with(b"EPIZEN_LANGUAGE_VOICE_FIXTURE") {
         return Ok("Remote work helps creative teams focus deeply, although teams sometimes do a mistake when they replace every discussion with short messages.".to_owned());
     }
-    if voice.provider == voice::VoiceProvider::Local {
-        #[cfg(any(test, feature = "e2e"))]
-        if std::env::var("EPIZEN_LOCAL_SPEECH_CHECK").as_deref() != Ok("1") {
-            return Err("No local speech fixture was provided.".to_owned());
+    match route {
+        TranscriptionRoute::Local => {
+            #[cfg(any(test, feature = "e2e"))]
+            if std::env::var("EPIZEN_LOCAL_SPEECH_CHECK").as_deref() != Ok("1") {
+                return Err("No local speech fixture was provided.".to_owned());
+            }
+            // Local on-device speech skips multipart framing completely (zero wasted 20 MB copy).
+            speech::transcribe(audio_slice.to_vec(), mime, &pending.cancel, &settings.assistant_runtime_dir()).await
         }
-        // Local on-device speech skips multipart framing completely (zero wasted 20 MB copy).
-        return speech::transcribe(audio_slice.to_vec(), mime, &pending.cancel, &settings.assistant_runtime_dir()).await;
+        TranscriptionRoute::Cloud { provider, endpoint, model } => {
+            let (content_type, body) = audio_body(audio_slice, &mime, &model)?;
+            let key = voice::key(&assistant, provider)?.ok_or("Connect the selected voice provider in Language settings first.")?;
+            let bytes = net.assistant_post(endpoint, &key, &content_type, body, &pending.cancel).await?;
+            let value: Value = serde_json::from_slice(&bytes).map_err(|_| "The transcription was unreadable.".to_owned())?;
+            value["text"].as_str().map(str::to_owned).ok_or_else(|| "No speech was recognized in this recording.".to_owned())
+        }
     }
-    let (content_type, body) = audio_body(audio_slice, &mime, &voice.model)?;
-    let endpoint = if voice.provider == voice::VoiceProvider::Openrouter { "openrouter/transcriptions" } else { "audio/transcriptions" };
-    let key = voice::key(&assistant, voice.provider)?.ok_or("Connect the selected voice provider in Language settings first.")?;
-    let bytes = net.assistant_post(endpoint, &key, &content_type, body, &pending.cancel).await?;
-    let value: Value = serde_json::from_slice(&bytes).map_err(|_| "The transcription was unreadable.".to_owned())?;
-    value["text"].as_str().map(str::to_owned).ok_or_else(|| "No speech was recognized in this recording.".to_owned())
 }
 
 /// Deterministic provider for disposable native journeys. Never compiled into a production app.
@@ -792,5 +833,86 @@ mod tests {
         assert_eq!(openai.provider, "openai");
         assert_eq!(openai.source, "fixture");
         assert_eq!(openai.models.len(), 3);
+    }
+
+    #[test]
+    fn transcription_defaults_to_local_even_for_openai_and_requires_recipient_matched_consent() {
+        assert_eq!(resolve_transcription_route(None, Some(Provider::Openai)).unwrap(), TranscriptionRoute::Local);
+        assert_eq!(resolve_transcription_route(None, None).unwrap(), TranscriptionRoute::Local);
+        assert_eq!(resolve_transcription_route(None, Some(Provider::Codex)).unwrap(), TranscriptionRoute::Local);
+
+        assert_eq!(
+            resolve_transcription_route(
+                Some(voice::VoiceSettings { provider: voice::VoiceProvider::Local, model: String::new(), cloud_consent: None }),
+                Some(Provider::Openai),
+            ).unwrap(),
+            TranscriptionRoute::Local
+        );
+
+        let openai_err = resolve_transcription_route(
+            Some(voice::VoiceSettings { provider: voice::VoiceProvider::Openai, model: "gpt-transcribe".into(), cloud_consent: None }),
+            Some(Provider::Openai),
+        ).unwrap_err();
+        assert!(openai_err.contains("OpenAI API"));
+
+        let router_err = resolve_transcription_route(
+            Some(voice::VoiceSettings { provider: voice::VoiceProvider::Openrouter, model: "openai/whisper-1".into(), cloud_consent: None }),
+            Some(Provider::Codex),
+        ).unwrap_err();
+        assert!(router_err.contains("OpenRouter"));
+
+        let mismatch_err = resolve_transcription_route(
+            Some(voice::VoiceSettings {
+                provider: voice::VoiceProvider::Openrouter,
+                model: "openai/whisper-1".into(),
+                cloud_consent: Some(voice::VoiceCloudConsent {
+                    provider: voice::VoiceProvider::Openai,
+                    version: voice::VOICE_CLOUD_CONSENT_VERSION,
+                    accepted_at: "2026-12-29T12:00:00Z".into(),
+                }),
+            }),
+            Some(Provider::Codex),
+        ).unwrap_err();
+        assert!(mismatch_err.contains("OpenRouter"));
+
+        assert_eq!(
+            resolve_transcription_route(
+                Some(voice::VoiceSettings {
+                    provider: voice::VoiceProvider::Openai,
+                    model: "gpt-transcribe".into(),
+                    cloud_consent: Some(voice::VoiceCloudConsent {
+                        provider: voice::VoiceProvider::Openai,
+                        version: voice::VOICE_CLOUD_CONSENT_VERSION,
+                        accepted_at: "2026-12-29T12:00:00Z".into(),
+                    }),
+                }),
+                Some(Provider::Openai),
+            ).unwrap(),
+            TranscriptionRoute::Cloud {
+                provider: voice::VoiceProvider::Openai,
+                endpoint: "audio/transcriptions",
+                model: "gpt-transcribe".into(),
+            }
+        );
+
+        assert_eq!(
+            resolve_transcription_route(
+                Some(voice::VoiceSettings {
+                    provider: voice::VoiceProvider::Openrouter,
+                    model: "microsoft/mai-transcribe-2".into(),
+                    cloud_consent: Some(voice::VoiceCloudConsent {
+                        provider: voice::VoiceProvider::Openrouter,
+                        version: voice::VOICE_CLOUD_CONSENT_VERSION,
+                        accepted_at: "2026-12-29T12:00:00Z".into(),
+                    }),
+                }),
+                Some(Provider::Codex),
+            ).unwrap(),
+            TranscriptionRoute::Cloud {
+                provider: voice::VoiceProvider::Openrouter,
+                endpoint: "openrouter/transcriptions",
+                model: "microsoft/mai-transcribe-2".into(),
+            }
+        );
     }
 }

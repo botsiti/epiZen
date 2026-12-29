@@ -3,12 +3,12 @@ export interface CapturePreferences {
 }
 
 export const DEFAULT_CAPTURE_PREFERENCES: CapturePreferences = {
-  fetchYoutubeMetadata: true,
+  fetchYoutubeMetadata: false,
 };
 
 export function capturePreferences(value?: unknown): CapturePreferences {
   const stored = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
   return {
-    fetchYoutubeMetadata: stored.fetchYoutubeMetadata !== false,
+    fetchYoutubeMetadata: stored.fetchYoutubeMetadata === true,
   };
 }

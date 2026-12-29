@@ -38,6 +38,7 @@
     "active": true,
     "targets": "all",
     "resources": {
+      "PrivacyInfo.xcprivacy": "PrivacyInfo.xcprivacy",
       "../.agents/skills/english/": ".agents/skills/english/",
       "../scripts/install-english-skill.py": "scripts/install-english-skill.py",
       "../.agents/plugins/marketplace.json": "connector/.agents/plugins/marketplace.json",

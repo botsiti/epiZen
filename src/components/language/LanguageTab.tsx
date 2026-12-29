@@ -56,6 +56,7 @@ export interface LanguageTabProps {
   settings: LanguageSettings;
   aiConfig: LanguageAiConfig;
   voiceSettings?: VoiceSettings;
+  onAcceptVoiceConsent?: (next: VoiceSettings) => Promise<void> | void;
   filePaths: readonly string[];
   texts: ReadonlyMap<string, string>;
   focus?: LanguageTabFocus;
@@ -83,6 +84,7 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
     settings,
     aiConfig,
     voiceSettings,
+    onAcceptVoiceConsent,
     filePaths,
     texts,
     focus,
@@ -847,6 +849,7 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
             settings={settings}
             aiConfig={aiConfig}
             voiceSettings={voiceSettings}
+            onAcceptVoiceConsent={onAcceptVoiceConsent}
             showStudyNotes={showStudyNotes}
             busyAction={actions.busyAction}
             aiNotice={actions.aiNotice}

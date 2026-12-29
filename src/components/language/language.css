@@ -2904,3 +2904,79 @@
   animation: none !important;
   transition: none !important;
 }
+
+.lang-voice-consent-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  background: rgba(8, 10, 14, 0.62);
+}
+
+.lang-voice-consent-dialog {
+  width: min(520px, 100%);
+  max-height: min(86vh, 620px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-floating);
+  box-shadow: var(--rim-specular), var(--shadow-float);
+  color: var(--text);
+}
+
+.lang-voice-consent-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.lang-voice-consent-copy,
+.lang-voice-consent-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.lang-voice-consent-copy strong {
+  color: var(--text);
+}
+
+.lang-voice-consent-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  font-size: 12.5px;
+}
+
+.lang-voice-consent-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.lang-voice-consent-optin {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.lang-voice-consent-optin input {
+  margin-top: 2px;
+  flex: none;
+}
+
+.lang-voice-consent-actions {
+  justify-content: flex-end;
+}

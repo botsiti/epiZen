@@ -8,12 +8,12 @@ const TS = Date.parse('2026-12-19T09:30:00Z');
 const DAY_DATE = new Date(2026, 11, 19);
 
 describe('capturePreferences', () => {
-  it('defaults fetchYoutubeMetadata to true when absent or invalid', () => {
-    expect(DEFAULT_CAPTURE_PREFERENCES).toEqual({ fetchYoutubeMetadata: true });
-    expect(capturePreferences(undefined)).toEqual({ fetchYoutubeMetadata: true });
-    expect(capturePreferences(null)).toEqual({ fetchYoutubeMetadata: true });
-    expect(capturePreferences({})).toEqual({ fetchYoutubeMetadata: true });
-    expect(capturePreferences({ fetchYoutubeMetadata: 'false' })).toEqual({ fetchYoutubeMetadata: true });
+  it('defaults fetchYoutubeMetadata to false when absent or invalid and retains explicit choices', () => {
+    expect(DEFAULT_CAPTURE_PREFERENCES).toEqual({ fetchYoutubeMetadata: false });
+    expect(capturePreferences(undefined)).toEqual({ fetchYoutubeMetadata: false });
+    expect(capturePreferences(null)).toEqual({ fetchYoutubeMetadata: false });
+    expect(capturePreferences({})).toEqual({ fetchYoutubeMetadata: false });
+    expect(capturePreferences({ fetchYoutubeMetadata: 'true' })).toEqual({ fetchYoutubeMetadata: false });
     expect(capturePreferences({ fetchYoutubeMetadata: false })).toEqual({ fetchYoutubeMetadata: false });
     expect(capturePreferences({ fetchYoutubeMetadata: true })).toEqual({ fetchYoutubeMetadata: true });
   });

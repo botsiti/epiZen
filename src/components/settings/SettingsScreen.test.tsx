@@ -139,16 +139,16 @@ describe('Capture YouTube metadata setting', () => {
 
     await user.type(screen.getByLabelText('Search settings'), 'youtube{Enter}');
     const toggle = screen.getByRole('switch', { name: 'Fetch YouTube titles and thumbnails for captures' });
-    expect(toggle).toBeChecked();
+    expect(toggle).not.toBeChecked();
 
     await user.click(toggle);
-    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeChecked();
 
     await act(async () => {
       await flushAll();
     });
 
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave.mock.lastCall?.[0]?.capture).toEqual({ fetchYoutubeMetadata: false });
+    expect(onSave.mock.lastCall?.[0]?.capture).toEqual({ fetchYoutubeMetadata: true });
   });
 });

@@ -143,6 +143,7 @@ import {
 import { RightSidebar } from './components/workspace/RightSidebar';
 const LanguageReviewSettings = lazy(() => import('./components/language/LanguageReviewSettings').then((m) => ({ default: m.LanguageReviewSettings })));
 import { vaultReviewSettings, reviewPreferencesPatch } from './lib/assistant/types';
+import type { VoiceSettings } from './lib/assistant/voice';
 import { TabBar } from './components/workspace/TabBar';
 import { useGraphProjection } from './components/graph/useGraphProjection';
 import { useGraphPreferences } from './components/graph/useGraphPreferences';
@@ -641,6 +642,12 @@ export function App() {
     }
     setSettings(await updateSettings(patch));
   }, [status]);
+  const saveVoiceConsent = useCallback(async (voice: VoiceSettings) => {
+    if (status?.state !== 'open') throw new Error('No vault is open.');
+    const latest = await getSettings();
+    const current = vaultReviewSettings(latest, status.root);
+    setSettings(await updateSettings(reviewPreferencesPatch(latest, status.root, { ...current, voice })));
+  }, [status]);
   const saveSynthesisConsent = useCallback(async (consent: SynthesisConsent) => {
     if (status?.state !== 'open') throw new Error('No vault is open.');
     const latest = await getSettings();
@@ -998,8 +1005,9 @@ export function App() {
       texts: languageScope.texts,
       aiConfig: languageAiConfig,
       voiceSettings: reviewSettings.voice,
+      onAcceptVoiceConsent: saveVoiceConsent,
     };
-  }, [features.language, activePeriodic?.period, vault, languageSettings, languageScope, languageAiConfig, reviewSettings.voice]);
+  }, [features.language, activePeriodic?.period, vault, languageSettings, languageScope, languageAiConfig, reviewSettings.voice, saveVoiceConsent]);
   const activeDayActivity = useMemo(() => {
     const activeDate = activePeriodicDateKey ? parseDate(activePeriodicDateKey, 'YYYY-MM-DD') : undefined;
     if (!activeDate || !activeDayPath) return undefined;

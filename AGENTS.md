@@ -29,15 +29,25 @@ here; keep workflow rules here so the two cannot drift.
 - Never lose a note or change one the user did not ask to change. New files must not replace
   existing ones. Saves are atomic and conditional on the content still matching what was
   read. A conflict preserves the user's unsaved text and offers recovery.
-- No app-managed accounts or sync. App-owned network requests are limited to user-triggered library
-  lookups and the API assistant adapter through `src-tauri/src/net.rs`, which owns
-  the host allowlist, redirect validation, HTTPS, response limits, timeouts and rate limits.
-  API credentials live in macOS Keychain, never in notes, frontend settings or logs.
-  The Codex subscription adapter runs the installed CLI, which owns its existing ChatGPT login
-  and authenticated network traffic. It must not extract tokens, silently use API billing, run
-  tools against the vault, or bypass Epizen's reviewed conditional writes. Native local speech
-  requires on-device recognition. Authenticated API requests use fixed endpoints and never follow redirects. Tests use fake
-  AI providers and isolated credentials. Apple Calendar uses local EventKit.
+- No Epizen-operated accounts, hosted cloud or telemetry. All app-owned network requests route
+  through `src-tauri/src/net.rs`, which owns host allowlists, redirect validation, HTTPS-only
+  enforcement, response limits, timeouts and rate limits: user-triggered public library lookups,
+  opt-in YouTube capture metadata/thumbnails (`www.youtube.com`, `i.ytimg.com`, off by default),
+  optional user-configured GitHub vault sync (`api.github.com`, with auth-stripped single-hop
+  tarball redirects to `codeload.github.com`), and user-triggered authenticated AI assistant and
+  cloud voice transcription endpoints (`api.openai.com`, `openrouter.ai`).
+  API credentials and GitHub sync tokens live outside the vault (macOS/iOS Keychain, never in
+  notes, frontend settings or logs). The Codex subscription adapter runs the installed CLI, which
+  owns its existing ChatGPT login and authenticated network traffic. It must not extract tokens,
+  silently use API billing, run tools against the vault, or bypass Epizen's reviewed conditional
+  writes. Inline synthesis requires explicit first-use and provider-switch consent before sending
+  note context. Voice dictation defaults to on-device macOS Speech Recognition
+  (`VoiceProvider::Local`) even for OpenAI API accounts; optional cloud audio transcription
+  (OpenAI or OpenRouter, up to 20 MB per recording) requires explicit selection and first-use
+  audio consent naming the recipient. Authenticated API requests use fixed endpoints and never
+  follow redirects (GitHub tarball redirects strip `Authorization` for `codeload.github.com`).
+  Apple privacy disclosures live in `src-tauri/Info.plist` and bundled `src-tauri/PrivacyInfo.xcprivacy`.
+  Tests use fake AI/network providers and isolated credentials. Apple Calendar uses local EventKit.
 - Tests use temporary copies of `demo-vault/`, isolated app settings and fake calendar/network
   providers. Never point a test at personal notes or calendars. Only remove temporary data
   created by that run; preserve the original fixture.

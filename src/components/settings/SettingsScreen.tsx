@@ -421,7 +421,7 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
               <div>
                 <SettingRow
                   title="Fetch YouTube titles and thumbnails for captures"
-                  description="Looks up the video title and channel on save and caches the thumbnail locally in _attachments/thumbs."
+                  description="Off by default. When enabled, looks up the video title and channel on youtube.com and caches the thumbnail from i.ytimg.com in _attachments/thumbs on save."
                 >
                   <input
                     type="checkbox"

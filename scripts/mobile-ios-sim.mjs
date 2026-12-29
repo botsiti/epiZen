@@ -55,6 +55,7 @@ if (existsSync(projectYmlPath)) {
 
 // Apply dark LaunchScreen (#121416)
 copyFileSync(launchScreenSrc, launchScreenDest);
+copyFileSync(resolve(tauriDir, 'PrivacyInfo.xcprivacy'), resolve(appleDir, 'epizen_iOS/PrivacyInfo.xcprivacy'));
 
 // Apply Info.plist overlay (Documents in place, File Sharing, iCloud Drive, epizen:// scheme, Dark UI)
 const overlay = JSON.parse(readFileSync(overlayPath, 'utf8'));

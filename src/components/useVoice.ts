@@ -1,15 +1,59 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { assistantTranscribe } from '../lib/api';
-import type { VoiceSettings } from '../lib/assistant/voice';
+import {
+  createVoiceCloudConsent,
+  needsVoiceCloudConsent,
+  type CloudVoiceProvider,
+  type VoiceCloudConsent,
+  type VoiceSettings,
+} from '../lib/assistant/voice';
 import type { AssistantProvider } from '../lib/assistant/types';
 
 export type VoicePhase = 'idle' | 'requesting' | 'recording' | 'transcribing';
+export interface PendingVoiceConsent {
+  provider: CloudVoiceProvider;
+  model: string;
+}
+
 const LIMIT = 20 * 1024 * 1024;
-export function useVoice(onTranscript: (text: string) => Promise<void>, provider: AssistantProvider = 'openai', voice?: VoiceSettings, transcriber = assistantTranscribe) {
+
+export function useVoice(
+  onTranscript: (text: string) => Promise<void>,
+  provider: AssistantProvider = 'openai',
+  voice?: VoiceSettings,
+  transcriber = assistantTranscribe,
+  onAcceptVoiceConsent?: (next: VoiceSettings) => Promise<void> | void,
+) {
   const [phase, setPhase] = useState<VoicePhase>('idle'), [error, setError] = useState<string>(), [seconds, setSeconds] = useState(0), [canRetry, setCanRetry] = useState(false);
   const [level, setLevel] = useState(0);
+  const [seenVoiceConsent, setSeenVoiceConsent] = useState<VoiceCloudConsent | undefined>(voice?.cloudConsent);
+  const [acceptedConsent, setAcceptedConsent] = useState<VoiceCloudConsent | undefined>(voice?.cloudConsent);
+  if (voice?.cloudConsent !== seenVoiceConsent) {
+    setSeenVoiceConsent(voice?.cloudConsent);
+    setAcceptedConsent(voice?.cloudConsent);
+  }
+  const [pendingCloudConsent, setPendingCloudConsent] = useState<PendingVoiceConsent | undefined>();
+  const [consentSaving, setConsentSaving] = useState(false);
+  const [consentError, setConsentError] = useState<string>();
+
+  const voiceProvider = voice?.provider ?? 'local';
+  const voiceModel = voice?.model ?? '';
+  if (pendingCloudConsent && pendingCloudConsent.provider !== voiceProvider) {
+    setPendingCloudConsent(undefined);
+    setConsentError(undefined);
+  }
+
+  const effectiveVoice = useMemo<VoiceSettings>(() => {
+    if (voiceProvider === 'local') return { provider: 'local', model: '' };
+    const matchingConsent = acceptedConsent?.provider === voiceProvider ? acceptedConsent : undefined;
+    return {
+      provider: voiceProvider,
+      model: voiceModel,
+      ...(matchingConsent ? { cloudConsent: matchingConsent } : {}),
+    };
+  }, [voiceProvider, voiceModel, acceptedConsent]);
+
   const meter = useRef<{ context: AudioContext; timer: ReturnType<typeof setInterval> } | undefined>(undefined);
-  const voiceProvider = voice?.provider, voiceModel = voice?.model;
   const callback = useRef(onTranscript), alive = useRef(false), recorder = useRef<MediaRecorder | undefined>(undefined), stream = useRef<MediaStream | undefined>(undefined), saved = useRef<Blob | undefined>(undefined), request = useRef<AbortController | undefined>(undefined), timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined), limitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), generation = useRef(0), recording = useRef(false), sendOnStop = useRef(true);
   useEffect(() => { callback.current = onTranscript; }, [onTranscript]);
   const clearCapture = useCallback(() => {
@@ -18,11 +62,24 @@ export function useVoice(onTranscript: (text: string) => Promise<void>, provider
     stream.current?.getTracks().forEach((track) => track.stop()); stream.current = undefined;
     clearInterval(timer.current); clearTimeout(limitTimer.current); recording.current = false;
   }, []);
-  const transcribe = useCallback(async (blob: Blob) => {
+  const transcribe = useCallback(async (blob: Blob, overrideVoice?: VoiceSettings) => {
+    const activeVoice = overrideVoice ?? effectiveVoice;
+    if (needsVoiceCloudConsent(activeVoice)) {
+      saved.current = blob;
+      setError(undefined);
+      setConsentError(undefined);
+      setPendingCloudConsent({
+        provider: activeVoice.provider as CloudVoiceProvider,
+        model: activeVoice.model,
+      });
+      setPhase('idle');
+      setCanRetry(true);
+      return;
+    }
     const token = ++generation.current; request.current?.abort(); const abort = new AbortController(); request.current = abort;
     setError(undefined); setPhase('transcribing'); setCanRetry(false);
     try {
-      const text = await transcriber(new Uint8Array(await blob.arrayBuffer()), blob.type, abort.signal, provider, voiceProvider ? { provider: voiceProvider, model: voiceModel ?? '' } : undefined);
+      const text = await transcriber(new Uint8Array(await blob.arrayBuffer()), blob.type, abort.signal, provider, activeVoice);
       if (!alive.current || generation.current !== token) return;
       if (!text.trim()) throw new Error('No speech was detected. Try recording again.');
       // Keep the recording until its transcript has been handed to the lesson.
@@ -30,18 +87,51 @@ export function useVoice(onTranscript: (text: string) => Promise<void>, provider
     } catch (error) {
       if (alive.current && generation.current === token && !abort.signal.aborted) { setError(String(error)); setCanRetry(true); }
     } finally { if (alive.current && generation.current === token) setPhase('idle'); }
-  }, [provider, voiceProvider, voiceModel, transcriber]);
+  }, [provider, effectiveVoice, transcriber]);
+
+  const confirmCloudConsent = useCallback(async () => {
+    if (!pendingCloudConsent || consentSaving) return;
+    setConsentSaving(true);
+    setConsentError(undefined);
+    const consent = createVoiceCloudConsent(pendingCloudConsent.provider);
+    const nextVoice: VoiceSettings = {
+      provider: pendingCloudConsent.provider,
+      model: pendingCloudConsent.model,
+      cloudConsent: consent,
+    };
+    try {
+      await onAcceptVoiceConsent?.(nextVoice);
+      setAcceptedConsent(consent);
+      setPendingCloudConsent(undefined);
+      if (saved.current) {
+        void transcribe(saved.current, nextVoice);
+      }
+    } catch (err) {
+      setConsentError(err instanceof Error ? err.message : 'Couldn’t save your cloud audio consent.');
+    } finally {
+      setConsentSaving(false);
+    }
+  }, [pendingCloudConsent, consentSaving, onAcceptVoiceConsent, transcribe]);
+
+  const cancelCloudConsent = useCallback(() => {
+    if (consentSaving) return;
+    setPendingCloudConsent(undefined);
+    setConsentError(undefined);
+    setCanRetry(Boolean(saved.current));
+  }, [consentSaving]);
+
   const pauseRecording = useCallback(() => {
     setError(undefined); sendOnStop.current = false;
     if (recorder.current?.state === 'recording') recorder.current.stop();
     else { generation.current++; request.current?.abort(); setPhase('idle'); setCanRetry(Boolean(saved.current)); }
     clearCapture();
   }, [clearCapture]);
-  const connection = `${provider}:${voiceProvider ?? ''}:${voiceModel ?? ''}`;
+  const connection = `${provider}:${voiceProvider}:${voiceModel}`;
   const previousProvider = useRef(connection);
   useEffect(() => { if (previousProvider.current !== connection) { previousProvider.current = connection; pauseRecording(); } }, [connection, pauseRecording]);
   const cancel = useCallback(() => {
     generation.current++; request.current?.abort(); sendOnStop.current = false; setError(undefined);
+    setPendingCloudConsent(undefined); setConsentError(undefined);
     if (recorder.current?.state === 'recording') recorder.current.stop();
     saved.current = undefined; setCanRetry(false);
     clearCapture(); setPhase('idle');
@@ -96,5 +186,21 @@ export function useVoice(onTranscript: (text: string) => Promise<void>, provider
   const retry = useCallback(() => { if (saved.current) void transcribe(saved.current); }, [transcribe]);
   const dispose = useCallback(() => { alive.current = false; generation.current++; request.current?.abort(); sendOnStop.current = false; if (recorder.current?.state === 'recording') recorder.current.stop(); clearCapture(); }, [clearCapture]);
   useEffect(() => { alive.current = true; return dispose; }, [dispose]);
-  return { level, phase, error, seconds, canRetry, start, stop, pauseRecording, cancel, retry };
+  return {
+    level,
+    phase,
+    error,
+    seconds,
+    canRetry,
+    pendingCloudConsent,
+    consentSaving,
+    consentError,
+    start,
+    stop,
+    pauseRecording,
+    cancel,
+    retry,
+    confirmCloudConsent,
+    cancelCloudConsent,
+  };
 }
