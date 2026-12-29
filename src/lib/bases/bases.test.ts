@@ -80,3 +80,9 @@ describe('safe filter expressions', () => {
     expect(propertyValue(row('Safe', {}), '__proto__')).toBeNull();
   });
 });
+
+it('keeps frontmatter and visible tags in file.tags while excluding highlight colors', () => {
+  const text = '---\ntags: [music]\n---\n<span style="background: #ABF7F7A6">Tags:</span> #music <mark style="color: #abcdef">#cafe</mark> `#code`';
+  const [entry] = baseRows([{ path: 'Sample.md', kind: 'note' }], new Map([['Sample.md', text]]));
+  expect(propertyValue(entry!, 'file.tags')).toEqual(['music', 'cafe']);
+});

@@ -16,7 +16,9 @@ export interface NoteCardProps {
   onOpenNote: (path: string, newTab: boolean) => void;
   onNoteMenu: (path: string, x: number, y: number) => void;
   onDragStart?: (event: DragEvent<HTMLElement>, path: string) => void;
-  onClickTag?: (tag: string, appendToFilter: boolean) => void;
+  onClickTag?: (tag: string) => void;
+  selectedTags: ReadonlySet<string>;
+  onShowTags: (tags: readonly string[], target: HTMLElement) => void;
   onFocusCard?: (path: string) => void;
   onPeekHoverStart?: (path: string, rect: DOMRect, metaKey: boolean) => void;
   onPeekHoverEnd?: (path: string) => void;
@@ -36,6 +38,8 @@ export const NoteCard = memo(function NoteCard({
   onNoteMenu,
   onDragStart,
   onClickTag,
+  selectedTags,
+  onShowTags,
   onFocusCard,
   onPeekHoverStart,
   onPeekHoverEnd,
@@ -60,7 +64,7 @@ export const NoteCard = memo(function NoteCard({
   };
 
   const handleAuxClick = (event: MouseEvent<HTMLDivElement>) => {
-    if (event.button !== 1) return;
+    if (event.button !== 1 || (event.target as Element).closest('[data-nav-tag]')) return;
     event.preventDefault();
     onOpenNote(item.path, true);
   };
@@ -83,7 +87,14 @@ export const NoteCard = memo(function NoteCard({
       data-wikilink={`/${item.path}`}
       onClick={handleClick}
       onAuxClick={handleAuxClick}
-      onFocus={() => onFocusCard?.(item.path)}
+      onKeyDown={(event) => {
+        if (event.key === 't' && !event.metaKey && !event.ctrlKey && !event.altKey && item.tags.length) {
+          event.preventDefault();
+          event.stopPropagation();
+          onShowTags(item.tags, event.currentTarget);
+        }
+      }}
+      onFocus={(event) => { if (event.target === event.currentTarget) onFocusCard?.(item.path); }}
       onContextMenu={(event) => {
         event.preventDefault();
         onNoteMenu(item.path, event.clientX, event.clientY);
@@ -110,7 +121,7 @@ export const NoteCard = memo(function NoteCard({
               </svg>
             </span>
           )}
-          <span className="nav-card-title">{item.displayTitle}</span>
+          <span className="nav-card-title" title={item.displayTitle}>{item.displayTitle}</span>
         </div>
 
         {!isCompact && item.meta.excerpt && (
@@ -141,16 +152,24 @@ export const NoteCard = memo(function NoteCard({
               tabIndex={-1}
               data-nav-tag={tag}
               className="nav-card-tag"
-              title={`#${tag} (⌘+Click to add to filter)`}
+              aria-pressed={selectedTags.has(tag.toLowerCase())}
+              title={(selectedTags.has(tag.toLowerCase()) ? 'Remove #' : 'Filter by #') + tag}
               onClick={(event) => {
                 event.stopPropagation();
-                onClickTag?.(tag, event.metaKey || event.ctrlKey);
+                onClickTag?.(tag);
               }}
             >
               #{tag}
             </button>
           ))}
-          {overflowTags > 0 && <span className="nav-card-date">+{overflowTags}</span>}
+          {overflowTags > 0 && (
+            <button type="button" className="nav-card-more" tabIndex={-1} data-nav-tag="more"
+              aria-haspopup="menu" aria-label={'Show all ' + item.tags.length + ' tags'} title="Show all tags (T)"
+              onClick={(event) => {
+                event.stopPropagation();
+                onShowTags(item.tags, event.currentTarget);
+              }}>+{overflowTags}</button>
+          )}
         </div>
       </div>
 

@@ -24,149 +24,95 @@ export interface FilesMetaDelta {
   readonly metaChangedPaths: readonly string[];
 }
 
-interface MapDeltaStep<K, V> {
-  readonly prev: ReadonlyMap<K, V>;
-  readonly rev: number;
-  readonly changedPaths: readonly string[];
-  readonly removedPaths: readonly string[];
-}
+// A WeakMap keyed by the newest snapshot still retains its entire history if
+// each value points to the preceding snapshot. Store identities and a bounded
+// list of path changes instead. An identity never keeps the snapshot alive.
+const snapshotKeys = new WeakMap<object, symbol>();
 
-interface FilesMetaStep {
-  readonly prev: readonly VaultFile[];
-  readonly rev: number;
-  readonly metaChangedPaths: readonly string[];
+export function snapshotKey(snapshot: object): symbol {
+  const existing = snapshotKeys.get(snapshot);
+  if (existing) return existing;
+  const key = Symbol();
+  snapshotKeys.set(snapshot, key);
+  return key;
 }
 
 const MAX_DELTA_HOPS = 8;
-let nextTextDeltaRev = 1;
-let nextMetaDeltaRev = 1;
-let nextFilesDeltaRev = 1;
-let nextNavMetaDeltaRev = 1;
 
-const textMapSteps = new WeakMap<ReadonlyMap<string, string>, MapDeltaStep<string, string>>();
-const metaMapSteps = new WeakMap<ReadonlyMap<string, FileMeta>, MapDeltaStep<string, FileMeta>>();
-const navMetaMapSteps = new WeakMap<ReadonlyMap<string, NoteNavMeta>, MapDeltaStep<string, NoteNavMeta>>();
-const filesMetaSteps = new WeakMap<readonly VaultFile[], FilesMetaStep>();
+function createDeltaLog<T extends object>(hasPath: (snapshot: T, path: string) => boolean) {
+  type Step = { from: symbol; delta: PathMapDelta };
+  const history = new WeakMap<T, Step[]>();
+  let rev = 0;
 
-function resolveMapDelta<V>(
-  steps: WeakMap<ReadonlyMap<string, V>, MapDeltaStep<string, V>>,
-  prev: ReadonlyMap<string, V> | undefined,
-  next: ReadonlyMap<string, V>,
-): PathMapDelta | null {
-  if (prev === undefined) return null;
-  if (prev === next) {
-    return { rev: steps.get(next)?.rev ?? 0, changedPaths: [], removedPaths: [] };
+  function record(prev: T, next: T, changedPaths: readonly string[], removedPaths: readonly string[] = []) {
+    if (prev === next) return;
+    const steps = history.get(prev)?.slice(0, MAX_DELTA_HOPS - 1) ?? [];
+    steps.unshift({ from: snapshotKey(prev), delta: { rev: ++rev, changedPaths, removedPaths } });
+    history.set(next, steps);
   }
-  const first = steps.get(next);
-  if (!first) return null;
-  if (first.prev === prev) {
-    return { rev: first.rev, changedPaths: first.changedPaths, removedPaths: first.removedPaths };
-  }
-  const chain: MapDeltaStep<string, V>[] = [first];
-  let cursor = first.prev;
-  for (let hop = 1; hop < MAX_DELTA_HOPS; hop += 1) {
-    const step = steps.get(cursor);
-    if (!step) return null;
-    chain.push(step);
-    if (step.prev === prev) {
-      const touched = new Set<string>();
-      for (let i = chain.length - 1; i >= 0; i -= 1) {
-        const s = chain[i]!;
-        for (const p of s.changedPaths) touched.add(p);
-        for (const p of s.removedPaths) touched.add(p);
-      }
-      const changedPaths: string[] = [];
-      const removedPaths: string[] = [];
-      for (const path of touched) {
-        if (next.has(path)) changedPaths.push(path);
-        else removedPaths.push(path);
-      }
-      return { rev: first.rev, changedPaths, removedPaths };
+
+  function read(prev: T | undefined, next: T): PathMapDelta | null {
+    if (prev === undefined) return null;
+    const steps = history.get(next);
+    if (prev === next) return { rev: steps?.[0]?.delta.rev ?? 0, changedPaths: [], removedPaths: [] };
+    const key = snapshotKeys.get(prev);
+    if (!key || !steps) return null;
+    const first = steps[0]!;
+    if (first.from === key) return first.delta;
+
+    const start = steps.findIndex((step) => step.from === key);
+    if (start < 0) return null;
+    const touched = new Set<string>();
+    for (let i = start; i >= 0; i--) {
+      const { changedPaths, removedPaths } = steps[i]!.delta;
+      for (const path of changedPaths) touched.add(path);
+      for (const path of removedPaths) touched.add(path);
     }
-    cursor = step.prev;
+    const changedPaths: string[] = [];
+    const removedPaths: string[] = [];
+    for (const path of touched) {
+      if (hasPath(next, path)) changedPaths.push(path);
+      else removedPaths.push(path);
+    }
+    return { rev: first.delta.rev, changedPaths, removedPaths };
   }
-  return null;
+
+  return { record, read };
 }
 
-/**
- * Returns O(1) monotonic delta hints between `prev` and `next` text maps when `next` was
- * produced via `upsertTextMap` / `removeTextMap` within a small chain of updates, or `null`
- * to trigger a full reconciliation scan.
- */
-export function getTextMapDelta(
-  prev: ReadonlyMap<string, string> | undefined,
-  next: ReadonlyMap<string, string>,
-): PathMapDelta | null {
-  return resolveMapDelta(textMapSteps, prev, next);
-}
+const textMapSteps = createDeltaLog<ReadonlyMap<string, string>>((map, path) => map.has(path));
+const metaMapSteps = createDeltaLog<ReadonlyMap<string, FileMeta>>((map, path) => map.has(path));
+const navMetaMapSteps = createDeltaLog<ReadonlyMap<string, NoteNavMeta>>((map, path) => map.has(path));
+// These transitions only change metadata. Structural changes have no delta hint.
+const filesMetaSteps = createDeltaLog<readonly VaultFile[]>(() => true);
 
-/** Returns O(1) monotonic delta hints between `prev` and `next` `FileMeta` maps, or `null`. */
-export function getMetaMapDelta(
-  prev: ReadonlyMap<string, FileMeta> | undefined,
-  next: ReadonlyMap<string, FileMeta>,
-): PathMapDelta | null {
-  return resolveMapDelta(metaMapSteps, prev, next);
-}
+/** A null hint means the caller must reconcile the full snapshot. */
+export const getTextMapDelta = textMapSteps.read;
+export const getMetaMapDelta = metaMapSteps.read;
+export const recordNavMetaDelta = navMetaMapSteps.record;
 
-/** Records an O(1) incremental `NoteNavMeta` map delta between `prev` and `next`. */
-export function recordNavMetaDelta(
-  prev: ReadonlyMap<string, NoteNavMeta>,
-  next: ReadonlyMap<string, NoteNavMeta>,
-  changedPaths: readonly string[],
-  removedPaths: readonly string[] = [],
-): void {
-  if (prev === next) return;
-  navMetaMapSteps.set(next, { prev, rev: nextNavMetaDeltaRev++, changedPaths, removedPaths });
-}
-
-/** Returns O(1) monotonic delta hints between `prev` and `next` `NoteNavMeta` maps, or `null`. */
-export function getNavMetaDelta(
-  prev: ReadonlyMap<string, NoteNavMeta> | undefined,
-  next: ReadonlyMap<string, NoteNavMeta> | undefined,
-): PathMapDelta | null {
-  if (next === undefined) return prev === undefined ? { rev: 0, changedPaths: [], removedPaths: [] } : null;
-  return resolveMapDelta(navMetaMapSteps, prev, next);
-}
-
-/** Records a non-structural `modified`/`size` overlay transition on `VaultFile[]`. */
 export function recordFilesMetaDelta(
   prev: readonly VaultFile[],
   next: readonly VaultFile[],
   metaChangedPaths: readonly string[],
 ): void {
-  if (prev === next) return;
-  filesMetaSteps.set(next, { prev, rev: nextFilesDeltaRev++, metaChangedPaths });
+  filesMetaSteps.record(prev, next, metaChangedPaths);
 }
 
-/**
- * Returns O(1) metadata-only delta hints between `prev` and `next` `VaultFile[]` snapshots
- * when no paths were added, removed, or retyped, or `null` when structural diffing is required.
- */
+export function getNavMetaDelta(
+  prev: ReadonlyMap<string, NoteNavMeta> | undefined,
+  next: ReadonlyMap<string, NoteNavMeta> | undefined,
+): PathMapDelta | null {
+  if (next === undefined) return prev === undefined ? { rev: 0, changedPaths: [], removedPaths: [] } : null;
+  return navMetaMapSteps.read(prev, next);
+}
+
 export function getFilesDelta(
   prev: readonly VaultFile[] | undefined,
   next: readonly VaultFile[],
 ): FilesMetaDelta | null {
-  if (prev === undefined) return null;
-  if (prev === next) {
-    return { rev: filesMetaSteps.get(next)?.rev ?? 0, structuralChanged: false, metaChangedPaths: [] };
-  }
-  const first = filesMetaSteps.get(next);
-  if (!first) return null;
-  if (first.prev === prev) {
-    return { rev: first.rev, structuralChanged: false, metaChangedPaths: first.metaChangedPaths };
-  }
-  const touched = new Set<string>(first.metaChangedPaths);
-  let cursor = first.prev;
-  for (let hop = 1; hop < MAX_DELTA_HOPS; hop += 1) {
-    const step = filesMetaSteps.get(cursor);
-    if (!step) return null;
-    for (const p of step.metaChangedPaths) touched.add(p);
-    if (step.prev === prev) {
-      return { rev: first.rev, structuralChanged: false, metaChangedPaths: [...touched] };
-    }
-    cursor = step.prev;
-  }
-  return null;
+  const hint = filesMetaSteps.read(prev, next);
+  return hint && { rev: hint.rev, structuralChanged: false, metaChangedPaths: hint.changedPaths };
 }
 
 /** All ancestor folders for a vault-relative file or folder path (outermost to innermost). */
@@ -219,11 +165,11 @@ export function removeFileList(files: VaultFile[], path: string): VaultFile[] {
   return files.filter((file) => file.path !== path);
 }
 
-/** Updates a single note text in-place, preserving Map identity when unchanged and attaching an O(1) delta hint. */
+/** Updates a single note text immutably, preserving Map identity when unchanged and attaching an O(1) delta hint. */
 export function upsertTextMap(texts: ReadonlyMap<string, string>, path: string, text: string): ReadonlyMap<string, string> {
   if (texts.get(path) === text) return texts;
   const next = new Map(texts).set(path, text);
-  textMapSteps.set(next, { prev: texts, rev: nextTextDeltaRev++, changedPaths: [path], removedPaths: [] });
+  textMapSteps.record(texts, next, [path]);
   return next;
 }
 
@@ -232,7 +178,7 @@ export function removeTextMap(texts: ReadonlyMap<string, string>, path: string):
   if (!texts.has(path)) return texts;
   const next = new Map(texts);
   next.delete(path);
-  textMapSteps.set(next, { prev: texts, rev: nextTextDeltaRev++, changedPaths: [], removedPaths: [path] });
+  textMapSteps.record(texts, next, [], [path]);
   return next;
 }
 
@@ -241,7 +187,7 @@ export function upsertMetaMap(meta: ReadonlyMap<string, FileMeta>, path: string,
   const existing = meta.get(path);
   if (existing && existing.modified === entry.modified && existing.size === entry.size) return meta;
   const next = new Map(meta).set(path, entry);
-  metaMapSteps.set(next, { prev: meta, rev: nextMetaDeltaRev++, changedPaths: [path], removedPaths: [] });
+  metaMapSteps.record(meta, next, [path]);
   return next;
 }
 
@@ -250,7 +196,7 @@ export function removeMetaMap(meta: ReadonlyMap<string, FileMeta>, path: string)
   if (!meta.has(path)) return meta;
   const next = new Map(meta);
   next.delete(path);
-  metaMapSteps.set(next, { prev: meta, rev: nextMetaDeltaRev++, changedPaths: [], removedPaths: [path] });
+  metaMapSteps.record(meta, next, [], [path]);
   return next;
 }
 

@@ -54,6 +54,7 @@ function Harness({
   onSearchFiles = vi.fn(),
   onOpenPeriodicDay = vi.fn(),
   initialPrefs,
+  fixture = buildFixture(),
 }: {
   initialMode?: SidebarMode;
   forcedEffectiveMode?: SidebarMode;
@@ -62,8 +63,9 @@ function Harness({
   onSearchFiles?: (folder?: string, initialQuery?: string) => void;
   onOpenPeriodicDay?: (dayIso: string) => void;
   initialPrefs?: Partial<NavigatorPreferences>;
+  fixture?: ReturnType<typeof buildFixture>;
 }) {
-  const { files, folders, navMeta, tree } = buildFixture();
+  const { files, folders, navMeta, tree } = fixture;
   const [prefs, setPrefs] = useState<NavigatorPreferences>({
     ...DEFAULT_NAVIGATOR_PREFERENCES,
     mode: initialMode,
@@ -87,7 +89,6 @@ function Harness({
     onResetSidebarWidth: () => setPrefs((p) => ({ ...p, leftWidthDual: 496 })),
     onNudgeSidebarWidth: (delta) => setPrefs((p) => ({ ...p, leftWidthDual: p.leftWidthDual + delta })),
     onOpenPeriodicDay,
-    calendarMonthLabel: 'December 2026',
   };
 
   return (
@@ -124,17 +125,28 @@ describe('NotebookNavigator 3-mode sidebar', () => {
     setVaultImageScope('/vault-nav');
 
     render(<Harness initialMode="classic" />);
-    // Classic Tree active by default, with 3-mode switcher right in .explorer-tools
+    // The same vault header and calendar stay mounted across all layouts.
     expect(screen.getByTestId('tree-root-drop')).toBeVisible();
     expect(screen.getByTestId('sidebar-mode-classic')).toHaveAttribute('aria-pressed', 'true');
+
+    const calendar = screen.getByTestId('mini-cal-stub');
+    const switcher = screen.getByTestId('sidebar-mode-switcher');
+    fireEvent.click(screen.getByTestId('sidebar-mode-single'));
+    expect(screen.getByTestId('mini-cal-stub')).toBe(calendar);
+    fireEvent.click(screen.getByTestId('nav-back-to-tree'));
+    expect(screen.getByTestId('mini-cal-stub')).toBe(calendar);
+    fireEvent.click(screen.getByTestId('nav-return-list'));
+    expect(screen.getByTestId('nav-list-pane')).toBeVisible();
 
     // Switch to Dual-Pane
     fireEvent.click(screen.getByTestId('sidebar-mode-dual'));
     expect(screen.getByTestId('notebook-navigator')).toHaveAttribute('data-navigator-mode', 'dual');
     expect(screen.getByTestId('nav-navigation-pane')).toBeVisible();
     expect(screen.getByTestId('nav-list-pane')).toBeVisible();
-    // Preserves Triage Inbox + count badge and bottom-docked Mini-Calendar
+    // Preserves the inbox, its badge and the same calendar.
     expect(screen.getByTestId('sidebar-triage-count')).toHaveTextContent('3');
+    expect(screen.getByTestId('sidebar-mode-switcher')).toBe(switcher);
+    expect(screen.getByTestId('mini-cal-stub')).toBe(calendar);
     expect(screen.getByTestId('nav-docked-calendar')).toBeVisible();
     expect(screen.getByTestId('mini-cal-stub')).toBeVisible();
 
@@ -150,6 +162,70 @@ describe('NotebookNavigator 3-mode sidebar', () => {
     expect(screen.getByTestId('nav-navigation-pane')).toBeVisible();
     fireEvent.click(screen.getByTestId('nav-scope-all'));
     expect(screen.getByTestId('nav-list-pane')).toBeVisible();
+  });
+
+  it('intersects tags across tree, suggestions and cards, and deselects any one without opening the note', () => {
+    const fixture = buildFixture();
+    const meta = fixture.navMeta;
+    meta.set('Design/Glass.md', extractNoteNavMeta('Design/Glass.md', '---\ntags: [anxiety, psychology, ideas, patterns]\n---\nA quiet room.'));
+    meta.set('Design/Grid.md', extractNoteNavMeta('Design/Grid.md', '<span style="background:#ADCCFFA6">Tags:</span> #anxiety #ideas\nA walk outside.'));
+    meta.set('Notes/Plain.md', extractNoteNavMeta('Notes/Plain.md', '==Tags:== #psychology\nOne more example.'));
+    const onOpenNote = vi.fn();
+    render(<Harness fixture={fixture} initialMode="dual" onOpenNote={onOpenNote} />);
+    const tag = (name: string) => screen.getByRole('treeitem', { name: '#' + name });
+    const cards = () => screen.getAllByTestId('nav-note-card').map((card) => card.dataset.path);
+    expect(screen.queryByText(/ADCCFFA6/)).toBeNull();
+    fireEvent.click(tag('anxiety'));
+    expect(cards()).toEqual(['Design/Glass.md', 'Design/Grid.md']);
+    expect(tag('anxiety')).toHaveAttribute('aria-selected', 'true');
+    const input = screen.getByTestId('nav-filter-input');
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'psychology' } });
+    expect(cards()).toEqual(['Design/Glass.md']);
+    const suggestions = screen.getByRole('listbox', { name: 'Matching tags' });
+    expect(suggestions).toHaveTextContent('#psychology1');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input).toHaveValue('');
+    expect(tag('psychology')).toHaveAttribute('aria-selected', 'true');
+    expect(cards()).toEqual(['Design/Glass.md']);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove #psychology' }));
+    expect(cards()).toHaveLength(2);
+    fireEvent.click(screen.getByText('#psychology', { selector: 'button.nav-card-tag' }));
+    expect(cards()).toEqual(['Design/Glass.md']);
+    fireEvent.click(tag('anxiety'));
+    expect(cards()).toEqual(['Design/Glass.md', 'Notes/Plain.md']);
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 4 tags' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '#patterns' }));
+    expect(cards()).toEqual(['Design/Glass.md']);
+    fireEvent.click(screen.getByTestId('nav-filter-clear'));
+    expect(cards()).toHaveLength(3);
+    expect(onOpenNote).not.toHaveBeenCalled();
+  });
+
+  it('keeps filters visible in one pane, scopes them to folders, and reopens saved tags as removable chips', () => {
+    render(<Harness initialMode="single" />);
+    fireEvent.click(screen.getByTestId('nav-back-to-tree'));
+    fireEvent.click(screen.getByText('Design', { selector: '.nav-row-label' }));
+    fireEvent.click(screen.getByText('#evergreen', { selector: 'button.nav-card-tag' }));
+    expect(screen.getByTestId('nav-scope-title')).toHaveTextContent('Design');
+    const input = screen.getByTestId('nav-filter-input');
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '#ui/m' } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByRole('button', { name: 'Remove #ui/macos' })).toBeVisible();
+    fireEvent.click(screen.getByTestId('nav-save-filter-shortcut'));
+    fireEvent.keyDown(input, { key: 'Backspace' });
+    expect(screen.queryByRole('button', { name: 'Remove #ui/macos' })).toBeNull();
+    fireEvent.click(screen.getByTestId('nav-filter-clear'));
+    expect(screen.getAllByTestId('nav-note-card')).toHaveLength(2);
+    fireEvent.click(screen.getByTestId('nav-back-to-tree'));
+    fireEvent.click(screen.getByTestId('nav-shortcut-row'));
+    expect(screen.getByTestId('nav-note-card')).toHaveAttribute('data-path', 'Design/Glass.md');
+    expect(screen.getByRole('button', { name: 'Remove #ui/macos' })).toBeVisible();
+    fireEvent.click(screen.getByTestId('sidebar-mode-dual'));
+    fireEvent.click(screen.getByTestId('nav-scope-all'));
+    expect(screen.getAllByTestId('nav-note-card')).toHaveLength(3);
   });
 
   it('renders Bear/Apple Notes cards with cover thumbs ONLY when cover exists, stamps hover/wikilink attrs, and filters inline', () => {
@@ -310,7 +386,7 @@ describe('NotebookNavigator 3-mode sidebar', () => {
             recentFiles: [],
             todayIso: '2026-12-26',
             timeZone: 'UTC',
-            prefs: { ...DEFAULT_NAVIGATOR_PREFERENCES, mode },
+            prefs: { ...DEFAULT_NAVIGATOR_PREFERENCES, leftWidthDual: 496, mode },
             effectiveMode: mode,
             onChangePrefs: noop,
             onChangeMode: noop,

@@ -10,7 +10,7 @@ import {
   type HeadingIndex,
   type NoteHeading,
 } from './headingLinks';
-import { linkResolver } from './links';
+import { sharedLinkResolver } from './links';
 import type { FragmentKind } from './wikilinkSyntax';
 
 export interface PreviewLinkResolution {
@@ -51,7 +51,7 @@ export function createNoteLinkAdapters(options: {
   overlaySelfDoc?: (currentDoc: string) => string;
 }): NoteLinkAdapters {
   const { path, vaultRoot, files, headings, texts, overlaySelfDoc } = options;
-  const resolveFile = linkResolver([...files]);
+  const resolveFile = sharedLinkResolver(files);
   const fullSelfDoc = (currentDoc: string) => (overlaySelfDoc ? overlaySelfDoc(currentDoc) : currentDoc);
 
   // Memoize self-note heading extraction per document text so multi-link notes scan headings once per revision.
@@ -151,7 +151,7 @@ export function createBlockPickerSource(options: {
   randomBytes?: (n: number) => Uint8Array;
 }) {
   const { path, vaultRoot, lineSeparator, files, texts, overlaySelfDoc, io, onNotice, randomBytes } = options;
-  const resolveFile = linkResolver([...files]);
+  const resolveFile = sharedLinkResolver(files);
 
   const resolveTarget = async (
     noteQuery: string,

@@ -18,6 +18,20 @@ function walkMarkdownFiles(root: string, dir = root, out: string[] = []): string
 }
 
 describe('extractNoteNavMeta (TS mirror of Rust vault_index)', () => {
+  it('keeps real tags and highlighted words, omits color values, markup and tag-only preview lines', () => {
+    const note = [
+      '---\ntags: [frontmatter, cafe]\n---',
+      '<span style="background:#ADCCFFA6">Tags:</span> #anxiety #psychology',
+      '<mark title="a > b" style="background: #affad1">Keep this</mark> <span style="color:#ABF7F7A6">word</span> #real/tag. Привет!',
+      '==Tags:== #ещё',
+    ].join('\n');
+    const meta = extractNoteNavMeta('Highlight.md', note);
+    expect(meta.tags).toEqual(['frontmatter', 'cafe', 'anxiety', 'psychology', 'real/tag', 'ещё']);
+    expect(meta.fmTagCount).toBe(2);
+    expect(meta.excerpt).toBe('Keep this word #real/tag. Привет!');
+    expect(extractNoteNavMeta('A.md', 'A < B and 3 > 2').excerpt).toBe('A < B and 3 > 2');
+  });
+
   it('matches Rust extraction semantics for UTF-8 BOM, CRLF, comments, code, math, callouts, covers, tags and tasks', () => {
     const note = [
       '\uFEFF---',

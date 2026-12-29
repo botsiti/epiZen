@@ -37,30 +37,22 @@ export function clearParsedNoteCache(): void {
 export function frontmatterHeader(text: string): { header: string; bodyStart: number } | undefined {
   const bomOffset = text.startsWith('\uFEFF') ? 1 : 0;
   if (!text.startsWith('---\n', bomOffset) && !text.startsWith('---\r\n', bomOffset)) return undefined;
-  const firstNewline = text.indexOf('\n', bomOffset);
-  let pos = firstNewline + 1;
-  while (pos <= text.length) {
-    const lineEnd = text.indexOf('\n', pos);
-    const end = lineEnd === -1 ? text.length : lineEnd;
-    const lineEndNoCr = end > pos && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
-    if (lineEndNoCr >= pos + 3 && text.startsWith('---', pos)) {
-      let onlySpace = true;
-      for (let i = pos + 3; i < lineEndNoCr; i += 1) {
-        const c = text.charCodeAt(i);
-        if (c !== 32 && c !== 9) { onlySpace = false; break; }
-      }
-      if (onlySpace) {
-        const headerEnd = pos > firstNewline + 1
-          ? (text.charCodeAt(pos - 2) === 13 ? pos - 2 : pos - 1)
-          : firstNewline + 1;
-        return {
-          header: pos > firstNewline + 1 ? text.slice(firstNewline + 1, headerEnd) : '',
-          bodyStart: lineEnd === -1 ? text.length : lineEnd + 1,
-        };
-      }
+  const firstNewline = bomOffset + (text.charCodeAt(bomOffset + 3) === 13 ? 4 : 3);
+  // Search for possible closing fences directly. A long header with many YAML
+  // list items no longer needs a JavaScript iteration for every line.
+  let fence = text.indexOf('\n---', firstNewline);
+  while (fence !== -1) {
+    let end = fence + 4;
+    while (text.charCodeAt(end) === 32 || text.charCodeAt(end) === 9) end++;
+    if (text.charCodeAt(end) === 13) end++;
+    if (end === text.length || text.charCodeAt(end) === 10) {
+      const headerEnd = text.charCodeAt(fence - 1) === 13 ? fence - 1 : fence;
+      return {
+        header: text.slice(firstNewline + 1, headerEnd),
+        bodyStart: end === text.length ? end : end + 1,
+      };
     }
-    if (lineEnd === -1) break;
-    pos = lineEnd + 1;
+    fence = text.indexOf('\n---', end);
   }
   return undefined;
 }

@@ -159,9 +159,9 @@ export function resolveLink(target: string, files: VaultFile[], fromPath?: strin
  * `resolveLink` for many links at once: the same rules, with notes looked up by name instead
  * of scanning every file per link. For backlinks and the graph.
  */
-export function linkResolver(files: VaultFile[]): (target: string, fromPath: string) => VaultFile | undefined {
+export function linkResolver(files: readonly VaultFile[]): (target: string, fromPath: string) => VaultFile | undefined {
   const byName = new Map<string, VaultFile | VaultFile[]>(), bySuffix = new Map<string, VaultFile | VaultFile[]>();
-  const byPath = new Map<string, VaultFile>(), original = new Map<string, VaultFile>();
+  const byPath = new Map<string, VaultFile>();
   const add = (index: Map<string, VaultFile | VaultFile[]>, key: string, file: VaultFile) => {
     const existing = index.get(key);
     if (!existing) index.set(key, file);
@@ -172,7 +172,6 @@ export function linkResolver(files: VaultFile[]): (target: string, fromPath: str
     const file = files[i]!;
     const path = normalize(file.path);
     if (!byPath.has(path)) byPath.set(path, file);
-    if (!original.has(path)) original.set(path, file);
     const slash = path.lastIndexOf('/');
     add(byName, slash < 0 ? path : path.slice(slash + 1), file);
     // Index folder suffixes too: [[2026/Plan]] should not scan the entire vault.
@@ -189,7 +188,7 @@ export function linkResolver(files: VaultFile[]): (target: string, fromPath: str
     }
   }
   return (target, fromPath) => {
-    if (!target) return original.get(normalize(fromPath));
+    if (!target) return byPath.get(normalize(fromPath));
     const first = target.charCodeAt(0);
     if (first === 47 || (first === 46 && (target.charCodeAt(1) === 47 || (target.charCodeAt(1) === 46 && target.charCodeAt(2) === 47)))) {
       const path = vaultLinkPath(target, fromPath);
@@ -214,6 +213,18 @@ export function linkResolver(files: VaultFile[]): (target: string, fromPath: str
       return order < 0 ? candidate : best;
     });
   };
+}
+
+// All mounted editors, previews and note readers share the same immutable
+// listing. A structural file change creates a new listing and thus a new index.
+const listingResolvers = new WeakMap<readonly VaultFile[], ReturnType<typeof linkResolver>>();
+export function sharedLinkResolver(files: readonly VaultFile[]) {
+  let resolve = listingResolvers.get(files);
+  if (!resolve) {
+    resolve = linkResolver(files);
+    listingResolvers.set(files, resolve);
+  }
+  return resolve;
 }
 
 const KNOWN_LINK_TARGET = /^(.*?\.(?:md|base|svg|png|jpe?g|gif|webp))(?=[?#]|$)/i;

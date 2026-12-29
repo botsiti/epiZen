@@ -76,6 +76,20 @@ it('formats offsets and plain views across UTC, Europe/Moscow, and America/New_Y
   expect(secondFallback).toBe(Date.parse('2026-11-01T06:30:00Z'));
 });
 
+it('keeps the correct civil day across zones, pre-epoch instants and reused day slots', () => {
+  const instant = Date.parse('2024-02-29T23:59:59.999Z');
+  const original = calendarMoment(instant, 'UTC');
+  expect(isoDayInZone(instant, 'Asia/Kathmandu')).toBe('2024-03-01');
+  expect(isoDayInZone(instant, 'America/Los_Angeles')).toBe('2024-02-29');
+  for (const time of [instant + 512 * 86_400_000, -86_400_001, -1, -0.5, 0, 999.5, instant - 512 * 86_400_000]) {
+    const expected = new Date(time).toISOString();
+    expect(calendarMoment(time, 'UTC').toPlainDateTime().toString()).toBe(expected.slice(0, 19));
+    expect(isoDayInZone(time, 'UTC')).toBe(expected.slice(0, 10));
+  }
+  expect(original.toPlainDateTime().toString()).toBe('2024-02-29T23:59:59');
+  expect(calendarDay(instant, 'UTC')).toEqual(day(2024, 1, 29));
+});
+
 it('matches raw Intl.DateTimeFormat bit-for-bit across DST spring/fall boundaries and runs 20k NY lookups in < 3ms', () => {
   const zones = ['America/New_York', 'Europe/Berlin', 'Australia/Sydney', 'Asia/Kathmandu', 'Asia/Tokyo', 'UTC'];
   const boundaries = [

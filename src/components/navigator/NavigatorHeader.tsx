@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   NavigatorDensity,
   NavigatorGroupBy,
   NavigatorScope,
   NavigatorSort,
 } from '../../lib/navigator/types';
+import { PluginIcon } from '../PluginIcon';
 import { Layer } from '../Layer';
 import { PreferenceIcon } from '../settings/icons';
 
 export interface NavigatorHeaderProps {
   scope: NavigatorScope;
   count: number;
+  filtered: boolean;
   singlePane: boolean;
   onBackToNav?: () => void;
   includeSubfolders: boolean;
@@ -21,14 +23,9 @@ export interface NavigatorHeaderProps {
   onChangeGroupBy: (groupBy: NavigatorGroupBy) => void;
   density: NavigatorDensity;
   onChangeDensity: (density: NavigatorDensity) => void;
-  filterOpen: boolean;
-  onToggleFilter: () => void;
-  filterQuery: string;
-  onChangeFilterQuery: (next: string) => void;
-  filterInputRef?: RefObject<HTMLInputElement | null>;
-  onFilterKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+  onResetScope: () => void;
+  onFullSearch?: () => void;
   onNewNote: (folder?: string) => void;
-  onSaveQueryShortcut?: (query: string) => void;
 }
 
 function scopeLabel(scope: NavigatorScope): string {
@@ -59,6 +56,7 @@ const GROUP_OPTIONS: { value: NavigatorGroupBy; label: string }[] = [
 export function NavigatorHeader({
   scope,
   count,
+  filtered,
   singlePane,
   onBackToNav,
   includeSubfolders,
@@ -69,14 +67,9 @@ export function NavigatorHeader({
   onChangeGroupBy,
   density,
   onChangeDensity,
-  filterOpen,
-  onToggleFilter,
-  filterQuery,
-  onChangeFilterQuery,
-  filterInputRef,
-  onFilterKeyDown,
+  onResetScope,
+  onFullSearch,
   onNewNote,
-  onSaveQueryShortcut,
 }: NavigatorHeaderProps) {
   const [menuPos, setMenuPos] = useState<{ x: number; y: number }>();
   const menuBtnRef = useRef<HTMLButtonElement>(null);
@@ -93,7 +86,7 @@ export function NavigatorHeader({
     return () => window.removeEventListener('keydown', close);
   }, [menuPos]);
 
-  const title = scopeLabel(scope);
+  const title = filtered && scope.kind === 'all' ? 'Matches' : scopeLabel(scope);
   const createFolder = scope.kind === 'folder' ? scope.path : undefined;
 
   return (
@@ -116,25 +109,17 @@ export function NavigatorHeader({
 
         <div className="nav-list-scope">
           <span className="nav-list-title" title={title} data-testid="nav-scope-title">{title}</span>
-          <span className="nav-list-count" data-testid="nav-scope-count">{count}</span>
+          <span className="nav-list-count" data-testid="nav-scope-count" aria-live="polite">{count}</span>
+          {scope.kind !== 'all' && (
+            <button type="button" className="nav-filter-clear" aria-label="Search all notes" title="Remove scope" onClick={onResetScope}>×</button>
+          )}
         </div>
 
         <div className="nav-list-actions" role="toolbar" aria-label="Note list controls">
-          <button
-            type="button"
-            className="nav-icon-btn"
-            aria-label="Filter notes"
-            aria-pressed={filterOpen || Boolean(filterQuery)}
-            title="Filter notes (#tag, .prop, @date)"
-            onClick={onToggleFilter}
-            data-testid="nav-toggle-filter"
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-              <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-              <path d="m10.5 10.5 3 3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-            </svg>
-          </button>
-
+          {onFullSearch && (
+            <button type="button" className="nav-icon-btn" title="Search full text (⇧⌘F)" aria-label="Search vault"
+              data-testid="open-search" onClick={onFullSearch}><PluginIcon name="search" /></button>
+          )}
           <button
             ref={menuBtnRef}
             type="button"
@@ -151,7 +136,7 @@ export function NavigatorHeader({
               const rect = event.currentTarget.getBoundingClientRect();
               setMenuPos({
                 x: Math.max(8, Math.min(rect.right - 210, window.innerWidth - 218)),
-                y: Math.min(rect.bottom + 4, window.innerHeight - 320),
+                y: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 400)),
               });
             }}
             data-testid="nav-view-options"
@@ -173,50 +158,6 @@ export function NavigatorHeader({
           </button>
         </div>
       </div>
-
-      {(filterOpen || Boolean(filterQuery)) && (
-        <div className="nav-filter-bar" data-testid="nav-filter-bar">
-          <div className="nav-filter-input-wrap">
-            <input
-              ref={filterInputRef}
-              type="search"
-              className="nav-filter-input"
-              aria-label="Filter notes in navigator"
-              placeholder="Filter #tag, .prop, @date…"
-              value={filterQuery}
-              onChange={(event) => onChangeFilterQuery(event.target.value)}
-              onKeyDown={onFilterKeyDown}
-              data-testid="nav-filter-input"
-            />
-            {filterQuery && (
-              <>
-                {onSaveQueryShortcut && (
-                  <button
-                    type="button"
-                    className="nav-filter-clear"
-                    aria-label="Pin filter as shortcut"
-                    title="Save filter to Shortcuts"
-                    onClick={() => onSaveQueryShortcut(filterQuery)}
-                    data-testid="nav-save-filter-shortcut"
-                  >
-                    ★
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="nav-filter-clear"
-                  aria-label="Clear filter"
-                  title="Clear filter"
-                  onClick={() => onChangeFilterQuery('')}
-                  data-testid="nav-filter-clear"
-                >
-                  ×
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      )}
 
       {menuPos && (
         <Layer>

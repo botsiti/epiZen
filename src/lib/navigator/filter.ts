@@ -10,7 +10,7 @@ import {
   type ResolveCreationOptions,
 } from '../noteCreation';
 import type { Period } from '../periodic';
-import { getFilesDelta, getNavMetaDelta } from '../vaultDelta';
+import { getFilesDelta, getNavMetaDelta, snapshotKey } from '../vaultDelta';
 import { buildFolderCountTree, buildTagTree } from './tagTree';
 import type { FolderTreeNode, NavigatorNoteItem, NavigatorScope, TagTreeNode } from './types';
 
@@ -74,7 +74,7 @@ export function resolveNoteCreation(
   zone: string,
   options?: ResolveCreationOptions,
 ): { ms: number; day: string } {
-  const fact = resolveCreationFromNavMeta(file, meta, zone, options);
+  const fact = resolveCreationFromNavMeta(file, meta, zone, { ...options, summaryOnly: true });
   if (!fact) return { ms: Number.NEGATIVE_INFINITY, day: '' };
   const ms = fact.timestamp !== undefined ? fact.timestamp : noonUtcOfIsoDay(fact.dayIso);
   return { ms, day: fact.dayIso };
@@ -162,7 +162,7 @@ function projectSingleNavigatorItem(
     }
   }
 
-  const searchableText = `${displayTitle.toLowerCase()}\0${stem.toLowerCase()}\0${aliases}\0${meta.excerpt.toLowerCase()}`;
+  const searchableText = `${displayTitle.toLowerCase()}\0${stem.toLowerCase()}\0${aliases}\0${meta.excerpt.toLowerCase()}\0${tagsLower.join('\0')}`;
 
   return {
     path: file.path,
@@ -244,7 +244,7 @@ export interface ProjectionItemsChange {
 }
 
 interface ProjectionItemsDeltaStep {
-  readonly prev: readonly NavigatorNoteItem[];
+  readonly prev: symbol;
   readonly changes: readonly ProjectionItemsChange[];
 }
 
@@ -258,7 +258,7 @@ export function getProjectionItemsDelta(
   if (prev === undefined) return null;
   if (prev === next) return [];
   const step = projectionItemsSteps.get(next);
-  if (!step || step.prev !== prev) return null;
+  if (!step || step.prev !== snapshotKey(prev)) return null;
   return step.changes;
 }
 
@@ -413,7 +413,7 @@ export function createNavigatorProjection() {
       prevMeta = metaByPath;
       if (!nextItems) return currentResult;
 
-      projectionItemsSteps.set(nextItems, { prev: currentItems, changes });
+      projectionItemsSteps.set(nextItems, { prev: snapshotKey(currentItems), changes });
       currentItems = nextItems;
       if (tagsChanged) {
         currentTagTree = buildTagTree(currentItems);
@@ -456,7 +456,7 @@ export function createNavigatorProjection() {
       }
       prevPinned = pinnedSet;
       if (!nextItems) return currentResult;
-      projectionItemsSteps.set(nextItems, { prev: currentItems, changes });
+      projectionItemsSteps.set(nextItems, { prev: snapshotKey(currentItems), changes });
       currentItems = nextItems;
       currentResult = {
         items: currentItems,
@@ -607,7 +607,7 @@ function parseDateSpec(spec: string, todayIso: string): { fromIso: string; toIso
 }
 
 /** Tokenizes raw inline filter query keeping quoted spans (including `."spaced key"="val"`). */
-function tokenizeQuery(raw: string): string[] {
+export function tokenizeQuery(raw: string, preserveEscapes = false): string[] {
   const tokens: string[] = [];
   let i = 0;
   while (i < raw.length) {
@@ -618,6 +618,7 @@ function tokenizeQuery(raw: string): string[] {
     while (i < raw.length) {
       const ch = raw[i]!;
       if (ch === '\\' && inQuote && i + 1 < raw.length) {
+        if (preserveEscapes) cur += ch;
         cur += raw[i + 1]!;
         i += 2;
         continue;

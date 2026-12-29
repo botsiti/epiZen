@@ -41,7 +41,9 @@ export interface ListPaneProps {
   onOpenNote: (path: string, newTab: boolean) => void;
   onNoteMenu: (path: string, x: number, y: number) => void;
   onDragStart?: (event: DragEvent<HTMLElement>, path: string) => void;
-  onClickTag?: (tag: string, appendToFilter: boolean) => void;
+  onClickTag?: (tag: string) => void;
+  selectedTags: ReadonlySet<string>;
+  onShowTags: (tags: readonly string[], target: HTMLElement) => void;
   onFocusCard?: (path: string) => void;
   onPeekHoverStart?: (path: string, rect: DOMRect, metaKey: boolean) => void;
   onPeekHoverEnd?: (path: string) => void;
@@ -74,6 +76,8 @@ export const ListPane = memo(function ListPane({
   onNoteMenu,
   onDragStart,
   onClickTag,
+  selectedTags,
+  onShowTags,
   onFocusCard,
   onPeekHoverStart,
   onPeekHoverEnd,
@@ -213,7 +217,7 @@ export const ListPane = memo(function ListPane({
                   onClick={() => onEscalateFullSearch(filterQuery.trim())}
                   data-testid="nav-escalate-search"
                 >
-                  Search full text for “{filterQuery.trim()}” (⇧⌘F)
+                  Search full text
                 </button>
               )}
             </>
@@ -273,6 +277,8 @@ export const ListPane = memo(function ListPane({
                 onNoteMenu={onNoteMenu}
                 onDragStart={onDragStart}
                 onClickTag={onClickTag}
+                selectedTags={selectedTags}
+                onShowTags={onShowTags}
                 onFocusCard={onFocusCard}
                 onPeekHoverStart={onPeekHoverStart}
                 onPeekHoverEnd={onPeekHoverEnd}
@@ -290,7 +296,7 @@ export const ListPane = memo(function ListPane({
                 onClick={() => onEscalateFullSearch(filterQuery.trim())}
                 data-testid="nav-escalate-search-foot"
               >
-                Search full text for “{filterQuery.trim()}” (⇧⌘F)
+                Search full text
               </button>
             </div>
           )}

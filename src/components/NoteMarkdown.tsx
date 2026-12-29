@@ -11,7 +11,7 @@ import {
   resolveHeadingWikilink,
   type HeadingIndex,
 } from '../lib/headingLinks';
-import { markdownLinkTarget, linkResolver } from '../lib/links';
+import { markdownLinkTarget, sharedLinkResolver } from '../lib/links';
 import { highlightInk, remarkHighlights } from '../lib/highlights';
 import { findBlockMatch, getCachedNoteBlocks } from '../lib/blockLinks';
 import { parseVaultUrl, remarkBlockIds, remarkCallouts, remarkWikilinks, urlTransform } from '../lib/markdown';
@@ -24,19 +24,8 @@ import { MermaidBlock } from './editor/MermaidBlock';
 import { useBases } from './bases/context';
 import { baseBlockOccurrence } from '../lib/bases/document';
 
-// All note fragments in a render share the same immutable vault listing. Only link-bearing
-// notes need the index, and switching vaults or refreshing the listing releases it.
-const resolvers = new WeakMap<VaultFile[], ReturnType<typeof linkResolver>>();
-function getResolver(files: VaultFile[]) {
-  let resolve = resolvers.get(files);
-  if (!resolve) {
-    resolve = linkResolver(files);
-    resolvers.set(files, resolve);
-  }
-  return resolve;
-}
 function resolveLink(target: string, files: VaultFile[], from: string) {
-  return getResolver(files)(target, from);
+  return sharedLinkResolver(files)(target, from);
 }
 
 const remarkPlugins = [remarkGfm, remarkCallouts, remarkHighlights, remarkWikilinks, remarkBlockIds];
@@ -295,7 +284,7 @@ const components: Components = {
     if (link?.kind === 'link' || local || /\.(md|base)$/i.test(markdown ?? '')) {
       const target = link?.target ?? markdown!;
       if (link?.kind === 'link') {
-        const resolved = resolveHeadingWikilink(target, getResolver(files), path);
+        const resolved = resolveHeadingWikilink(target, sharedLinkResolver(files), path);
         const found = resolved.file;
         if (found?.kind === 'image') return <span className="wikilink-file">{children}</span>;
         const missingHeading = Boolean(

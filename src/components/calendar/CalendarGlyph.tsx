@@ -3,6 +3,8 @@ const paths = {
   previous: 'm12 5-5 5 5 5',
   next: 'm8 5 5 5-5 5',
   calendars: 'M6 2v3m8-3v3M3 8h14M5 4h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z',
+  fit: 'M3 3h14M3 17h14M10 6v8M7.5 8.5 10 6l2.5 2.5M7.5 11.5 10 14l2.5-2.5',
+  note: 'M5 2.5h7l4 4v11H5zM12 2.5v4h4M8 10h5M8 13.5h4',
   play: 'm7 4 8 6-8 6Z',
   pause: 'M7 4v12m6-12v12',
   stop: 'M5 5h10v10H5Z',

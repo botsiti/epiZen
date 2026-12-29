@@ -296,17 +296,18 @@ function preview(
   let docText: string | undefined;
   const currentDoc = () => (docText ??= state.doc.toString());
 
-  // Suppress ALL descendant replacements and marker dimming inside active callouts so raw source is editable as a unit.
-  const calloutSpans: Span[] = [];
-  const activeCalloutSpans: Span[] = [];
-  for (const block of index.blocks) {
-    if (block.kind === 'callout') {
-      calloutSpans.push({ from: block.from, to: block.to });
-      if (edited(block.from, block.to)) {
-        activeCalloutSpans.push({ from: block.from, to: block.to });
-      }
+  // The ownership index is sorted. Query only the selection and rendered
+  // nodes instead of allocating a copy of every callout on every keypress.
+  const activeCalloutSpans = computeActiveBlocks(state, index, (kind) => kind === 'callout').spans;
+  const overlapsCallout = (from: number, to: number) => {
+    if (from >= to) return false;
+    const { start, end } = findOverlappingBlockRange(index.blocks, from, to);
+    for (let i = start; i < end; i++) {
+      const block = index.blocks[i]!;
+      if (block.kind === 'callout' && block.to > from && block.from < to) return true;
     }
-  }
+    return false;
+  };
   const suppressed = (from: number, to: number) =>
     overlapsAnySpan(from, to, activeCalloutSpans);
 
@@ -318,10 +319,10 @@ function preview(
   // Replace genuine HorizontalRule nodes visible in the viewport (never Setext headings or YAML).
   const placedRules = new Set<number>();
   for (const bounds of view.visibleRanges) {
-    for (const block of index.blocks) {
+    const { start, end } = findOverlappingBlockRange(index.blocks, bounds.from, bounds.to);
+    for (let i = start; i < end; i++) {
+      const block = index.blocks[i]!;
       if (block.kind !== 'horizontalRule') continue;
-      if (block.to < bounds.from) continue;
-      if (block.from > bounds.to) break;
       if (placedRules.has(block.from)) continue;
       if (edited(block.from, block.to)) continue;
       placedRules.add(block.from);
@@ -387,7 +388,7 @@ function preview(
       }
 
       // 2. Non-callout Blockquote nested rails (`, `>`, `>>`, `>>>`).
-      if (name === 'Blockquote' && !overlapsAnySpan(from, to, calloutSpans)) {
+      if (name === 'Blockquote' && !overlapsCallout(from, to)) {
         const startLine = state.doc.lineAt(from).number;
         const endLine = state.doc.lineAt(Math.max(from, to - 1)).number;
         for (let ln = startLine; ln <= endLine; ln += 1) {
@@ -427,7 +428,7 @@ function preview(
       }
 
       // 3. Unordered (`-`, `*`, `+`) and ordered/nested list markers with hanging indents.
-      if (name === 'ListItem' && !overlapsAnySpan(from, to, calloutSpans)) {
+      if (name === 'ListItem' && !overlapsCallout(from, to)) {
         let depth = 0;
         let anc = node.node.parent;
         while (anc) {

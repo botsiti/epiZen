@@ -1,4 +1,5 @@
 import type { VaultFile } from './api';
+import { stripInlineFormatting } from './inlineFormatting';
 import { calendarDayStart, calendarMoment, systemCalendarZone } from './calendarZone';
 import { dailySections } from './dailySections';
 import { addDays, formatDate } from './dates';
@@ -192,7 +193,7 @@ function attachmentKind(file: VaultFile | undefined): ActivityAttachment['kind']
 }
 
 function extractTags(text: string): string[] {
-  const withoutUrls = text.replace(/https?:\/\/\S+/gi, ' ');
+  const withoutUrls = stripInlineFormatting(text).replace(/https?:\/\/\S+/gi, ' ');
   const found = new Set<string>();
   for (const match of withoutUrls.matchAll(/(?:^|\s)#([\p{L}_][\p{L}\p{N}_/-]*)/gu)) {
     found.add(match[1]!);
@@ -266,7 +267,7 @@ function takeCaptureMeta(line: string, meta: { thumb?: string; channel?: string 
 /** The start of a note's text as plain words (no frontmatter, Markdown marks or links), and its word count. */
 export function noteExcerpt(text: string, max = 140): { excerpt?: string; words: number } {
   const { body } = parseNote(text);
-  const plain = body
+  const plain = stripInlineFormatting(body)
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/^(`{3,}|~{3,})[\s\S]*?^\1[ \t]*$/gm, ' ')
     .replace(/!\[\[[^\]]*\]\]/g, ' ')
@@ -287,7 +288,7 @@ export function noteExcerpt(text: string, max = 140): { excerpt?: string; words:
 }
 
 function stripTagsAndFields(text: string): string {
-  return text
+  return stripInlineFormatting(text)
     .replace(/\[captured::\s*[^\]]+\]/gi, '')
     .replace(/(?:^|\s)\^[A-Za-z0-9-]+$/g, '')
     .replace(/(?:^|\s)#([\p{L}_][\p{L}\p{N}_/-]*)/gu, '')

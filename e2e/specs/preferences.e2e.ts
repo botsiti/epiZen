@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { snapshotVault, diffSnapshots } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
-import { clickAs, clickInPage, prepareWindow, pressCommand, reloadWindow, screenshot, scrollIntoView, selectOption } from '../support';
+import { clickAs, clickInPage, prepareWindow, pressCommand, reloadWindow, screenshot, scrollIntoView, selectOption, setRightSidebar, showMonth } from '../support';
 
 const root = join(dirname(vaultCopy()), 'preferences-vault');
 async function select(css: string, value: string) {
@@ -35,6 +35,41 @@ async function saveColorTheme(name: string) {
 
 describe('focused preferences and file creation', () => {
   before(prepareWindow);
+  it('keeps the same month through navigator layouts and narrows a tag search without visiting or editing a note', async () => {
+    await $('[data-testid="sidebar-mode-classic"]').waitForDisplayed();
+    const before = snapshotVault(root);
+    const wasOpen = await $('[data-testid="right-sidebar-toggle"]').getAttribute('aria-pressed') === 'true';
+    await setRightSidebar(false);
+    const initialMonth = await $('[data-testid="calendar-month"]').getText();
+    await showMonth('August 2026');
+    const monthTop = () => browser.execute(() => document.querySelector('.calendar')!.getBoundingClientRect().top);
+    const y = await monthTop();
+    await $('[data-testid="sidebar-mode-single"]').click();
+    await expect($('[data-testid="nav-list-pane"]')).toBeDisplayed();
+    await expect($('[data-testid="calendar-month"]')).toHaveText('August 2026');
+    expect(await monthTop()).toBe(y);
+    await $('[data-testid="nav-back-to-tree"]').click();
+    await expect($('[data-testid="calendar"]')).toBeDisplayed();
+    await $('[data-testid="nav-return-list"]').click();
+    await screenshot('navigator-single-month');
+
+    await $('[data-testid="sidebar-mode-dual"]').click();
+    await expect($('[data-navigator-mode="dual"]')).toBeDisplayed();
+    await expect($('[data-testid="calendar-month"]')).toHaveText('August 2026');
+    expect(await monthTop()).toBe(y);
+    await $('.nav-filter-input').setValue('#Daily #daily/code');
+    await $('.nav-card-tag[data-nav-tag="Daily"]').waitForDisplayed();
+    await $('.nav-card-tag[data-nav-tag="Daily"]').click();
+    await expect($('[aria-label="Remove #daily/code"]')).toBeDisplayed();
+    await screenshot('navigator-dual-filter');
+    await $('[aria-label="Remove #daily/code"]').click();
+    await expect($('.nav-filter-input')).toHaveValue('');
+    await $('[data-testid="sidebar-mode-classic"]').click();
+    await showMonth(initialMonth);
+    await setRightSidebar(wasOpen);
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
+  });
+
   it('finds a file by folder and filename with the vault search shortcut', async () => {
     await pressCommand('f', { shift: true });
     const dialog = $('.vault-search[aria-label="Search in all files"]');

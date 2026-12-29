@@ -12,7 +12,7 @@ export interface MistakesBoardProps {
   onCreateStudyNote: (mistake: LearnerMistakeSummary) => void;
   onOpenNote: (path: string) => void;
   onAppendExample: (mistake: LearnerMistakeSummary) => void;
-  onPracticeMistake: (mistake: LearnerMistakeSummary) => void;
+  onPracticeMistake: (mistake: LearnerMistakeSummary, trigger: HTMLElement) => boolean;
 }
 
 /**
@@ -33,6 +33,17 @@ export function MistakesBoard({
   const [filter, setFilter] = useState<MistakesFilter>('all');
   const [selectedKey, setSelectedKey] = useState<string | undefined>(undefined);
   const [expandedAll, setExpandedAll] = useState(false);
+  const [noCue, setNoCue] = useState<string>();
+
+  function start(mistake: LearnerMistakeSummary, trigger: HTMLElement) {
+    setNoCue(onPracticeMistake(mistake, trigger) ? undefined : mistake.key);
+  }
+
+  function changeFilter(next: MistakesFilter) {
+    setFilter(next);
+    setExpandedAll(false);
+    setSelectedKey(undefined);
+  }
 
   const needsNoteCount = useMemo(
     () => mistakes.filter((m) => !m.existingStudyNotePath).length,
@@ -59,21 +70,21 @@ export function MistakesBoard({
     <section className="card glass lang-mistakes-card" data-testid="mistakes-board">
       <header className="lang-mistakes-head">
         <div>
-          <p className="kicker">Your Mistakes · Pattern Radar</p>
+          <p className="kicker">Review library</p>
           <h3 className="lang-mistakes-title">
             {mistakes.length > 0
-              ? `${mistakes.length} pattern${mistakes.length === 1 ? '' : 's'} to watch`
-              : 'No mistakes logged yet'}
+              ? `${mistakes.length} pattern${mistakes.length === 1 ? '' : 's'} to practice`
+              : 'No patterns yet'}
           </h3>
         </div>
 
         {mistakes.length > 0 && showStudyNotes && (
-          <div className="lang-filter-pills" role="group" aria-label="Filter mistakes">
+          <div className="lang-filter-pills" role="group" aria-label="Filter patterns">
             <button
               type="button"
               className={filter === 'all' ? 'lang-filter-pill is-active' : 'lang-filter-pill'}
               aria-pressed={filter === 'all'}
-              onClick={() => setFilter('all')}
+              onClick={() => changeFilter('all')}
             >
               All <span className="count">{mistakes.length}</span>
             </button>
@@ -81,7 +92,7 @@ export function MistakesBoard({
               type="button"
               className={filter === 'needs-note' ? 'lang-filter-pill is-active' : 'lang-filter-pill'}
               aria-pressed={filter === 'needs-note'}
-              onClick={() => setFilter('needs-note')}
+              onClick={() => changeFilter('needs-note')}
             >
               Needs note <span className="count">{needsNoteCount}</span>
             </button>
@@ -89,7 +100,7 @@ export function MistakesBoard({
               type="button"
               className={filter === 'noted' ? 'lang-filter-pill is-active' : 'lang-filter-pill'}
               aria-pressed={filter === 'noted'}
-              onClick={() => setFilter('noted')}
+              onClick={() => changeFilter('noted')}
             >
               Saved <span className="count">{notedCount}</span>
             </button>
@@ -99,18 +110,17 @@ export function MistakesBoard({
 
       {mistakes.length === 0 ? (
         <p className="lang-mistakes-empty">
-          Finish an essay, speaking note, or quick tap drill below. Your recurring slips will show
-          up here so you can turn any of them into a visual rule card.
+          Finish a lesson to collect patterns here. Choose a pattern to see examples or save a study note.
         </p>
       ) : filtered.length === 0 ? (
         <p className="lang-mistakes-empty">
           {filter === 'needs-note'
-            ? 'Every tracked mistake already has a study note.'
-            : 'No saved study notes yet. Tap any mistake to create your first visual rule card.'}
+            ? 'Every pattern already has a study note.'
+            : 'Choose a pattern in All to create a study note.'}
         </p>
       ) : (
         <>
-          <div className="lang-mistakes-grid" role="list">
+          <div className="lang-mistakes-grid">
             {visible.map((mistake) => {
               const isSelected = selectedKey === mistake.key;
               const latest = mistake.examples[0];
@@ -119,8 +129,8 @@ export function MistakesBoard({
               return (
                 <button
                   key={mistake.key}
+                  title={mistake.concept}
                   type="button"
-                  role="listitem"
                   className={isSelected ? 'lang-mistake-row is-selected' : 'lang-mistake-row'}
                   aria-expanded={isSelected}
                   onClick={() => setSelectedKey(isSelected ? undefined : mistake.key)}
@@ -130,24 +140,14 @@ export function MistakesBoard({
                   <div className="lang-mistake-top">
                     <span className="lang-mistake-dot" data-has-note={hasNote ? 'true' : 'false'} aria-hidden="true" />
                     <span className="lang-mistake-name">{mistake.concept}</span>
-                    <span className="lang-mistake-count count">{mistake.count}×</span>
+                    <span className="lang-mistake-count count">
+                      {mistake.nextDue === undefined ? 'Practice' : mistake.isDue ? 'Due' : mistake.nextDue}
+                    </span>
                   </div>
 
-                  {latest && latest.original ? (
-                    <p className="lang-mistake-snippet">
-                      <del className="lang-cut-chip">{latest.original}</del>
-                      {latest.replacement && (
-                        <>
-                          <span className="lang-diff-arrow" aria-hidden="true"> → </span>
-                          <ins className="lang-add-chip">{latest.replacement}</ins>
-                        </>
-                      )}
-                    </p>
-                  ) : (
-                    <p className="lang-mistake-hint">
-                      {mistake.memoryHook ?? mistake.summary}
-                    </p>
-                  )}
+                  <p className="lang-mistake-hint">
+                    {latest ? latest.lessonTitle : 'Level practice'}
+                  </p>
 
                   <div className="lang-mistake-meta">
                     <span className="faint">
@@ -155,7 +155,7 @@ export function MistakesBoard({
                     </span>
                     {showStudyNotes && (
                       <span className={hasNote ? 'lang-note-status is-saved' : 'lang-note-status'}>
-                        {hasNote ? 'Note ✓' : 'Create note →'}
+                        {hasNote ? 'Saved note' : 'Details'}
                       </span>
                     )}
                   </div>
@@ -168,9 +168,9 @@ export function MistakesBoard({
             <button
               type="button"
               className="quiet-chip lang-mistakes-more"
-              onClick={() => setExpandedAll((prev) => !prev)}
+              onClick={() => { setExpandedAll((prev) => !prev); setSelectedKey(undefined); }}
             >
-              {expandedAll ? 'Show fewer' : `Show all ${filtered.length} mistakes`}
+              {expandedAll ? 'Show fewer' : `Show all ${filtered.length} patterns`}
             </button>
           )}
 
@@ -184,7 +184,7 @@ export function MistakesBoard({
               <div className="lang-mistake-detail-head">
                 <div>
                   <p className="kicker">
-                    {activeMistake.category} · {activeMistake.band} · spotted {activeMistake.count}×
+                    {activeMistake.category} · {activeMistake.band} · Review stage {activeMistake.stage} of 5
                   </p>
                   <h4 className="lang-mistake-detail-title">{activeMistake.concept}</h4>
                 </div>
@@ -208,7 +208,7 @@ export function MistakesBoard({
 
               {activeMistake.examples.length > 0 && (
                 <div className="lang-mistake-examples">
-                  <p className="kicker">From your writing</p>
+                  <p className="kicker">From your lessons</p>
                   <ul>
                     {activeMistake.examples.slice(0, 3).map((ex, idx) => (
                       <li key={`${ex.lessonPath}-${idx}`}>
@@ -234,11 +234,16 @@ export function MistakesBoard({
                 </div>
               )}
 
+              {noCue === activeMistake.key && (
+                <p className="lang-mistake-detail-rule" role="status">
+                  This pattern needs a correction or a study note with a quick check before you can practice it.
+                </p>
+              )}
               <div className="lang-mistake-recommend">
                 {showStudyNotes && activeMistake.existingStudyNotePath ? (
                   <>
                     <span className="lang-mistake-rec-copy">
-                      You already have a visual rule card for this pattern.
+                      Your study note has the rule and examples.
                     </span>
                     <div className="lang-chip-row">
                       <button
@@ -265,7 +270,7 @@ export function MistakesBoard({
                       <button
                         type="button"
                         className="quiet-chip"
-                        onClick={() => onPracticeMistake(activeMistake)}
+                        onClick={(event) => start(activeMistake, event.currentTarget)}
                       >
                         Practice
                       </button>
@@ -274,7 +279,7 @@ export function MistakesBoard({
                 ) : showStudyNotes ? (
                   <>
                     <span className="lang-mistake-rec-copy">
-                      Recommended: turn this mistake into a clean visual rule note you can scan in seconds.
+                      Recommended: keep the rule and examples in a study note.
                     </span>
                     <div className="lang-chip-row">
                       <button
@@ -288,7 +293,7 @@ export function MistakesBoard({
                       <button
                         type="button"
                         className="nav-chip"
-                        onClick={() => onPracticeMistake(activeMistake)}
+                        onClick={(event) => start(activeMistake, event.currentTarget)}
                       >
                         Practice
                       </button>
@@ -299,7 +304,7 @@ export function MistakesBoard({
                     <button
                       type="button"
                       className="nav-chip is-action"
-                      onClick={() => onPracticeMistake(activeMistake)}
+                      onClick={(event) => start(activeMistake, event.currentTarget)}
                     >
                       Practice this pattern
                     </button>

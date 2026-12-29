@@ -9,11 +9,18 @@ import type {
 } from './types';
 
 export const LEFT_WIDTH_LIMITS = {
-  classic: { min: 220, max: 380, default: 272 },
+  classic: { min: 240, max: 380, default: 288 },
   single: { min: 240, max: 420, default: 288 },
-  dual: { min: 420, max: 680, default: 496 },
-  navPane: { min: 156, max: 280, default: 196 },
+  dual: { min: 496, max: 760, default: 584 },
+  navPane: { min: 248, max: 380, default: 288 },
 } as const;
+
+/** Reserve enough space for the result list even with old per-vault widths. */
+export function navigationSplitLimits(width: number) {
+  const limits = LEFT_WIDTH_LIMITS.navPane;
+  const max = Math.min(limits.max, Math.max(limits.min, width - 248));
+  return { ...limits, max, default: Math.min(limits.default, max) };
+}
 
 export const DEFAULT_NAVIGATOR_PREFERENCES: NavigatorPreferences = {
   mode: 'classic',

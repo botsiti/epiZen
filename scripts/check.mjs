@@ -14,11 +14,17 @@ import { diffSnapshots, snapshotVault } from './vault-snapshot.mjs';
 const demoVault = fileURLToPath(new URL('../demo-vault', import.meta.url));
 const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const fast = process.argv.includes('--fast');
+// Opt in on a busy Mac when parallel compilers distort wall-clock benchmarks.
+// This changes scheduling only. The commands, fixtures and budgets stay identical.
+const serial = process.argv.includes('--serial');
 
 const cpus = availableParallelism();
-const rustJobs = Math.max(2, Math.floor(cpus * 0.35));
-const eslintWorkers = Math.max(1, Math.floor(cpus * 0.25));
-const vitestWorkers = Math.max(2, Math.floor(cpus * 0.65));
+// typecheck runs two tsc processes. Leave another core for the host, then
+// divide the rest among the three worker pools instead of budgeting each
+// independently. Cargo's build job limit does not constrain the test harness.
+const rustJobs = serial ? 1 : Math.max(1, Math.floor(cpus * 0.35));
+const eslintWorkers = serial ? 1 : Math.max(1, Math.floor(cpus * 0.25));
+const vitestWorkers = serial ? 1 : Math.max(1, cpus - 3 - rustJobs - eslintWorkers);
 
 function runBuffered(name, script, extraArgs = [], extraEnv = {}) {
   return new Promise((resolve) => {
@@ -59,20 +65,29 @@ const versionResult = runStreaming('versions', 'version:check');
 // 2. Run independent lanes concurrently (Rust test -> clippy sequentially inside Lane 1
 //    to avoid Cargo target-dir lock contention).
 const rustLane = async () => {
-  const rustEnv = { CARGO_BUILD_JOBS: String(rustJobs) };
+  const rustEnv = {
+    CARGO_BUILD_JOBS: String(rustJobs),
+    RUST_TEST_THREADS: process.env.RUST_TEST_THREADS ?? String(rustJobs),
+  };
   const testResult = await runBuffered('cargo test', 'test:rust', [], rustEnv);
   const clippyResult = await runBuffered('cargo clippy -D warnings', 'lint:rust', [], rustEnv);
   return [testResult, clippyResult];
 };
 
-const [[rustTest, rustClippy], lintResult, typeResult, testResult] = await Promise.all([
-  rustLane(),
-  runBuffered('eslint', 'lint', ['--concurrency', String(eslintWorkers)]),
-  runBuffered('tsc', 'typecheck'),
-  runBuffered('vitest', 'test', [`--maxWorkers=${vitestWorkers}`]),
-]);
+const lanes = [
+  rustLane,
+  () => runBuffered('eslint', 'lint', ['--concurrency', String(eslintWorkers)]),
+  () => runBuffered('tsc', 'typecheck'),
+  () => runBuffered('vitest', 'test', [`--maxWorkers=${vitestWorkers}`]),
+];
 
-const buffered = [rustTest, rustClippy, lintResult, typeResult, testResult];
+const completed = [];
+if (serial) {
+  for (const run of lanes) completed.push(await run());
+} else {
+  completed.push(...await Promise.all(lanes.map((run) => run())));
+}
+const buffered = completed.flat();
 for (const result of buffered) {
   console.log(`\n━━━ ${result.name} ━━━\n$ ${scripts[result.script]}\n`);
   if (result.output) process.stdout.write(result.output);

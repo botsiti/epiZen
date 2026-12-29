@@ -234,7 +234,7 @@ import type { LibraryFilters } from './lib/library';
 import { applyFileMeta, createDayCreationsIndex, createHabitCatalogIndex, createLanguageTextsCache, createLibraryIndex, createMediaIndex, createPeriodicCatalog, createQuestIndex, type FileMeta } from './lib/vaultIndex';
 import { removeFileList, removeMetaMap, removeTextMap, renameCandidateNeedles, upsertFileList, upsertFolderList, upsertMetaMap, upsertTextMap, type VaultDelta } from './lib/vaultDelta';
 import { podcastSettings } from './lib/podcasts';
-import { linkResolver, noteFolder, noteTitle, vaultLinkPath } from './lib/links';
+import { sharedLinkResolver, noteFolder, noteTitle, vaultLinkPath } from './lib/links';
 import {
   assertPeriodicNote,
   periodicCatalog,
@@ -342,7 +342,7 @@ export function App() {
   const headingJumpToken = useRef(0);
   const [pendingEditorHandoff, setPendingEditorHandoff] = useState<PendingEditorHandoff>();
   const consumePendingEditorHandoff = useCallback(() => setPendingEditorHandoff(undefined), []);
-  const [finder, setFinder] = useState<{ mode: 'recent' | 'search'; initialQuery?: string; folder?: string }>();
+  const [finder, setFinder] = useState<{ mode: 'recent' | 'search'; initialQuery?: string; folder?: string; fullText?: boolean }>();
   const [revealedPath, setRevealedPath] = useState<string>();
   const [leftOpen, setLeftOpen] = useState(true);
   const [loads, setLoads] = useState(0);
@@ -603,9 +603,8 @@ export function App() {
 
   const revealedFile = view.kind === 'note' && view.path === revealedPath ? revealedPath : undefined;
   const navPrefs = useMemo(() => navigatorPreferences(settings, vault ?? ''), [settings, vault]);
-  // Responsive fold: Dual-Pane folds to Single-Pane when `.main` would shrink below 520px
-  // (<1040px without right sidebar, <1312px with right sidebar) without overwriting saved pref.
-  const minDualWindowWidth = right.open ? 1312 : 1040;
+  // Keep the editor usable at any saved split width, without changing the saved mode.
+  const minDualWindowWidth = navPrefs.leftWidthDual + 520 + (right.open ? 272 : 0);
   const effectiveSidebarMode: SidebarMode =
     navPrefs.mode === 'dual' && windowWidth < minDualWindowWidth ? 'single' : navPrefs.mode;
   const tree = useMemo(
@@ -642,7 +641,7 @@ export function App() {
   const sources = useMemo(() => librarySources(settings.librarySources), [settings.librarySources]);
   const storefront = useMemo(() => readAlbumStorefront(settings.albumStorefront), [settings.albumStorefront]);
   const podcasts = useMemo(() => podcastSettings(settings.podcasts), [settings.podcasts]);
-  const resolveVaultLink = useMemo(() => linkResolver(files), [files]);
+  const resolveVaultLink = useMemo(() => sharedLinkResolver(files), [files]);
   const readPeriodicCatalog = useMemo(() => createPeriodicCatalog(), []);
   const catalog = useMemo(() => readPeriodicCatalog(files, periodic, texts, recognition, plugins.periodic), [readPeriodicCatalog, files, periodic, texts, recognition, plugins.periodic]);
   const periodicNotes = catalog.index;
@@ -2589,7 +2588,10 @@ export function App() {
   const onSidebarStatistics = useCallback((newTab?: boolean) => go({ kind: 'statistics' }, newTab), [go]);
   const onSidebarTriage = useCallback((newTab?: boolean) => go({ kind: 'triage' }, newTab), [go]);
   const onSidebarNoteMenu = useCallback((path: string, x: number, y: number) => { if (!/\.base$/i.test(path)) setNoteMenu({ path, x, y }); }, []);
-  const onSidebarSearchFiles = useCallback((folder?: string, initialQuery?: string) => setFinder({ mode: 'search', folder, ...(initialQuery ? { initialQuery } : {}) }), []);
+  const closeSidebarSearch = useCallback(() => setFinder(undefined), []);
+  const onSidebarSearchFiles = useCallback((folder?: string, initialQuery?: string, fullText = false) => {
+    setFinder({ mode: 'search', folder, initialQuery, fullText });
+  }, []);
   const filterNavigatorByDate = useCallback((dayIso: string) => {
     flushSync(() => {
       setLeftOpen(true);
@@ -3065,7 +3067,6 @@ export function App() {
     (path: string, action: 'rename' | 'delete') => chooseNoteAction(path, action),
     [chooseNoteAction],
   );
-  const calendarMonthLabel = useMemo(() => formatDate(now, 'MMMM YYYY'), [now]);
   const sidebarTimerEl = useMemo(
     () => (plugins.timer ? <SidebarTimerPill onOpen={onOpenTimerScreen} /> : undefined),
     [plugins.timer, onOpenTimerScreen],
@@ -3082,9 +3083,10 @@ export function App() {
           dayCreations={dayCreations}
           onOpenNote={openNote}
           onOpenCreations={openDayCreations}
+          onBrowseNotes={filterNavigatorByDate}
         />
       ) : undefined,
-    [plugins.periodic, plugins.calendar, calendarHas, calendarSelected, openPeriodicOrSay, onSidebarCalendar, dayCreations, openNote, openDayCreations],
+    [plugins.periodic, plugins.calendar, calendarHas, calendarSelected, openPeriodicOrSay, onSidebarCalendar, dayCreations, openNote, openDayCreations, filterNavigatorByDate],
   );
   const sidebarNavigatorProps = useMemo(
     () => ({
@@ -3106,7 +3108,6 @@ export function App() {
       onResetSidebarWidth: handleResetSidebarWidth,
       onNudgeSidebarWidth: handleNudgeSidebarWidth,
       onOpenPeriodicDay: plugins.periodic ? openPeriodicDayIso : undefined,
-      calendarMonthLabel,
       onSelectNoteAction: onSidebarSelectNoteAction,
       onFocusEditor,
     }),
@@ -3130,7 +3131,6 @@ export function App() {
       handleNudgeSidebarWidth,
       plugins.periodic,
       openPeriodicDayIso,
-      calendarMonthLabel,
       onSidebarSelectNoteAction,
       onFocusEditor,
     ],
@@ -3453,6 +3453,7 @@ export function App() {
                 onOpenDay={(date, newTab) => openPeriodicOrSay('day', date, newTab)}
                 dayCreations={dayCreations}
                 onOpenCreations={openDayCreations}
+                onBrowseNotes={filterNavigatorByDate}
                 onWrite={writeDay}
                 onWriteTask={changeNote}
                 onTaskChanged={taskChanged}
@@ -3761,10 +3762,10 @@ export function App() {
         </Suspense>
       )}
       {captureNotice && <CaptureToast notice={captureNotice} onDismiss={() => setCaptureNotice(undefined)} />}
-      {leftOpen && <Sidebar ref={sidebar} revealedFile={revealedFile}
-        searchPanel={finder?.mode === 'search' && plugins.search && <ErrorBoundary label="File search"><Suspense fallback={null}><FileFinder key={status.root + ':' + (finder.folder ?? '') + ':' + (finder.initialQuery ?? '')} {...finder} focus={finder} history={ws.recentSearches}
+      {leftOpen && <Sidebar key={status.root} ref={sidebar} revealedFile={revealedFile}
+        searchPanel={finder?.mode === 'search' && plugins.search && <ErrorBoundary label="File search"><Suspense fallback={null}><FileFinder key={JSON.stringify([status.root, finder.folder, finder.initialQuery, !!finder.fullText])} {...finder} focus={finder} history={ws.recentSearches}
           onRemember={(query) => { if (query.length <= 2048) update((old) => ({ ...old, recentSearches: query ? [query, ...(old.recentSearches ?? []).filter((item) => item !== query)].slice(0, 10) : [] })); }}
-          exclusions={inheritedExclusions} root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)}
+          exclusions={inheritedExclusions} root={status.root} files={filesWithMeta} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)}
           onOpen={(path, location) => {
             if (location && /\.md$/i.test(path)) {
               setSearchJump({ root: status.root, path, location });
@@ -3785,6 +3786,7 @@ export function App() {
         onToggleFolder={explorer.toggle}
         onCollapseFolders={explorer.collapseAll}
         onSearchFiles={plugins.search ? onSidebarSearchFiles : undefined}
+        onCloseSearch={closeSidebarSearch}
         onOpenNote={openNote}
         onHome={onSidebarHome}
         onNewNote={onSidebarNewNote}

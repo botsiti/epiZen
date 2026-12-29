@@ -4,9 +4,9 @@ import type { PluginDisplays } from '../lib/pluginDisplay';
 import type { View } from '../lib/tabs';
 import { PreferenceIcon } from './settings/icons';
 import './workspace/creation.css';
-import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import type { NoteNavMeta, VaultFile } from '../lib/api';
-import { clampWidth, LEFT_WIDTH_LIMITS } from '../lib/navigator/preferences';
+import { clampWidth, LEFT_WIDTH_LIMITS, navigationSplitLimits, sidebarWidthForMode } from '../lib/navigator/preferences';
 import type { NavigatorPreferences, SidebarMode } from '../lib/navigator/types';
 import type { TreeNode } from '../lib/tree';
 import { noteTitle } from '../lib/links';
@@ -16,6 +16,7 @@ import type { PluginSettings } from '../lib/plugins';
 import { FileMenu, type FileMenuAction } from './workspace/FileMenu';
 import { InlineFolder } from './workspace/InlineFolder';
 import { useNoteDrag } from './workspace/useNoteDrag';
+import { SidebarDivider } from './navigator/SidebarDivider';
 import { ModeSwitcher } from './navigator/ModeSwitcher';
 import { NotebookNavigator, type NotebookNavigatorHandle } from './navigator/NotebookNavigator';
 
@@ -49,7 +50,6 @@ export interface SidebarNavigatorProps {
   onResetSidebarWidth: () => void;
   onNudgeSidebarWidth: (deltaPx: number) => void;
   onOpenPeriodicDay?: (dayIso: string) => void;
-  calendarMonthLabel?: string;
   onSelectNoteAction?: (path: string, action: 'rename' | 'delete') => void;
   onFocusEditor?: () => void;
 }
@@ -75,7 +75,8 @@ interface Props {
   onRevealFolder?: (folder: string) => void;
   onMoveNote?: (path: string, folder: string) => void;
   searchPanel?: ReactNode;
-  onSearchFiles?: (folder?: string, initialQuery?: string) => void;
+  onCloseSearch?: () => void;
+  onSearchFiles?: (folder?: string, initialQuery?: string, fullText?: boolean) => void;
   onNewBase?: (folder?: string) => void;
   onRevealInFinder?: (folder: string) => Promise<void>;
   onOpenFolder: () => void;
@@ -91,7 +92,7 @@ interface Props {
   onNoteMenu: (path: string, x: number, y: number) => void;
   /** The focus timer while it runs, at the top. */
   timer?: ReactNode;
-  /** Shown above the notes (Classic Tree) or docked bottom (Dual-Pane Navigator). */
+  /** Mounted once above the explorer in every sidebar layout. */
   calendar?: ReactNode;
   /** Optional Notebook Navigator 3-mode rail controller. */
   navigator?: SidebarNavigatorProps;
@@ -103,13 +104,11 @@ export const Sidebar = memo(function Sidebar(props: Props) {
   const search = props.plugins?.search === false ? undefined : props.onSearchFiles;
   const [folderFeedback, setFolderFeedback] = useState<{ text: string; failed?: boolean }>();
   const [creating, setCreating] = useState<{ parent: string; trigger?: HTMLButtonElement }>();
-  const [resizingClassic, setResizingClassic] = useState(false);
+  const sidebarRef = useRef<HTMLElement>(null);
   const newFolder = useRef<HTMLButtonElement>(null);
   const explorer = useRef<HTMLDivElement>(null);
   const fileTree = useRef<HTMLUListElement>(null);
   const navHandle = useRef<NotebookNavigatorHandle>(null);
-  const classicResizeCleanupRef = useRef<(() => void) | null>(null);
-  useEffect(() => () => { classicResizeCleanupRef.current?.(); }, []);
   const nav = props.navigator;
   const navActive = Boolean(nav && nav.effectiveMode !== 'classic');
   const drag = useNoteDrag(props.onMoveNote);
@@ -168,13 +167,16 @@ export const Sidebar = memo(function Sidebar(props: Props) {
       });
     };
     container.addEventListener('scroll', onScroll, { passive: true });
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(onScroll);
+    observer?.observe(container);
     window.addEventListener('resize', onScroll, { passive: true });
     return () => {
+      observer?.disconnect();
       container.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [virtualized, measureTreeWindow]);
+  }, [virtualized, measureTreeWindow, props.searchPanel]);
 
   const scrollTreeIndexIntoView = useCallback((index: number, focusPath?: string) => {
     if (focusPath) pendingFocusPath.current = focusPath;
@@ -333,45 +335,6 @@ export const Sidebar = memo(function Sidebar(props: Props) {
     ];
   };
 
-  const startClassicResize = useCallback((startX: number) => {
-    if (!nav) return;
-    classicResizeCleanupRef.current?.();
-    const startWidth = nav.prefs.leftWidthClassic;
-    setResizingClassic(true);
-    let latest = startWidth;
-    const cleanup = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onCancel);
-      if (classicResizeCleanupRef.current === cleanup) classicResizeCleanupRef.current = null;
-    };
-    const onMove = (event: PointerEvent) => {
-      latest = clampWidth(
-        startWidth + (event.clientX - startX),
-        LEFT_WIDTH_LIMITS.classic.min,
-        LEFT_WIDTH_LIMITS.classic.max,
-        LEFT_WIDTH_LIMITS.classic.default,
-      );
-      nav.onPreviewSidebarWidth?.(latest);
-    };
-    const onUp = () => {
-      cleanup();
-      setResizingClassic(false);
-      if (latest !== startWidth) {
-        nav.onResizeSidebar(latest);
-      }
-    };
-    const onCancel = () => {
-      cleanup();
-      setResizingClassic(false);
-      nav.onPreviewSidebarWidth?.(startWidth);
-    };
-    classicResizeCleanupRef.current = cleanup;
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onCancel);
-  }, [nav]);
-
   const visibleDestinations = useMemo<PluginDestination[]>(() => {
     const destinations: PluginDestination[] = [
       ['calendar', onCalendar], ['library', onLibrary], ['quests', onQuests],
@@ -380,128 +343,151 @@ export const Sidebar = memo(function Sidebar(props: Props) {
     return destinations.filter(([id]) => plugins?.[id] !== false && (props.pluginDisplay?.[id].placement ?? 'left') === 'left');
   }, [onCalendar, onLibrary, onQuests, onHabits, onStatistics, onGraph, plugins, props.pluginDisplay]);
 
-  if (nav && nav.effectiveMode !== 'classic') {
-    return (
-      <NotebookNavigator
-        ref={navHandle}
-        vaultName={vaultName}
-        files={nav.files}
-        folders={nav.folders}
-        navMeta={nav.navMeta}
-        recentFiles={nav.recentFiles}
-        todayIso={nav.todayIso}
-        timeZone={nav.timeZone}
-        periodicByPath={nav.periodicByPath}
-        isExcluded={nav.isExcluded}
-        resolveLink={nav.resolveLink}
-        selected={selected}
-        revealedFile={revealedFile}
-        currentView={props.currentView}
-        plugins={plugins}
-        visibleDestinations={visibleDestinations}
-        prefs={nav.prefs}
-        effectiveMode={nav.effectiveMode}
-        onChangePrefs={nav.onChangePrefs}
-        onChangeMode={nav.onChangeMode}
-        onCommands={props.onCommands}
-        onHome={onHome}
-        onTriage={props.onTriage}
-        triageCount={props.triageCount}
-        timer={timer}
-        calendar={calendar}
-        calendarMonthLabel={nav.calendarMonthLabel}
-        searchPanel={props.searchPanel}
-        onSearchFiles={props.onSearchFiles}
-        onOpenNote={onOpenNote}
-        onNewNote={onNewNote}
-        folderParent={props.folderParent}
-        onCreateFolder={onCreateFolder}
-        onNewBase={props.onNewBase}
-        onMoveNote={props.onMoveNote}
-        onRevealInFinder={props.onRevealInFinder}
-        onNoteMenu={onNoteMenu}
-        onOpenPeriodicDay={nav.onOpenPeriodicDay}
-        onSettings={onSettings}
-        onOpenFolder={onOpenFolder}
-        onPreviewSidebarWidth={nav.onPreviewSidebarWidth}
-        onResizeSidebar={nav.onResizeSidebar}
-        onResetSidebarWidth={nav.onResetSidebarWidth}
-        onNudgeSidebarWidth={nav.onNudgeSidebarWidth}
-        onSelectNoteAction={nav.onSelectNoteAction}
-        onFocusEditor={nav.onFocusEditor}
-      />
-    );
-  }
+  const mode = nav?.effectiveMode ?? 'classic';
+  const calendarOpen = nav?.prefs.calendarDockedOpen ?? true;
+  const splitLimits = navigationSplitLimits(nav?.prefs.leftWidthDual ?? LEFT_WIDTH_LIMITS.dual.default);
+  const split = clampWidth(nav?.prefs.navPaneWidth, splitLimits.min, splitLimits.max, splitLimits.default);
 
   return (
-    <nav className="sidebar" aria-label="Notes" onDragEnd={drag.cancel}>
-      <div className="sidebar-explorer" ref={explorer}>
+    <nav
+      ref={sidebarRef}
+      className={'sidebar sidebar-layout is-' + mode + (navActive ? ' is-navigator' : '')}
+      aria-label="Notes"
+      data-testid={navActive ? 'notebook-navigator' : undefined}
+      data-navigator-mode={mode}
+      style={mode === 'dual' ? { '--nav-pane-width': split + 'px' } as CSSProperties : undefined}
+      onDragEnd={drag.cancel}
+    >
+      <div className="sidebar-chrome">
         <div className="sidebar-head">
           <button type="button" className="vault-name" aria-current={props.currentView === 'home' ? 'page' : undefined} {...openClicks(onHome)} data-testid="sidebar-vault">
             <img className="app-mark" src="/brand/epizen.png" alt="" />
-            {vaultName}
+            <span className="sidebar-vault-label">{vaultName}</span>
           </button>
+          {nav && <ModeSwitcher mode={nav.prefs.mode} effectiveMode={nav.effectiveMode} onChange={nav.onChangeMode} />}
           {props.onCommands && <button type="button" className="icon-button" title="Commands (⇧⌘P)" aria-label="Commands" onClick={props.onCommands}>⌘</button>}
         </div>
-        <PluginShortcuts destinations={visibleDestinations} current={props.currentView} />
-        {props.onTriage && (
-          <button
-            type="button"
-            className="sidebar-triage-entry"
-            aria-current={props.currentView === 'triage' ? 'page' : undefined}
-            {...openClicks(props.onTriage)}
-            data-testid="open-triage-inbox"
-          >
-            <span className="sidebar-triage-label">Triage Inbox</span>
-            {(props.triageCount ?? 0) > 0 && (
-              <span className="sidebar-triage-badge" data-testid="sidebar-triage-count">{props.triageCount}</span>
-            )}
-          </button>
-        )}
-        {props.searchPanel || <>
-        {timer}
-        {calendar}
-        <div className="explorer-tools" role="toolbar" aria-label="File actions"><span className={drag.over === '' ? 'tree-drop-root is-drop-target' : 'tree-drop-root'} {...drag.dropTarget('')} data-testid="tree-root-drop">{drag.dragged ? 'Vault root' : 'Files'}</span>
-          {nav && <ModeSwitcher mode={nav.prefs.mode} effectiveMode="classic" onChange={nav.onChangeMode} />}
-          {search && <button type="button" className="icon-button" onClick={() => search()} title="Search vault" aria-label="Search vault" data-testid="open-search"><PluginIcon name="search" /></button>}
-          <button type="button" className="icon-button" onClick={onCollapseFolders} title="Collapse all folders (⌃3)" aria-label="Collapse all folders" aria-keyshortcuts="Control+3" data-testid="collapse-folders">
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m4 6 4-3 4 3M4 10l4 3 4-3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          </button>
-          <button type="button" className="icon-button" onClick={() => onNewNote()} title="New note (⌘N)" aria-label="New note" aria-keyshortcuts="Meta+N" data-testid="new-note-button">
-            <PreferenceIcon name="note" />
-          </button>
-          {props.onNewBase && <button type="button" className="icon-button" onClick={() => props.onNewBase?.()} title="New base or import an Obsidian Base" aria-label="New base" data-testid="new-base-button"><PreferenceIcon name="bases" /></button>}
-          {props.onCreateFolder && <button ref={newFolder} type="button" className="icon-button" onClick={() => beginFolder(props.folderParent ?? '')}
-            title="New folder" aria-label="New folder" data-testid="new-folder-button"><PreferenceIcon name="folder" /></button>}
-        </div>
-        {folderFeedback && <p className="tree-action-error" role={folderFeedback.failed ? 'alert' : 'status'}>{folderFeedback.text}</p>}
-        <ul className="tree" role="tree" aria-label="Files" tabIndex={-1} ref={fileTree} onKeyDown={onTreeKeyDown}>
-          {virtualized ? (
-            <VirtualTreeItems
-              rows={flatRows}
-              window={treeWindow}
-              selected={selected}
-              toggle={onToggleFolder}
-              onOpenNote={onOpenNote}
-              onNoteMenu={onNoteMenu}
-              onFolderMenu={(path, x, y, trigger) => { setFolderFeedback(undefined); setFolderMenu({ path, x, y, trigger }); }}
-              drag={drag}
-              canMove={Boolean(props.onMoveNote)}
-              folderDraft={folderDraft}
-            />
-          ) : (
-            <>
-              {creating && (!creating.parent || !parentVisible(visibleTree, creating.parent)) && folderDraft(0)}
-              <TreeItems nodes={visibleTree} depth={0} selected={selected} isOpen={isFolderOpen} toggle={onToggleFolder}
-                onOpenNote={onOpenNote} onNoteMenu={onNoteMenu}
-                onFolderMenu={(path, x, y, trigger) => { setFolderFeedback(undefined); setFolderMenu({ path, x, y, trigger }); }}
-                drag={drag} canMove={Boolean(props.onMoveNote)} draftParent={creating?.parent} folderDraft={folderDraft} />
-            </>
+        <div className="sidebar-destinations">
+          <PluginShortcuts destinations={visibleDestinations} current={props.currentView} />
+          {props.onTriage && (
+            <button
+              type="button"
+              className="sidebar-triage-entry"
+              aria-current={props.currentView === 'triage' ? 'page' : undefined}
+              {...openClicks(props.onTriage)}
+              data-testid="open-triage-inbox"
+              title="Triage Inbox"
+              aria-label="Triage Inbox"
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" aria-hidden="true">
+                <path d="M1.5 9 4 3h8l2.5 6v3.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1Z" />
+                <path d="M1.5 9H5l1 1.8h4L11 9h3.5" />
+              </svg>
+              <span className="sidebar-triage-label">Inbox</span>
+              {(props.triageCount ?? 0) > 0 && (
+                <span className="sidebar-triage-badge" data-testid="sidebar-triage-count">{props.triageCount}</span>
+              )}
+            </button>
           )}
-        </ul>
-        </>}
+        </div>
+        {timer}
+        {calendar && (
+          <div className="nav-docked-calendar" data-testid="nav-docked-calendar">
+            {nav && (
+              <button
+                type="button"
+                className="nav-calendar-toggle"
+                aria-expanded={calendarOpen}
+                aria-label={calendarOpen ? 'Collapse calendar' : 'Show calendar'}
+                title={calendarOpen ? 'Collapse calendar' : 'Show calendar'}
+                data-testid="nav-calendar-toggle"
+                onClick={() => nav.onChangePrefs({ ...nav.prefs, calendarDockedOpen: !calendarOpen })}
+              >
+                <span className={calendarOpen ? 'chevron is-open' : 'chevron'} aria-hidden="true" />
+                {!calendarOpen && 'Calendar'}
+              </button>
+            )}
+            {calendarOpen && calendar}
+          </div>
+        )}
       </div>
-      {folderMenu && <FileMenu label={folderMenu.path.split('/').at(-1)!} x={folderMenu.x} y={folderMenu.y}
+      {nav && nav.effectiveMode !== 'classic' ? (
+        <NotebookNavigator
+          ref={navHandle}
+          files={nav.files}
+          folders={nav.folders}
+          navMeta={nav.navMeta}
+          recentFiles={nav.recentFiles}
+          todayIso={nav.todayIso}
+          timeZone={nav.timeZone}
+          periodicByPath={nav.periodicByPath}
+          isExcluded={nav.isExcluded}
+          resolveLink={nav.resolveLink}
+          selected={selected}
+          revealedFile={revealedFile}
+          plugins={plugins}
+          prefs={nav.prefs}
+          effectiveMode={nav.effectiveMode}
+          onChangePrefs={nav.onChangePrefs}
+          searchPanel={props.searchPanel}
+          onCloseSearch={props.onCloseSearch}
+          onSearchFiles={props.onSearchFiles}
+          onOpenNote={onOpenNote}
+          onNewNote={onNewNote}
+          folderParent={props.folderParent}
+          onCreateFolder={onCreateFolder}
+          onNewBase={props.onNewBase}
+          onMoveNote={props.onMoveNote}
+          onRevealInFinder={props.onRevealInFinder}
+          onNoteMenu={onNoteMenu}
+          onOpenPeriodicDay={nav.onOpenPeriodicDay}
+          onSelectNoteAction={nav.onSelectNoteAction}
+          onFocusEditor={nav.onFocusEditor}
+        />
+      ) : (
+        <div className="sidebar-explorer" ref={explorer}>
+          {props.searchPanel || <>
+            <div className="explorer-tools" role="toolbar" aria-label="File actions"><span className={drag.over === '' ? 'tree-drop-root is-drop-target' : 'tree-drop-root'} {...drag.dropTarget('')} data-testid="tree-root-drop">{drag.dragged ? 'Vault root' : 'Files'}</span>
+              {search && <button type="button" className="icon-button" onClick={() => search()} title="Search vault" aria-label="Search vault" data-testid="open-search"><PluginIcon name="search" /></button>}
+              <button type="button" className="icon-button" onClick={onCollapseFolders} title="Collapse all folders (⌃3)" aria-label="Collapse all folders" aria-keyshortcuts="Control+3" data-testid="collapse-folders">
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m4 6 4-3 4 3M4 10l4 3 4-3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
+              </button>
+              <button type="button" className="icon-button" onClick={() => onNewNote()} title="New note (⌘N)" aria-label="New note" aria-keyshortcuts="Meta+N" data-testid="new-note-button">
+                <PreferenceIcon name="note" />
+              </button>
+              {props.onNewBase && <button type="button" className="icon-button" onClick={() => props.onNewBase?.()} title="New base or import an Obsidian Base" aria-label="New base" data-testid="new-base-button"><PreferenceIcon name="bases" /></button>}
+              {props.onCreateFolder && <button ref={newFolder} type="button" className="icon-button" onClick={() => beginFolder(props.folderParent ?? '')}
+                title="New folder" aria-label="New folder" data-testid="new-folder-button"><PreferenceIcon name="folder" /></button>}
+            </div>
+            {folderFeedback && <p className="tree-action-error" role={folderFeedback.failed ? 'alert' : 'status'}>{folderFeedback.text}</p>}
+            <ul className="tree" role="tree" aria-label="Files" tabIndex={-1} ref={fileTree} onKeyDown={onTreeKeyDown}>
+              {virtualized ? (
+                <VirtualTreeItems
+                  rows={flatRows}
+                  window={treeWindow}
+                  selected={selected}
+                  toggle={onToggleFolder}
+                  onOpenNote={onOpenNote}
+                  onNoteMenu={onNoteMenu}
+                  onFolderMenu={(path, x, y, trigger) => { setFolderFeedback(undefined); setFolderMenu({ path, x, y, trigger }); }}
+                  drag={drag}
+                  canMove={Boolean(props.onMoveNote)}
+                  folderDraft={folderDraft}
+                />
+              ) : (
+                <>
+                  {creating && (!creating.parent || !parentVisible(visibleTree, creating.parent)) && folderDraft(0)}
+                  <TreeItems nodes={visibleTree} depth={0} selected={selected} isOpen={isFolderOpen} toggle={onToggleFolder}
+                    onOpenNote={onOpenNote} onNoteMenu={onNoteMenu}
+                    onFolderMenu={(path, x, y, trigger) => { setFolderFeedback(undefined); setFolderMenu({ path, x, y, trigger }); }}
+                    drag={drag} canMove={Boolean(props.onMoveNote)} draftParent={creating?.parent} folderDraft={folderDraft} />
+                </>
+              )}
+            </ul>
+          </>}
+        </div>
+      )}
+      {!navActive && folderMenu && <FileMenu label={folderMenu.path.split('/').at(-1)!} x={folderMenu.x} y={folderMenu.y}
         onClose={() => setFolderMenu(undefined)} returnFocus={folderMenu.trigger} testId="folder-menu"
         groups={folderMenuGroups(folderMenu)} />}
       <div className="sidebar-foot">
@@ -513,23 +499,28 @@ export const Sidebar = memo(function Sidebar(props: Props) {
           </button>
         </div>
       </div>
+      {nav && mode === 'dual' && (
+        <SidebarDivider
+          inner
+          value={split}
+          limits={splitLimits}
+          onPreview={(width) => sidebarRef.current?.style.setProperty('--nav-pane-width', width + 'px')}
+          onCommit={(width) => nav.onChangePrefs({ ...nav.prefs, navPaneWidth: width })}
+          onNudge={(delta) => nav.onChangePrefs({
+            ...nav.prefs, navPaneWidth: clampWidth(split + delta, splitLimits.min, splitLimits.max, split),
+          })}
+          onReset={() => nav.onChangePrefs({ ...nav.prefs, navPaneWidth: splitLimits.default })}
+        />
+      )}
       {nav && (
-        <div
-          className={`sidebar-resizer ${resizingClassic ? 'is-dragging' : ''}`}
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize sidebar"
-          tabIndex={0}
-          data-testid="sidebar-resizer"
-          onPointerDown={(event) => {
-            event.preventDefault();
-            startClassicResize(event.clientX);
-          }}
-          onDoubleClick={() => nav.onResetSidebarWidth()}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowLeft') { event.preventDefault(); nav.onNudgeSidebarWidth(-16); }
-            else if (event.key === 'ArrowRight') { event.preventDefault(); nav.onNudgeSidebarWidth(16); }
-          }}
+        <SidebarDivider
+          key={mode}
+          value={sidebarWidthForMode(nav.prefs, mode)}
+          limits={LEFT_WIDTH_LIMITS[mode]}
+          onPreview={(width) => nav.onPreviewSidebarWidth?.(width)}
+          onCommit={nav.onResizeSidebar}
+          onNudge={nav.onNudgeSidebarWidth}
+          onReset={nav.onResetSidebarWidth}
         />
       )}
     </nav>

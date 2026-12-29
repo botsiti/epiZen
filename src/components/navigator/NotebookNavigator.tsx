@@ -7,18 +7,18 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type ReactNode,
   type Ref,
 } from 'react';
 import type { NoteNavMeta, VaultFile } from '../../lib/api';
 import { noteFolder } from '../../lib/links';
 import { createNavigatorProjection } from '../../lib/navigator/filter';
+import {
+  commitTags, countTagMatches, emptyFilter, filterExpression, fullSearchQuery, toggleFilterTag, type NavigatorFilter,
+} from '../../lib/navigator/tagFilter';
 import { createNavigatorListPipeline } from '../../lib/navigator/grouping';
 import {
   addNavigatorShortcut,
-  clampWidth,
-  LEFT_WIDTH_LIMITS,
   removeNavigatorShortcut,
 } from '../../lib/navigator/preferences';
 import type {
@@ -30,20 +30,14 @@ import type {
 import { ScrollIntentQueue } from '../../lib/navigator/virtualWindow';
 import type { Period } from '../../lib/periodic';
 import type { PluginSettings } from '../../lib/plugins';
-import type { View } from '../../lib/tabs';
-import { PreferenceIcon } from '../settings/icons';
-import { openClicks } from '../workspace/clicks';
 import { FileMenu, type FileMenuAction } from '../workspace/FileMenu';
-import { PluginShortcuts, type PluginDestination } from '../workspace/PluginShortcuts';
 import { useNoteDrag } from '../workspace/useNoteDrag';
 import { ListPane } from './ListPane';
-import { ModeSwitcher } from './ModeSwitcher';
 import { NavigationPane } from './NavigationPane';
+import { NavigatorFilterBar } from './NavigatorFilterBar';
 import { NavigatorHeader } from './NavigatorHeader';
 import { useNavigatorKeyboard } from './useNavigatorKeyboard';
 import './navigator.css';
-
-type Open = (newTab: boolean) => void;
 
 export interface NotebookNavigatorHandle {
   newFolder: () => void;
@@ -55,7 +49,6 @@ export interface NotebookNavigatorHandle {
 
 export interface NotebookNavigatorProps {
   ref?: Ref<NotebookNavigatorHandle>;
-  vaultName: string;
   files: readonly VaultFile[];
   folders: readonly string[];
   navMeta: ReadonlyMap<string, NoteNavMeta>;
@@ -67,22 +60,13 @@ export interface NotebookNavigatorProps {
   resolveLink?: (target: string, fromPath: string) => VaultFile | undefined;
   selected?: string;
   revealedFile?: string;
-  currentView?: View['kind'];
   plugins?: PluginSettings;
-  visibleDestinations: PluginDestination[];
   prefs: NavigatorPreferences;
   effectiveMode: Exclude<SidebarMode, 'classic'>;
   onChangePrefs: (next: NavigatorPreferences) => void;
-  onChangeMode: (mode: SidebarMode) => void;
-  onCommands?: () => void;
-  onHome: Open;
-  onTriage?: Open;
-  triageCount?: number;
-  timer?: ReactNode;
-  calendar?: ReactNode;
-  calendarMonthLabel?: string;
   searchPanel?: ReactNode;
-  onSearchFiles?: (folder?: string, initialQuery?: string) => void;
+  onCloseSearch?: () => void;
+  onSearchFiles?: (folder?: string, initialQuery?: string, fullText?: boolean) => void;
   onOpenNote: (path: string, newTab: boolean) => void;
   onNewNote: (folder?: string) => void;
   folderParent?: string;
@@ -92,19 +76,12 @@ export interface NotebookNavigatorProps {
   onRevealInFinder?: (folder: string) => Promise<void>;
   onNoteMenu: (path: string, x: number, y: number) => void;
   onOpenPeriodicDay?: (dayIso: string) => void;
-  onSettings: Open;
-  onOpenFolder: () => void;
-  onPreviewSidebarWidth?: (nextWidth: number) => void;
-  onResizeSidebar?: (nextWidth: number) => void;
-  onResetSidebarWidth?: () => void;
-  onNudgeSidebarWidth?: (deltaPx: number) => void;
   onSelectNoteAction?: (path: string, action: 'rename' | 'delete') => void;
   onFocusEditor?: () => void;
 }
 
 export const NotebookNavigator = memo(function NotebookNavigator({
   ref,
-  vaultName,
   files,
   folders,
   navMeta,
@@ -116,21 +93,12 @@ export const NotebookNavigator = memo(function NotebookNavigator({
   resolveLink,
   selected,
   revealedFile,
-  currentView,
   plugins,
-  visibleDestinations,
   prefs,
   effectiveMode,
   onChangePrefs,
-  onChangeMode,
-  onCommands,
-  onHome,
-  onTriage,
-  triageCount,
-  timer,
-  calendar,
-  calendarMonthLabel,
   searchPanel,
+  onCloseSearch,
   onSearchFiles,
   onOpenNote,
   onNewNote,
@@ -141,45 +109,35 @@ export const NotebookNavigator = memo(function NotebookNavigator({
   onRevealInFinder,
   onNoteMenu,
   onOpenPeriodicDay,
-  onSettings,
-  onOpenFolder,
-  onPreviewSidebarWidth,
-  onResizeSidebar,
-  onResetSidebarWidth,
-  onNudgeSidebarWidth,
   onSelectNoteAction,
   onFocusEditor,
 }: NotebookNavigatorProps) {
   const [scope, setScope] = useState<NavigatorScope>({ kind: 'all' });
   const [singlePaneView, setSinglePaneView] = useState<'nav' | 'list'>('list');
   const [filterOpen, setFilterOpen] = useState(false);
-  const [filterQuery, setFilterQuery] = useState('');
+  const [filter, setFilter] = useState<NavigatorFilter>(emptyFilter);
+  const filterQuery = filterExpression(filter);
+  const selectedTags = useMemo(() => new Set(commitTags(filter).tags.map((tag) => tag.toLowerCase())), [filter]);
+  const setFilterQuery = useCallback((text: string) => setFilter({ tags: [], text }), []);
   const deferredQuery = useDeferredValue(filterQuery);
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [activePane, setActivePane] = useState<'nav' | 'list'>('list');
 
   const [folderMenu, setFolderMenu] = useState<{ path: string; x: number; y: number; trigger: HTMLButtonElement }>();
+  const [cardTags, setCardTags] = useState<{ tags: readonly string[]; x: number; y: number; trigger: HTMLElement }>();
+  const showCardTags = useCallback((tags: readonly string[], trigger: HTMLElement) => {
+    const rect = trigger.getBoundingClientRect();
+    setCardTags({ tags, trigger, x: rect.left, y: rect.bottom + 4 });
+  }, []);
   const [tagMenu, setTagMenu] = useState<{ tag: string; x: number; y: number; trigger: HTMLButtonElement }>();
   const [creatingFolder, setCreatingFolder] = useState<{ parent: string; trigger?: HTMLButtonElement }>();
   const [feedback, setFeedback] = useState<{ text: string; failed?: boolean }>();
-  const [splitting, setSplitting] = useState(false);
-  const [resizingOuter, setResizingOuter] = useState(false);
-  const [liveNavWidth, setLiveNavWidth] = useState<number>();
-
   const filterInputRef = useRef<HTMLInputElement>(null);
   const navScrollRef = useRef<HTMLDivElement>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
   const intentQueueRef = useRef<ScrollIntentQueue>(new ScrollIntentQueue());
   const rowVersionRef = useRef<{ rows: readonly unknown[] | null; ver: number }>({ rows: null, ver: 0 });
   const prevDeferredQueryRef = useRef(deferredQuery);
-  const splitCleanupRef = useRef<(() => void) | null>(null);
-  const outerCleanupRef = useRef<(() => void) | null>(null);
-
-  useEffect(() => () => {
-    splitCleanupRef.current?.();
-    outerCleanupRef.current?.();
-  }, []);
-
   const drag = useNoteDrag(onMoveNote);
 
   const hiddenRoots = useMemo(() => {
@@ -243,6 +201,11 @@ export const NotebookNavigator = memo(function NotebookNavigator({
   );
   const filteredItems = listPipeline.filteredItems;
   const rows = listPipeline.rows;
+  const tagCounts = useMemo(() => (
+    filter.tags.length > 0 && !filter.text && deferredQuery === filterQuery
+      ? countTagMatches(filteredItems)
+      : undefined
+  ), [filter.tags.length, filter.text, deferredQuery, filterQuery, filteredItems]);
 
   if (rowVersionRef.current.rows !== rows) {
     rowVersionRef.current = { rows, ver: rowVersionRef.current.ver + 1 };
@@ -263,46 +226,33 @@ export const NotebookNavigator = memo(function NotebookNavigator({
     return scope.kind === 'folder' && prefs.includeSubfolders;
   }, [scope, prefs.includeSubfolders]);
 
+  const handleToggleFilterTag = useCallback((tag: string) => {
+    if (searchPanel) onCloseSearch?.();
+    setFilterOpen(true);
+    setFilter((prev) => toggleFilterTag(prev, tag));
+    if (effectiveMode === 'single') setSinglePaneView('list');
+  }, [effectiveMode, onCloseSearch, searchPanel]);
+
   const handleSelectScope = useCallback(
     (nextScope: NavigatorScope) => {
-      const sameScope =
-        nextScope.kind === scope.kind
-        && (nextScope.kind !== 'folder' || (scope.kind === 'folder' && nextScope.path === scope.path))
-        && (nextScope.kind !== 'tag' || (scope.kind === 'tag' && nextScope.tag === scope.tag))
-        && (nextScope.kind !== 'query' || (scope.kind === 'query' && nextScope.query === scope.query));
-      setScope(nextScope);
-      intentQueueRef.current.enqueue({
-        reason: 'folder-nav',
-        indexVersion: sameScope ? indexVersion : indexVersion + 1,
-        targetIndex: 0,
-        align: 'start',
-      });
-      if (sameScope && listScrollRef.current) {
-        listScrollRef.current.scrollTop = 0;
+      if (nextScope.kind === 'tag') {
+        handleToggleFilterTag(nextScope.tag);
+        return;
       }
-      if (effectiveMode === 'single') {
-        setSinglePaneView('list');
+      if (searchPanel) onCloseSearch?.();
+      if (nextScope.kind === 'query') {
+        // Saved filters re-open as editable chips, never as an invisible second query.
+        setFilter(commitTags({ tags: [], text: nextScope.query }));
+        setFilterOpen(true);
+        setScope({ kind: 'all' });
+      } else {
+        if (nextScope.kind === 'all') setFilter(emptyFilter);
+        setScope(nextScope);
       }
+      if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+      if (effectiveMode === 'single') setSinglePaneView('list');
     },
-    [effectiveMode, indexVersion, scope],
-  );
-
-  const handleAppendTagFilter = useCallback((tag: string) => {
-    setFilterOpen(true);
-    setFilterQuery((prev) => {
-      const token = `#${tag}`;
-      if (prev.toLowerCase().includes(token.toLowerCase())) return prev;
-      return prev.trim() ? `${prev.trim()} ${token}` : token;
-    });
-    if (effectiveMode === 'single') setSinglePaneView('list');
-  }, [effectiveMode]);
-
-  const handleClickCardTag = useCallback(
-    (tag: string, appendToFilter: boolean) => {
-      if (appendToFilter) handleAppendTagFilter(tag);
-      else handleSelectScope({ kind: 'tag', tag });
-    },
-    [handleAppendTagFilter, handleSelectScope],
+    [effectiveMode, handleToggleFilterTag, onCloseSearch, searchPanel],
   );
 
   const handleToggleFolder = useCallback(
@@ -358,7 +308,9 @@ export const NotebookNavigator = memo(function NotebookNavigator({
     (query: string) => {
       const trimmed = query.trim();
       if (!trimmed) return;
-      onChangePrefs(addNavigatorShortcut(prefs, { kind: 'query', label: trimmed, query: trimmed }));
+      const shortcut = { kind: 'query' as const, label: trimmed, query: trimmed };
+      const exists = prefs.shortcuts.some((item) => item.kind === 'query' && item.query === trimmed);
+      onChangePrefs(exists ? removeNavigatorShortcut(prefs, shortcut) : addNavigatorShortcut(prefs, shortcut));
     },
     [onChangePrefs, prefs],
   );
@@ -472,6 +424,7 @@ export const NotebookNavigator = memo(function NotebookNavigator({
             onChangePrefs({ ...prefs, expandedFolders: [...prefs.expandedFolders, ...ancestors] });
           }
         }
+        setFilter(emptyFilter);
         setScope(targetScope);
         if (effectiveMode === 'single') setSinglePaneView('list');
         intentQueueRef.current.enqueue({
@@ -482,93 +435,13 @@ export const NotebookNavigator = memo(function NotebookNavigator({
         });
       },
     }),
-    [beginFolderDraft, deferredQuery, effectiveMode, folderParent, indexVersion, onChangePrefs, prefs, scope, selected],
-  );
-
-  // Inner Dual-Pane split drag resizer
-  const startSplitResize = useCallback(
-    (startX: number) => {
-      splitCleanupRef.current?.();
-      const startWidth = prefs.navPaneWidth;
-      setSplitting(true);
-      let latest = startWidth;
-      const cleanup = () => {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onCancel);
-        if (splitCleanupRef.current === cleanup) splitCleanupRef.current = null;
-      };
-      const onMove = (event: PointerEvent) => {
-        latest = clampWidth(
-          startWidth + (event.clientX - startX),
-          LEFT_WIDTH_LIMITS.navPane.min,
-          LEFT_WIDTH_LIMITS.navPane.max,
-          LEFT_WIDTH_LIMITS.navPane.default,
-        );
-        setLiveNavWidth(latest);
-      };
-      const onUp = () => {
-        cleanup();
-        setSplitting(false);
-        setLiveNavWidth(undefined);
-        if (latest !== prefs.navPaneWidth) {
-          onChangePrefs({ ...prefs, navPaneWidth: latest });
-        }
-      };
-      const onCancel = () => {
-        cleanup();
-        setSplitting(false);
-        setLiveNavWidth(undefined);
-      };
-      splitCleanupRef.current = cleanup;
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onCancel);
-    },
-    [onChangePrefs, prefs],
-  );
-
-  // Outer left-rail drag resizer: previews via CSS custom property on pointermove (zero IPC/React renders)
-  // and commits a single settings persistence call on pointerup.
-  const startOuterResize = useCallback(
-    (startX: number) => {
-      if (!onResizeSidebar && !onPreviewSidebarWidth) return;
-      outerCleanupRef.current?.();
-      const limits = effectiveMode === 'dual' ? LEFT_WIDTH_LIMITS.dual : LEFT_WIDTH_LIMITS.single;
-      const startWidth = effectiveMode === 'dual' ? prefs.leftWidthDual : prefs.leftWidthSingle;
-      setResizingOuter(true);
-      let latest = startWidth;
-      const cleanup = () => {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onCancel);
-        if (outerCleanupRef.current === cleanup) outerCleanupRef.current = null;
-      };
-      const onMove = (event: PointerEvent) => {
-        latest = clampWidth(startWidth + (event.clientX - startX), limits.min, limits.max, limits.default);
-        onPreviewSidebarWidth?.(latest);
-      };
-      const onUp = () => {
-        cleanup();
-        setResizingOuter(false);
-        if (latest !== startWidth) {
-          onResizeSidebar?.(latest);
-        }
-      };
-      const onCancel = () => {
-        cleanup();
-        setResizingOuter(false);
-        onPreviewSidebarWidth?.(startWidth);
-      };
-      outerCleanupRef.current = cleanup;
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onCancel);
-    },
-    [effectiveMode, onPreviewSidebarWidth, onResizeSidebar, prefs.leftWidthDual, prefs.leftWidthSingle],
+    [beginFolderDraft, deferredQuery, effectiveMode, folderParent, indexVersion, onChangePrefs, prefs, scope, selected, setFilterQuery],
   );
 
   const search = plugins?.search === false ? undefined : onSearchFiles;
+  const openFullSearch = search
+    ? () => search(scope.kind === 'folder' ? scope.path : undefined, fullSearchQuery(filter), true)
+    : undefined;
 
   const folderMenuGroups = (target: NonNullable<typeof folderMenu>): FileMenuAction[][] => {
     const { path } = target;
@@ -607,10 +480,6 @@ export const NotebookNavigator = memo(function NotebookNavigator({
     ];
   };
 
-  const navPaneStyle = effectiveMode === 'dual'
-    ? ({ '--nav-pane-width': `${liveNavWidth ?? prefs.navPaneWidth}px` } as CSSProperties)
-    : undefined;
-
   const listPaneContent = searchPanel ? (
     <div className="nav-search-host" data-scroll-root="true">{searchPanel}</div>
   ) : (
@@ -628,20 +497,30 @@ export const NotebookNavigator = memo(function NotebookNavigator({
         onChangeGroupBy={(groupBy) => onChangePrefs({ ...prefs, groupBy })}
         density={prefs.density}
         onChangeDensity={(density) => onChangePrefs({ ...prefs, density })}
-        filterOpen={filterOpen}
-        onToggleFilter={() => {
-          setFilterOpen((prev) => {
-            const next = !prev;
-            if (next) requestAnimationFrame(() => filterInputRef.current?.focus());
-            return next;
-          });
-        }}
-        filterQuery={filterQuery}
-        onChangeFilterQuery={setFilterQuery}
-        filterInputRef={filterInputRef}
-        onFilterKeyDown={keyboard.onFilterKeyDown}
+        onResetScope={() => setScope({ kind: 'all' })}
+        filtered={Boolean(filterQuery)}
+        onFullSearch={openFullSearch}
         onNewNote={onNewNote}
-        onSaveQueryShortcut={handleSaveQueryShortcut}
+      />
+      <NavigatorFilterBar
+        filter={filter}
+        open={filterOpen}
+        onOpen={() => {
+          setFilterOpen(true);
+          requestAnimationFrame(() => filterInputRef.current?.focus());
+        }}
+        onChange={setFilter}
+        inputRef={filterInputRef}
+        onKeyDown={keyboard.onFilterKeyDown}
+        items={allItems}
+        tagTree={tagTree}
+        tagCounts={tagCounts}
+        scope={scope}
+        todayIso={todayIso}
+        includeSubfolders={prefs.includeSubfolders}
+        recentFiles={recentFiles}
+        onSave={handleSaveQueryShortcut}
+        saved={prefs.shortcuts.some((s) => s.kind === 'query' && s.query === filterQuery)}
       />
 
       <ListPane
@@ -658,13 +537,15 @@ export const NotebookNavigator = memo(function NotebookNavigator({
         canMove={Boolean(onMoveNote)}
         filterQuery={filterQuery}
         onClearFilter={() => setFilterQuery('')}
-        onEscalateFullSearch={search ? (q) => search(scope.kind === 'folder' ? scope.path : undefined, q) : undefined}
+        onEscalateFullSearch={openFullSearch}
         onToggleGroup={handleToggleGroup}
         onOpenPeriodicDay={onOpenPeriodicDay}
         onOpenNote={onOpenNote}
         onNoteMenu={onNoteMenu}
         onDragStart={drag.start}
-        onClickTag={handleClickCardTag}
+        onClickTag={handleToggleFilterTag}
+        selectedTags={selectedTags}
+        onShowTags={showCardTags}
         onFocusCard={keyboard.setFocusedPath}
         listScrollRef={listScrollRef}
         intentQueue={intentQueueRef.current}
@@ -688,7 +569,10 @@ export const NotebookNavigator = memo(function NotebookNavigator({
       activePane={activePane}
       onSelectScope={handleSelectScope}
       onOpenNote={onOpenNote}
-      onAppendTagFilter={handleAppendTagFilter}
+      selectedTags={selectedTags}
+      activeQuery={filterQuery}
+      tagCounts={tagCounts}
+      onBackToList={effectiveMode === 'single' ? () => { setSinglePaneView('list'); setActivePane('list'); } : undefined}
       onToggleFolder={handleToggleFolder}
       onToggleTag={handleToggleTag}
       onToggleSection={handleToggleSection}
@@ -696,25 +580,6 @@ export const NotebookNavigator = memo(function NotebookNavigator({
       onFolderMenu={(path, x, y, trigger) => { setFeedback(undefined); setFolderMenu({ path, x, y, trigger }); }}
       onTagMenu={(tag, x, y, trigger) => { setFeedback(undefined); setTagMenu({ tag, x, y, trigger }); }}
       drag={drag}
-      calendar={calendar}
-      calendarMonthLabel={calendarMonthLabel}
-      calendarOpen={prefs.calendarDockedOpen}
-      onToggleCalendar={() => onChangePrefs({ ...prefs, calendarDockedOpen: !prefs.calendarDockedOpen })}
-      showSplitResizer={effectiveMode === 'dual'}
-      onStartSplitResize={startSplitResize}
-      onResetSplitResize={() => onChangePrefs({ ...prefs, navPaneWidth: LEFT_WIDTH_LIMITS.navPane.default })}
-      onNudgeSplitResize={(delta) =>
-        onChangePrefs({
-          ...prefs,
-          navPaneWidth: clampWidth(
-            prefs.navPaneWidth + delta,
-            LEFT_WIDTH_LIMITS.navPane.min,
-            LEFT_WIDTH_LIMITS.navPane.max,
-            LEFT_WIDTH_LIMITS.navPane.default,
-          ),
-        })
-      }
-      isSplitting={splitting}
       navScrollRef={navScrollRef}
       navFocusRequest={keyboard.navFocusRequest}
       onKeyDown={keyboard.onNavKeyDown}
@@ -725,155 +590,72 @@ export const NotebookNavigator = memo(function NotebookNavigator({
     />
   );
 
+  const showTree = effectiveMode === 'dual' || (!searchPanel && singlePaneView === 'nav');
   return (
-    <nav
-      className={`sidebar is-navigator is-${effectiveMode}`}
-      aria-label="Notes"
-      data-testid="notebook-navigator"
-      data-navigator-mode={effectiveMode}
-      onDragEnd={drag.cancel}
-    >
-      <div className="nav-shell">
-        <div className="nav-chrome">
-          <div className="sidebar-head">
-            <button
-              type="button"
-              className="vault-name"
-              aria-current={currentView === 'home' ? 'page' : undefined}
-              {...openClicks(onHome)}
-              data-testid="sidebar-vault"
-            >
-              <img className="app-mark" src="/brand/epizen.png" alt="" />
-              {vaultName}
-            </button>
-            <ModeSwitcher mode={prefs.mode} effectiveMode={effectiveMode} onChange={onChangeMode} />
-            {onCommands && (
-              <button type="button" className="icon-button" title="Commands (⇧⌘P)" aria-label="Commands" onClick={onCommands}>
-                ⌘
-              </button>
-            )}
-          </div>
-          <PluginShortcuts destinations={visibleDestinations} current={currentView} />
-          {onTriage && (
-            <button
-              type="button"
-              className="sidebar-triage-entry"
-              aria-current={currentView === 'triage' ? 'page' : undefined}
-              {...openClicks(onTriage)}
-              data-testid="open-triage-inbox"
-            >
-              <span className="sidebar-triage-label">Triage Inbox</span>
-              {(triageCount ?? 0) > 0 && (
-                <span className="sidebar-triage-badge" data-testid="sidebar-triage-count">{triageCount}</span>
-              )}
-            </button>
-          )}
-          {timer}
+    <>
+      {showTree && navPaneElement}
+      {(effectiveMode === 'dual' || !showTree) && (
+        <div className="nav-list-pane" onDragEnd={drag.cancel}>
           {feedback && (
             <p className="tree-action-error" role={feedback.failed ? 'alert' : 'status'}>
               {feedback.text}
             </p>
           )}
+          {listPaneContent}
         </div>
-
-        <div className={`nav-body is-${effectiveMode}`} style={navPaneStyle}>
-          {effectiveMode === 'dual' ? (
-            <>
-              {navPaneElement}
-              <div className="nav-list-pane">{listPaneContent}</div>
-            </>
-          ) : searchPanel ? (
-            <div className="nav-list-pane">{listPaneContent}</div>
-          ) : singlePaneView === 'nav' ? (
-            navPaneElement
-          ) : (
-            <div className="nav-list-pane">{listPaneContent}</div>
-          )}
-        </div>
-
-        {folderMenu && (
-          <FileMenu
-            label={folderMenu.path.split('/').at(-1)!}
-            x={folderMenu.x}
-            y={folderMenu.y}
-            onClose={() => setFolderMenu(undefined)}
-            returnFocus={folderMenu.trigger}
-            testId="folder-menu"
-            groups={folderMenuGroups(folderMenu)}
-          />
-        )}
-
-        {tagMenu && (
-          <FileMenu
-            label={`#${tagMenu.tag}`}
-            x={tagMenu.x}
-            y={tagMenu.y}
-            onClose={() => setTagMenu(undefined)}
-            returnFocus={tagMenu.trigger}
-            testId="nav-tag-menu"
-            groups={[[
-              { label: `Filter by #${tagMenu.tag}`, run: () => handleAppendTagFilter(tagMenu.tag) },
-              {
-                label: prefs.shortcuts.some((s) => s.kind === 'tag' && s.tag.toLowerCase() === tagMenu.tag.toLowerCase())
-                  ? 'Remove from Shortcuts'
-                  : 'Add to Shortcuts',
-                run: () => {
-                  const exists = prefs.shortcuts.some((s) => s.kind === 'tag' && s.tag.toLowerCase() === tagMenu.tag.toLowerCase());
-                  onChangePrefs(
-                    exists
-                      ? removeNavigatorShortcut(prefs, { kind: 'tag', tag: tagMenu.tag })
-                      : addNavigatorShortcut(prefs, { kind: 'tag', tag: tagMenu.tag }),
-                  );
-                },
-              },
-            ]]}
-          />
-        )}
-
-        <div className="sidebar-foot">
-          <div className="sidebar-utilities">
-            <button
-              type="button"
-              className="sidebar-action"
-              aria-current={currentView === 'settings' ? 'page' : undefined}
-              {...openClicks(onSettings)}
-              data-testid="open-settings"
-            >
-              <PreferenceIcon name="settings" />Settings
-            </button>
-            <button
-              type="button"
-              className="sidebar-action"
-              onClick={onOpenFolder}
-              title="Open or manage vaults"
-              aria-label="Open vaults"
-              data-testid="open-folder"
-            >
-              <PreferenceIcon name="files" />Open vault…
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {onResizeSidebar && (
-        <div
-          className={`sidebar-resizer ${resizingOuter ? 'is-dragging' : ''}`}
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize sidebar"
-          tabIndex={0}
-          data-testid="sidebar-resizer"
-          onPointerDown={(event) => {
-            event.preventDefault();
-            startOuterResize(event.clientX);
-          }}
-          onDoubleClick={() => onResetSidebarWidth?.()}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowLeft') { event.preventDefault(); onNudgeSidebarWidth?.(-16); }
-            else if (event.key === 'ArrowRight') { event.preventDefault(); onNudgeSidebarWidth?.(16); }
-          }}
+      )}
+      {folderMenu && (
+        <FileMenu
+          label={folderMenu.path.split('/').at(-1)!}
+          x={folderMenu.x}
+          y={folderMenu.y}
+          onClose={() => setFolderMenu(undefined)}
+          returnFocus={folderMenu.trigger}
+          testId="folder-menu"
+          groups={folderMenuGroups(folderMenu)}
         />
       )}
-    </nav>
+
+      {cardTags && (
+        <FileMenu
+          label="Note tags"
+          x={cardTags.x}
+          y={cardTags.y}
+          onClose={() => setCardTags(undefined)}
+          returnFocus={cardTags.trigger}
+          testId="nav-card-tags"
+          groups={[cardTags.tags.map((tag) => ({
+            label: (selectedTags.has(tag.toLowerCase()) ? 'Remove #' : '#') + tag,
+            run: () => handleToggleFilterTag(tag),
+          }))]}
+        />
+      )}
+      {tagMenu && (
+        <FileMenu
+          label={`#${tagMenu.tag}`}
+          x={tagMenu.x}
+          y={tagMenu.y}
+          onClose={() => setTagMenu(undefined)}
+          returnFocus={tagMenu.trigger}
+          testId="nav-tag-menu"
+          groups={[[
+            { label: (selectedTags.has(tagMenu.tag.toLowerCase()) ? 'Remove #' : 'Filter by #') + tagMenu.tag, run: () => handleToggleFilterTag(tagMenu.tag) },
+            {
+              label: prefs.shortcuts.some((s) => s.kind === 'tag' && s.tag.toLowerCase() === tagMenu.tag.toLowerCase())
+                ? 'Remove from Shortcuts'
+                : 'Add to Shortcuts',
+              run: () => {
+                const exists = prefs.shortcuts.some((s) => s.kind === 'tag' && s.tag.toLowerCase() === tagMenu.tag.toLowerCase());
+                onChangePrefs(
+                  exists
+                    ? removeNavigatorShortcut(prefs, { kind: 'tag', tag: tagMenu.tag })
+                    : addNavigatorShortcut(prefs, { kind: 'tag', tag: tagMenu.tag }),
+                );
+              },
+            },
+          ]]}
+        />
+      )}
+    </>
   );
 });

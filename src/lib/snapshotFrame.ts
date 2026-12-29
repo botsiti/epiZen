@@ -65,7 +65,7 @@ function readOptStr(view: DataView, bytes: Uint8Array, ref: { offset: number }):
 }
 
 /**
- * Decodes Rust `EZN1` (v1 or v2) binary nav-index bytes directly via `DataView` into a
+ * Decodes Rust `EZN1` (v1 to v3) binary nav-index bytes directly via `DataView` into a
  * `Map<string, NoteNavMeta>`, avoiding JSON serialization/parse of thousands of entries.
  */
 export function decodeNavIndexBinary(bytes: Uint8Array): Map<string, NoteNavMeta> {
@@ -82,7 +82,7 @@ export function decodeNavIndexBinary(bytes: Uint8Array): Map<string, NoteNavMeta
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const ref = { offset: 4 };
   const version = readU32(view, bytes, ref);
-  if (version !== 1 && version !== 2) {
+  if (version !== 1 && version !== 2 && version !== 3) {
     throw new Error(`Unsupported EZN1 nav index version: ${version}`);
   }
   const count = readU32(view, bytes, ref);
@@ -141,7 +141,7 @@ export function decodeNavIndexBinary(bytes: Uint8Array): Map<string, NoteNavMeta
   return map;
 }
 
-/** Encodes `NoteNavMeta` entries into EZN1 v2 binary format (for round-trip tests and benches). */
+/** Encodes `NoteNavMeta` entries into EZN1 v3 binary format (for round-trip tests and benches). */
 export function encodeNavIndexBinary(entries: readonly NoteNavMeta[]): Uint8Array {
   const chunks: Uint8Array[] = [];
   let totalLen = 12;
@@ -218,7 +218,7 @@ export function encodeNavIndexBinary(entries: readonly NoteNavMeta[]): Uint8Arra
   out[1] = EZN_1;
   out[2] = EZN_2;
   out[3] = EZN_3;
-  view.setUint32(4, 2, true);
+  view.setUint32(4, 3, true);
   view.setUint32(8, entries.length, true);
   let offset = 12;
   for (const chunk of chunks) {

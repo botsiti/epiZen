@@ -313,3 +313,24 @@ describe('relationships hardening (BOM, inline comments, empty frontmatter, O(Δ
     expect(second.outgoing.get('Notes/Test.md')).toBe(firstEdgesRef);
   });
 });
+
+it('preserves previous snapshots when a batch removes, redirects and adds many links to the same target', () => {
+  const files = [note('Hub.md'), note('New.md'), ...Array.from({ length: 250 }, (_, i) => note('Source ' + i + '.md'))];
+  const texts = new Map(files.slice(2).map(({ path }) => [path, '---\nproject: "[[Hub]]"\n---\n']));
+  const read = createRelationshipIndex();
+  const empty = read(new Map(), files);
+  const initial = read(texts, files);
+  expect(empty.incoming.size).toBe(0);
+  expect(initial.incoming.get('Hub.md')).toHaveLength(250);
+  const next = new Map(texts);
+  for (let i = 0; i < 50; i++) next.delete('Source ' + i + '.md');
+  for (let i = 50; i < 200; i++) next.set('Source ' + i + '.md', '---\nproject: "[[New]]"\n---\n');
+  next.set('Source 207.md', '---\nproject: "[[Hub]]"\nrelated_to: "[[Hub]]"\n---\n');
+  const changed = read(next, files);
+  expect(initial.incoming.get('Hub.md')).toHaveLength(250);
+  expect(changed.incoming.get('Hub.md')).toHaveLength(51);
+  expect(changed.incoming.get('New.md')).toHaveLength(150);
+  expect(changed.incoming.get('Hub.md')?.filter((edge) => edge.sourcePath === 'Source 207.md').map((edge) => edge.field))
+    .toEqual(['project', 'related_to']);
+  expect(read(new Map(), files).incoming.size).toBe(0);
+});

@@ -37,14 +37,9 @@ export function DailyEssayCard({
   onRequestStudyNote,
 }: DailyEssayCardProps): JSX.Element | null {
   const folder = cleanLanguageFolder(settings.folders.english) || 'English';
-  const scan = useMemo(
-    () => scanLanguageVault(folder, filePaths, texts),
-    [folder, filePaths, texts],
-  );
-
   const todaysLessons = useMemo(
-    () => scan.lessons.filter((lesson) => lesson.date === date),
-    [scan.lessons, date],
+    () => settings.languages.english ? scanLanguageVault(folder, filePaths, texts, { day: date }).lessons : [],
+    [folder, filePaths, texts, date, settings.languages.english],
   );
 
   const proseLessons = useMemo(

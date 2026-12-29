@@ -752,3 +752,35 @@ it('opens Calendar Settings when denied, auto-imports on window focus, and persi
   await waitFor(() => expect(settings.calendarPermissionDismissed).toBe(false));
   expect(screen.queryByTestId('calendar-import-banner')).not.toBeInTheDocument();
 });
+
+it('carries tags and a keyword beyond the Navigator preview into full text and returns to the filter', async () => {
+  const keyword = 'woodwind';
+  const farDown = 'Introductory paragraph. '.repeat(30) + '\nA ' + keyword + ' appears here.';
+  const tags = '<span style="background: #ADCCFFA6">Tags:</span> #music #instruments';
+  const { notes, user } = workspace([
+    ['Notes/Reed.md', tags + '\n' + farDown],
+    ['Notes/One tag.md', '#music\n' + farDown],
+    ['Notes/No keyword.md', tags + '\nA short article.'],
+  ], false, undefined, undefined, false, false);
+  const initial = new Map(notes);
+  await screen.findByTestId('markdown-home');
+  command('7');
+  await user.click(await screen.findByTestId('sidebar-mode-single'));
+  await user.click(await screen.findByTestId('nav-toggle-filter'));
+  fireEvent.change(screen.getByTestId('nav-filter-input'), { target: { value: '#music #instruments ' + keyword } });
+  await user.click(screen.getByRole('button', { name: 'Search vault' }));
+  const search = await screen.findByRole('searchbox', { name: 'Search in all files' });
+  expect(search).toHaveValue('tag:#music tag:#instruments ' + keyword);
+  expect(await screen.findByRole('button', { name: 'Notes/Reed.md' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Notes/One tag.md' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Notes/No keyword.md' })).toBeNull();
+  expect(document.querySelector('.vault-search-scroll')).not.toHaveTextContent('background:');
+  await user.click(screen.getByRole('button', { name: 'Search options' }));
+  const contents = screen.getByRole('checkbox', { name: 'Include file contents' });
+  expect(contents).toBeChecked();
+  await user.click(contents);
+  expect(screen.queryByRole('button', { name: 'Notes/Reed.md' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Show files' }));
+  expect(screen.getByTestId('nav-filter-input')).toHaveValue('#music #instruments ' + keyword);
+  expect(notes).toEqual(initial);
+});

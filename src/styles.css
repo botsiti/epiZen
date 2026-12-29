@@ -696,14 +696,6 @@ code {
   min-width: 0;
   overflow: auto;
 }
-@container sidebar (max-width: 210px) {
-  .sidebar-explorer .explorer-tools { padding-inline: 2px; gap: 2px; }
-  .sidebar-explorer .calendar-head { padding-left: 0; gap: 0; }
-  .sidebar-explorer .calendar-head .icon-button { width: 22px; }
-  .sidebar-explorer .calendar-month { padding-inline: 4px; font-size: 12px; }
-  .sidebar-explorer .calendar-cell { padding-inline: 0; }
-}
-
 .sidebar-head {
   display: flex;
   align-items: center;

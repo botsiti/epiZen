@@ -25,7 +25,7 @@ import {
 } from '../../lib/library';
 import { parseIsoTimestamp } from '../../lib/dailyActivity';
 import { systemCalendarZone } from '../../lib/calendarZone';
-import { linkResolver } from '../../lib/links';
+import { sharedLinkResolver } from '../../lib/links';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { order } from '../periodic/effects';
 import { useVaultImage } from '../useVaultImage';
@@ -100,7 +100,7 @@ const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.par
  */
 export function MediaPage(props: Props) {
   const { spec, path, vaultRoot, text, files, headings, texts, scrollToHeading, onHeadingSettled, onOpenConnections, onExternalNoteUpdated, onOpenLink, onSetProperty, onSetMetadata, onRenameInline, onLogActivity, onRemoveActivity, onSaveThoughts, onUnsavedThoughts, linkTargets, onEdit, onOpenSynthesis, synthesisActive, onOpenLibrary, warning, onCoverSaved, onSaveLists } = props;
-  const resolve = useMemo(() => linkResolver(files), [files]);
+  const resolve = useMemo(() => sharedLinkResolver(files), [files]);
   const { properties, body } = useMemo(() => parseNote(text), [text]);
   const entry = useMemo(() => readEntry(path, text, resolve), [path, text, resolve]);
   const cover = useMemo(() => coverEmbed(body, path, resolve), [body, path, resolve]);

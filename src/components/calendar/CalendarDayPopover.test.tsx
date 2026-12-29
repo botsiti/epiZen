@@ -32,6 +32,26 @@ function makeAnchor(dateIso: string) {
 }
 
 describe('CalendarDayPopover', () => {
+  it('fits a date preview beside a wide sidebar before resorting to the other side', () => {
+    const file = note('Example.md', Date.UTC(2026, 11, 27, 11));
+    const data = createDayCreationsIndex()({
+      files: [file], texts: new Map([[file.path, 'Example']]), timeZone: 'UTC',
+    }).hydrateDayCreations('2026-12-27');
+    // 311px remains between the month and the edge of the app.
+    const right = window.innerWidth - 311;
+    const anchor = {
+      dateIso: '2026-12-27',
+      anchorRect: new DOMRect(right - 36, 200, 30, 30),
+      containerRect: new DOMRect(10, 70, right - 10, 260),
+    };
+    render(<CalendarDayPopover anchor={anchor} placement="right" hydrated={data}
+      onMouseEnter={vi.fn()} onMouseLeave={vi.fn()} onClose={vi.fn()} />);
+    const card = screen.getByTestId('calendar-day-popover');
+    const left = parseFloat(card.style.left);
+    expect(left).toBeGreaterThan(right);
+    expect(left + parseFloat(card.style.width)).toBeLessThan(window.innerWidth);
+  });
+
   it('renders serif date, tabular count, up to 6 aligned rows with data-wikilink, and expand/footer actions', () => {
     const files: VaultFile[] = [
       note('2026-06-17.md', Date.UTC(2026, 5, 17, 7, 0)),

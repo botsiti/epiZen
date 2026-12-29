@@ -71,6 +71,7 @@ export interface PracticeStudioProps {
   onRecoverConflict: () => Promise<void>;
   onDismissConflict: () => void;
   onNewExercise?: () => void;
+  onPracticeCorrections?: (trigger: HTMLElement) => void;
   onOpenNote: (path: string) => void;
   onOpenSettings?: (section?: string) => void;
   onOpenStudyNoteSheet: (issue: FeedbackIssue) => void;
@@ -97,6 +98,7 @@ export function PracticeStudio({
   onRecoverConflict,
   onDismissConflict,
   onNewExercise,
+  onPracticeCorrections,
   onOpenNote,
   onOpenSettings,
   onOpenStudyNoteSheet,
@@ -162,6 +164,7 @@ export function PracticeStudio({
   const hasFeedback = Boolean(lesson.feedback);
   const showingReviewed = isProseMode && hasFeedback && !isRedrafting;
   const wordCount = countWords(lesson.response);
+  const hasAttempt = isProseMode ? wordCount > 0 : lesson.drills.some((item) => item.answer.trim());
   const targetRange = wordRangeForBand(lesson.cefrTarget);
   const speakGoalSec = speakingTargetSeconds(lesson.cefrTarget);
   const metTargetsCount = lesson.pushedOutputTargets.filter((t) => t.met).length;
@@ -219,8 +222,7 @@ export function PracticeStudio({
         <header className="lang-studio-head">
           <div className="lang-studio-title-wrap">
             <p className="kicker">
-              {PRACTICE_MODE_LABELS[lesson.mode]}
-              {hasFeedback ? ' · Checked' : ''}
+              {hasFeedback ? 'Review' : isDrillMode ? 'Practice set' : 'Draft'}
               {existsOnDisk ? (
                 <>
                   {' · '}
@@ -280,6 +282,12 @@ export function PracticeStudio({
               >
                 Edit / Redraft
               </button>
+              {onPracticeCorrections && (
+                <button type="button" className="nav-chip" disabled={isBusy}
+                  onClick={(event) => onPracticeCorrections(event.currentTarget)} data-testid="practice-corrections">
+                  Practice corrections
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -610,7 +618,7 @@ export function PracticeStudio({
                   onAppendToStudyNote={onAppendToStudyNote}
                 />
                 <p className="lang-marked-hint faint">
-                  Click any red mark to see the plain-English fix and turn it into a study note.
+                  Choose a marked phrase to see the explanation.
                 </p>
               </>
             ) : (
@@ -626,7 +634,7 @@ export function PracticeStudio({
                       wordCount: countWords(event.target.value),
                     })
                   }
-                  placeholder="Start writing in your own words. When done, hit Finish & Check for red/green feedback…"
+                  placeholder="Write your response…"
                   aria-label="Essay response"
                   data-testid="writing-prose-input"
                 />
@@ -700,7 +708,7 @@ export function PracticeStudio({
                   <button
                     type="button"
                     className="nav-chip"
-                    disabled={isBusy}
+                    disabled={isBusy || !hasAttempt}
                     onClick={() => {
                       void onFinishAndCheck(false);
                     }}
@@ -712,7 +720,7 @@ export function PracticeStudio({
                 <button
                   type="button"
                   className="primary-button"
-                  disabled={isBusy}
+                  disabled={isBusy || !hasAttempt}
                   onClick={() => {
                     void onFinishAndCheck(true);
                   }}

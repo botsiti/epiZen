@@ -165,6 +165,23 @@ describe('dayCreations index — provenance hierarchy & timestamps', () => {
 });
 
 describe('dayCreations index — bulk-clone burst collapse', () => {
+  it('detects an import split across midnight at the exact threshold and keeps the original zone when hydrating later', () => {
+    const start = Date.UTC(2026, 11, 31, 23, 59, 48);
+    const files = Array.from({ length: 25 }, (_, i) => noteFile('Notes/Item ' + i + '.md', start + i * 1000));
+    const texts = new Map(files.map((file) => [file.path, 'Imported.']));
+    const read = createDayCreationsIndex();
+    const before = read({ files: files.slice(0, 24), texts, timeZone: 'UTC' });
+    expect(before.getSummary('2026-12-31')?.notes).toBe(12);
+    const atLimit = read({ files, texts, timeZone: 'UTC' });
+    expect(atLimit.getSummary('2026-12-31')?.bulkImportedNotes).toBe(12);
+    expect(atLimit.getSummary('2027-01-01')?.bulkImportedNotes).toBe(13);
+    const previousDay = atLimit.hydrateDayCreations('2026-12-31');
+    read({ files, texts, timeZone: 'Asia/Tokyo' });
+    expect(previousDay.bulkImportedNotes[0]).toMatchObject({
+      path: 'Notes/Item 0.md', clock: '23:59', isoTimestamp: '2026-12-31T23:59:48.000Z',
+    });
+  });
+
   it('auto-collapses 50-file git-clone file-birth burst within 120s while preserving frontmattered and later-edited notes', () => {
     // Straddle a 2-minute epoch boundary (12:01:55Z to 12:02:19Z) to verify sliding-window accuracy.
     const burstStart = Date.parse('2026-06-17T12:01:55Z');
@@ -463,4 +480,29 @@ A thoughtful architectural sketch exploring light and shadow #systems.
     expect(snap.getSummary('2026-03-03')).toBeUndefined();
     expect(snap.getSummary('2026-06-17')).toMatchObject({ notes: 1, total: 1 });
   });
+});
+
+it('reads visible markup as prose, keeps real hex-like tags and drops highlight color attributes', () => {
+  const path = 'Design.md';
+  const text = '<span style="background: #ADCCFFA6">Draft</span> #design <mark style="color: #abcdef">#cafe</mark>';
+  const index = createDayCreationsIndex()({
+    files: [noteFile(path, Date.UTC(2026, 11, 31, 12))], texts: new Map([[path, text]]), timeZone: 'UTC',
+  });
+  const result = index.hydrateDayCreations('2026-12-31');
+  expect(result.notes[0]).toMatchObject({ excerpt: 'Draft #design #cafe', tags: ['design', 'cafe'], wordCount: 3 });
+  expect(result.activityItems[0]?.excerpt).toBe('Draft #design #cafe');
+});
+
+it('preserves original text when collapsed synced rows are read after a later edit', () => {
+  const start = Date.UTC(2026, 11, 31, 10);
+  const files = Array.from({ length: 30 }, (_, i) => noteFile('Note ' + i + '.md', start + i));
+  const texts = new Map(files.map(({ path }) => [path, 'Original #alpha']));
+  const read = createDayCreationsIndex();
+  const before = read({ files, texts, timeZone: 'UTC' }).hydrateDayCreations('2026-12-31');
+  expect(before.summary.bulkImportedNotes).toBe(30);
+  const edited = upsertTextMap(texts, 'Note 0.md', 'Changed #beta');
+  const after = read({ files, texts: edited, timeZone: 'UTC' }).hydrateDayCreations('2026-12-31');
+  expect(before.bulkImportedNotes[0]).toMatchObject({ excerpt: 'Original #alpha', tags: ['alpha'], wordCount: 2 });
+  expect(after.bulkImportedNotes[0]).toMatchObject({ excerpt: 'Changed #beta', tags: ['beta'], wordCount: 2 });
+  expect(after.bulkImportedNotes).toBe(after.bulkImportedNotes);
 });

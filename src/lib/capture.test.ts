@@ -177,3 +177,11 @@ describe('multi-file attachment captures', () => {
     expect(parsed.items[0]!.caption).toBe('Field recordings and sketch');
   });
 });
+
+it('suggests highlighted words that are tags without suggesting their CSS colors', () => {
+  const texts = new Map([
+    ['Notes/A.md', '<span style="background: #ADCCFFA6">Tags:</span> #music'],
+    ['Notes/B.md', '<mark style="color: #abcdef">#cafe</mark> #music `#code`'],
+  ]);
+  expect(collectVaultTags(texts)).toEqual(['music', 'cafe']);
+});

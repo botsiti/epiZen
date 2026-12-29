@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { VaultFile } from './api';
-import { findWikilinks, markdownLinkTarget, noteTitle, resolveLink, linkResolver } from './links';
+import { findWikilinks, markdownLinkTarget, noteTitle, resolveLink, linkResolver, sharedLinkResolver } from './links';
 
 const note = (path: string): VaultFile => ({ path, kind: 'note' });
 const image = (path: string): VaultFile => ({ path, kind: 'image' });
@@ -108,4 +108,15 @@ describe('general attachment resolution outside KNOWN_EXTENSION', () => {
     expect(markdownLinkTarget('Why?.md', 'Index.md')).toBe('/Why?.md');
     expect(markdownLinkTarget('Guide.md#Heading', 'Index.md')).toBe('/Guide.md');
   });
+});
+
+it('shares resolution within an immutable listing and releases stale names on refresh or vault change', () => {
+  const initial = [note('Project/Source.md'), note('Archive/Plan.md')];
+  const shared = sharedLinkResolver(initial);
+  expect(sharedLinkResolver(initial)).toBe(shared);
+  expect(shared('Plan', 'Project/Source.md')).toBe(initial[1]);
+  const refreshed = [...initial, note('Project/Plan.md')];
+  expect(sharedLinkResolver(refreshed)('Plan', 'Project/Source.md')).toBe(refreshed[2]);
+  expect(sharedLinkResolver([note('Project/Source.md')])('Plan', 'Project/Source.md')).toBeUndefined();
+  expect(shared('Plan', 'Project/Source.md')).toBe(initial[1]);
 });

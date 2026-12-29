@@ -2,6 +2,7 @@ import type { VaultFile } from '../api';
 import { addDays, formatDate, parseDate } from '../dates';
 import { textIdentity } from '../text';
 import {
+  findIssueQuoteRange,
   findMatchingStudyNote,
   formatWikilink,
   languagePaths,
@@ -120,28 +121,34 @@ export function scanLanguageVault(
   folder: string,
   paths: readonly (string | VaultFile | { path: string; kind?: string })[],
   texts: ReadonlyMap<string, string>,
+  scope?: 'study-notes' | { day: string },
 ): LanguageVaultScan {
   const root = cleanLanguageFolder(folder) || 'English';
   const layout = languagePaths(root);
-  const rootLower = `${root.toLowerCase()}/`;
   const lessonsPrefix = `${layout.lessonsDir.toLowerCase()}/`;
   const studyNotesPrefix = `${layout.studyNotesDir.toLowerCase()}/`;
   const assessmentsPrefix = `${layout.assessmentsDir.toLowerCase()}/`;
   const profileLower = layout.profile.toLowerCase();
 
-  const allPaths: string[] = [];
+  // Classify each path once. Overview and lesson pages do not need the learner's
+  // full history. Scope the expensive Markdown parsers to the visible surface.
+  const lessonPaths: string[] = [];
+  const studyPaths: string[] = [];
+  const assessmentPaths: string[] = [];
+  let profilePath: string | undefined;
   for (const item of paths) {
-    if (typeof item === 'string') {
-      if (/\.md$/i.test(item)) allPaths.push(item);
-    } else if ((!item.kind || item.kind === 'note') && /\.md$/i.test(item.path)) {
-      allPaths.push(item.path);
-    }
+    if (typeof item !== 'string' && item.kind && item.kind !== 'note') continue;
+    const path = typeof item === 'string' ? item : item.path;
+    const lower = path.toLowerCase();
+    if (!lower.endsWith('.md')) continue;
+    if (lower.startsWith(studyNotesPrefix)) studyPaths.push(path);
+    else if (scope !== 'study-notes' && lower.startsWith(lessonsPrefix)) lessonPaths.push(path);
+    else if (!scope && lower === profileLower) profilePath ??= path;
+    else if (!scope && lower.startsWith(assessmentsPrefix)) assessmentPaths.push(path);
   }
 
-  // 1. Parse Study Notes first so lessons, assessments, and profile links validate against live notes.
   const studyNotes: StudyNoteSummary[] = [];
-  for (const path of allPaths) {
-    if (!path.toLowerCase().startsWith(studyNotesPrefix)) continue;
+  for (const path of studyPaths) {
     const text = texts.get(path);
     if (text === undefined) continue;
     const parsed = parseStudyNote(text, path);
@@ -151,7 +158,6 @@ export function scanLanguageVault(
 
   // 2. Parse Profile.md.
   let profile: LanguageProfile | undefined;
-  const profilePath = allPaths.find((p) => p.toLowerCase() === profileLower);
   if (profilePath) {
     const text = texts.get(profilePath);
     if (text !== undefined) {
@@ -167,13 +173,10 @@ export function scanLanguageVault(
 
   // 3. Parse Lessons/*.md.
   const lessons: LanguageLesson[] = [];
-  for (const path of allPaths) {
-    const lower = path.toLowerCase();
-    if (!lower.startsWith(lessonsPrefix) && !lower.startsWith(rootLower)) continue;
-    if (!lower.startsWith(lessonsPrefix)) continue;
+  for (const path of lessonPaths) {
     const text = texts.get(path);
     if (text === undefined) continue;
-    const parsed = parseLesson(text, path);
+    const parsed = parseLesson(text, path, typeof scope === 'object' ? scope.day : undefined);
     if (parsed) {
       const resolvedFeedback = parsed.feedback
         ? {
@@ -191,8 +194,7 @@ export function scanLanguageVault(
 
   // 4. Parse Assessments/*.md.
   const assessments: LanguageAssessmentSummary[] = [];
-  for (const path of allPaths) {
-    if (!path.toLowerCase().startsWith(assessmentsPrefix)) continue;
+  for (const path of assessmentPaths) {
     const text = texts.get(path);
     if (text === undefined) continue;
     const parsed = parseAssessment(text, path);
@@ -268,21 +270,14 @@ function pickUnderRepresentedStrand(counts: FourStrandsCounts, hasDueItems: bool
   return bestStrand;
 }
 
-function estimateLessonMinutes(lesson: LanguageLesson): number {
-  if (lesson.durationSeconds !== undefined && lesson.durationSeconds > 0) {
-    return Math.max(2, Math.round(lesson.durationSeconds / 60));
-  }
-  if (lesson.mode === 'grammar' || lesson.mode === 'vocabulary') {
-    return Math.max(5, lesson.drills.length * 2);
-  }
-  return Math.max(6, Math.round(Math.max(60, lesson.wordCount) / 14));
-}
-
 const DEFAULT_WRITING_TOPICS: Readonly<Record<CefrBand, readonly string[]>> = {
   A1: ['My Morning Routine', 'A Favorite Place in My City', 'Weekend Plans with Friends'],
   A2: ['Learning a New Skill', 'Working or Studying from Home', 'A Memorable Short Trip'],
   B1: ['Digital Focus vs Distraction', 'Remote Collaboration Habits', 'How Books and Media Shape Taste'],
-  B2: ['Deep Work in an Always-On Culture', 'Automation and Creative Craft', 'Designing Sustainable Cities'],
+  B2: [
+    'Deep Work in an Always-On Culture', 'Automation and Creative Craft', 'Designing Sustainable Cities',
+    'A Product Launch That Missed Its Deadline', 'Why a Trial Project Is Worth Funding', 'When to Replace a Tool',
+  ],
   C1: ['Human Judgment in the Age of AI', 'Institutional Trust and Open Science', 'The Economics of Attention'],
   C2: ['Epistemic Humility in Complex Systems', 'Aesthetic Taste vs Algorithmic Optimization', 'Regulatory Trade-offs in Frontier Tech'],
 };
@@ -291,7 +286,10 @@ const DEFAULT_SPEAKING_TOPICS: Readonly<Record<CefrBand, readonly string[]>> = {
   A1: ['Introducing My Work and Daily Schedule', 'My Favorite Café or Park'],
   A2: ['A Useful Habit I Built Recently', 'How I Organize My Week'],
   B1: ['Balancing Deep Focus and Instant Messaging', 'A Project That Taught Me Something Unexpected'],
-  B2: ['Remote Work Trade-offs for Creative Teams', 'Why Calm Software Matters'],
+  B2: [
+    'Remote Work Trade-offs for Creative Teams', 'Why Calm Software Matters',
+    'What We Would Change About the Last Launch', 'Pitching a Trial to a Skeptical Investor',
+  ],
   C1: ['Defending Nuanced Trade-offs Under Uncertainty', 'How AI Tools Change Professional Standards'],
   C2: ['Rhetorical Framing in High-Stakes Decisions', 'Long-Term Cultural Effects of Synthetic Media'],
 };
@@ -301,8 +299,11 @@ function selectFreshTopic(
   recentLessons: readonly LanguageLesson[],
   fallback: string,
 ): string {
-  const recentSet = new Set(recentLessons.slice(0, 8).map((l) => textIdentity(l.topic)));
-  return candidates.find((topic) => !recentSet.has(textIdentity(topic))) ?? candidates[0] ?? fallback;
+  const history = recentLessons.slice(0, Math.max(12, candidates.length * 2)).map((l) => textIdentity(l.topic));
+  const unseen = candidates.find((topic) => !history.includes(textIdentity(topic)));
+  if (unseen) return unseen;
+  // After exhausting a band, bring back the least recently seen topic.
+  return [...candidates].sort((a, b) => history.indexOf(textIdentity(b)) - history.indexOf(textIdentity(a)))[0] ?? fallback;
 }
 
 function buildPushedTargetsForConcepts(
@@ -379,7 +380,9 @@ export function buildDailyCurriculum(
 
   const underRepresentedStrand = pickUnderRepresentedStrand(strandCounts14d, dueEntries.length > 0);
   const completedToday = lessons.filter((l) => l.date === date && l.status !== 'draft');
-  const minutesCompletedToday = completedToday.reduce((sum, l) => sum + estimateLessonMinutes(l), 0);
+  // A prompt length or an exercise count is not evidence of time spent.
+  const seconds = completedToday.reduce((sum, l) => sum + Math.max(0, l.durationSeconds ?? 0), 0);
+  const minutesCompletedToday = Math.floor(seconds / 60);
 
   const dueGrammar = dueEntries.filter((e) => e.category === 'Grammar');
   const dueLexis = dueEntries.filter((e) => e.category !== 'Grammar');
@@ -1068,12 +1071,23 @@ function selectFiveDrills(
   mode: 'grammar' | 'vocabulary',
   targetBand: CefrBand,
   focusConcepts: readonly string[],
+  lessons: readonly LanguageLesson[],
   customTopic?: string,
 ): DrillItem[] {
   const bank = mode === 'grammar' ? GRAMMAR_DRILL_BANK : VOCABULARY_DRILL_BANK;
   const targetRank = cefrBandRank(targetBand);
   const conceptKeys = focusConcepts.map((c) => textIdentity(c)).filter(Boolean);
   const topicKey = customTopic ? textIdentity(customTopic) : '';
+
+  // A new set should not simply repeat the last five questions. Prefer
+  // recently missed items and vary prompts that were already answered well.
+  const recent = new Map<string, number>();
+  for (const lesson of lessons.filter((l) => l.mode === mode && l.status === 'reviewed').slice(0, 3)) {
+    for (const item of lesson.drills) {
+      const key = textIdentity(item.prompt);
+      if (item.answer.trim() && !recent.has(key)) recent.set(key, item.correct === false ? 4 : -14);
+    }
+  }
 
   const scored = bank.map((seed) => {
     const dist = Math.abs(cefrBandRank(seed.band) - targetRank);
@@ -1084,7 +1098,8 @@ function selectFiveDrills(
       (seedConceptKey.includes(topicKey) ||
         topicKey.includes(seedConceptKey) ||
         textIdentity(seed.instruction).includes(topicKey));
-    const priority = (matchesTopic ? 100 : 0) + (matchesFocus ? 50 : 0) - dist * 10;
+    const priority = (matchesTopic ? 100 : 0) + (matchesFocus ? 50 : 0) - dist * 10 +
+      (recent.get(textIdentity(seed.prompt)) ?? 0);
     return { seed, priority };
   });
 
@@ -1121,9 +1136,9 @@ function buildWritingPromptText(topic: string, band: CefrBand): string {
     return `Write a clear, friendly note about **${topic}**. Describe one concrete example from your daily life and explain why it matters to you. *(Target: ${min}–${max} words · Register: ${register})*`;
   }
   if (rank <= 3) {
-    return `Examine how **${topic}** shapes everyday work, habits, or society over the next few years. Weigh at least one benefit against one trade-off and defend your own view with a concrete example. *(Target: ${min}–${max} words · Register: ${register})*`;
+    return `A colleague disagrees with you about **${topic}**. Write them a short reply. Acknowledge one concern, give a concrete example and propose a next step. *(${min}–${max} words)*`;
   }
-  return `Critically evaluate competing perspectives on **${topic}**. Synthesize structural benefits, second-order risks, and boundary conditions before defending a qualified thesis. *(Target: ${min}–${max} words · Register: ${register})*`;
+  return `Write a briefing on **${topic}** for a decision-maker. Compare two positions fairly, defend a recommendation and name one fact that would change your mind. *(${min}–${max} words)*`;
 }
 
 function buildSpeakingPromptAndPoints(topic: string, band: CefrBand): { prompt: string; talkingPoints: string[] } {
@@ -1244,7 +1259,7 @@ export function buildExerciseDraft(options: BuildExerciseOptions): LanguageLesso
   const dailyNoteLink = options.dailyNoteTitle ? formatWikilink(options.dailyNoteTitle) : undefined;
 
   if (options.mode === 'grammar' || options.mode === 'vocabulary') {
-    const drills = selectFiveDrills(options.mode, skillBand, rawFocusConcepts, options.topic);
+    const drills = selectFiveDrills(options.mode, skillBand, rawFocusConcepts, lessons, options.topic);
     const drillConcepts = [...new Set(drills.map((d) => d.concept))].slice(0, 3).map((c) => {
       const matched = findMatchingStudyNote(c, studyNotes);
       return matched ? formatWikilink(matched.path) : c;
@@ -1402,7 +1417,8 @@ export function gradeLessonDrills(
   const proposalsMap = new Map<string, StudyNoteProposal>();
 
   const gradedDrills: DrillItem[] = lesson.drills.map((drill) => {
-    const answered = drill.answer.trim().length > 0;
+    // Finishing a partial set never turns the unanswered prompts into mistakes.
+    if (!drill.answer.trim()) return { ...drill, correct: undefined, feedback: undefined };
     const isCorrect =
       drill.expectedAnswers.length > 0
         ? isDrillAnswerCorrect(drill.answer, drill.expectedAnswers) ||
@@ -1411,7 +1427,7 @@ export function gradeLessonDrills(
               drill.blankSentence!.replace('___', drill.answer.trim()),
               drill.expectedAnswers,
             ))
-        : answered && countWords(drill.answer) >= 1;
+        : countWords(drill.answer) >= 1;
 
     if (isCorrect) {
       correctCount += 1;
@@ -1472,14 +1488,14 @@ export function gradeLessonDrills(
     });
   }
 
-  const total = Math.max(1, gradedDrills.length);
-  const accuracy = Math.round((correctCount / total) * 100);
-  const score = Math.round(Math.min(98, Math.max(20, accuracy * 0.85 + 12)));
+  const total = gradedDrills.filter((item) => item.correct !== undefined).length;
+  const accuracy = total ? Math.round((correctCount / total) * 100) : 0;
+  const score = accuracy;
   const resolvedIssues = resolveIssueRanges('', rawIssues, studyNotes);
 
   const feedback: LessonFeedback = {
     evaluationLabel: lesson.cefrTarget,
-    cefrEstimate: score >= 80 ? lesson.cefrTarget : shiftCefrBand(lesson.cefrTarget, -1),
+    cefrEstimate: lesson.cefrTarget,
     score,
     rubric: {
       range: Math.min(96, Math.max(30, score)),
@@ -1487,7 +1503,7 @@ export function gradeLessonDrills(
       coherence: Math.min(96, Math.max(40, score)),
       register: Math.min(96, Math.max(35, score)),
     },
-    summary: `Completed ${correctCount} of ${total} contextualized ${lesson.mode} items accurately (${accuracy}%).`,
+    summary: `${correctCount} of ${total} attempts correct. ${gradedDrills.length - total} unanswered.`,
     issues: resolvedIssues,
     studyNoteProposals: [...proposalsMap.values()],
     source: 'deterministic',
@@ -1497,7 +1513,7 @@ export function gradeLessonDrills(
     ...lesson,
     status: 'reviewed',
     score,
-    errorsFound: gradedDrills.length - correctCount,
+    errorsFound: total - correctCount,
     drills: gradedDrills,
     feedback,
   };
@@ -1590,7 +1606,7 @@ export function evaluateOfflineSubmission(
       ? 'Draft saved. Write a few lines and tap Finish & Check whenever you are ready.'
       : errorIssues.length > 0
         ? `Quick offline check (${words} words): ${errorIssues.length} ${errorIssues.length === 1 ? 'slip' : 'slips'} marked — click any red highlight to see the fix. Connect AI in Settings for deeper review.`
-        : `Looking clean (${words} words) for ${lesson.cefrTarget}. Connect AI in Settings anytime for deeper tone and phrasing feedback.`;
+        : `No matches in the offline patterns (${words} words). Check whether the wording fits your audience.`;
 
   return {
     evaluationLabel: lesson.cefrTarget,
@@ -1619,6 +1635,7 @@ function smoothSkillUpdate(current: SkillScore, lessonScore: number, weight = 0.
 }
 
 function cleanConceptName(raw: string): string {
+  if (!raw.trim().startsWith('[[')) return raw.trim();
   const withoutBrackets = raw.replace(/^\[\[/, '').replace(/\]\]$/, '');
   const pipeParts = withoutBrackets.split('|');
   const chosen = (pipeParts[1] ?? pipeParts[0] ?? '').trim();
@@ -1637,16 +1654,17 @@ export function applyFeedbackToProfile(
   feedback: LessonFeedback,
   studyNotes: readonly StudyNoteSummary[] = [],
 ): LanguageProfile {
+  const completeSet = lesson.drills.length > 0 && lesson.drills.every((drill) => drill.answer.trim() && drill.expectedAnswers.length);
   const grammar =
-    lesson.mode === 'grammar'
-      ? smoothSkillUpdate(profile.grammar, feedback.rubric.accuracy || feedback.score, 0.26)
+    lesson.mode === 'grammar' && completeSet
+      ? smoothSkillUpdate(profile.grammar, feedback.rubric.accuracy, 0.26)
       : lesson.mode === 'writing'
         ? smoothSkillUpdate(profile.grammar, feedback.rubric.accuracy || feedback.score, 0.12)
         : profile.grammar;
 
   const vocabulary =
-    lesson.mode === 'vocabulary'
-      ? smoothSkillUpdate(profile.vocabulary, feedback.rubric.range || feedback.score, 0.26)
+    lesson.mode === 'vocabulary' && completeSet
+      ? smoothSkillUpdate(profile.vocabulary, feedback.rubric.accuracy, 0.26)
       : lesson.mode === 'writing'
         ? smoothSkillUpdate(profile.vocabulary, feedback.rubric.range || feedback.score, 0.12)
         : profile.vocabulary;
@@ -1673,10 +1691,9 @@ export function applyFeedbackToProfile(
       writing.index * 0.23 +
       speaking.index * 0.15,
   );
-  const overall: SkillScore = {
-    level: cefrBandFromIndex(overallIndex),
-    index: overallIndex,
-  };
+  const overall: SkillScore = (lesson.mode === 'grammar' || lesson.mode === 'vocabulary') && !completeSet
+    ? profile.overall
+    : { level: cefrBandFromIndex(overallIndex), index: overallIndex };
 
   const fourStrands: FourStrandsCounts = {
     ...profile.fourStrands,
@@ -1703,6 +1720,7 @@ export function applyFeedbackToProfile(
 
     const existing = ledgerByKey.get(key);
     if (existing) {
+      if (existing.lastSeen > lesson.date) continue;
       existing.stage = 1;
       existing.count += 1;
       existing.lastSeen = lesson.date;
@@ -1722,15 +1740,14 @@ export function applyFeedbackToProfile(
     }
   }
 
-  // Advance stage for targeted or praised concepts that were deployed cleanly without error recurrence!
+  // A prompt naming a target cannot demonstrate its use. Only a keyed
+  // answer or positive feedback grounded in this response is eligible.
   const practicedCleanCandidates: string[] = [
-    ...lesson.targetConcepts.map(cleanConceptName),
-    ...lesson.pushedOutputTargets
-      .filter((t) => t.met && t.concept)
-      .map((t) => cleanConceptName(t.concept!)),
-    ...lesson.drills.filter((d) => d.correct === true).map((d) => cleanConceptName(d.concept)),
+    ...lesson.drills
+      .filter((d) => d.correct && d.answer.trim() && d.expectedAnswers.length)
+      .map((d) => cleanConceptName(d.concept)),
     ...feedback.issues
-      .filter((i) => i.category === 'strength')
+      .filter((i) => i.category === 'strength' && findIssueQuoteRange(lesson.response, i.exactQuote, i.occurrence))
       .map((i) => cleanConceptName(i.concept)),
   ];
 
@@ -1739,7 +1756,7 @@ export function applyFeedbackToProfile(
     const key = textIdentity(rawConcept);
     if (!key || errorKeysToday.has(key) || advancedToday.has(key)) continue;
     const existing = ledgerByKey.get(key);
-    if (!existing) continue;
+    if (!existing || existing.nextDue > lesson.date || existing.lastSeen > lesson.date) continue;
     advancedToday.add(key);
     const nextStage = Math.min(SPACED_INTERVAL_DAYS.length, existing.stage + 1);
     existing.stage = nextStage;

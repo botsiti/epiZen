@@ -39,7 +39,8 @@ import {
   isLanguageAiConfigured,
   type LanguageAiConfig,
 } from '../../lib/language/ai';
-import { trackSave } from '../../lib/saving';
+import { updateRecallSchedule, type RecallResult } from '../../lib/language/recall';
+import { hasActiveNoteDraft, serializeByPath, trackSave } from '../../lib/saving';
 import { textIdentity } from '../../lib/text';
 import { disambiguateNewNotePath } from './proseSegments';
 
@@ -57,6 +58,7 @@ export interface LanguageAiNotice {
 }
 
 export type LanguageBusyAction =
+  | 'saving-reviews'
   | 'saving-draft'
   | 'finishing'
   | 'checking-ai'
@@ -96,11 +98,6 @@ function isVaultConflictError(error: unknown): boolean {
     msg.includes('already exists') ||
     msg.includes('conflict')
   );
-}
-
-function isVaultNotFoundError(error: unknown): boolean {
-  const msg = cleanErrorMessage(error).toLowerCase();
-  return msg.includes('no such file') || msg.includes('not found');
 }
 
 function formatConflictRecoveryCopy(lesson: LanguageLesson): string {
@@ -236,9 +233,34 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
         () => targetPath,
       ),
       'note',
+      targetPath,
     );
     return run;
   }, []);
+
+  // A review changes existing scheduling cells only. A stale round cannot write
+  // through a vault, profile or date change, even if its dialog is still mounted.
+  const saveReviewDates = useCallback(async (profilePath: string, results: readonly RecallResult[]) => {
+    setBusyAction('saving-reviews');
+    try {
+      await serializeWrite(profilePath, () => serializeByPath(vaultRoot, profilePath, async () => {
+        const openRoot = await verifyOpenRoot();
+        const state = current.current;
+        if (!state.settings.languages.english || state.date !== date || state.cleanFolder !== cleanFolder ||
+            state.scan.profile?.path !== profilePath ||
+            textIdentity(profilePath) !== textIdentity(languagePaths(cleanFolder).profile)) {
+          throw new Error('The active practice profile changed. Open the latest profile and try again.');
+        }
+        const source = await readNote(profilePath, openRoot);
+        if (hasActiveNoteDraft(profilePath)) throw new Error('Finish editing the profile before updating it.');
+        const next = updateRecallSchedule(source, results, date);
+        if (next !== source) await writeNoteScoped(openRoot, profilePath, next, source);
+        if (current.current.vaultRoot === openRoot) state.onNoteSaved(profilePath, next);
+      }));
+    } finally {
+      if (mounted.current) setBusyAction(undefined);
+    }
+  }, [cleanFolder, date, vaultRoot, serializeWrite, verifyOpenRoot]);
 
   const registerLessonBaseline = useCallback(
     (path: string, baselineText: string | undefined, onlyIfUnset = false) => {
@@ -283,61 +305,25 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
     [vaultRoot],
   );
 
-  /**
-   * Creates or conditionally updates a managed metadata note (`Profile.md` or `Placement.md`)
-   * using `readNote` + `writeNoteScoped` when present, or `createNote` when new.
-   */
-  const upsertManagedNote = useCallback(
-    async (
-      openRoot: string,
-      path: string,
-      createText: () => string,
-      updateText: (existing: string) => string,
-    ): Promise<string> => {
-      const state = current.current;
-      const knownInVault =
-        state.texts.has(path) ||
-        state.filePaths.some((p) => p.toLowerCase() === path.toLowerCase());
-
-      if (knownInVault) {
-        try {
-          const diskSource = await readNote(path, openRoot);
-          const next = updateText(diskSource);
-          if (next !== diskSource) {
-            await writeNoteScoped(openRoot, path, next, diskSource);
-          }
-          if (current.current.vaultRoot === vaultRoot) {
-            state.onNoteSaved(path, next);
-          }
-          return next;
-        } catch (error) {
-          if (!isVaultNotFoundError(error)) throw error;
-        }
+  // A file that appeared after the scan is a collision. Never adopt it as an
+  // existing profile or use a freshly read body as the baseline for stale data.
+  const saveProfile = useCallback(async (openRoot: string, snapshot: typeof current.current, nextProfile: LanguageProfile) => {
+    const path = snapshot.scan.profile?.path ?? languagePaths(snapshot.cleanFolder).profile;
+    const baseline = snapshot.texts.get(path);
+    await serializeByPath(openRoot, path, async () => {
+      if (hasActiveNoteDraft(path)) throw new Error('Finish editing the profile before updating it.');
+      if (snapshot.scan.profile && baseline === undefined) throw new Error('The practice profile is unavailable.');
+      if (!snapshot.scan.profile && (baseline !== undefined || snapshot.filePaths.some((p) => textIdentity(p) === textIdentity(path)))) {
+        throw new Error('A note already exists at the profile path. Choose another Language folder.');
       }
-
-      const fresh = createText();
-      try {
-        await createNote(path, fresh, openRoot);
-        if (current.current.vaultRoot === vaultRoot) {
-          state.onNoteSaved(path, fresh);
-        }
-        return fresh;
-      } catch (error) {
-        if (!isVaultConflictError(error)) throw error;
-        // File appeared on disk before scan refreshed: read and conditionally update.
-        const diskSource = await readNote(path, openRoot);
-        const next = updateText(diskSource);
-        if (next !== diskSource) {
-          await writeNoteScoped(openRoot, path, next, diskSource);
-        }
-        if (current.current.vaultRoot === vaultRoot) {
-          state.onNoteSaved(path, next);
-        }
-        return next;
-      }
-    },
-    [vaultRoot],
-  );
+      const next = baseline === undefined
+        ? serializeProfile(nextProfile, snapshot.cleanFolder)
+        : updateProfileMarkdown(baseline, nextProfile, snapshot.cleanFolder);
+      if (baseline === undefined) await createNote(path, next, openRoot);
+      else if (next !== baseline) await writeNoteScoped(openRoot, path, next, baseline);
+      if (current.current.vaultRoot === openRoot) snapshot.onNoteSaved(path, next);
+    });
+  }, []);
 
   const linkDailyNoteActivity = useCallback(
     async (openRoot: string, lessonPath: string, lessonTitle: string): Promise<void> => {
@@ -479,6 +465,13 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
       const state = current.current;
       const shouldCheck = checkOptions.runCheck ?? state.settings.autoCheckOnFinish;
       const isDrillMode = lessonDraft.mode === 'grammar' || lessonDraft.mode === 'vocabulary';
+      if (isDrillMode ? !lessonDraft.drills.some((d) => d.answer.trim()) : !lessonDraft.response.trim()) {
+        setActionError('Add an answer before finishing this lesson.');
+        return { ok: false, lesson: lessonDraft };
+      }
+      const previous = state.scan.lessons.find((item) => item.path === lessonDraft.path);
+      const isRecheck = previous?.status === 'reviewed';
+      const changedProse = !isDrillMode && previous && previous.response !== lessonDraft.response;
 
       const preSaveLesson: LanguageLesson = isDrillMode
         ? (() => {
@@ -490,7 +483,8 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
           })()
         : {
             ...lessonDraft,
-            status: lessonDraft.status === 'reviewed' && checkOptions.forceAiRetry ? 'reviewed' : 'completed',
+            ...(changedProse ? { feedback: undefined, score: undefined, errorsFound: undefined } : {}),
+            status: isRecheck && !changedProse ? 'reviewed' : 'completed',
             wordCount: countWords(lessonDraft.response),
           };
 
@@ -522,23 +516,15 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
       }
 
       if (!shouldCheck && !checkOptions.forceAiRetry) {
-        if (isDrillMode && preSaveLesson.feedback && current.current.scan.profile) {
-          const paths = languagePaths(current.current.cleanFolder);
-          const updatedProfile = applyFeedbackToProfile(
-            current.current.scan.profile,
-            preSaveLesson,
-            preSaveLesson.feedback,
-            current.current.scan.studyNotes,
-          );
-          await serializeWrite(paths.profile, async () => {
-            const openRoot = await verifyOpenRoot();
-            await upsertManagedNote(
-              openRoot,
-              paths.profile,
-              () => serializeProfile(updatedProfile, current.current.cleanFolder),
-              (existing) => updateProfileMarkdown(existing, updatedProfile, current.current.cleanFolder),
-            );
-          }).catch(() => undefined);
+        if (isDrillMode && preSaveLesson.feedback && state.scan.profile && !isRecheck) {
+          const updated = applyFeedbackToProfile(state.scan.profile, preSaveLesson, preSaveLesson.feedback, state.scan.studyNotes);
+          try {
+            await serializeWrite(languagePaths(state.cleanFolder).profile, async () => {
+              await saveProfile(await verifyOpenRoot(), state, updated);
+            });
+          } catch (error) {
+            if (mounted.current) setActionError('Lesson saved. Couldn’t update your profile. ' + cleanErrorMessage(error));
+          }
         }
         if (mounted.current) setBusyAction(undefined);
         return { ok: true, lesson: preSaveLesson };
@@ -575,25 +561,24 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
           feedback: resolvedFeedback,
         };
 
-        const paths = languagePaths(current.current.cleanFolder);
-        await serializeWrite(reviewedLesson.path, async () => {
-          const openRoot = await verifyOpenRoot();
-          await writeLessonToDisk(reviewedLesson, openRoot);
-          if (current.current.scan.profile) {
-            const nextProfile = applyFeedbackToProfile(
-              current.current.scan.profile,
-              reviewedLesson,
-              resolvedFeedback,
-              current.current.scan.studyNotes,
-            );
-            await upsertManagedNote(
-              openRoot,
-              paths.profile,
-              () => serializeProfile(nextProfile, current.current.cleanFolder),
-              (existing) => updateProfileMarkdown(existing, nextProfile, current.current.cleanFolder),
-            );
-          }
-        });
+        let feedbackSaved = false;
+        try {
+          await serializeWrite(reviewedLesson.path, async () => {
+            const openRoot = await verifyOpenRoot();
+            await writeLessonToDisk(reviewedLesson, openRoot);
+            feedbackSaved = true;
+            if (state.scan.profile && !isRecheck) {
+              const next = applyFeedbackToProfile(state.scan.profile, reviewedLesson, resolvedFeedback, state.scan.studyNotes);
+              await saveProfile(openRoot, state, next);
+            }
+          });
+        } catch (error) {
+          // A storage error is not an AI failure. Keep the checked response on
+          // screen and never issue a second write with different feedback.
+          const message = feedbackSaved ? 'Lesson saved. Couldn’t update your profile. '
+            : 'Response saved. Your feedback is visible here but could not be saved. ';
+          if (mounted.current) setActionError(message + cleanErrorMessage(error));
+        }
 
         return reviewedLesson;
       };
@@ -634,18 +619,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
           const fallbackFeedback =
             preSaveLesson.feedback ??
             evaluateOfflineSubmission(preSaveLesson, current.current.scan.studyNotes);
-          let fallbackLesson: LanguageLesson = {
-            ...preSaveLesson,
-            status: 'reviewed',
-            score: Math.round(fallbackFeedback.score),
-            errorsFound: fallbackFeedback.issues.filter((i) => i.category !== 'strength').length,
-            feedback: fallbackFeedback,
-          };
-          try {
-            fallbackLesson = await persistFeedbackAndProfile(fallbackFeedback);
-          } catch {
-            // Keep preSaveLesson safely on disk even if secondary write failed.
-          }
+          const fallbackLesson = await persistFeedbackAndProfile(fallbackFeedback);
           if (mounted.current) {
             setAiNotice({
               kind: 'error',
@@ -667,23 +641,12 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
         const offlineFeedback =
           preSaveLesson.feedback ??
           evaluateOfflineSubmission(preSaveLesson, current.current.scan.studyNotes);
-        let reviewedOffline: LanguageLesson = {
-          ...preSaveLesson,
-          status: 'reviewed',
-          score: Math.round(offlineFeedback.score),
-          errorsFound: offlineFeedback.issues.filter((i) => i.category !== 'strength').length,
-          feedback: offlineFeedback,
-        };
-        try {
-          reviewedOffline = await persistFeedbackAndProfile(offlineFeedback);
-        } catch {
-          // Keep preSaveLesson intact on disk.
-        }
+        const reviewedOffline = await persistFeedbackAndProfile(offlineFeedback);
         if (mounted.current && !isDrillMode) {
           setAiNotice({
             kind: 'offline',
             message:
-              'Saved to vault with offline pattern check. Connect AI in Language settings for full inline discourse review.',
+              'Offline check covers a few common patterns. Connect AI in Language settings for a wider review.',
             lessonPath: preSaveLesson.path,
           });
         } else if (mounted.current && checkOptions.forceAiRetry) {
@@ -703,7 +666,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
       verifyOpenRoot,
       writeLessonToDisk,
       linkDailyNoteActivity,
-      upsertManagedNote,
+      saveProfile,
     ],
   );
 
@@ -726,6 +689,12 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
       const profileToSave: LanguageProfile = existingProfile
         ? {
             ...placement.profile,
+            // A check-in only tests a subset of skills. Keep unrelated schedules.
+            ledger: [
+              ...existingProfile.ledger.filter((old) =>
+                !placement.profile.ledger.some((fresh) => textIdentity(fresh.concept) === textIdentity(old.concept))),
+              ...placement.profile.ledger,
+            ],
             lessonsCompleted: existingProfile.lessonsCompleted,
             fourStrands: existingProfile.fourStrands,
             ...(existingProfile.lastPractice ? { lastPractice: existingProfile.lastPractice } : {}),
@@ -746,12 +715,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
             state.onNoteSaved(assessmentPath, assessmentMarkdown);
           }
 
-          await upsertManagedNote(
-            openRoot,
-            paths.profile,
-            () => serializeProfile(profileToSave, state.cleanFolder),
-            (existing) => updateProfileMarkdown(existing, profileToSave, state.cleanFolder),
-          );
+          await saveProfile(openRoot, state, profileToSave);
         });
         if (mounted.current) {
           setLastSavedAssessmentPath(assessmentPath);
@@ -764,7 +728,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
         if (mounted.current) setBusyAction(undefined);
       }
     },
-    [serializeWrite, verifyOpenRoot, upsertManagedNote, vaultRoot],
+    [serializeWrite, verifyOpenRoot, saveProfile, vaultRoot],
   );
 
   const upgradePlacementWithAi = useCallback(
@@ -810,7 +774,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
 
         // Merge any AI-detected writing issues into the seeded Error Ledger (zero Study Notes auto-created!).
         const ledgerMap = new Map<string, ErrorLedgerEntry>();
-        for (const item of placement.profile.ledger) {
+        for (const item of state.scan.profile?.ledger ?? placement.profile.ledger) {
           ledgerMap.set(textIdentity(item.concept), { ...item });
         }
         for (const issue of resolvedFeedback.issues) {
@@ -887,12 +851,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
               current.current.onNoteSaved(assessmentPath, updatedAssessment);
             }
           }
-          await upsertManagedNote(
-            openRoot,
-            paths.profile,
-            () => serializeProfile(upgradedProfile, current.current.cleanFolder),
-            (existing) => updateProfileMarkdown(existing, upgradedProfile, current.current.cleanFolder),
-          );
+          await saveProfile(openRoot, state, upgradedProfile);
         });
 
         return upgradedResult;
@@ -906,7 +865,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
         if (mounted.current) setBusyAction(undefined);
       }
     },
-    [serializeWrite, verifyOpenRoot, upsertManagedNote, vaultRoot],
+    [serializeWrite, verifyOpenRoot, saveProfile, vaultRoot],
   );
 
   const saveManualLevel = useCallback(
@@ -920,12 +879,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
       try {
         await serializeWrite(paths.profile, async () => {
           const openRoot = await verifyOpenRoot();
-          await upsertManagedNote(
-            openRoot,
-            paths.profile,
-            () => serializeProfile(manualProfile, state.cleanFolder),
-            (existing) => updateProfileMarkdown(existing, manualProfile, state.cleanFolder),
-          );
+          await saveProfile(openRoot, state, manualProfile);
         });
         return true;
       } catch (error) {
@@ -935,7 +889,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
         if (mounted.current) setBusyAction(undefined);
       }
     },
-    [serializeWrite, verifyOpenRoot, upsertManagedNote],
+    [serializeWrite, verifyOpenRoot, saveProfile],
   );
 
   /**
@@ -964,7 +918,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
           }
 
           // Link matching ledger entry in Profile.md if present.
-          const liveProfile = current.current.scan.profile;
+          const liveProfile = state.scan.profile;
           if (liveProfile) {
             const targetKey = textIdentity(proposal.title);
             const hasMatchingEntry = liveProfile.ledger.some(
@@ -979,12 +933,11 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
                     : entry,
                 ),
               };
-              await upsertManagedNote(
-                openRoot,
-                paths.profile,
-                () => serializeProfile(updatedProfile, current.current.cleanFolder),
-                (existing) => updateProfileMarkdown(existing, updatedProfile, current.current.cleanFolder),
-              ).catch(() => undefined);
+              try {
+                await saveProfile(openRoot, state, updatedProfile);
+              } catch (error) {
+                if (mounted.current) setActionError('Study note saved. Couldn’t update your profile. ' + cleanErrorMessage(error));
+              }
             }
           }
 
@@ -997,7 +950,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
         if (mounted.current) setBusyAction(undefined);
       }
     },
-    [serializeWrite, verifyOpenRoot, upsertManagedNote, vaultRoot],
+    [serializeWrite, verifyOpenRoot, saveProfile, vaultRoot],
   );
 
   /**
@@ -1169,6 +1122,7 @@ export function useLanguageActions(options: UseLanguageActionsOptions) {
     aiPlanOverride,
     lastSavedAssessmentPath,
     registerLessonBaseline,
+    saveReviewDates,
     saveLessonDraft,
     finishAndCheckLesson,
     cancelAiRequest,

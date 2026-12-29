@@ -138,3 +138,51 @@ it('searches descendants by filename and content and reads bases only within the
   await user.type(input, 'Essay{Enter}');
   expect(open).toHaveBeenCalledExactlyOnceWith('Study/Nested/Essay.md');
 });
+
+it('counts and copies all matched files while paging snippets and preserving jump locations', async () => {
+  const user = userEvent.setup();
+  const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  const files: VaultFile[] = Array.from({ length: 53 }, (_, i) => ({ path: 'Example ' + i + '.md', kind: 'note' }));
+  const texts = new Map(files.map(({ path }, i) => [path, 'Title\nSee reference ' + i]));
+  const open = vi.fn();
+  try {
+    render(<FileFinder mode="search" root="/vault" recent={[]} files={files} texts={texts}
+      onOpen={open} onClose={vi.fn()} initialQuery="content:reference" />);
+    expect(screen.getByText('53 files')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Example 52.md' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Copy results' }));
+    expect(write).toHaveBeenCalledWith(files.map(({ path }) => '- [[' + path + ']]').join('\n'));
+    await user.click(screen.getByRole('button', { name: 'Show more files' }));
+    expect(screen.queryByRole('button', { name: 'Show more files' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: /See reference 52/ }));
+    expect(open).toHaveBeenCalledWith('Example 52.md', { line: 2, column: 4, length: 9 });
+  } finally { write.mockRestore(); }
+});
+
+it('keeps loaded Base text on an unrelated note save and refreshes it when the Base changes', async () => {
+  vi.mocked(readBase).mockClear().mockResolvedValueOnce('needle first').mockResolvedValueOnce('needle second');
+  const base: VaultFile = { path: 'Projects.base', kind: 'base', modified: 4 };
+  const editor: VaultFile = { path: 'Log.md', kind: 'note', modified: 3 };
+  const props = { mode: 'search' as const, initialQuery: 'content:needle', root: '/vault', recent: [], onOpen: vi.fn(), onClose: vi.fn() };
+  const { rerender } = render(<FileFinder {...props} files={[base, editor]} texts={new Map()} />);
+  expect(await screen.findByRole('button', { name: /needle first/ })).toBeVisible();
+  rerender(<FileFinder {...props} files={[base, { ...editor, modified: 5 }]} texts={new Map([['Log.md', 'Edited']])} />);
+  expect(readBase).toHaveBeenCalledOnce();
+  rerender(<FileFinder {...props} files={[{ ...base, modified: 6 }, editor]} texts={new Map()} />);
+  expect(await screen.findByRole('button', { name: /needle second/ })).toBeVisible();
+  expect(readBase).toHaveBeenCalledTimes(2);
+});
+
+it('widens filename-only searches to the body and keeps source locations after cleaning the preview', async () => {
+  const user = userEvent.setup();
+  const open = vi.fn();
+  const path = 'Draft.md';
+  const text = '==Tags:== #other\n<span style="background:#ADCCFFA6">Bright</span> morning';
+  render(<FileFinder mode="search" root="/demo" files={[{ path, kind: 'note' }]}
+    texts={new Map([[path, text]])} recent={[]} onOpen={open} onClose={vi.fn()} />);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'morning' } });
+  await user.click(await screen.findByRole('button', { name: 'Search file contents' }));
+  const snippet = await screen.findByRole('button', { name: 'Bright morning' });
+  await user.click(snippet);
+  expect(open).toHaveBeenCalledWith(path, { line: 2, column: text.split('\n')[1]!.indexOf('morning'), length: 7 });
+});

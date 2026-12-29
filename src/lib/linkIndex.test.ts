@@ -4,6 +4,15 @@ import { indexSearchFiles, searchFiles } from './fileSearch';
 import { buildLinkIndex, createLinkIndex, extractSearchFacts, plainLine } from './linkIndex';
 import { linkSpans } from './linkSpans';
 
+it('ignores highlight attributes in graph and search tags while keeping genuine tags', () => {
+  const text = '<span style="background:#ADCCFFA6">Tags:</span> #anxiety #psychology #cafe';
+  const file = { path: 'Example.md', kind: 'note' as const };
+  expect(extractSearchFacts(text).tags).toEqual(['anxiety', 'psychology', 'cafe']);
+  expect(plainLine(text)).toBe('Tags: #anxiety #psychology #cafe');
+  expect(buildLinkIndex([{ path: file.path, text }], [file]).graphReferences.get(file.path)?.tags)
+    .toEqual(['anxiety', 'psychology', 'cafe']);
+});
+
 it('indexes generated relative and root Markdown links alongside wikilinks', () => {
   const files = ['Folder/Source.md', 'Target with spaces.md', 'Folder/Sibling.md', 'Sibling.md'].map((path) => ({ path, kind: 'note' as const }));
   const text = '[Plan](../Target%20with%20spaces.md)\n[[./Sibling]]\n[Root](/Sibling.md)\n`[Code](../Target%20with%20spaces.md)`';

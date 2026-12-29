@@ -4,8 +4,11 @@ import { useState, type JSX } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '../../lib/api';
 import {
+  buildExerciseDraft,
   createManualProfile,
   DEFAULT_LANGUAGE_SETTINGS,
+  evaluateOfflineSubmission,
+  serializeLesson,
   parseProfile,
   serializeProfile,
   serializeStudyNote,
@@ -876,5 +879,245 @@ describe('LanguageTab', () => {
     expect(vault.files.get('English/Assessments/2026-08-10 Placement.md')).toBe(
       originalPlacementCrlf,
     );
+  });
+});
+
+describe('English recall session', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  function setup() {
+    const profile = createManualProfile('B1', '2026-08-08');
+    profile.ledger = profile.ledger.filter((item) => item.concept === 'Make vs Do Collocations');
+    const lesson = buildExerciseDraft({ date: '2026-08-08', mode: 'writing', topic: 'A project update', cefrTarget: 'B1' });
+    lesson.response = 'We did a mistake in the estimates.';
+    const path = 'English/Profile.md';
+    const original = serializeProfile(profile, 'English', '\r\n') + '\r\n## My section\r\nKeep this.';
+    const checked = serializeLesson({ ...lesson, status: 'reviewed', feedback: evaluateOfflineSubmission(lesson) });
+    const vault = createFakeVault({
+      [path]: original, [lesson.path]: checked,
+      'Daily/2026-08-10.md': '# My day\n',
+    });
+    const user = userEvent.setup();
+    const view = render(<StatefulHarness vault={vault} />);
+    return { profile, lesson, path, original, vault, checked, user, view };
+  }
+
+  it('lets the learner recall a personal correction, apply it aloud, preview the next date and save only the existing profile', async () => {
+    const { user, path, original, vault, lesson, checked } = setup();
+    fireEvent.change(screen.getByTestId('writing-prose-input'), { target: { value: 'A draft in progress.' } });
+    const trigger = screen.getByTestId('start-recall');
+    await user.click(trigger);
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText('did a mistake')).toBeVisible();
+    expect(dialog.queryByText('made a mistake')).toBeNull();
+    expect(dialog.getByRole('textbox')).toHaveFocus();
+    await user.type(dialog.getByRole('textbox'), 'made a mistake{Enter}');
+    expect(dialog.getByRole('status')).toHaveTextContent('Matches the example');
+    await user.click(dialog.getByRole('button', { name: 'I recalled it' }));
+    expect(dialog.getByText(/Update a teammate/)).toBeVisible();
+    expect(dialog.queryByText(/We did the research/)).toBeNull();
+    await user.click(dialog.getByRole('button', { name: 'I said it aloud' }));
+    expect(dialog.getByRole('status')).toHaveTextContent('We did the research');
+    await user.click(dialog.getByRole('button', { name: 'I used it' }));
+    expect(dialog.getByTestId('recall-results')).toHaveTextContent('13 Aug 2026');
+    expect(vault.files.get(path)).toBe(original);
+    expect(vault.orderLog).toEqual([]);
+
+    // A user addition outside the table between practice and save survives.
+    vault.files.set(path, original + '\r\nMy external edit.');
+    await user.click(dialog.getByTestId('save-recall'));
+    expect(await dialog.findByText('Review dates saved')).toBeVisible();
+    expect(vault.files.get(path)).toBe(original.replace('| 1 | 1 | 2026-08-08 | 2026-08-08 |',
+      '| 2 | 1 | 2026-08-10 | 2026-08-13 |') + '\r\nMy external edit.');
+    expect(vault.files.get(lesson.path)).toBe(checked);
+    expect(vault.orderLog).toEqual(['writeNoteScoped:English/Profile.md']);
+    expect(api.assistantConnection).not.toHaveBeenCalled();
+    expect(api.assistantRespond).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trigger).toHaveFocus();
+    expect(screen.getByTestId('writing-prose-input')).toHaveValue('A draft in progress.');
+    expect(screen.getByTestId('start-recall')).toHaveTextContent('Practice now');
+
+    await user.click(trigger);
+    await user.click(screen.getByRole('button', { name: 'Show answer' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: 'I said it aloud' }));
+    await user.click(screen.getByRole('button', { name: 'I used it' }));
+    expect(screen.queryByTestId('save-recall')).toBeNull();
+    expect(vault.orderLog).toHaveLength(1);
+  });
+
+  it('marks helped recall for the next day, protects changed schedules and keeps the preview available after a failed save', async () => {
+    const { user, path, original, vault } = setup();
+    await user.click(screen.getByTestId('start-recall'));
+    await user.click(screen.getByRole('button', { name: 'Show answer' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.change(screen.getByTestId('recall-answer'), { target: { value: 'We did the research and made progress.' } });
+    await user.click(screen.getByRole('button', { name: 'Compare' }));
+    await user.click(screen.getByRole('button', { name: 'I used it' }));
+    expect(screen.getByTestId('recall-results')).toHaveTextContent('11 Aug 2026');
+    const changed = original.replace('| 1 | 1 | 2026-08-08 |', '| 3 | 1 | 2026-08-08 |');
+    vault.files.set(path, changed);
+    await user.click(screen.getByTestId('save-recall'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('review table');
+    expect(vault.files.get(path)).toBe(changed);
+    expect(vault.orderLog).toEqual([]);
+    vault.files.set(path, original);
+    vi.mocked(api.writeNoteScoped).mockRejectedValueOnce(new Error('changed on disk'));
+    await user.click(screen.getByTestId('save-recall'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed on disk');
+    expect(vault.files.get(path)).toBe(original);
+    expect(screen.getByTestId('recall-results')).toHaveTextContent('11 Aug 2026');
+    await user.click(screen.getByTestId('save-recall'));
+    expect(await screen.findByText('Review dates saved')).toBeVisible();
+    expect(parseProfile(vault.files.get(path)!)?.ledger[0]).toMatchObject({ stage: 1, nextDue: '2026-08-11' });
+  });
+
+  it('lets learners retry from memory and retell without giving independent credit for a shown answer', async () => {
+    const { user, vault } = setup();
+    await user.click(screen.getByTestId('start-recall'));
+    await user.click(screen.getByRole('button', { name: 'Show answer' }));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(screen.queryByTestId('recall-feedback')).toBeNull();
+    await user.type(screen.getByTestId('recall-answer'), 'made a mistake{Enter}');
+    expect(screen.getByTestId('recall-feedback')).toHaveTextContent('Matches the example');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: 'I said it aloud' }));
+    await user.click(screen.getByRole('button', { name: 'Retell it' }));
+    expect(screen.queryByTestId('recall-feedback')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'I said it aloud' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByTestId('recall-results')).toHaveTextContent('11 Aug 2026');
+    await user.click(screen.getByRole('button', { name: 'Leave unchanged' }));
+    expect(vault.orderLog).toEqual([]);
+  });
+
+  it('supports leaving, skipping and tab preferences without saving or changing a loaded draft', async () => {
+    const { user, vault, view } = setup();
+    await user.click(screen.getByTestId('mistake-row'));
+    await user.click(within(screen.getByTestId('mistake-detail')).getByRole('button', { name: 'Practice' }));
+    await user.type(screen.getByTestId('recall-answer'), 'my version{Escape}');
+    expect(screen.getByText('Leave this round?')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Keep practicing' }));
+    expect(screen.getByTestId('recall-answer')).toHaveValue('my version');
+    await user.click(screen.getByRole('button', { name: 'Skip' }));
+    expect(screen.getByText('No patterns completed')).toBeVisible();
+    expect(screen.queryByTestId('save-recall')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    expect(vault.orderLog).toEqual([]);
+    view.rerender(<StatefulHarness vault={vault} overrides={{ showCurriculum: false }} />);
+    expect(screen.queryByTestId('start-recall')).toBeNull();
+    expect(screen.queryByTestId('mistakes-board')).toBeNull();
+    expect(screen.getByTestId('practice-studio')).toBeVisible();
+    view.rerender(<StatefulHarness vault={vault} overrides={{ settings: { ...DEFAULT_LANGUAGE_SETTINGS, languages: { english: false } } }} />);
+    expect(screen.queryByTestId('start-recall')).toBeNull();
+    expect(screen.getByTestId('language-tab-disabled')).toBeVisible();
+  });
+});
+
+describe('A first Language round', () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it('offers a sample before placement and a level-matched warm-up on an empty profile without inventing history', async () => {
+    const user = userEvent.setup();
+    const vault = createFakeVault();
+    const view = render(<StatefulHarness vault={vault} />);
+    await user.click(screen.getByTestId('set-level-manually-button'));
+    await user.click(screen.getByTestId('manual-band-B2'));
+    await user.click(screen.getByRole('button', { name: 'Try a sample · B2' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('If I');
+    await user.type(screen.getByTestId('recall-answer'), 'had left{Enter}');
+    await user.click(screen.getByRole('button', { name: 'I recalled it' }));
+    await user.click(screen.getByRole('button', { name: 'Skip' }));
+    await user.click(screen.getByRole('button', { name: 'I said it aloud' }));
+    await user.click(screen.getByRole('button', { name: 'I used it' }));
+    expect(screen.getByText('Round complete')).toBeVisible();
+    expect(screen.queryByTestId('save-recall')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    expect(vault.files.size).toBe(0);
+    expect(vault.orderLog).toEqual([]);
+    view.unmount();
+
+    const profile = createManualProfile('C1', TEST_DATE);
+    profile.ledger = [];
+    const cold = createFakeVault({ 'English/Profile.md': serializeProfile(profile) });
+    render(<StatefulHarness vault={cold} />);
+    expect(screen.getByText('No patterns yet')).toBeVisible();
+    await user.click(screen.getByTestId('start-recall'));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Never before');
+    expect(cold.orderLog).toEqual([]);
+  });
+
+  it('refuses to replace an unrelated existing profile', async () => {
+    const vault = createFakeVault({ 'English/Profile.md': '# My own note' });
+    const onOpenNote = vi.fn();
+    render(<StatefulHarness vault={vault} overrides={{ onOpenNote }} />);
+    expect(screen.getByTestId('language-profile-unavailable')).toBeVisible();
+    expect(screen.queryByTestId('start-placement-button')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Open note' }));
+    expect(onOpenNote).toHaveBeenCalledWith('English/Profile.md');
+    expect(vault.orderLog).toEqual([]);
+  });
+
+  it('preserves profile collisions and stale external edits, and does not lose a checked lesson on profile failure', async () => {
+    const user = userEvent.setup();
+    const vault = createFakeVault();
+    const view = render(<StatefulHarness vault={vault} />);
+    await user.click(screen.getByTestId('set-level-manually-button'));
+    vault.files.set('English/Profile.md', '# Saved elsewhere.');
+    await user.click(screen.getByTestId('confirm-manual-level'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('already exists');
+    expect(vault.files.get('English/Profile.md')).toBe('# Saved elsewhere.');
+    expect(api.writeNoteScoped).not.toHaveBeenCalled();
+    view.unmount();
+
+    const profile = serializeProfile(createManualProfile('B2', TEST_DATE));
+    const existing = createFakeVault({ 'English/Profile.md': profile });
+    render(<StatefulHarness vault={existing} />);
+    existing.files.set('English/Profile.md', profile + 'Outside edit.');
+    fireEvent.change(screen.getByTestId('writing-prose-input'), { target: { value: 'Our team did a mistake.' } });
+    await user.click(screen.getByTestId('finish-and-check-button'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t update your profile');
+    expect(existing.files.get('English/Profile.md')).toBe(profile + 'Outside edit.');
+    expect(screen.getByTestId('reviewed-prose')).toHaveTextContent('Our team');
+    expect([...existing.files.values()].some((text) => text.includes('Our team did a mistake.') && text.includes('## Feedback'))).toBe(true);
+  });
+
+  it('counts a saved lesson only once even if the learner asks to check it again', async () => {
+    const user = userEvent.setup();
+    const path = 'English/Profile.md';
+    const vault = createFakeVault({ [path]: serializeProfile(createManualProfile('B2', TEST_DATE)) });
+    render(<StatefulHarness vault={vault} />);
+    expect(screen.getByTestId('finish-and-check-button')).toBeDisabled();
+    fireEvent.change(screen.getByTestId('writing-prose-input'), { target: { value: 'Our team did a mistake.' } });
+    await user.click(screen.getByTestId('finish-and-check-button'));
+    await screen.findByTestId('reviewed-prose');
+    const recorded = vault.files.get(path)!;
+    expect(parseProfile(recorded)?.lessonsCompleted).toBe(1);
+    await user.click(screen.getByTestId('finish-and-check-button'));
+    await waitFor(() => expect(screen.getByTestId('finish-and-check-button')).toBeEnabled());
+    expect(vault.files.get(path)).toBe(recorded);
+  });
+
+  it('offers an immediate practice retry of this exact correction and leaves the original reviewed lesson intact', async () => {
+    const user = userEvent.setup();
+    const profile = createManualProfile('B2', TEST_DATE);
+    const lesson = buildExerciseDraft({ date: TEST_DATE, mode: 'writing', topic: 'A project update', cefrTarget: 'B2' });
+    lesson.response = 'Our team did a major breakthrough this week.';
+    const checked = serializeLesson({ ...lesson, status: 'reviewed', feedback: evaluateOfflineSubmission(lesson) });
+    const vault = createFakeVault({ 'English/Profile.md': serializeProfile(profile), [lesson.path]: checked });
+    render(<StatefulHarness vault={vault} />);
+    await user.click(screen.getByTestId('practice-corrections'));
+    expect(screen.getByRole('dialog')).toHaveTextContent('did a major breakthrough');
+    await user.type(screen.getByTestId('recall-answer'), 'made a major breakthrough{Enter}');
+    await user.click(screen.getByRole('button', { name: 'I recalled it' }));
+    await user.click(screen.getByRole('button', { name: 'I said it aloud' }));
+    await user.click(screen.getByRole('button', { name: 'I used it' }));
+    expect(screen.queryByTestId('save-recall')).toBeNull();
+    expect(vault.files.get(lesson.path)).toBe(checked);
+    expect(vault.orderLog).toEqual([]);
   });
 });

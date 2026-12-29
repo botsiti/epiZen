@@ -69,6 +69,7 @@ export function LessonNotePage({
   const [optimisticNotes, setOptimisticNotes] = useState<Record<string, string>>({});
 
   const mergedTexts = useMemo(() => {
+    if (texts && !Object.keys(optimisticNotes).length) return texts;
     const map = new Map<string, string>(texts ?? []);
     for (const [k, v] of Object.entries(optimisticNotes)) map.set(k, v);
     return map;
@@ -77,7 +78,7 @@ export function LessonNotePage({
   const studyNotes = useMemo(() => {
     const optPaths = Object.keys(optimisticNotes);
     const allPaths = optPaths.length > 0 ? [...new Set([...filePaths, ...optPaths])] : filePaths;
-    return scanLanguageVault(folder, allPaths, mergedTexts).studyNotes;
+    return scanLanguageVault(folder, allPaths, mergedTexts, 'study-notes').studyNotes;
   }, [folder, filePaths, mergedTexts, optimisticNotes]);
 
   const lesson = useMemo(() => {

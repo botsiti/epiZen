@@ -72,7 +72,23 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 
 ## Components
 
-- **Sidebar**: offers three per-vault modes persisted outside the vault (`Classic Tree` by default on existing vaults, `Single-Pane Navigator`, and `Dual-Pane Navigator`) via a quiet segmented switcher, with an independent resizable `--left-sidebar-width` (`272px` classic / `288px` single / `496px` dual) decoupled from `--right-sidebar-width` (`272px`) and automatic `Dual → Single` folding on narrow windows (`main < 520px`). Classic Tree keeps notes only (image-only folders hidden), folders first in natural order, long names ellipsized, and the selected note marked with a `2px` accent bar and soft accent fill. Navigator modes pair a structural Navigation Pane (Shortcuts, Recent, Folders with tabular counts, hierarchical `#tags`, and a bottom-docked collapsible mini-calendar in Dual-Pane) with a virtualized List Pane of calm hairline preview cards (`13.5px` title, `12.5px` 2-line excerpt, `11.5px` tabular metadata, `56×56` `epizen-media://` cover thumbnails only when a cover exists, zero `backdrop-filter`, and `28px` opaque sticky group headers). Enabled pinned tools use a compact icon strip at the top of either sidebar, with the current destination in accent. The command picker opens enabled tools and the plugin catalog.
+- **Sidebar**. The vault, layout switch, pinned tools, running timer, month and footer share one
+  column across Classic Tree, Single-Pane Navigator and Dual-Pane Navigator. The tree or list scrolls
+  below the month. Below 635px of window content height, the month shows the selected or current
+  week and unfolds over the list. Dual opens the note list in its own full-height column. The default width is
+  288px in Classic and Single, 584px in Dual. Both splitters support dragging, arrow keys and a
+  double-click reset. Widths, shortcuts and the month disclosure live in per-vault settings. Dual
+  folds to Single when the saved split would leave less than 520px for the workspace. The saved
+  mode remains Dual.
+- **Navigator**. Folders and Recent set the area to search. In either pane, clicking a tag adds
+  an AND filter and clicking it again removes it. Each tag chip has its own removal control.
+  The # button lists related tags and their counts. Typing searches titles, aliases, previews and
+  tags. Accept a tag suggestion to require a real tag, including descendants. The full-text button
+  searches beyond previews when Search is enabled. The star saves the editable expression to
+  Shortcuts. Result cards have at most two lines of preview text, a thumbnail only for an available
+  cover, and a menu for extra tags. The tree and list use measured scroll windows with virtual rows.
+  A note containing a highlight keeps the prose in its preview. Formatting attributes stay out of
+  previews and tag counts.
 - **File actions**: a note or media title opens a filename editor. A right-click on a note in the
   sidebar offers Duplicate, Reveal in Finder, Rename, Move to folder and Delete. Move to folder opens a searchable list. Click a destination or use the arrow keys and Enter to move it. A running focus session follows the note and keeps its elapsed time. Drag a note to a
   folder or to the Files header to move it to the vault root. Folder targets highlight and expand
@@ -262,7 +278,10 @@ Each plan has one destination. The picker shows the account, calendar name and c
   and durations. A fixed left-anchored `[ ‹ | Today | › ]` segmented glass capsule stays stationary across
   all week and month lengths while the date heading aligns right. A single underlined logged-time control
   opens the period's activity, including productive time, recovery, completed tasks, events and every
-  category. A weekly summary links to the existing weekly note when available.
+  category. A weekly summary links to the existing weekly note when available. With a date
+  navigation button focused, Left and Right step by the current period and Home returns to
+  today. Week and Day keep the selected weekday as you switch or page forward. Opening a
+  day in the current week reuses that week's events, including subsequent sync updates.
 - **Time zone**. The city and UTC offset beside the date open a searchable zone picker. The app
   follows the Mac by default. A saved zone applies to timed events, scheduling and the
   current-time line across vaults. All-day entries stay on their calendar dates and daily
@@ -272,12 +291,17 @@ Each plan has one destination. The picker shows the account, calendar name and c
   range is 07:00 to 22:00. A click expands the earlier or later band for the current visit.
   Each band marks the events it folds away. All-day events sit above the hours. The grid
   marks each hour with a hairline, with stronger marks every three hours. Today’s column is
-  faintly lit. A timestamp in the hour gutter and a fine line behind the events mark the current time. Hour heights follow the available workspace.
-  In a short window or when night hours expand, the grid scrolls with the dates and
-  late-hours control pinned.
-- **Events**: soft rounded fills in their calendar's colour with a solid rail down the left, side by
-  side where they overlap: the title and time on one line, the notes under them (Senioro puts the
-  task's words there). Even a short event gets one line for its title. When labels would overlap,
+  faintly lit. A timestamp in the hour gutter and a fine line behind the events mark the current time.
+  Calendar fills the workspace below the tabs. Comfortable spacing gives each hour at least
+  64px. Fit week or Fit day switches to an overview for this visit. Compact starts in that
+  overview. The dates and late-hours control stay visible while scrolling. Narrow panes
+  show whole day columns with a pinned hour gutter and arrows for earlier or later days.
+  Fit week shows all seven columns. On dates with a preview, Space or Shift-click keeps
+  the list open while you browse. Escape dismisses it.
+- **Events** use soft fills in their calendar's colour with a solid rail down the left. The time
+  follows the title on wide blocks and moves below it in narrower lanes with enough height.
+  Notes use the remaining whole lines (Senioro puts the task's words there). A short event
+  still gets one line for its title. When labels would overlap,
   they share the column side by side. Past events recede (the colour steps down, the words only one notch). An
   event lifts under the pointer and shows its edges. Calendar colours are data here, like the
   categories on the periodic pages.
@@ -756,11 +780,10 @@ Error & Concept Ledger), `Assessments/` (the Day-1 adaptive placement diagnostic
 check-ins), `Lessons/` (Writing, Grammar, Vocabulary and Speaking sessions keeping untouched learner
 prose or verbatim transcripts under `## Response` / `## Transcript`, structured `## Feedback`, and a
 `**Language:** [[...]]` link on that day's note), `Study Notes/`, and an optional `Curriculum
-Guide.md`. Study Notes are conscious: neither placement nor AI evaluation ever auto-creates files in
-`Study Notes/`. Instead of a generic recommendation hero, the `Language` tab highlights the learner's
-clickable `MistakesBoard` (`All / Needs note / Saved`) alongside a streamlined mode bar; clicking a
-mistake opens its quick rule, real slips and a conscious `+ Create study note` action (opening
-`StudyNoteSheet` with a live visual card preview and optional AI card drafting). Study notes render as
+Guide.md`. The header starts a two-pass review. The active lesson follows the mode bar, with the
+review library below it. Choosing a pattern opens its rule, examples from past attempts and
+an explicit Create study note action with a live preview and optional AI assistance. Placement
+and lesson feedback never create study notes automatically. Study notes render as
 minimalistic, glanceable visual rule cards (`memory_hook` shortcut bar, Core Rule, `Quick Rules`
 formula cards, red/green `Don't say → Say` contrast pairs, `Watch Out` traps, `From My Writing`
 history and an interactive `10-second check` tap quiz with zero disk writes). Grammar and Vocabulary
@@ -770,6 +793,12 @@ no robotic system TTS playback. Reviewed essays render screenshot-clean marked c
 learner prose using `:root` `--metric-red` strikethrough cut pills and toggleable `--metric-green`
 add pills paired with a synchronized `312px` ADHD-friendly feedback rail (or inline inspector on the
 daily overview card and narrow panes, with zero `backdrop-filter`).
+
+The English review starts with up to three due patterns and asks for a repair before showing
+an example. A second pass uses different situations, with an explicit self-check after speaking
+or writing. The proposed review dates are visible before saving. Skipped items, early practice
+and first-visit samples leave dates unchanged. See [English practice](docs/language-practice.md)
+for the research, scheduling and write rules.
 
 ## Daily Activity and Quick Entry
 
@@ -787,15 +816,15 @@ daily overview card and narrow panes, with zero `backdrop-filter`).
   clipboard-link action, `#tag` and `@mention` completions, destination chip (`Today · D MMM` with
   date or project-note override), attachment tokens, draft retention on Escape, and zero focus theft
   after save.
-- **Calendar Day Hover Preview & Day Creations Showcase** keep mini-calendar cells calm with
-  monochrome/sage micro-geometry at `bottom: 3px` (existing `3×3px` `--accent` dot for Daily Notes,
-  companion pip for `1–3` creations widening to a `7×3px` capsule on `4+`, muted pip when creations
-  exist without a Daily Note, bulk-cloned `birthtime` bursts excluded). Hovering an active day opens
-  a `320px` opaque composite floating preview card (`<Layer>`, zero `backdrop-filter`) beside the
-  sidebar calendar or below `CalendarView` day headers (`210ms` intent / `60ms` scrub, silent on
-  empty days) with up to 6 aligned rows and `"View all from this day"`. `⌘⇧Click`, `⌥Click`, or
-  expanding the card opens the full `{ kind: 'day-creations', date }` tab inside the `1000px`
-  periodic frame (while plain `Click` and `⌘+Click` keep opening Daily Notes unchanged), leading
+- **Calendar Day Hover Preview & Day Creations Showcase**. A dot under the date indicates a
+  daily note. A companion mark indicates creations and widens at four. Bulk imports do not fill
+  the month with dots. An active day opens a 340px preview after 210ms, with faster scrubbing
+  between adjacent dates. A path toward the preview holds it open across intervening dates.
+  Shift, Shift-click or the pin control keeps a preview open. Space on a focused date moves
+  focus inside it. Escape dismisses it. A preview offers up to six items, a date filter for
+  created notes, and a link to the full day. ⌘⇧Click and ⌥Click open the day showcase.
+  Click and ⌘Click retain their daily note behavior in the mini-calendar. The full day uses the
+  1000px periodic frame (while plain `Click` and `⌘+Click` keep opening Daily Notes unchanged), leading
   with a `New York` serif date, italic `daySummary`, conditional bucket filters, asymmetric visual
   vs. prose note cards, a true-aspect Library cover shelf, and Captures media cards wired to
   `ActivityLightbox`.

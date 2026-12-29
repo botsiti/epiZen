@@ -18,9 +18,23 @@ The core stays available with every optional plugin disabled:
 - Conditional atomic saves detect external edits. Conflicts and failed saves retain recovery text.
 - Choose workflows for each vault in Settings → Core Plugins.
 
+### Sidebar and day previews
+
+The three buttons by the vault name switch between Classic Tree, Single-Pane Navigator and Dual-Pane Navigator. The same month stays above the files in all three. Click the chevron beside the month to collapse it. Short windows show one week. Use the same chevron to unfold the full month over the notes. The mini-calendar follows **Periodic notes**. The full calendar button follows **Calendar**.
+
+- In Single, use the back arrow to browse folders and tags. In Dual, drag the inner divider to resize the folder column. A narrow window temporarily folds Dual into Single.
+- Click a tag in the tree or on a note. Click another to require both. The **#** button offers tags found together in the current results. Type a name with or without the hash and press Return on a suggested tag. Use **+N** or **T** on a focused card to see all its tags.
+- Click a selected tag or its **×** to remove it. Backspace in an empty filter removes the last chip. **All Notes** resets the view. Choose the star to save a filter to Shortcuts. A saved expression can be edited when reopened.
+- Try **#design #research**, **-#archive**, **has:task**, **has:image**, **is:pinned**, **@today**, **@thisweek** or **.status=active**. Tag names include their descendants. Use the full-text search button for note contents beyond the preview.
+- Hover over a day with notes and move into the preview. Hold Shift to pin it, or focus the date and press Space. Use Escape to dismiss it. Choose **Find notes created on** in a preview with ordinary notes for a date filter. Option-click opens the full day. A plain click still opens the daily note and can create it if missing.
+
+### English practice
+
+With **Periodic notes** and **Language** enabled, open a daily note’s **Language** tab. **Try a sample** works without a profile. **Start review** uses due corrections in two passes, first from memory and then in a different context. Check the proposed dates before saving. [Practice, feedback and scheduling](language-practice.md) explains what changes.
+
 ### Vault search
 
-Press **⌘⇧F** or choose Search in the sidebar. To search a folder and its descendants, right-click its name in Files and choose **Search in folder…**. Select text in a note before pressing the vault search shortcut to start with that selection. Vault-wide search defaults to filenames. Folder search includes text and paths relative to that folder. Use `file:` to limit a search to names. Quoted phrases require exact case, even inside a scope. Use **Aa** for case-sensitive unquoted terms. Enter or opening a result records a query in the vault’s clearable history.
+Press **⌘⇧F** or choose Search in the sidebar. To search a folder and its descendants, right-click its name in Files and choose **Search in folder…**. Select text in a note before pressing the vault search shortcut to start with that selection. The keyboard shortcut defaults to filenames. **Search vault** in Navigator carries your tags and words into a full-text search. You can toggle **Include file contents** in Search options. Folder search includes text and paths relative to that folder. Use `file:` to limit a search to names. Quoted phrases require exact case, even inside a scope. Use **Aa** for case-sensitive unquoted terms. Enter or opening a result records a query in the vault’s clearable history.
 
 - `path:"Meeting notes/" file:review` finds filenames containing “review” under a matching path. Search covers all visible file paths, including attachments.
 - `content:"weekly review" OR tag:#project` matches a phrase or a tag. Use spaces for AND, parentheses to group terms, and a leading minus to exclude a term.
@@ -136,6 +150,8 @@ properties, labels, formulas, summaries, table widths and card covers. Declarati
 TABLE queries are supported through the same bounded interpreter. JavaScript and Obsidian plugins
 are not executed. Unsupported views retain source, remote covers remain offline, and failed edits
 retain drafts for recovery.
+
+Use **Fit week** or **Fit day** for an overview. In the comfortable layout, hour rows stay at least 64px high. On narrow screens the hour column stays in view as you move between days. Left and Right step through the displayed period, and Home jumps to today. Switching between Week and Day preserves the chosen weekday.
 
 The Personal calendar works offline. EventKit provides the calendars you select from macOS accounts.
 Settings → Calendar → Daily note tasks controls which events become unchecked tasks in new daily notes. Turn on **Calendar only** for a calendar to keep its scheduled blocks in Calendar. A calendar named **Routine** starts with this option on unless you previously selected it for import. In **Settings → Periodic notes → Daily → Tasks**, select Routine or another category to hide it across sources. This also updates **Calendar-only categories** in Calendar settings. Uncheck it to restore existing tasks. Open an event to edit its dates and text or record completion, minutes and a step. Choose **Save tracking** to write the first check-in. Dragging and deletion target the selected occurrence by default. Supported recurring events offer a separate future scope. Epizen saves that occurrence’s completion, steps and minutes in its daily note. Repeating events and read-only subscriptions support the same controls. Existing Markdown tasks in those categories remain in the file and are hidden from the daily note’s Overview and Tasks lists. Focus sessions log time into daily Markdown; failed logs remain recoverable.

@@ -7,10 +7,10 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type ReactNode,
   type RefObject,
 } from 'react';
 import { noteTitle } from '../../lib/links';
+import type { TagOption } from '../../lib/navigator/tagFilter';
 import { shortcutKey } from '../../lib/navigator/preferences';
 import { flattenFolderTree, flattenTagTree } from '../../lib/navigator/tagTree';
 import type {
@@ -49,7 +49,10 @@ export interface NavigationPaneProps {
   activePane: 'nav' | 'list';
   onSelectScope: (scope: NavigatorScope) => void;
   onOpenNote: (path: string, newTab: boolean) => void;
-  onAppendTagFilter: (tag: string) => void;
+  selectedTags: ReadonlySet<string>;
+  activeQuery: string;
+  tagCounts?: ReadonlyMap<string, TagOption>;
+  onBackToList?: () => void;
   onToggleFolder: (path: string) => void;
   onToggleTag: (tag: string) => void;
   onToggleSection: (sectionId: string) => void;
@@ -57,15 +60,6 @@ export interface NavigationPaneProps {
   onFolderMenu?: (path: string, x: number, y: number, trigger: HTMLButtonElement) => void;
   onTagMenu?: (tag: string, x: number, y: number, trigger: HTMLButtonElement) => void;
   drag: ReturnType<typeof useNoteDrag>;
-  calendar?: ReactNode;
-  calendarMonthLabel?: string;
-  calendarOpen?: boolean;
-  onToggleCalendar?: () => void;
-  showSplitResizer?: boolean;
-  onStartSplitResize?: (clientX: number) => void;
-  onResetSplitResize?: () => void;
-  onNudgeSplitResize?: (deltaPx: number) => void;
-  isSplitting?: boolean;
   navScrollRef?: RefObject<HTMLDivElement | null>;
   navFocusRequest?: { key: string; token: number };
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>, rows: readonly NavFlatRow[], layout?: PrefixLayout) => void;
@@ -75,13 +69,14 @@ export interface NavigationPaneProps {
   onCloseFolderDraft?: () => void;
 }
 
-function isScopeRowSelected(row: NavFlatRow, scope: NavigatorScope): boolean {
-  if (row.kind === 'all') return scope.kind === 'all';
+function isScopeRowSelected(row: NavFlatRow, scope: NavigatorScope, tags: ReadonlySet<string>, query: string): boolean {
+  if (row.kind === 'all') return scope.kind === 'all' && !query;
   if (row.kind === 'recent') return scope.kind === 'recent';
   if (row.kind === 'folder') return scope.kind === 'folder' && scope.path === row.node.path;
-  if (row.kind === 'tag') return scope.kind === 'tag' && scope.tag.toLowerCase() === row.node.tag.toLowerCase();
+  if (row.kind === 'tag') return tags.has(row.node.tag.toLowerCase());
+  if (row.kind === 'shortcut' && row.shortcut.kind === 'tag') return tags.has(row.shortcut.tag.toLowerCase());
   if (row.kind === 'shortcut' && row.shortcut.kind === 'query') {
-    return scope.kind === 'query' && scope.query === row.shortcut.query;
+    return query === row.shortcut.query && scope.kind === 'all';
   }
   return false;
 }
@@ -99,7 +94,10 @@ export const NavigationPane = memo(function NavigationPane({
   activePane,
   onSelectScope,
   onOpenNote,
-  onAppendTagFilter,
+  selectedTags,
+  activeQuery,
+  tagCounts,
+  onBackToList,
   onToggleFolder,
   onToggleTag,
   onToggleSection,
@@ -107,15 +105,6 @@ export const NavigationPane = memo(function NavigationPane({
   onFolderMenu,
   onTagMenu,
   drag,
-  calendar,
-  calendarMonthLabel,
-  calendarOpen = true,
-  onToggleCalendar,
-  showSplitResizer,
-  onStartSplitResize,
-  onResetSplitResize,
-  onNudgeSplitResize,
-  isSplitting,
   navScrollRef,
   navFocusRequest,
   onKeyDown,
@@ -273,11 +262,18 @@ export const NavigationPane = memo(function NavigationPane({
       onFocusCapture={onFocusPane}
       onKeyDown={(event) => onKeyDown?.(event, flatRows, layout)}
     >
+      {onBackToList && (
+        <button type="button" className="nav-return-list" onClick={onBackToList} data-testid="nav-return-list">
+          <span>Folders &amp; tags</span>
+          <span>Notes <span aria-hidden="true">›</span></span>
+        </button>
+      )}
       <div
         ref={scrollRef}
         className="nav-pane-scroll"
         role="tree"
         aria-label="Folders and tags"
+        aria-multiselectable="true"
         data-scroll-root="true"
         tabIndex={-1}
       >
@@ -312,7 +308,7 @@ export const NavigationPane = memo(function NavigationPane({
             );
           }
 
-          const selected = isScopeRowSelected(row, scope);
+          const selected = isScopeRowSelected(row, scope, selectedTags, activeQuery);
           const focusedClass = selected && activePane === 'nav' ? 'is-focused-pane' : '';
 
           if (row.kind === 'all') {
@@ -438,13 +434,17 @@ export const NavigationPane = memo(function NavigationPane({
                 ) : (
                   <span className="nav-row-chevron-spacer" aria-hidden="true" />
                 )}
+                <svg className="nav-row-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round">
+                  <path d="M1.5 4c0-.83.67-1.5 1.5-1.5h3l1.8 2H13c.83 0 1.5.67 1.5 1.5v5.5c0 .83-.67 1.5-1.5 1.5H3c-.83 0-1.5-.67-1.5-1.5Z" />
+                </svg>
                 <span className="nav-row-label" title={row.node.path}>{row.node.name}</span>
                 <span className="nav-row-count">{row.node.totalCount}</span>
               </button>
             );
           }
 
-          // Tag row
+          // While filtering, show the size of the intersection a further click will produce.
+          const matchCount = tagCounts ? (tagCounts.get(row.node.tag.toLowerCase())?.count ?? 0) : row.node.totalCount;
           return (
             <button
               key={row.key}
@@ -456,16 +456,11 @@ export const NavigationPane = memo(function NavigationPane({
               className={`nav-row ${selected ? 'is-selected' : ''} ${focusedClass}`}
               style={{ paddingLeft: `${6 + row.node.depth * INDENT_STEP}px` }}
               data-nav-key={row.key}
+              aria-label={'#' + row.node.tag}
               data-tag={row.node.tag}
               data-testid="nav-tag-row"
-              title={`#${row.node.tag} (⌘+Click to add to filter)`}
-              onClick={(event) => {
-                if (event.metaKey || event.ctrlKey) {
-                  onAppendTagFilter(row.node.tag);
-                } else {
-                  onSelectScope({ kind: 'tag', tag: row.node.tag });
-                }
-              }}
+              title={(selected ? 'Remove #' : 'Filter by #') + row.node.tag}
+              onClick={() => onSelectScope({ kind: 'tag', tag: row.node.tag })}
               onContextMenu={onTagMenu ? (event) => {
                 event.preventDefault();
                 onTagMenu(row.node.tag, event.clientX, event.clientY, event.currentTarget);
@@ -485,54 +480,15 @@ export const NavigationPane = memo(function NavigationPane({
               ) : (
                 <span className="nav-row-chevron-spacer" aria-hidden="true" />
               )}
-              <span className="nav-row-label">#{row.node.segment}</span>
-              <span className="nav-row-count">{row.node.totalCount}</span>
+              <span className="nav-row-icon nav-tag-mark" aria-hidden="true">#</span>
+              <span className="nav-row-label">{row.node.segment}</span>
+              <span className="nav-row-count" title={tagCounts ? 'Notes matching all selected tags' : 'Notes with this tag'}>{matchCount}</span>
             </button>
           );
         })}
 
         {range && range.bottomSpacer > 0 && <div style={{ height: `${range.bottomSpacer}px` }} aria-hidden="true" />}
       </div>
-
-      {calendar && (
-        <div className="nav-docked-calendar" data-testid="nav-docked-calendar">
-          <button
-            type="button"
-            className="nav-docked-calendar-toggle"
-            aria-expanded={calendarOpen}
-            onClick={onToggleCalendar}
-            data-testid="nav-calendar-toggle"
-          >
-            <span>{calendarMonthLabel ?? 'Calendar'}</span>
-            <span className={calendarOpen ? 'chevron is-open' : 'chevron'} aria-hidden="true" />
-          </button>
-          {calendarOpen && (
-            <div className="nav-docked-calendar-body">
-              {calendar}
-            </div>
-          )}
-        </div>
-      )}
-
-      {showSplitResizer && onStartSplitResize && (
-        <div
-          className={`nav-split-resizer ${isSplitting ? 'is-dragging' : ''}`}
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize navigation pane"
-          tabIndex={0}
-          data-testid="nav-split-resizer"
-          onPointerDown={(event) => {
-            event.preventDefault();
-            onStartSplitResize(event.clientX);
-          }}
-          onDoubleClick={() => onResetSplitResize?.()}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowLeft') { event.preventDefault(); onNudgeSplitResize?.(-16); }
-            else if (event.key === 'ArrowRight') { event.preventDefault(); onNudgeSplitResize?.(16); }
-          }}
-        />
-      )}
     </div>
   );
 });

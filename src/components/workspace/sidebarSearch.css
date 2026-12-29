@@ -1,5 +1,5 @@
 .sidebar-explorer:has(.vault-search) { display: flex; flex-direction: column; overflow: hidden; }
-.vault-search { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 4px 8px 8px; gap: 8px; font-size: 13px; }
+.vault-search { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0 8px 8px; gap: 8px; font-size: 13px; }
 .vault-search-field { display: flex; gap: 2px; align-items: center; padding: 2px 4px 2px 8px; min-height: 32px; background: var(--surface-recessed); border: 1px solid var(--hairline); border-radius: var(--radius-sm); }
 .vault-search-field:focus-within { border-color: var(--accent); }
 .vault-search-field input { flex: 1; width: 0; min-width: 0; border: 0; outline: 0; padding: 4px 0; background: transparent; color: var(--text); font: inherit; }
@@ -21,7 +21,7 @@
 .vault-search-file button[title] { flex: 1; min-width: 0; text-align: left; padding: 3px 4px; }
 .vault-search-file strong, .vault-search-file button small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vault-search-file small { color: var(--text-muted); }
-.vault-search .vault-search-snippet { display: block; width: calc(100% - 18px); margin-left: 18px; padding: 4px 6px; text-align: left; overflow-wrap: anywhere; color: var(--text-muted); font-size: 12px; }
+.vault-search .vault-search-snippet { display: block; width: calc(100% - 20px); margin-left: 20px; padding: 4px 6px; text-align: left; overflow-wrap: anywhere; color: var(--text-muted); font-size: 12px; }
 .vault-search mark { color: var(--text); background: color-mix(in srgb, var(--accent) 30%, transparent); border-radius: 2px; }
 .vault-search-field input::-webkit-search-cancel-button { display: none; }
 
@@ -31,12 +31,41 @@
 .vault-search-label > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vault-search-status { overflow-wrap: anywhere; }
 .vault-search[data-density="compact"] .vault-search-scope { padding-block: 3px; }
-.vault-search .file-search-count { gap: 4px; margin: 4px; font-size: 12px; }
+.vault-search .file-search-count { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin: 0 4px 6px; min-height: 24px; font-size: 12px; color: var(--text-muted); }
 .vault-search-file strong { direction: rtl; text-align: left; unicode-bidi: plaintext; }
 .vault-search-options { overflow: auto; flex: 0 1 auto; }
 .vault-search-scroll { flex: 1; }
 
-.vault-search-toolbar { padding: 0 2px; gap: 2px; }
+.vault-search-toolbar { min-height: 32px; padding: 0; gap: 4px; color: var(--text); font-size: 13.5px; }
+.vault-search-toolbar button { display: grid; place-items: center; width: 26px; height: 26px; }
+.vault-search-back svg { transform: rotate(180deg); }
+.vault-search-toolbar svg, .vault-search-field svg { width: 16px; height: 16px; flex: none; }
+.vault-search-field > svg { color: var(--text-faint); }
+.vault-search-field input { padding-left: 5px; }
+.vault-search-field input:focus-visible { outline: none; }
+.vault-search-field button { display: grid; place-items: center; padding: 0; }
+.vault-search-group { border-top: 1px solid var(--hairline-subtle); padding: 7px 0; }
+.vault-search-file > svg { width: 15px; height: 15px; color: var(--text-faint); flex: none; }
+.vault-search-file strong { font-weight: 550; line-height: 20px; }
+.vault-search-file button[aria-expanded] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 32px;
+  min-height: 24px;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+.vault-search button.vault-search-contents {
+  width: 100%;
+  margin: 6px 0;
+  padding: 7px 8px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.vault-search button.vault-search-contents:hover { background: var(--accent-soft-strong); }
+.vault-search .file-search-count button { padding: 4px; color: var(--accent); }
 .vault-search-toolbar > span { flex: 1; }
 .vault-search-options label { min-width: 0; white-space: nowrap; font-size: 12px; }
 .vault-search-options small { min-width: 0; overflow-wrap: anywhere; }

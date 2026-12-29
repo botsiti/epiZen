@@ -153,6 +153,69 @@ describe('Calendar mini-calendar density cues, gestures, and hover preview', () 
     expect(onOpenCreations).toHaveBeenLastCalledWith('2026-06-17', false);
   });
 
+  it('keeps December 31 reachable past occupied and empty dates, and supports Shift and keyboard pinning', () => {
+    const files = [note('First.md', Date.UTC(2026, 11, 31, 12)), note('Other.md', Date.UTC(2027, 0, 1, 12))];
+    const texts = new Map([['First.md', 'One'], ['Other.md', 'Two']]);
+    const snapshot = createDayCreationsIndex()({ files, texts, timeZone: 'UTC' });
+    const onOpen = vi.fn();
+    const onBrowseNotes = vi.fn();
+    const onOpenNote = vi.fn();
+    render(<Calendar month={day(2026, 11, 1)} has={() => false} onOpen={onOpen} onOpenCalendar={vi.fn()}
+      dayCreations={snapshot} onOpenNote={onOpenNote} onBrowseNotes={onBrowseNotes} />);
+    const cell = (iso: string) => screen.getAllByTestId('calendar-day').find((el) => el.dataset.date === iso)!;
+    const origin = cell('2026-12-31');
+    origin.getBoundingClientRect = () => new DOMRect(120, 310, 32, 30);
+    fireEvent.mouseEnter(origin);
+    act(() => { vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS); });
+    const preview = screen.getByTestId('calendar-day-popover');
+    preview.getBoundingClientRect = () => new DOMRect(300, 300, 340, 210);
+    fireEvent.mouseLeave(origin);
+    fireEvent.mouseEnter(cell('2027-01-01'), { clientX: 154, clientY: 327 });
+    act(() => { vi.advanceTimersByTime(95); });
+    fireEvent.mouseLeave(cell('2027-01-01'));
+    fireEvent.mouseEnter(cell('2027-01-02'), { clientX: 187, clientY: 334 });
+    act(() => { vi.advanceTimersByTime(120); });
+    fireEvent.mouseEnter(preview);
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(preview).toHaveAttribute('data-date', '2026-12-31');
+    fireEvent.click(screen.getByTestId('calendar-popover-row'));
+    expect(onOpenNote).toHaveBeenCalledWith('First.md', false);
+
+    fireEvent.mouseEnter(origin);
+    act(() => { vi.advanceTimersByTime(40); });
+    fireEvent.keyDown(window, { key: 'Shift', shiftKey: true });
+    fireEvent.mouseLeave(origin);
+    fireEvent.mouseEnter(cell('2027-01-01'));
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(screen.getByTestId('calendar-day-popover')).toHaveAttribute('data-pinned', 'true');
+    fireEvent.click(screen.getByTestId('calendar-filter-day'));
+    expect(onBrowseNotes).toHaveBeenCalledWith('2026-12-31');
+    expect(screen.queryByTestId('calendar-day-popover')).toBeNull();
+
+    fireEvent.keyDown(origin, { key: ' ' });
+    expect(screen.getByTestId('calendar-popover-row')).toHaveFocus();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('calendar-day-popover')).toBeNull();
+    expect(origin).toHaveFocus();
+    const search = document.createElement('input');
+    const onFieldEscape = vi.fn((event: Event) => event.preventDefault());
+    search.addEventListener('keydown', onFieldEscape);
+    document.body.append(search);
+    search.focus();
+    fireEvent.mouseEnter(origin, { shiftKey: true });
+    expect(screen.getByTestId('calendar-day-popover')).toBeVisible();
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(screen.queryByTestId('calendar-day-popover')).toBeNull();
+    expect(onFieldEscape).not.toHaveBeenCalled();
+    search.remove();
+
+    fireEvent.click(origin, { shiftKey: true });
+    expect(screen.getByTestId('calendar-day-popover')).toBeVisible();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByTestId('calendar-day-popover')).toBeNull();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
   it('opens hover card after 210ms, scrubs in 60ms on adjacent days, and never opens on empty days', () => {
     const files: VaultFile[] = [
       note('Kaizen/Morning Note.md', Date.UTC(2026, 5, 17, 10, 15)),

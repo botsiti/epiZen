@@ -1,9 +1,10 @@
 /* @vitest-environment node */
 import { describe, expect, it } from 'vitest';
 import type { NoteNavMeta, VaultFile } from '../api';
-import { projectNavigatorItems } from './filter';
+import { filterNavigatorItems, projectNavigatorItems } from './filter';
 import {
   buildNavigatorRows,
+  createNavigatorListPipeline,
   COMFORTABLE_BASE_HEIGHT,
   COMFORTABLE_EXCERPT_HEIGHT,
   COMPACT_ROW_HEIGHT,
@@ -110,4 +111,23 @@ describe('navigator grouping and card date formatting', () => {
     expect(formatCardDate('2026-10-14', Date.UTC(2026, 9, 14, 9, 0), '2026-12-26', 'UTC')).toBe('14 Oct');
     expect(formatCardDate('2024-03-10', Date.UTC(2024, 2, 10, 9, 0), '2026-12-26', 'UTC')).toBe('Mar 2024');
   });
+});
+
+it('reuses full list order without carrying it across sorts, file edits or recent order', () => {
+  const items = makeItems();
+  const read = createNavigatorListPipeline();
+  const options = { includeSubfolders: true, todayIso: '2026-12-26', sort: 'title-asc', groupBy: 'date', density: 'comfortable' } as const;
+  const all = { kind: 'all' } as const;
+  for (const sort of ['title-asc', 'modified-desc', 'title-desc'] as const) {
+    for (const data of [items, [...items].reverse().slice(1)]) {
+      for (const query of ['', 'day', 'is:pinned', 'not-here', 'day', '']) {
+        const expected = filterNavigatorItems(data, all, query, options);
+        const actual = read(data, all, query, { ...options, sort });
+        expect(actual.rows).toEqual(buildNavigatorRows(expected, { ...options, sort }));
+      }
+      const recentFiles = [data[2]!.path, data[1]!.path];
+      expect(read(data, { kind: 'recent' }, '', { ...options, sort, recentFiles })
+        .filteredItems.map((item) => item.path)).toEqual(recentFiles);
+    }
+  }
 });

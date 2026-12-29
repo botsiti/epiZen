@@ -1,3 +1,4 @@
+import { stripInlineFormatting } from '../inlineFormatting';
 import type { NoteNavMeta, VaultFile } from '../api';
 import { EXPLICIT_CREATION_KEYS_LOWER, parseFrontmatterDateRaw } from '../noteCreation';
 import { getFilesDelta, getTextMapDelta, recordNavMetaDelta } from '../vaultDelta';
@@ -567,7 +568,7 @@ function extractInlineTags(line: string, tags: string[], seen: Set<string>): voi
       }
     }
     const c0 = line.charCodeAt(i);
-    if ((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122)) {
+    if (((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122)) && (!prev || !/[a-z\d+.-]/i.test(prev))) {
       const urlLen = matchUrlLength(line, i);
       if (urlLen > 0) {
         i += urlLen;
@@ -729,7 +730,12 @@ function stripLineForExcerpt(line: string): string {
     out += ch;
     i += 1;
   }
-  return collapseWs(out);
+  const plain = collapseWs(out);
+  // A metadata-only line repeats the chips and can consume the whole preview.
+  const hash = plain.indexOf('#');
+  if (hash >= 0 && /^(?:tags?\s*:?)?$/i.test(plain.slice(0, hash).trim())
+    && plain.slice(hash + 1).split('#').every((tag) => isValidNavTag(tag.trimEnd().replace(/[,;]+$/, '')))) return '';
+  return plain;
 }
 
 function truncateExcerpt(raw: string): string {
@@ -882,7 +888,7 @@ export function extractNoteNavMeta(
       continue;
     }
 
-    const cleanLine = stripCommentsLine(line, commentState);
+    const cleanLine = stripInlineFormatting(stripCommentsLine(line, commentState));
     if (!cleanLine.trim()) continue;
 
     const taskState = parseTaskLine(cleanLine);

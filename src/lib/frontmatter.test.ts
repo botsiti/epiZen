@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
-import { clearParsedNoteCache, formatValue, parseNote, tryParseSimpleYaml } from './frontmatter';
+import { clearParsedNoteCache, frontmatterHeader, formatValue, parseNote, tryParseSimpleYaml } from './frontmatter';
 
 describe('parseNote', () => {
   it('splits Obsidian frontmatter from the body', () => {
@@ -14,6 +14,18 @@ describe('parseNote', () => {
     expect(parseNote('---\r\nmood: 7\r\n---\r\nbody').properties).toEqual({ mood: 7 });
     expect(parseNote('---\r\nmood: 7\r\n---\r\nbody').body).toBe('body');
     expect(parseNote('---\n---\nbody')).toEqual({ properties: {}, body: 'body' });
+  });
+
+  it('finds only whole closing fences and keeps exact offsets for mixed endings and a BOM', () => {
+    for (const eol of ['\n', '\r\n']) {
+      const header = ['title: Test', '---key: data', '----', '--- # not a closing fence', 'mood: 5'].join(eol);
+      const prefix = '\uFEFF---' + eol + header + eol + '--- \t';
+      expect(frontmatterHeader(prefix)).toEqual({ header, bodyStart: prefix.length });
+      const full = prefix + eol + 'Body\n---\nEnd';
+      expect(frontmatterHeader(full)).toEqual({ header, bodyStart: full.indexOf('Body') });
+      expect(frontmatterHeader('---' + eol + header)).toBeUndefined();
+      expect(frontmatterHeader('---' + eol + '---')).toEqual({ header: '', bodyStart: 6 + eol.length });
+    }
   });
 
   it('leaves a note without frontmatter alone', () => {

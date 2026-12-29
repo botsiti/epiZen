@@ -435,17 +435,22 @@ interface HeuristicPattern {
 
 export const DETERMINISTIC_PROSE_PATTERNS: readonly HeuristicPattern[] = [
   {
-    regex: /\b(have|has)\s+been\s+(worked|studied|functioned|happened|occurred|depended)\b/gi,
+    // Passive forms such as “has been studied for years” can be correct.
+    // Mark transitive verbs only when a following object suggests an active reading.
+    regex: /\b(have|has)\s+been\s+(worked(?=\s+(?:as|well|hard|together)\b)|studied(?=\s+(?!(?:by|in|over|at|as|since|during|for|before|and|with|under|from|on|to|throughout|extensively|widely|carefully)\b)\w)|functioned|happened|occurred)\b/gi,
     category: 'grammar',
     concept: 'Present Perfect Continuous',
     band: 'B2',
-    replace: (m) => `${m[1] ?? 'have'} been ${(m[2] ?? 'working').replace(/ed$/i, '')}ing`,
-    explanation:
-      'They are doing the action right now → use have/has been + -ing. (-ed makes it passive.)',
+    replace: (m) => {
+      const form = m[2]?.toLowerCase();
+      const progressive = form === 'studied' ? 'studying' : (form ?? 'worked').replace(/ed$/, '') + 'ing';
+      return `${m[1] ?? 'have'} been ${progressive}`;
+    },
+    explanation: 'If the subject is doing the work, use have or has been + -ing. Use the participle for a passive meaning.',
     noticingCue: 'Who is doing the action? Subject = -ing. Someone else = -ed.',
   },
   {
-    regex: /\b(do|did|does|doing|done)\s+(a\s+)?(breakthrough|mistake|mistakes|decision|decisions|progress|effort)\b/gi,
+    regex: /\b(do|did|does|doing|done)\s+((?:an?\s+)?(?:major\s+)?)(breakthrough|mistake|mistakes|decision|decisions|progress|effort)\b/gi,
     category: 'collocation',
     concept: 'Make vs Do Collocations',
     band: 'B1',
@@ -462,7 +467,11 @@ export const DETERMINISTIC_PROSE_PATTERNS: readonly HeuristicPattern[] = [
                 ? 'made'
                 : 'make';
       const cap = (m[1] ?? '')[0] === (m[1] ?? '')[0]?.toUpperCase() ? mapped[0]!.toUpperCase() + mapped.slice(1) : mapped;
-      return `${cap} ${m[2] ?? ''}${m[3] ?? ''}`;
+      const noun = m[3]?.toLowerCase();
+      const modifier = m[2]?.includes('major') ? 'major ' : '';
+      const article = noun === 'effort' && !modifier ? 'an ' :
+        ['mistake', 'decision', 'breakthrough', 'effort'].includes(noun ?? '') ? 'a ' : '';
+      return `${cap} ${article}${modifier}${m[3] ?? ''}`;
     },
     explanation: 'New results (mistake, decision, breakthrough) use make, not do.',
     noticingCue: 'Does something new exist afterward? Yes = make. Just a task = do.',
@@ -473,7 +482,7 @@ export const DETERMINISTIC_PROSE_PATTERNS: readonly HeuristicPattern[] = [
     concept: 'Noun Preposition Collocations',
     band: 'B2',
     replace: () => 'impact on',
-    explanation: 'Impact always connects with on, never to.',
+    explanation: 'When you mean an effect on something, the usual phrase is impact on.',
     noticingCue: 'Remember as one chunk: impact-on, effect-on, influence-on.',
   },
   {
@@ -497,7 +506,7 @@ export const DETERMINISTIC_PROSE_PATTERNS: readonly HeuristicPattern[] = [
       if (w === 'big') return 'bigger';
       return m[1] ?? w;
     },
-    explanation: 'Short words take -er only — never put "more" in front of them.',
+    explanation: 'Use the comparative form by itself here. For example, fast becomes faster.',
     noticingCue: '1 syllable = -er. 2+ syllables = more. Never both.',
   },
   {
@@ -510,7 +519,7 @@ export const DETERMINISTIC_PROSE_PATTERNS: readonly HeuristicPattern[] = [
     noticingCue: 'Always say: the USA, the UK, the Netherlands.',
   },
   {
-    regex: /\b(to|for|in)\s+the\s+society\b/gi,
+    regex: /\b(to|for|in)\s+the\s+society\b(?!\s+(?:that|which|we|you|of|they|in|where)\b)/gi,
     category: 'grammar',
     concept: 'Articles (a / an / the)',
     band: 'B1',
@@ -1032,6 +1041,10 @@ const STARTER_LEDGER_BY_BAND: Readonly<
     { concept: 'C2 Lexical Nuance', category: 'Lexis', band: 'C2' },
   ],
 };
+
+export function starterConcepts(band: CefrBand): string[] {
+  return STARTER_LEDGER_BY_BAND[band].map((item) => item.concept);
+}
 
 /**
  * Creates an immediate baseline `LanguageProfile` when a learner opts to set their CEFR level

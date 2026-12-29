@@ -663,12 +663,32 @@ describe('the demo vault (library, calendar and tray)', () => {
     await expectCalendarEventCount(2);
     await browser.waitUntil(() => browser.execute(() => {
       const pane = document.querySelector('.main');
+      const frame = document.querySelector('[data-testid="cal-view"]');
+      const title = document.querySelector('[data-testid="cal-title"]');
+      const timer = document.querySelector('[data-testid="timer"]');
+      const today = document.querySelector('[data-testid="cal-today"]');
       const late = document.querySelector('[data-testid="cal-fold-late"]');
-      if (!pane || !late) return false;
-      const gap = pane.getBoundingClientRect().bottom - late.getBoundingClientRect().bottom;
-      return Math.abs(gap) <= 2 && pane.scrollHeight <= pane.clientHeight + 1;
-    }), { timeoutMsg: 'the time grid must fill the calendar pane through the late-hours control' });
+      if (!pane || !frame || !late || !timer || !today || !title) return false;
+      const bounds = pane.getBoundingClientRect();
+      const gap = bounds.bottom - late.getBoundingClientRect().bottom;
+      return Math.abs(frame.getBoundingClientRect().width - bounds.width) <= 2
+        && [title, timer, today].every((control) => control.getBoundingClientRect().top >= bounds.top)
+        && Math.abs(gap) <= 2 && pane.scrollHeight <= pane.clientHeight + 1;
+    }), { timeoutMsg: 'Calendar must fill its pane with the title, navigation, timer and late-hours control visible' });
     await screenshot('44-calendar-week');
+    const fit = $('[data-testid="cal-zoom"]');
+    await fit.click();
+    await expect(fit).toHaveAttribute('aria-pressed', 'true');
+    await browser.waitUntil(() => browser.execute(() => {
+      const grid = document.querySelector('[data-testid="cal-grid"]');
+      const columns = [...document.querySelectorAll('[data-testid="cal-col"]')];
+      return grid && columns.length === 7 && grid.scrollWidth <= grid.clientWidth + 1
+        && grid.scrollHeight <= grid.clientHeight + 1;
+    }), { timeoutMsg: 'Fit week should show all seven days and the configured hours together' });
+    await screenshot('44-calendar-fit-week');
+    await fit.click();
+    await expect(fit).toHaveAttribute('aria-pressed', 'false');
+    await expect(calendar).toHaveAttribute('data-start', '2026-08-10');
     await $('[data-testid="cal-activity"]').click();
     await expect($('dialog[aria-modal="true"]')).toHaveText(expect.stringContaining('Weekly activity'));
     await screenshot('44-calendar-weekly-activity');
@@ -726,6 +746,10 @@ describe('the demo vault (library, calendar and tray)', () => {
     await screenshot('45-calendar-day');
     await $('[data-testid="cal-mode-week"]').click();
     await expect(calendar).toHaveAttribute('data-mode', 'week');
+    await $('[data-testid="cal-mode-day"]').click();
+    await expect(calendar).toHaveAttribute('data-start', '2026-08-14');
+    await $('[data-testid="cal-mode-week"]').click();
+    await expect(calendar).toHaveAttribute('data-start', '2026-08-10');
   });
 
   it('plans and edits a daily task, and deletes it from both places using either view', async () => {
