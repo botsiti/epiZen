@@ -6,6 +6,7 @@ import { strict as assert } from 'node:assert';
 
 const vite = await createServer({ server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom' });
 try {
+  const { compileExpression } = await vite.ssrLoadModule('/src/lib/bases/expression.ts');
   const { buildTree, countFolders } = await vite.ssrLoadModule('/src/lib/tree.ts');
   const { NoteMarkdown } = await vite.ssrLoadModule('/src/components/NoteMarkdown.tsx');
   const { BasesProvider } = await vite.ssrLoadModule('/src/components/bases/context.tsx');
@@ -31,6 +32,13 @@ try {
     }).sort((a, b) => a - b);
     console.log(label + '  ' + samples[3].toFixed(3) + ' ms');
   }
+  const creationDates = Array.from({ length: 2_000 }, (_, i) => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10));
+  const formattedDate = compileExpression('date(start).format("ddd D MMM YYYY")');
+  median('Format a date formula for 2,000 Base rows', () => {
+    const labels = creationDates.map(iso => formattedDate(() => iso));
+    assert.equal(labels[0], 'Thu 1 Jan 2026');
+    assert.equal(labels.at(-1), 'Mon 23 Jun 2031');
+  });
   median('Build explorer for 10,000 notes in 1,000 folders', () => {
     const tree = buildTree(files, folders);
     assert.equal(countFolders(tree), 1_000);

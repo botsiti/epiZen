@@ -94,6 +94,14 @@ describe('formula language', () => {
     expect(summarize([90, '76', null], 'Average')).toBe(83);
     expect(evaluate('"abc".containsAny("x", "b")')).toBe(true);
   });
+  it('keeps date-only formulas on their calendar day and timestamps in local time', () => {
+    expect(evaluate('date("2024-02-29").format("dddd, D MMMM YYYY [or] ddd DD MMM YY")'))
+      .toBe('Thursday, 29 February 2024 or Thu 29 Feb 24');
+    expect(evaluate('date("2026-09-06T14:07:03").format("ddd MMM D yyyy HH:mm:ss")'))
+      .toBe('Sun Sep 6 2026 14:07:03');
+    expect(evaluate('dateformat("not a date", "MMM")')).toBeNull();
+  });
+
   it('supports dates, durations and year filters', () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
     try {

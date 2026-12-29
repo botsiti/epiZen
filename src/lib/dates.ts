@@ -1,8 +1,8 @@
 // Dates in Obsidian's format strings (moment.js tokens), for periodic note names and templates.
 // Dates here are local calendar days: a Date at local midnight.
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export const MONTHS: readonly string[] = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+export const WEEKDAYS: readonly string[] = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export const day = (year: number, month: number, date: number) => new Date(year, month, date);
 export const addDays = (date: Date, days: number) => day(date.getFullYear(), date.getMonth(), date.getDate() + days);
