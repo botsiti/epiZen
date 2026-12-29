@@ -349,6 +349,7 @@ export function App() {
   const [vaultManager, showVaultManager] = useState<{ create: boolean; recent?: string }>();
   const fileOperation = useRef(false);
   const [fileBusy, setFileBusy] = useState(false);
+  const [closeProblem, setCloseProblem] = useState<string>();
   const [settings, setSettings] = useState<Settings>({});
   const settingsRef = useRef<Settings>(settings);
   useEffect(() => {
@@ -572,12 +573,15 @@ export function App() {
     const stop = guardClose(() => {
       if (flushing || fileOperation.current) return;
       flushing = true;
-      void flushAll().then((unsaved) => {
-        flushing = false;
+      setCloseProblem(undefined);
+      void flushAll().then(async (unsaved) => {
         const notes = unsaved.join('\n');
-        if (!unsaved.length || notes === warned) void closeNow();
+        if (!unsaved.length || notes === warned) await closeNow();
         else warned = notes;
-      });
+      }).catch(() => {
+        warned = undefined;
+        setCloseProblem('Epizen could not finish closing. Your workspace is still open. Check your drafts and try again.');
+      }).finally(() => { flushing = false; });
     });
     return () => void stop.then((unlisten) => unlisten());
   }, []);
@@ -1907,14 +1911,12 @@ export function App() {
     };
     if (!vault || fileOperation.current) throw new Error('Wait for the current file action to finish.');
     fileOperation.current = true;
-    const hoverClosed = await closeAllHoverPopovers({ restoreFocus: false });
-    if (!hoverClosed) {
-      fileOperation.current = false;
-      throw new Error('Save or recover the unsaved notes before changing files.');
-    }
-    setFileBusy(true);
-    const resumeTimerWrites = await timer.holdWrites();
+    let resumeTimerWrites: (() => void) | undefined;
     try {
+      const hoverClosed = await closeAllHoverPopovers({ restoreFocus: false });
+      if (!hoverClosed) throw new Error('Save or recover the unsaved notes before changing files.');
+      setFileBusy(true);
+      resumeTimerWrites = await timer.holdWrites();
       await runExclusiveVaultOperation(vault, async () => {
       const unsaved = await flushAll();
       if (unsaved.length) throw new Error('Save or recover the unsaved notes before changing files.');
@@ -1950,6 +1952,7 @@ export function App() {
         go({ kind: 'note', path: destination }, true);
         return;
       }
+      await navWrite.current;
       const [found, latest] = await Promise.all([listFiles(), getSettings()]);
       const scoped = vaultPreferences(latest, vault, dailyNaming, locations);
       const notePaths = scoped.fileDefaults.updateLinks
@@ -1966,7 +1969,12 @@ export function App() {
       if (!source) throw new Error('This note is no longer in the vault.');
       confirmSource(source.text);
       const linkEdits = renameLinkEdits(scoped.fileDefaults.updateLinks ? snapshot : [source], found, path, destination);
-      const patch = relocatedNoteSettings(latest, vault, path, destination, source.text, scoped.periodic, scoped.recognition);
+      // Settings replaces the entire vaults field. Compose the calendar and
+      // Navigator changes before writing so neither restores the former path.
+      const calendarPatch = relocatedNoteSettings(latest, vault, path, destination, source.text, scoped.periodic, scoped.recognition);
+      const relocatedNav = relocateNavigatorNotePath(navPrefs, path, destination);
+      const patch = relocatedNav === navPrefs ? calendarPatch
+        : navigatorPreferencesPatch({ ...latest, ...calendarPatch }, vault, relocatedNav);
       try {
         await renameNote(path, destination, source.text, linkEdits, vault);
       } catch (err) {
@@ -1982,7 +1990,8 @@ export function App() {
         try { setSettings(await updateSettings(patch)); }
         catch (err) {
           setSettings((previous) => ({ ...previous, ...patch }));
-          setFileActionError(`The file changed, but its calendar links could not be saved to settings. ${reason(err)}`);
+          if (relocatedNav !== navPrefs) setFailedNavSave({ root: vault, snapshot: patch.vaults });
+          setFileActionError(`The file moved, but its updated paths could not be saved to settings. ${reason(err)}`);
         }
       }
       update((previous) => renameNoteViews(previous, path, destination));
@@ -1999,8 +2008,6 @@ export function App() {
         next.set(destination, renamedText);
         return next;
       });
-      const relocatedNav = relocateNavigatorNotePath(navPrefs, path, destination);
-      if (relocatedNav !== navPrefs) saveNavPrefs(relocatedNav);
       const renamedFinalText = linkEdits.find((edit) => edit.path === path)?.text ?? source.text;
       queueNavCacheChange(
         vault,
@@ -2015,7 +2022,7 @@ export function App() {
       // Pending blocks, including midnight splits, must see the updated note and date indexes.
       fileOperation.current = false;
       try { flushSync(() => setFileBusy(false)); }
-      finally { resumeTimerWrites(); }
+      finally { resumeTimerWrites?.(); }
     }
   }, [vault, dailyNaming, locations, timer, catalog, update, go, refresh, removeVaultFile, upsertVaultFile, revealExplorerFolder, closeAllHoverPopovers, navPrefs, saveNavPrefs, queueNavCacheChange]);
   const moveFromExplorer = (path: string, folder: string) => {
@@ -3314,6 +3321,8 @@ export function App() {
   };
   const workspaceMainContent = (
           <Fragment key={tab.id}>
+            {closeProblem && <p className="note-warning" role="alert">{closeProblem}</p>}
+            {fileActionError && <p className="note-warning" role="alert">{fileActionError}</p>}
             {plugins.quests && ['home', 'quests', 'statistics', 'summaries', 'note'].includes(view.kind) && (rewardError || scoringIssue) && <p className="note-warning" role="status">{rewardError ? 'Custom XP settings are unavailable. Check Settings → Quests.' : `XP excluded for ${scoringIssue?.[0]} · ${scoringIssue?.[1].rewardProblem}`}</p>}
             {graphPrefs.error && !graphVisible && <p className="note-warning" role="alert">{graphPrefs.error} <button type="button" onClick={graphPrefs.retry}>Retry</button></p>}
             {plugins.periodic && plugins.calendar && missedImport && (
@@ -3388,7 +3397,6 @@ export function App() {
                 </Suspense>
               </ErrorBoundary>
             )}
-            {fileActionError && <p className="note-warning" role="alert">{fileActionError}</p>}
             {editError && (
               <p className="note-warning" data-testid="edit-warning">
                 {editError}

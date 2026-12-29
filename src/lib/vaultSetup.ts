@@ -38,10 +38,17 @@ export function calendarLocations(files: readonly VaultFile[]): PeriodicSettings
   return result;
 }
 
+/** Older vaults can acquire sidebar preferences before their global
+ * calendar setup is migrated. Only an explicit local setup supersedes it. */
+export function usesLegacyCalendar(settings: Settings, root: string): boolean {
+  if (!settings.periodic || settings.legacyPeriodicVault !== root) return false;
+  const stored = object(object(settings.vaults)[root]);
+  return stored.complete !== true && stored.periodic === undefined;
+}
+
 export function vaultPreferences(settings: Settings, root: string, dailyNaming?: { folder: string; format: string }, locations?: PeriodicSettings) {
   const stored = object(object(settings.vaults)[root]);
-  // Bind the former global setup to its first vault; never apply it to a second vault.
-  const legacy = !Object.keys(stored).length && settings.periodic && settings.legacyPeriodicVault === root;
+  const legacy = usesLegacyCalendar(settings, root);
   let periodic = periodicSettings(legacy ? settings : stored);
   const day = periodic.day;
   // Older setups persisted the root/ISO fallback even in configured Obsidian vaults.

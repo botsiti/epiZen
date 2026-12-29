@@ -8,6 +8,12 @@ it('isolates vault preferences and binds legacy global preferences to one vault'
   const legacy = { legacyPeriodicVault: '/one', periodic: { ...DEFAULT_PERIODIC, day: { ...DEFAULT_PERIODIC.day, folder: 'My days', format: 'MM-DD-YYYY' } } };
   expect(vaultPreferences(legacy, '/one').periodic.day.folder).toBe('My days');
   expect(vaultPreferences(legacy, '/one').recognition.dateOrder).toBe('mdy');
+  // A sidebar write can create a per-vault record before the calendar setup was migrated.
+  const sidebar = { ...legacy, vaults: { '/one': { navigator: { mode: 'single' }, autoCreateDaily: false } } };
+  expect(vaultPreferences(sidebar, '/one')).toMatchObject({
+    complete: true, autoCreateDaily: false, periodic: { day: { folder: 'My days' } }, recognition: { dateOrder: 'mdy' },
+  });
+  expect(vaultPreferences(sidebar, '/two').complete).toBe(false);
   const stored = { ...legacy, ...vaultPreferencesPatch(legacy, '/one', STARTER_PERIODIC, DEFAULT_RECOGNITION) };
   expect(vaultPreferences(stored, '/one').complete).toBe(true);
   expect(vaultPreferences(stored, '/two')).toEqual({ complete: false, autoCreateDaily: true, periodic: DEFAULT_PERIODIC, recognition: DEFAULT_RECOGNITION, fileDefaults: DEFAULT_FILE_PREFERENCES });

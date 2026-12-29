@@ -8,6 +8,7 @@ import { App } from './App';
 import type { CalendarAccess, CalendarEvent, NoteEdit, Settings } from './lib/api';
 import { builtInPeriodicText, DEFAULT_PERIODIC } from './lib/periodic';
 import { newHabit } from './lib/habits';
+import { flushBeforeClose } from './lib/saving';
 import { encodeSnapshotFrame } from './lib/snapshotFrame';
 
 const root = '/fixture/calendar';
@@ -43,6 +44,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
   }
   let panel: PanelView | undefined;
   let snapshotReads = 0;
+  const closeNow = vi.fn();
   const updateSettings = vi.fn<(patch: Settings) => Settings | Promise<Settings>>((patch) => structuredClone(Object.assign(settings, patch)));
   mockIPC((command, args) => {
     const { path, text, expected, patch } = args as { path: string; text: string; expected: string; patch: Settings };
@@ -78,6 +80,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
       case 'list_wallpapers': return [];
       case 'get_settings': return structuredClone(settings);
       case 'update_settings': return updateSettings(patch);
+      case 'close_now': return closeNow();
       case 'read_note': return notes.get(path);
       case 'rename_note': {
         const { destination, edits } = args as { destination: string; edits: NoteEdit[] };
@@ -100,7 +103,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
   Element.prototype.scrollTo = vi.fn();
   const user = userEvent.setup();
   render(<App />);
-  return { notes, settings, user, updateSettings, panel: () => panel, snapshotReads: () => snapshotReads };
+  return { notes, settings, user, updateSettings, closeNow, panel: () => panel, snapshotReads: () => snapshotReads };
 }
 
 afterEach(async () => {
@@ -289,6 +292,10 @@ it('checks habits in the open copy of a duplicated day and refuses a replaced le
 
 it('moves a focused note from the folder picker and opens manual creation in its new folder', async () => {
   const { user, notes, settings } = workspace([['Index.md', '[today](2026-11-25.md)']], true);
+  // This day is both the preferred daily note and a pinned Navigator item.
+  Object.assign((settings.vaults as Record<string, object>)[root]!, {
+    navigator: { pinnedNotes: [previous], shortcuts: [{ kind: 'note', path: previous }] },
+  });
   await screen.findByTestId('markdown-home');
   command('f', true);
   await user.type(await screen.findByRole('searchbox'), 'content:"Searchable journal passage"{Enter}');
@@ -304,6 +311,10 @@ it('moves a focused note from the folder picker and opens manual creation in its
   await waitFor(() => expect(settings.timer).toMatchObject({ session: { id: 'focus', task: { path: moved } } }));
   expect(notes.has(previous)).toBe(false);
   expect(notes.get('Index.md')).toBe('[today](Notes/Projects/2026-11-25.md)');
+  await waitFor(() => expect(settings.vaults).toMatchObject({ [root]: {
+    recognition: { preferred: { 'day:2026-11-25': moved } },
+    navigator: { pinnedNotes: [moved], shortcuts: [{ kind: 'note', path: moved }] },
+  } }));
   command('n');
   await waitFor(() => expect(screen.getByTestId('new-note-folder')).toHaveValue('Notes/Projects'));
 });
@@ -878,4 +889,20 @@ it('carries tags and a keyword beyond the Navigator preview into full text and r
   await user.click(screen.getByRole('button', { name: 'Show files' }));
   expect(screen.getByTestId('nav-filter-input')).toHaveValue('#music #instruments ' + keyword);
   expect(notes).toEqual(initial);
+});
+
+it('keeps the workspace usable and releases the close guard after a save rejects', async () => {
+  const { closeNow, notes } = workspace([], false, undefined, undefined, false, false);
+  await screen.findByTestId('markdown-home');
+  const before = new Map(notes);
+  const stop = flushBeforeClose(() => Promise.reject(new Error('Unavailable storage')));
+  try {
+    await act(async () => { await emit('epizen://close-requested'); });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Your workspace is still open');
+    expect(closeNow).not.toHaveBeenCalled();
+    expect(screen.getByTestId('markdown-home')).toBeVisible();
+  } finally { stop(); }
+  await act(async () => { await emit('epizen://close-requested'); });
+  await waitFor(() => expect(closeNow).toHaveBeenCalledOnce());
+  expect(notes).toEqual(before);
 });

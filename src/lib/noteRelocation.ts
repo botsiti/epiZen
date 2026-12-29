@@ -2,6 +2,7 @@ import type { Settings } from './api';
 import { formatDate } from './dates';
 import { periodOf, type PeriodicRecognition, type PeriodicSettings } from './periodic';
 import { focusIdOf } from './timeblocks';
+import { usesLegacyCalendar } from './vaultSetup';
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -31,7 +32,7 @@ export function relocatedNoteSettings(settings: Settings, root: string, from: st
     if (id) { aliases[taskPathKey(from, id)] = to; taskPathsChanged = true; }
   }
   if (!explicit && !keepDate && !taskPathsChanged && !Object.values(recognition.preferred).includes(from)) return undefined;
-  const legacy = !Object.keys(vault).length && settings.legacyPeriodicVault === root && settings.periodic;
+  const legacy = usesLegacyCalendar(settings, root);
   return { vaults: { ...vaults, [root]: {
     ...vault, ...(legacy ? { complete: true, periodic } : {}), recognition: { ...recognition, dates, preferred },
     ...(taskPathsChanged ? { movedTaskPaths: aliases } : {}),
