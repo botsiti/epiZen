@@ -181,6 +181,19 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   Calendars' date sheets, Timepage and Booking.com, in Epizen's look (`src/components/DateField.tsx`).
 - **Empty and error screens**: a title, concise guidance and an action when one is available. The welcome screen uses the Epizen app mark.
 
+## Business workspace
+
+Keep the Life and Business switch above the sidebar. When Life hides its sidebar, carry
+the same control into the toolbar. Editors, navigation and scroll positions stay mounted
+under the switched workspace. Business loads separately on first use.
+
+The project gallery and compact list share the same selection, next actions and project
+statuses. Use one system of small line symbols and one theme accent. Category illustrations
+are static contours with no video, motion or network dependencies. Keep source locations
+visible during review and show text equivalents for status, unavailable links and sharing.
+Use modal sheets with a scrolling body and persistent actions for edits and transfers.
+Display project text as data. Distinguish a one-time question from ongoing connector access.
+
 ## Periodic pages
 
 - **Width**: up to 1000px, wider than a note. Under 760px of pane the grids fold to one or two columns.

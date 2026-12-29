@@ -4,6 +4,13 @@ Epizen is a macOS-first desktop app for an ordinary Obsidian-compatible Markdown
 its Apple Silicon app from [GitHub Releases](https://github.com/botsiti/epiZen/releases/latest).
 See the [README](../README.md) for installation and [release notes](../CHANGELOG.md) for changes.
 
+## Life and Business
+
+The [Business workspace](business-workspace.md) links project folders and individual files in place.
+Group projects by business, pin favorites, add a brief and next action, or browse the agent skills,
+plugins, instructions and local media associated with each project. Switch back to Life to pick up
+your editor and tabs. Business sharing starts off and can be enabled separately for each project.
+
 ## Markdown workspace
 
 Right-click a folder or press Shift+F10 to create a note, a subfolder or a Base there.

@@ -3,6 +3,13 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.40.0
+
+Life and Business share one workspace switch. Link local projects and files, organize work
+by business and status, review agent instructions and transfer skills or plugin bundles
+without overwriting existing files. The connector can read shared briefs and individually
+approved documents. Navigator creation-date filters now follow Mac time zone changes.
+
 ## 0.39.0
 
 Control-3 collapses folders in all three sidebar layouts. Life spheres adds a Progress view
