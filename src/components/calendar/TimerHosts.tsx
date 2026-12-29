@@ -12,8 +12,9 @@ import { TimerPill } from './TimerPill';
 import type { TaskChoice } from './types';
 import { useTimerStore } from './useTimer';
 import { useTrayBridge } from '../tray/useTrayBridge';
+import { loadScreen } from '../workspace/loadScreen';
 
-const LazyCalendarView = lazy(() => import('./CalendarView').then((m) => ({ default: m.CalendarView })));
+const LazyCalendarView = loadScreen(async () => (await import('./CalendarView')).CalendarView);
 const FocusTimerSettings = lazy(() => import('../settings/FocusTimerSettings').then((m) => ({ default: m.FocusTimerSettings })));
 
 export const SidebarTimerPill = memo(function SidebarTimerPill({ onOpen }: { onOpen: () => void }) {

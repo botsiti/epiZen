@@ -1,3 +1,4 @@
+import { loadScreen } from './components/workspace/loadScreen';
 import { projectDailyActivity } from './lib/dailyActivity';
 import { appendCaptureToNote, collectVaultTags, formatOffsetIso } from './lib/capture';
 import { capturePreferences } from './lib/capturePreferences';
@@ -48,7 +49,7 @@ import type { NavigatorPreferences, SidebarMode } from './lib/navigator/types';
 import { calendarAccessActionLabel } from './lib/calendarPermission';
 import { useCalendarChanges } from './components/calendar/useCalendarChanges';
 import { withHabits, habitActive, habitHistory, habitStats, discoveredHabits, habitNameKey, scoreHabitHistory } from './lib/habits';
-const HabitsPage = lazy(() => import('./components/habits/HabitsPage').then((m) => ({ default: m.HabitsPage })));
+const HabitsPage = loadScreen(async () => (await import('./components/habits/HabitsPage')).HabitsPage);
 import { useHabitActions } from './components/habits/useHabitActions';
 import { Fragment, lazy, startTransition, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type UIEvent } from 'react';
 import { Calendar } from './components/Calendar';
@@ -65,11 +66,11 @@ import { useTaskPlans } from './components/calendar/useTaskPlans';
 import { reason, useNoteWriter } from './components/calendar/useNoteWriter';
 import { TimerProvider, useTimerController, useTimerFocusSession, type TimerDeps } from './components/calendar/useTimer';
 import { CalendarTimerBridge, FocusTimerSettingsBridge, SidebarTimerPill, TimerBreakToast, TimerTraySync } from './components/calendar/TimerHosts';
-const GraphView = lazy(() => import('./components/GraphView').then((m) => ({ default: m.GraphView })));
+const GraphView = loadScreen(async () => (await import('./components/GraphView')).GraphView);
 import { NewNote } from './components/NewNote';
 import { NoteView, type PendingEditorHandoff } from './components/NoteView';
 import { HoverNoteHost, type HoverNoteHostHandle } from './components/hover/HoverNoteHost';
-const BaseDocument = lazy(() => import('./components/bases/BaseDocument').then((m) => ({ default: m.BaseDocument })));
+const BaseDocument = loadScreen(async () => (await import('./components/bases/BaseDocument')).BaseDocument);
 import { AttachmentView } from './components/bases/AttachmentView';
 import { NewBase } from './components/bases/NewBase';
 import { BasesProvider } from './components/bases/context';
@@ -83,17 +84,17 @@ import type { LanguageTabFocus } from './components/language/LanguageTab';
 import { SECTIONS, type Section } from './components/settings/settingsSections';
 import { PluginRoute } from './components/workspace/PluginRoute';
 import { MarkdownHome } from './components/workspace/MarkdownHome';
-const Home = lazy(() => import('./components/home/Home').then((m) => ({ default: m.Home })));
+const Home = loadScreen(async () => (await import('./components/home/Home')).Home);
 import { CategoryColors } from './components/CategoryColors';
 import { rewardCategory } from './lib/rewardRules';
 import { questActivity, taskTags } from './lib/questActivity';
 import { collectPomodoroSessions } from './lib/pomodoroStats';
 import { useQuestRules } from './components/settings/useQuestRules';
-const QuestPage = lazy(() => import('./components/insights/Insights').then((m) => ({ default: m.QuestPage })));
-const StatisticsPage = lazy(() => import('./components/insights/Insights').then((m) => ({ default: m.StatisticsPage })));
-const Summaries = lazy(() => import('./components/home/Summaries').then((m) => ({ default: m.Summaries })));
+const QuestPage = loadScreen(async () => (await import('./components/insights/Insights')).QuestPage);
+const StatisticsPage = loadScreen(async () => (await import('./components/insights/Insights')).StatisticsPage);
+const Summaries = loadScreen(async () => (await import('./components/home/Summaries')).Summaries);
 import { ErrorBoundary } from './components/ErrorBoundary';
-const LibraryView = lazy(() => import('./components/library/LibraryView').then((m) => ({ default: m.LibraryView })));
+const LibraryView = loadScreen(async () => (await import('./components/library/LibraryView')).LibraryView);
 import { useLibraryFilters } from './components/library/useLibraryFilters';
 import type { PeriodicSpec } from './components/periodic/types';
 import { MissingNote, NoVault, Problem, Unsaved } from './components/Screens';
@@ -112,14 +113,17 @@ import { attachmentLocation, creationFolder } from './lib/filePreferences';
 import { noteLinkTargets } from './lib/fileLinks';
 import { relocatedNoteSettings, taskPathResolver } from './lib/noteRelocation';
 import type { SettingsDraft } from './components/SettingsScreen';
-const SettingsScreen = lazy(() => import('./components/SettingsScreen').then((m) => ({ default: m.SettingsScreen })));
-const BusinessWorkspace = lazy(() => import('./components/projects/BusinessWorkspace'));
+const SettingsScreen = loadScreen(async () => (await import('./components/SettingsScreen')).SettingsScreen);
+const BusinessHost = loadScreen(async () => (await import('./components/projects/BusinessWorkspace')).default, props =>
+  <div className="business-fallback" role="status">Opening Business…
+    <button type="button" onClick={props.onLife}>Back to Life</button>
+  </div>);
 import { Sidebar } from './components/Sidebar';
 import { NoteActionDialog, NoteMenu, type NoteAction } from './components/workspace/NoteActions';
 import { useTrayTaskColors } from './components/tray/useTrayTaskColors';
 const NeighborhoodPanel = lazy(() => import('./components/neighborhood/NeighborhoodPanel').then((m) => ({ default: m.NeighborhoodPanel })));
-const TriageInbox = lazy(() => import('./components/triage/TriageInbox').then((m) => ({ default: m.TriageInbox })));
-const DayCreationsView = lazy(() => import('./components/periodic/DayCreationsView').then((m) => ({ default: m.DayCreationsView })));
+const TriageInbox = loadScreen(async () => (await import('./components/triage/TriageInbox')).TriageInbox);
+const DayCreationsView = loadScreen(async () => (await import('./components/periodic/DayCreationsView')).DayCreationsView);
 const InlineSynthesisBar = lazy(() => import('./components/editor/InlineSynthesisBar').then((m) => ({ default: m.InlineSynthesisBar })));
 import type { EditorHandle } from './components/Editor';
 import {
@@ -150,7 +154,7 @@ import { useScrollMemory } from './components/workspace/useScrollMemory';
 import { flushSync } from 'react-dom';
 import { SearchVaultContext } from './components/workspace/searchContext';
 import type { SearchLocation } from './lib/fileSearch';
-const FileFinder = lazy(() => import('./components/workspace/FileFinder').then((m) => ({ default: m.FileFinder })));
+const FileFinder = loadScreen(async () => (await import('./components/workspace/FileFinder')).FileFinder);
 import { readFileKeys } from './components/workspace/fileShortcuts';
 import type { SidebarCommands } from './components/Sidebar';
 import { useShortcuts } from './components/workspace/useShortcuts';
@@ -3974,10 +3978,8 @@ export function App() {
     </div>
     {inBusiness && <ErrorBoundary label="Business" key={status.root}
       frame={message => <div className="business-fallback">{message}<button type="button" onClick={returnToLife}>Back to Life</button></div>}>
-      <Suspense fallback={<div className="business-fallback" role="status">Opening Business…<button type="button" onClick={returnToLife}>Back to Life</button></div>}>
-        <BusinessWorkspace root={status.root} assistant={reviewSettings} onLife={returnToLife}
-          agentStatus={AGENT_STATUS_EL} onSettings={openSettingsSection} />
-      </Suspense>
+      <BusinessHost root={status.root} assistant={reviewSettings} onLife={returnToLife}
+        agentStatus={AGENT_STATUS_EL} onSettings={openSettingsSection} />
     </ErrorBoundary>}
     </>)}</CategoryColors.Provider></PluginDisplayProvider>
     </AgentAccessProvider>

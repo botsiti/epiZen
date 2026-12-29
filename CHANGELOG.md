@@ -9,6 +9,7 @@ Life and Business share one workspace switch. Link local projects and files, org
 by business and status, review agent instructions and transfer skills or plugin bundles
 without overwriting existing files. The connector can read shared briefs and individually
 approved documents. Navigator creation-date filters now follow Mac time zone changes.
+The main screens and daily dashboards open as soon as their local code loads.
 
 ## 0.39.0
 
