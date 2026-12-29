@@ -155,10 +155,12 @@ export function PracticeStudio({
   const voiceConsentTitleId = useId();
   const [voiceConsentChecked, setVoiceConsentChecked] = useState(false);
   const voice = useVoice(handleVoiceTranscript, aiConfig.provider, voiceSettings, undefined, onAcceptVoiceConsent);
-  const voiceConsentProvider = voice.pendingCloudConsent?.provider;
-  const [seenConsentProvider, setSeenConsentProvider] = useState(voiceConsentProvider);
-  if (voiceConsentProvider !== seenConsentProvider) {
-    setSeenConsentProvider(voiceConsentProvider);
+  const voiceConsentKey = voice.pendingCloudConsent
+    ? `${voice.pendingCloudConsent.provider}:${voice.pendingCloudConsent.model}`
+    : '';
+  const [seenConsentKey, setSeenConsentKey] = useState(voiceConsentKey);
+  if (voiceConsentKey !== seenConsentKey) {
+    setSeenConsentKey(voiceConsentKey);
     setVoiceConsentChecked(false);
   }
   useEffect(() => {

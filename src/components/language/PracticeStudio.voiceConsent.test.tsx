@@ -141,6 +141,7 @@ describe('PracticeStudio cloud audio consent modal', () => {
     expect(savedVoice?.model).toBe('microsoft/mai-transcribe-2');
     expect(savedVoice?.cloudConsent?.provider).toBe('openrouter');
     expect(savedVoice?.cloudConsent?.version).toBe(1);
+    expect(savedVoice?.cloudConsent?.model).toBe('microsoft/mai-transcribe-2');
     expect(assistantTranscribe).toHaveBeenCalledTimes(1);
     expect(onChangeLesson).toHaveBeenCalledWith(expect.objectContaining({
       response: 'Calm software minimizes interruptions.',

@@ -2,11 +2,14 @@ export type VoiceProvider = 'local' | 'openai' | 'openrouter';
 export type CloudVoiceProvider = Exclude<VoiceProvider, 'local'>;
 
 export const VOICE_CLOUD_CONSENT_VERSION = 1;
+const VOICE_MODEL_RE = /^[\w./:-]{1,128}$/;
 
 export interface VoiceCloudConsent {
   provider: CloudVoiceProvider;
   version: number;
   acceptedAt: string;
+  /** Required for OpenRouter so consent is strictly bound to the selected model / upstream provider. */
+  model?: string;
 }
 
 export interface VoiceSettings {
@@ -55,13 +58,32 @@ export function normalizeVoiceCloudConsent(value: unknown): VoiceCloudConsent | 
   const version = typeof stored.version === 'number' && Number.isInteger(stored.version) ? stored.version : undefined;
   const acceptedAt = typeof stored.acceptedAt === 'string' && stored.acceptedAt.trim() ? stored.acceptedAt.trim() : undefined;
   if (!provider || version !== VOICE_CLOUD_CONSENT_VERSION || !acceptedAt) return undefined;
+  if (provider === 'openrouter') {
+    const model = typeof stored.model === 'string' ? stored.model.trim() : '';
+    if (!VOICE_MODEL_RE.test(model)) return undefined;
+    return { provider, version, acceptedAt, model };
+  }
   return { provider, version, acceptedAt };
 }
 
 export function createVoiceCloudConsent(
   provider: CloudVoiceProvider,
-  now: Date = new Date(),
+  modelOrNow?: string | Date,
+  maybeNow?: Date,
 ): VoiceCloudConsent {
+  const model = typeof modelOrNow === 'string' ? modelOrNow.trim() : undefined;
+  const now = modelOrNow instanceof Date ? modelOrNow : (maybeNow ?? new Date());
+  if (provider === 'openrouter') {
+    if (!model || !VOICE_MODEL_RE.test(model)) {
+      throw new Error('Select a valid OpenRouter transcription model before confirming consent.');
+    }
+    return {
+      provider,
+      model,
+      version: VOICE_CLOUD_CONSENT_VERSION,
+      acceptedAt: now.toISOString(),
+    };
+  }
   return {
     provider,
     version: VOICE_CLOUD_CONSENT_VERSION,
@@ -71,12 +93,15 @@ export function createVoiceCloudConsent(
 
 export function hasVoiceCloudConsent(voice: VoiceSettings | undefined): boolean {
   if (!voice || voice.provider === 'local') return true;
-  return Boolean(
-    voice.cloudConsent
-    && voice.cloudConsent.provider === voice.provider
-    && voice.cloudConsent.version === VOICE_CLOUD_CONSENT_VERSION
-    && voice.cloudConsent.acceptedAt.trim(),
-  );
+  const consent = voice.cloudConsent;
+  if (!consent || consent.provider !== voice.provider || consent.version !== VOICE_CLOUD_CONSENT_VERSION || !consent.acceptedAt.trim()) {
+    return false;
+  }
+  if (voice.provider === 'openrouter') {
+    const activeModel = voice.model.trim();
+    return Boolean(activeModel && VOICE_MODEL_RE.test(activeModel) && consent.model === activeModel);
+  }
+  return true;
 }
 
 export function needsVoiceCloudConsent(voice: VoiceSettings | undefined): boolean {
@@ -94,7 +119,7 @@ export function voiceProviderDisclosure(provider: CloudVoiceProvider, model?: st
       shortRecipient: 'OpenRouter',
       endpointLabel: 'openrouter.ai/api/v1/audio/transcriptions',
       summary:
-        'Your recorded audio (up to 20 MB per recording) will be uploaded to OpenRouter and forwarded to the selected upstream transcription model provider for speech-to-text transcription. API usage is billed by OpenRouter.',
+        'Your recorded audio (up to 20 MB per recording) will be uploaded to OpenRouter and forwarded to the selected upstream transcription model provider for speech-to-text transcription. Switching OpenRouter models will ask for consent again. API usage is billed by OpenRouter.',
       privacyLinks: [
         { label: 'OpenRouter Privacy Policy', url: 'https://openrouter.ai/privacy' },
       ],
@@ -117,8 +142,8 @@ export function voiceProviderDisclosure(provider: CloudVoiceProvider, model?: st
 export function voiceSettings(value: unknown, fallback: VoiceProvider = 'local'): VoiceSettings {
   const saved = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
   const provider = saved.provider === 'local' || saved.provider === 'openai' || saved.provider === 'openrouter' ? saved.provider : fallback;
-  const model = provider === 'local' ? '' : typeof saved.model === 'string' && /^[\w./:-]{1,128}$/.test(saved.model) ? saved.model : VOICE_MODELS[provider];
+  const model = provider === 'local' ? '' : typeof saved.model === 'string' && VOICE_MODEL_RE.test(saved.model) ? saved.model : VOICE_MODELS[provider];
   const consent = normalizeVoiceCloudConsent(saved.cloudConsent);
-  const matchingConsent = provider !== 'local' && consent?.provider === provider ? consent : undefined;
+  const matchingConsent = provider !== 'local' && hasVoiceCloudConsent({ provider, model, cloudConsent: consent }) ? consent : undefined;
   return { provider, model, ...(matchingConsent ? { cloudConsent: matchingConsent } : {}) };
 }

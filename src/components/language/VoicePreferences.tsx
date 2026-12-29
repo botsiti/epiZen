@@ -22,13 +22,14 @@ export function VoicePreferences({ value, onSave, onBusy, disabled }: { disabled
         setConfigured(connection.configured);
         if (!connection.configured) throw new Error('Enter an API key for the selected voice provider.');
       }
+      const cleanModel = draft.provider === 'local' ? '' : draft.model.trim();
       const retainedConsent =
-        draft.provider !== 'local' && value.cloudConsent?.provider === draft.provider
+        draft.provider !== 'local' && hasVoiceCloudConsent({ provider: draft.provider, model: cleanModel, cloudConsent: value.cloudConsent })
           ? value.cloudConsent
           : undefined;
       await onSave({
         provider: draft.provider,
-        model: draft.provider === 'local' ? '' : draft.model.trim(),
+        model: cleanModel,
         ...(retainedConsent ? { cloudConsent: retainedConsent } : {}),
       });
       setSaved(true);
@@ -42,7 +43,7 @@ export function VoicePreferences({ value, onSave, onBusy, disabled }: { disabled
       setSaved(true);
     } catch (error) { setError(String(error)); } finally { setBusy(false); onBusy?.(false); }
   };
-  const hasCurrentConsent = draft.provider !== 'local' && value.provider === draft.provider && hasVoiceCloudConsent(value);
+  const hasCurrentConsent = draft.provider !== 'local' && value.provider === draft.provider && hasVoiceCloudConsent({ provider: draft.provider, model: draft.model.trim(), cloudConsent: value.cloudConsent });
   return <section className="preferences-card language-voice" aria-label="Voice settings">
     <h3>Dictation</h3>
     <p className="preferences-footnote">Speaking practice defaults to on-device macOS Speech Recognition. Optional cloud transcription requires explicit selection and first-use audio consent.</p>
@@ -75,7 +76,7 @@ export function VoicePreferences({ value, onSave, onBusy, disabled }: { disabled
         {customModel && <label>Custom transcription model<input aria-label="Custom transcription model" spellCheck={false} value={draft.model} placeholder="provider/model-id" onChange={(event) => { setDraft({ ...draft, model: event.target.value }); setSaved(false); }} /></label>}
         <label>{draft.provider === 'openrouter' ? 'OpenRouter' : 'OpenAI'} voice API key<input type="password" aria-label="Voice API key" autoComplete="off" spellCheck={false} value={key} placeholder={configured ? 'Key stored · paste to replace' : 'Paste your API key'} onChange={(event) => { setKey(event.target.value); setSaved(false); }} /></label>
         <p className="preferences-footnote">Stored in macOS Keychain. Epizen asks for first-use audio consent before uploading recordings (up to 20 MB) to {draft.provider === 'openrouter' ? 'OpenRouter and the selected upstream transcription provider' : 'OpenAI API (api.openai.com)'}. API usage is billed by that provider.{draft.provider === 'openai' && ' Uses the same OpenAI key as Language review.'}</p>
-        {hasCurrentConsent && <p className="preferences-footnote">Cloud audio upload consent is active for {draft.provider === 'openrouter' ? 'OpenRouter' : 'OpenAI API'}. <button type="button" className="quiet-button" data-testid="voice-revoke-consent-btn" onClick={() => void revokeConsent()}>Revoke consent</button></p>}
+        {hasCurrentConsent && <p className="preferences-footnote">Cloud audio upload consent is active for {draft.provider === 'openrouter' ? `OpenRouter (${draft.model.trim()})` : 'OpenAI API'}. <button type="button" className="quiet-button" data-testid="voice-revoke-consent-btn" onClick={() => void revokeConsent()}>Revoke consent</button></p>}
       </>}
       <button type="button" className="quiet-button" onClick={() => void save()}>{busy ? 'Saving voice settings…' : 'Save voice settings'}</button>
     </fieldset>

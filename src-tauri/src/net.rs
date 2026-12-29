@@ -805,7 +805,11 @@ impl Net {
             {
                 r2 = r2.header("Authorization", format!("Bearer {}", tok.trim()));
             }
-            r2.send().await.map_err(format_github_reqwest_error)
+            let second = r2.send().await.map_err(format_github_reqwest_error)?;
+            if second.status().is_redirection() {
+                return Err("GitHub tarball returned too many redirects.".into());
+            }
+            Ok(second)
         } else {
             Ok(resp)
         }

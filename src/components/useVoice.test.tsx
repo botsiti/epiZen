@@ -206,4 +206,68 @@ describe('useVoice defaults and first-use cloud audio consent', () => {
     expect(screen.getByTestId('consent-error')).toHaveTextContent('Disk full');
     expect(transcriber).not.toHaveBeenCalled();
   });
+
+  it('re-prompts before upload when OpenRouter consent is unscoped or bound to a different model', async () => {
+    const user = userEvent.setup();
+    const transcriber = vi.fn<Transcriber>().mockResolvedValue('OpenRouter transcript');
+    const onTranscript = vi.fn().mockResolvedValue(undefined);
+    const onAcceptVoiceConsent = vi.fn<(next: VoiceSettings) => Promise<void>>().mockResolvedValue(undefined);
+
+    const whisperConsent = createVoiceCloudConsent('openrouter', 'openai/whisper-1');
+
+    // 1. Legacy/unscoped OpenRouter grant (no model) must re-prompt before uploading.
+    const { rerender } = render(
+      <VoiceHarness
+        provider="codex"
+        voice={{
+          provider: 'openrouter',
+          model: 'openai/whisper-1',
+          cloudConsent: { provider: 'openrouter', version: 1, acceptedAt: '2026-12-29T12:00:00.000Z' },
+        }}
+        transcriber={transcriber}
+        onTranscript={onTranscript}
+        onAcceptVoiceConsent={onAcceptVoiceConsent}
+      />,
+    );
+    await user.click(screen.getByText('start'));
+    await user.click(screen.getByText('stop'));
+    expect(transcriber).not.toHaveBeenCalled();
+    expect(screen.getByTestId('pending')).toHaveTextContent('openrouter:openai/whisper-1');
+
+    // 2. Grant bound to openai/whisper-1 uploads cleanly for openai/whisper-1.
+    rerender(
+      <VoiceHarness
+        provider="codex"
+        voice={{ provider: 'openrouter', model: 'openai/whisper-1', cloudConsent: whisperConsent }}
+        transcriber={transcriber}
+        onTranscript={onTranscript}
+        onAcceptVoiceConsent={onAcceptVoiceConsent}
+      />,
+    );
+    await user.click(screen.getByText('start'));
+    await user.click(screen.getByText('stop'));
+    expect(transcriber).toHaveBeenCalledTimes(1);
+
+    // 3. Switching to microsoft/mai-transcribe-2 invalidates the whisper-1 grant and re-prompts before upload.
+    rerender(
+      <VoiceHarness
+        provider="codex"
+        voice={{ provider: 'openrouter', model: 'microsoft/mai-transcribe-2', cloudConsent: whisperConsent }}
+        transcriber={transcriber}
+        onTranscript={onTranscript}
+        onAcceptVoiceConsent={onAcceptVoiceConsent}
+      />,
+    );
+    await user.click(screen.getByText('start'));
+    await user.click(screen.getByText('stop'));
+    expect(transcriber).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('pending')).toHaveTextContent('openrouter:microsoft/mai-transcribe-2');
+
+    await user.click(screen.getByText('confirm'));
+    expect(onAcceptVoiceConsent).toHaveBeenCalledTimes(1);
+    const saved = onAcceptVoiceConsent.mock.calls[0]?.[0];
+    expect(saved?.cloudConsent?.provider).toBe('openrouter');
+    expect(saved?.cloudConsent?.model).toBe('microsoft/mai-transcribe-2');
+    expect(transcriber).toHaveBeenCalledTimes(2);
+  });
 });

@@ -61,3 +61,33 @@ it('enforces recipient-matched cloud audio consent and names the actual recipien
   expect(routerInfo.recipientName).toContain('microsoft/mai-transcribe-2');
   expect(routerInfo.privacyLinks.map((l) => l.url)).toContain('https://openrouter.ai/privacy');
 });
+
+it('binds OpenRouter cloud audio consent to the selected model and invalidates unscoped or stale grants', () => {
+  const unscoped = voiceSettings({
+    provider: 'openrouter',
+    model: 'openai/whisper-1',
+    cloudConsent: { provider: 'openrouter', version: 1, acceptedAt: '2026-12-29T12:00:00.000Z' },
+  });
+  expect(unscoped.cloudConsent).toBeUndefined();
+  expect(hasVoiceCloudConsent(unscoped)).toBe(false);
+  expect(needsVoiceCloudConsent(unscoped)).toBe(true);
+
+  const whisperConsent = createVoiceCloudConsent('openrouter', 'openai/whisper-1', new Date('2026-12-29T12:00:00.000Z'));
+  expect(whisperConsent.model).toBe('openai/whisper-1');
+  const matching = voiceSettings({
+    provider: 'openrouter',
+    model: 'openai/whisper-1',
+    cloudConsent: whisperConsent,
+  });
+  expect(hasVoiceCloudConsent(matching)).toBe(true);
+
+  // Switching OpenRouter model invalidates the prior model-scoped grant.
+  const switched = voiceSettings({
+    provider: 'openrouter',
+    model: 'microsoft/mai-transcribe-2',
+    cloudConsent: whisperConsent,
+  });
+  expect(switched.cloudConsent).toBeUndefined();
+  expect(hasVoiceCloudConsent(switched)).toBe(false);
+  expect(needsVoiceCloudConsent(switched)).toBe(true);
+});

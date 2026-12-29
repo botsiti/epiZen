@@ -869,11 +869,43 @@ mod tests {
                     provider: voice::VoiceProvider::Openai,
                     version: voice::VOICE_CLOUD_CONSENT_VERSION,
                     accepted_at: "2026-12-29T12:00:00Z".into(),
+                    model: None,
                 }),
             }),
             Some(Provider::Codex),
         ).unwrap_err();
         assert!(mismatch_err.contains("OpenRouter"));
+
+        // Unscoped or stale-model OpenRouter grants are rejected before any upload.
+        let unscoped_router_err = resolve_transcription_route(
+            Some(voice::VoiceSettings {
+                provider: voice::VoiceProvider::Openrouter,
+                model: "microsoft/mai-transcribe-2".into(),
+                cloud_consent: Some(voice::VoiceCloudConsent {
+                    provider: voice::VoiceProvider::Openrouter,
+                    version: voice::VOICE_CLOUD_CONSENT_VERSION,
+                    accepted_at: "2026-12-29T12:00:00Z".into(),
+                    model: None,
+                }),
+            }),
+            Some(Provider::Codex),
+        ).unwrap_err();
+        assert!(unscoped_router_err.contains("microsoft/mai-transcribe-2"));
+
+        let stale_model_err = resolve_transcription_route(
+            Some(voice::VoiceSettings {
+                provider: voice::VoiceProvider::Openrouter,
+                model: "microsoft/mai-transcribe-2".into(),
+                cloud_consent: Some(voice::VoiceCloudConsent {
+                    provider: voice::VoiceProvider::Openrouter,
+                    version: voice::VOICE_CLOUD_CONSENT_VERSION,
+                    accepted_at: "2026-12-29T12:00:00Z".into(),
+                    model: Some("openai/whisper-1".into()),
+                }),
+            }),
+            Some(Provider::Codex),
+        ).unwrap_err();
+        assert!(stale_model_err.contains("microsoft/mai-transcribe-2"));
 
         assert_eq!(
             resolve_transcription_route(
@@ -884,6 +916,7 @@ mod tests {
                         provider: voice::VoiceProvider::Openai,
                         version: voice::VOICE_CLOUD_CONSENT_VERSION,
                         accepted_at: "2026-12-29T12:00:00Z".into(),
+                        model: None,
                     }),
                 }),
                 Some(Provider::Openai),
@@ -904,6 +937,7 @@ mod tests {
                         provider: voice::VoiceProvider::Openrouter,
                         version: voice::VOICE_CLOUD_CONSENT_VERSION,
                         accepted_at: "2026-12-29T12:00:00Z".into(),
+                        model: Some("microsoft/mai-transcribe-2".into()),
                     }),
                 }),
                 Some(Provider::Codex),

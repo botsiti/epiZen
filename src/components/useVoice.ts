@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { assistantTranscribe } from '../lib/api';
 import {
   createVoiceCloudConsent,
+  hasVoiceCloudConsent,
   needsVoiceCloudConsent,
   type CloudVoiceProvider,
   type VoiceCloudConsent,
@@ -38,14 +39,14 @@ export function useVoice(
 
   const voiceProvider = voice?.provider ?? 'local';
   const voiceModel = voice?.model ?? '';
-  if (pendingCloudConsent && pendingCloudConsent.provider !== voiceProvider) {
+  if (pendingCloudConsent && (pendingCloudConsent.provider !== voiceProvider || (voiceProvider === 'openrouter' && pendingCloudConsent.model !== voiceModel))) {
     setPendingCloudConsent(undefined);
     setConsentError(undefined);
   }
 
   const effectiveVoice = useMemo<VoiceSettings>(() => {
     if (voiceProvider === 'local') return { provider: 'local', model: '' };
-    const matchingConsent = acceptedConsent?.provider === voiceProvider ? acceptedConsent : undefined;
+    const matchingConsent = hasVoiceCloudConsent({ provider: voiceProvider, model: voiceModel, cloudConsent: acceptedConsent }) ? acceptedConsent : undefined;
     return {
       provider: voiceProvider,
       model: voiceModel,
@@ -93,7 +94,7 @@ export function useVoice(
     if (!pendingCloudConsent || consentSaving) return;
     setConsentSaving(true);
     setConsentError(undefined);
-    const consent = createVoiceCloudConsent(pendingCloudConsent.provider);
+    const consent = createVoiceCloudConsent(pendingCloudConsent.provider, pendingCloudConsent.model);
     const nextVoice: VoiceSettings = {
       provider: pendingCloudConsent.provider,
       model: pendingCloudConsent.model,

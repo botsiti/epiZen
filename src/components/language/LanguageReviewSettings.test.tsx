@@ -1,3 +1,4 @@
+import { createVoiceCloudConsent, hasVoiceCloudConsent } from '../../lib/assistant/voice';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -59,4 +60,33 @@ it('imports only practice and connector preferences, preserving other vaults and
   const patch = reviewPreferencesPatch(settings, 'demo', { ...practice, enabled: false });
   expect(vaultReviewSettings(patch, 'demo').enabled).toBe(false);
   expect(patch).toMatchObject(settings);
+});
+
+it('drops OpenRouter cloud audio consent when switching to a different transcription model in VoicePreferences', async () => {
+  const user = userEvent.setup();
+  const onSave = vi.fn(() => Promise.resolve());
+  const whisperConsent = createVoiceCloudConsent('openrouter', 'openai/whisper-1');
+
+  render(
+    <LanguageReviewSettings
+      value={{
+        ...DEFAULT_ASSISTANT,
+        voice: { provider: 'openrouter', model: 'openai/whisper-1', cloudConsent: whisperConsent },
+      }}
+      onSave={onSave}
+    />,
+  );
+
+  expect(screen.getByTestId('voice-revoke-consent-btn')).toBeInTheDocument();
+
+  // Switch transcription model from openai/whisper-1 to microsoft/mai-transcribe-2
+  await user.click(screen.getByRole('combobox', { name: 'Transcription model' }));
+  await user.click(screen.getByRole('option', { name: 'MAI-Transcribe 2' }));
+  expect(screen.queryByTestId('voice-revoke-consent-btn')).toBeNull();
+
+  await user.click(screen.getByRole('button', { name: 'Save voice settings' }));
+  expect(onSave).toHaveBeenCalledTimes(1);
+  const saved = (onSave.mock.calls[0] as unknown as [{ voice: Parameters<typeof hasVoiceCloudConsent>[0] }])[0].voice;
+  expect(saved).toEqual({ provider: 'openrouter', model: 'microsoft/mai-transcribe-2' });
+  expect(hasVoiceCloudConsent(saved)).toBe(false);
 });
