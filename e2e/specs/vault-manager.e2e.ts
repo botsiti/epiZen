@@ -2,7 +2,7 @@ import { $, browser, expect } from '@wdio/globals';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { vaultCopy } from '../paths';
-import { prepareWindow, reloadWindow, screenshot } from '../support';
+import { prepareWindow, reloadWindow, replaceEditorText, screenshot } from '../support';
 import { diffSnapshots, snapshotVault } from '../../scripts/vault-snapshot.mjs';
 
 const parent = realpathSync(dirname(vaultCopy()));
@@ -38,14 +38,10 @@ describe('vault manager', () => {
     await reloadWindow();
     await $(`[data-testid="tree-note"][data-path="${note}"]`).click();
     await $('[data-testid="editor"] .cm-content').waitForDisplayed();
-    await browser.execute(() => {
-      document.querySelector<HTMLElement>('[data-testid="editor"] .cm-content')?.focus();
-      document.execCommand('selectAll');
-      document.execCommand('insertText', false, 'Saved into the first vault.\n');
-    });
+    await replaceEditorText('Saved into the first vault.\n');
     await fileMenu(`recent-vault:${original}`);
     await expect($('[data-testid="sidebar-vault"]')).toHaveText('Reading Room');
-    expect(readFileSync(join(work, note), 'utf8')).toContain('Saved into the first vault.');
+    expect(readFileSync(join(work, note), 'utf8')).toBe('Saved into the first vault.\n');
     expect(diffSnapshots(before, snapshotVault(original))).toEqual([]);
 
     await fileMenu('open-vault');

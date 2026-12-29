@@ -14,6 +14,7 @@ import {
   openTool,
   prepareWindow,
   pressCommand,
+  replaceEditorText,
   screenshot,
   scrollIntoView,
   selectOption,
@@ -332,11 +333,7 @@ describe('the demo vault (library, calendar and tray)', () => {
     const typed = 'Better on headphones. The second side is the one, see [[Quiet Machinery]].';
     await $('[data-testid="thoughts-write"]').click();
     await $('[data-testid="media-text"] [data-testid="editor"] .cm-content').waitForDisplayed();
-    await browser.execute((value) => {
-      document.querySelector<HTMLElement>('[data-testid="media-text"] .cm-content')?.focus();
-      document.execCommand('selectAll');
-      document.execCommand('insertText', false, value);
-    }, typed);
+    await replaceEditorText(typed, '[data-testid="media-text"] .cm-content');
     await browser.waitUntil(() => readFileSync(file, 'utf8') === head + typed, { timeout: 5000, timeoutMsg: 'what was written never reached the note' });
     await expect($('[data-testid="thoughts-state"]')).toHaveText('Saved');
     await screenshot('95-media-thoughts-writing');
@@ -701,8 +698,8 @@ describe('the demo vault (library, calendar and tray)', () => {
     await $('button[aria-label="Close weekly activity"]').click();
     const clock = $('[data-testid="cal-day-hours"]');
     await clock.click();
-    await selectOption('.cal-hours-form label:first-child select', String(8 * 60));
-    await selectOption('.cal-hours-form label:last-child select', String(23 * 60));
+    await selectOption('.cal-hours-form [role="combobox"][aria-label="Day starts"]', String(8 * 60));
+    await selectOption('.cal-hours-form [role="combobox"][aria-label="Day ends"]', String(23 * 60));
     await screenshot('44-calendar-day-hours');
     await $('[aria-label="Close day hours"]').click();
     await expect(clock).toHaveAttribute('aria-label', 'Day hours, 08:00 to 23:00');
@@ -710,8 +707,8 @@ describe('the demo vault (library, calendar and tray)', () => {
     await $('[data-testid="open-calendar"]').click();
     await expect(clock).toHaveAttribute('aria-label', 'Day hours, 08:00 to 23:00');
     await clock.click();
-    await selectOption('.cal-hours-form label:first-child select', String(7 * 60));
-    await selectOption('.cal-hours-form label:last-child select', String(22 * 60));
+    await selectOption('.cal-hours-form [role="combobox"][aria-label="Day starts"]', String(7 * 60));
+    await selectOption('.cal-hours-form [role="combobox"][aria-label="Day ends"]', String(22 * 60));
     await $('[aria-label="Close day hours"]').click();
     await expect(clock).toHaveAttribute('aria-label', 'Day hours, 07:00 to 22:00');
     // Noon UTC on Friday becomes 02:00 Saturday across the date line.
@@ -932,7 +929,10 @@ describe('the demo vault (library, calendar and tray)', () => {
   it('opens Calendar and today’s daily note from the menu bar without changing the vault', async () => {
     const before = snapshotVault(root);
     await openTray();
-    await $('button=Sound').click();
+    const toggle = $('[data-testid="tray-sound-toggle"]');
+    await expect(toggle).toHaveAttribute('aria-label', 'Focus sound');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     const volume = $('[aria-label="Sound volume"]');
     // The embedded driver synthesizes key events and cannot apply a range input's Home key.
     await browser.execute(() => {

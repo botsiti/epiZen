@@ -8,7 +8,8 @@ with its app archive and validation notes.
 Control-3 collapses folders in all three sidebar layouts. Life spheres adds a Progress view
 beside Balance on Home and Quests. The desktop refresh also improves keyboard navigation,
 date selection, Calendar controls, Library scrolling, English practice and large-vault indexing.
-The Markdown format is unchanged.
+New categories survive an earlier XP save and pinned daily notes keep their calendar links
+when moved. The Markdown format is unchanged.
 
 ## 0.38.0 — 2026-12-26
 

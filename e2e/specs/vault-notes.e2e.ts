@@ -19,6 +19,7 @@ import {
   pointAtNode,
   prepareWindow,
   pressCommand,
+  replaceEditorText,
   revealTreeRow,
   screenshot,
   scrollIntoView,
@@ -211,6 +212,8 @@ describe('the demo vault (notes, workspace and graph)', () => {
     const finder = $('.vault-search[aria-label="Search in all files"]');
     try {
       await finder.$('input[type="search"]').setValue('Lighthouse Accountant');
+      await finder.$(`button[aria-label="${FILM}"]`).waitForDisplayed();
+      await nextFrame();
       await screenshot('file-search-results');
       await finder.$(`button[aria-label="${FILM}"]`).click();
     } finally {
@@ -440,10 +443,28 @@ describe('the demo vault (notes, workspace and graph)', () => {
     await screenshot('19-graph-groups');
     await inspector.$('button=Restore defaults').click();
     await inspector.$('[aria-label="Close graph settings"]').click();
+    const allNodes = await graph.getAttribute('data-nodes');
+    const allLinks = await graph.getAttribute('data-links');
     await $('[aria-label="Play time-lapse"]').click();
     await expect($('[aria-label="Time-lapse position"]')).toBeDisplayed();
     await $('[aria-label="Pause time-lapse"]').click();
     await $('[aria-label="Close time-lapse"]').click();
+    await expect($('[aria-label="Time-lapse position"]')).not.toBeExisting();
+    await browser.waitUntil(async () => (await graph.getAttribute('data-settled')) === 'true'
+      && (await graph.getAttribute('data-nodes')) === allNodes
+      && (await graph.getAttribute('data-links')) === allLinks, {
+      timeout: 20_000,
+      timeoutMsg: 'the complete graph did not return after closing time-lapse',
+    });
+    await nextFrame();
+    expect(await browser.execute(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="graph"] .graph-canvas');
+      if (!canvas) return false;
+      const pixels = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data;
+      if (!pixels) return false;
+      for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) return true;
+      return false;
+    })).toBe(true);
     await screenshot('19-graph');
     await $('[data-testid="graph-search"]').setValue('Glasshouse');
     await expect(graph).toHaveAttribute('data-focus', 'Rating/music/Glasshouse Weather.md');
@@ -524,11 +545,7 @@ describe('the demo vault (notes, workspace and graph)', () => {
     await $('[data-testid="edit-note"]').click();
     await $('[data-testid="editor"] .cm-content').waitForDisplayed();
     const edited = original + '\nFilename action draft survives rename.\n';
-    await browser.execute((text) => {
-      document.querySelector<HTMLElement>('[data-testid="editor"] .cm-content')?.focus();
-      document.execCommand('selectAll');
-      document.execCommand('insertText', false, text);
-    }, edited);
+    await replaceEditorText(edited);
     await $('[aria-label="Rename Filename action copy"]').click();
     await $('[data-testid="note-action-name"]').setValue('Glasshouse Weather');
     await $('[data-testid="note-action-confirm"]').click();

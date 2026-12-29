@@ -202,8 +202,12 @@ describe('focused preferences and file creation', () => {
     await $('[aria-label="Sphere name · new sphere"]').setValue('Music');
     await screenshot('174-settings-life-spheres');
     await $('button*=Manage categories').click();
-    await $('[aria-label="Add category"]').click();
-    await $('[aria-label="Category name · new category"]').setValue('piano');
+    await expect($('[data-testid="settings-period-day"]')).toHaveAttribute('aria-pressed', 'true');
+    await clickInPage('[data-testid="task-category-list"] [aria-label="Add category"]');
+    const newCategory = $('[aria-label="Category name · new category"]');
+    await expect(newCategory).toBeFocused();
+    await newCategory.setValue('piano');
+    await expect($('[aria-label="Category name · piano"]')).toHaveValue('piano');
     await screenshot('175-settings-daily-categories');
     await section('quests');
     await $('.reward-category-list').$('button=piano').click();
