@@ -11,9 +11,10 @@ interface Props {
   onAdd: () => void;
   onEdit: (project: Project) => void;
   onPin: (project: Project) => void;
+  onReveal: (project: string, source: string) => void;
 }
 
-export function ProjectIndex({ projects, archive, onAdd, onOpen, onEdit, onPin }: Props) {
+export function ProjectIndex({ projects, archive, onAdd, onOpen, onEdit, onPin, onReveal }: Props) {
   const [query, search] = useState('');
   const [layout, setLayout] = useState<'gallery' | 'rows'>(projects.length > 9 || archive ? 'rows' : 'gallery');
   const [phase, setPhase] = useState<ProjectPhase | ''>('');
@@ -54,20 +55,33 @@ export function ProjectIndex({ projects, archive, onAdd, onOpen, onEdit, onPin }
             <ProjectGlyph category={p.details.category}/>}
           <span className="biz-project-id">
             <strong title={p.details.name}>{p.details.name}</strong>
-            <small>{p.details.business || categories[p.details.category]}<span> · </span>{p.sources.length} {p.sources.length === 1 ? 'source' : 'sources'}</small>
+            <small>{p.details.business || (p.details.category === 'general' ? (p.sources[0]?.folder ? 'Folder' : 'File') : categories[p.details.category])}<span> · </span>{p.sources.length} {p.sources.length === 1 ? 'source' : 'sources'}</small>
           </span>
           <span className="biz-phase"><PhaseMark phase={p.details.phase}/>{phases[p.details.phase]}</span>
         </button>
         <Tool name="pin" label={(p.details.pinned ? 'Unpin ' : 'Pin ') + p.details.name} pressed={p.details.pinned} onClick={() => onPin(p)}/>
       </article>)}
     </div>}
-    {!archive && shown.length > 0 && <section className="biz-next">
+    {!archive && next.length > 0 && <section className="biz-next">
       <div className="biz-heading"><h2>Next actions</h2></div>
-      {(next.length > 0 ? next : shown.filter(p => p.details.phase !== 'done').slice(0, 3)).map(p => <button key={p.id} type="button" className="biz-next-row" onClick={() => onEdit(p)}>
-        <PhaseMark phase={p.details.phase}/><span className="biz-line">{p.details.next || 'Add next action'}</span>
+      {next.map(p => <button key={p.id} type="button" className="biz-next-row" onClick={() => onEdit(p)}>
+        <PhaseMark phase={p.details.phase}/><span className="biz-line">{p.details.next}</span>
         <span className="biz-line">{p.details.name}</span><Symbol name="forward" size={14}/>
       </button>)}
-      {shown.every(p => p.details.phase === 'done') && <p className="biz-caption">All projects in this view are done.</p>}
+    </section>}
+    {!archive && !next.length && shown.length > 0 && <section className="biz-next">
+      <div className="biz-heading"><h2>Project locations</h2></div>
+      {shown.map(p => {
+        const source = p.sources[0];
+        if (!source) return null;
+        const parent = source.path.split('/').filter(Boolean).at(-2);
+        return <button type="button" className="biz-next-row" key={p.id} title={source.path}
+          aria-label={'Show ' + p.details.name + ' in Finder'} onClick={() => onReveal(p.id, source.id)}>
+          <Symbol name={source.folder ? 'folder' : 'file'}/>
+          <span className="biz-line">{parent && <span className="biz-parent">{parent} / </span>}{source.name}</span>
+          <span className="biz-line">Show in Finder</span><Symbol name="reveal" size={15}/>
+        </button>;
+      })}
     </section>}
   </section>;
 }

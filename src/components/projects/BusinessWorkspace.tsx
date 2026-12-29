@@ -130,10 +130,10 @@ function BusinessWorkspace({ root, onLife, assistant, agentStatus, onSettings }:
       return false;
     } finally { pending.current = false; setBusy(false); }
   };
-  const reveal = (target: { source: string } | { item: string }) => {
-    if (!owner) return;
+  const reveal = (target: { source: string } | { item: string }, project = owner) => {
+    if (!project) return;
     const token = generation.current;
-    void projectReveal(root, owner, target).catch((reason: unknown) => { if (generation.current === token) fail(String(reason)); });
+    void projectReveal(root, project, target).catch((reason: unknown) => { if (generation.current === token) fail(String(reason)); });
   };
   const copy = (item: ProjectItem, immediately: boolean) => {
     if (!owner) return;
@@ -207,6 +207,7 @@ function BusinessWorkspace({ root, onLife, assistant, agentStatus, onSettings }:
             forget={id => void save({ type: 'document', project: owner, item: id })}
             unshare={() => void save({ type: 'share', project: owner, enabled: false }, 'Connector access removed.')}/> :
           <ProjectIndex projects={projects} archive={archive} onOpen={go} onAdd={() => open({ type: 'add' })}
+            onReveal={(project, source) => reveal({ source }, project)}
             onEdit={p => open({ type: 'edit', project: p })} onPin={p => void save({ type: 'edit', project: p.id, details: { ...p.details, pinned: !p.details.pinned } })}/>}
         </ErrorBoundary>
       </main>

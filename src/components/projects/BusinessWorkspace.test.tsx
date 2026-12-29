@@ -57,6 +57,16 @@ it('links only after a picker, supports cancellation and handles changed and una
   expect(life).toHaveBeenCalledOnce();
 });
 
+it('reveals only the chosen location until there are next actions to show', async () => {
+  vi.mocked(api.projectCatalog).mockResolvedValueOnce({ revision: 1, projects: [first] });
+  vi.mocked(api.projectReveal).mockRejectedValueOnce('Drive offline');
+  const { user } = setup();
+  await user.click(await button('Show Atlas in Finder'));
+  expect(api.projectReveal).toHaveBeenCalledWith('test', 'A', { source: 'root' });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Drive offline');
+  expect(api.projectInventory).not.toHaveBeenCalled();
+});
+
 it('does not scan on launch and ignores a late inventory from an earlier project', async () => {
   let finish!: (value: ProjectInventory) => void;
   const pending = new Promise<ProjectInventory>(resolve => { finish = resolve; });
