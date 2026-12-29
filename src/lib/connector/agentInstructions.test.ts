@@ -20,6 +20,9 @@ import {
   truncateUtf8,
   utf8ByteLength,
 } from './agentInstructions';
+import { buildEvergreenFromSynthesis } from '../assistant/synthesis';
+import type { ErrorLedgerEntry } from '../language/types';
+import { buildEvergreenNoteFromCapture, EVERGREEN_MATURITIES } from '../triageInbox';
 import { noteRevision } from './notes';
 import { createSession, type Access, type Ports, type SessionOptions } from './session';
 import type { Workspace } from './queries';
@@ -275,7 +278,7 @@ describe('compact MCP AGENTS.md opt-in, trust framing & direct-mode write protec
 
     // Case-insensitive path targeting agents.md via set_property must also require review.
     const { session: session2, ports: ports2 } = makeSession(
-      [['agents.md', '---\nstage: seedling\n---\n# Rules\n']],
+      [['agents.md', '---\nmaturity: seedling\n---\n# Rules\n']],
       [],
       'direct',
     );
@@ -284,7 +287,7 @@ describe('compact MCP AGENTS.md opt-in, trust framing & direct-mode write protec
       id: 'req-agents-prop',
       args: {
         path: 'agents.md',
-        key: 'stage',
+        key: 'maturity',
         before: 'seedling',
         after: 'evergreen',
       },
@@ -292,5 +295,44 @@ describe('compact MCP AGENTS.md opt-in, trust framing & direct-mode write protec
     expect(propRes.status).toBe('pending');
     expect(ports2.save).not.toHaveBeenCalled();
     expect(ports2.review).toHaveBeenCalled();
+  });
+
+  it('aligns managed Evergreen maturity guidance with EVERGREEN_MATURITIES while preserving Language stage and custom user content', () => {
+    const template = defaultVaultAgentsMd('Study Vault');
+    expect(classifyAgentInstructions(template)).toBe('managed');
+    expect(template).toContain(`\`maturity: ${EVERGREEN_MATURITIES.join(' | ')}\``);
+    expect(template).not.toMatch(/`stage:\s*seedling/i);
+    expect(template).toContain('reserve integer `stage` for Language spaced-retrieval records');
+
+    // Every Evergreen maturity value emitted by Knowledge Triage and Inline Synthesis uses `maturity:`.
+    for (const maturity of EVERGREEN_MATURITIES) {
+      const fromCapture = buildEvergreenNoteFromCapture(
+        { dayIso: '2026-12-20', title: `Note ${maturity}`, draftBody: 'Body' },
+        { title: `Note ${maturity}`, maturity },
+        new Set<string>(),
+      );
+      expect(fromCapture.text).toContain(`\nmaturity: ${maturity}\n`);
+
+      const fromSynthesis = buildEvergreenFromSynthesis(
+        { title: `Synth ${maturity}`, markdown: 'Synthesized body', sourcePath: 'Notes/Source.md', maturity },
+        new Set<string>(),
+      );
+      expect(fromSynthesis.text).toContain(`\nmaturity: ${maturity}\n`);
+    }
+
+    // Language spaced-retrieval stage remains an integer 1..5, separate from Evergreen maturity.
+    const ledgerSample: Pick<ErrorLedgerEntry, 'concept' | 'stage'> = {
+      concept: 'Present Perfect Continuous',
+      stage: 3,
+    };
+    expect(Number.isInteger(ledgerSample.stage)).toBe(true);
+
+    // Custom user AGENTS.md content without the managed marker is never overwritten implicitly.
+    const customUserContent = '# My Vault Rules\nKeep custom conventions intact.\n';
+    expect(canWriteDefaultAgentsMd(customUserContent)).toEqual({
+      allowed: false,
+      status: 'custom',
+      reason: 'Vault has a custom AGENTS.md. Explicit confirmation is required to overwrite it.',
+    });
   });
 });
