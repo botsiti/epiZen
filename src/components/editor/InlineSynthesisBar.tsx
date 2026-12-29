@@ -601,8 +601,19 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
                   fields (such as sleep, mood, gratitude, reflections, and stream-of-consciousness entries).
                 </li>
                 <li>
-                  <strong>Up to 7 prior Daily notes</strong> — recent daily summaries and captures when synthesizing a
-                  Daily/Weekly/Monthly note or using Distill.
+                  {contextInput.activePeriod?.period === 'month' ? (
+                    <>
+                      <strong>Daily notes from the entire active month</strong> — all Daily notes in the active month
+                      (up to 31 days, within the token budget) for Monthly notes, or up to 7 Daily notes for
+                      Daily/Weekly notes and Distill.
+                    </>
+                  ) : (
+                    <>
+                      <strong>Periodic Daily notes</strong> — up to 7 Daily notes for Daily/Weekly notes or Distill, or
+                      Daily notes from the entire active month (up to 31 days, within the token budget) when
+                      synthesizing a Monthly note.
+                    </>
+                  )}
                 </li>
                 <li>
                   <strong>Linked neighborhood notes</strong> — excerpts from outgoing links, backlinks, and typed
@@ -610,7 +621,24 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
                 </li>
               </ul>
               <p className="inline-synthesis-consent-meta" data-testid="synthesis-consent-source-summary">
-                {`This request gathers ${pendingConsent.context.includedSources.length} ${pendingConsent.context.includedSources.length === 1 ? "source" : "sources"} (~${pendingConsent.context.estimatedTokens.toLocaleString()} tokens): ${pendingConsent.context.includedSources.slice(0, 4).map((source) => source.title).join(", ")}${pendingConsent.context.includedSources.length > 4 ? ` and ${pendingConsent.context.includedSources.length - 4} more` : ""}`}
+                {(() => {
+                  const total = pendingConsent.context.includedSources.length;
+                  const extraDailyCount = pendingConsent.context.includedSources.filter(
+                    (source) => source.relation === 'Daily reflection',
+                  ).length;
+                  const dailyDetail =
+                    extraDailyCount > 0
+                      ? contextInput.activePeriod?.period === 'month'
+                        ? `including ${extraDailyCount} Daily ${extraDailyCount === 1 ? 'note' : 'notes'} from the active month, `
+                        : `including ${extraDailyCount} prior Daily ${extraDailyCount === 1 ? 'note' : 'notes'}, `
+                      : '';
+                  const titles = pendingConsent.context.includedSources
+                    .slice(0, 4)
+                    .map((source) => source.title)
+                    .join(', ');
+                  const overflow = total > 4 ? ` and ${total - 4} more` : '';
+                  return `This request gathers ${total} ${total === 1 ? 'source' : 'sources'} (${dailyDetail}~${pendingConsent.context.estimatedTokens.toLocaleString()} tokens): ${titles}${overflow}`;
+                })()}
               </p>
             </div>
 

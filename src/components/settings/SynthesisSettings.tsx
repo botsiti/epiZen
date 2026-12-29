@@ -103,7 +103,7 @@ export function SynthesisSettings({ value, onChange, onResetConsent, assistant, 
       {assistant && onSaveAssistant && (
         <fieldset className="preferences-card" disabled={busy}>
           <h3>AI provider</h3>
-          <p>Shared with Language review. Notes stay local until you confirm consent and run a synthesis, which can include the active note (including journal/daily fields), up to 7 prior Daily notes, and linked notes. Switching providers asks for consent again.</p>
+          <p>Shared with Language review. Notes stay local until you confirm consent and run a synthesis, which can include the active note (including journal/daily fields), periodic Daily notes (up to 7 Daily notes for Daily/Weekly/Distill, or Daily notes across the active month for Monthly notes within the token budget), and linked notes. Switching providers asks for consent again.</p>
           <label>
             Provider
             <Select

@@ -581,7 +581,8 @@ describe('InlineSynthesisBar pre-send consent gate', () => {
     expect(modal).toHaveTextContent(/OpenAI API/i);
     expect(modal).toHaveTextContent(/Active note/i);
     expect(modal).toHaveTextContent(/sleep, mood, gratitude/i);
-    expect(modal).toHaveTextContent(/Up to 7 prior Daily notes/i);
+    expect(modal).toHaveTextContent(/up to 7 Daily notes/i);
+    expect(modal).toHaveTextContent(/entire active month/i);
     expect(modal).toHaveTextContent(/Linked neighborhood notes/i);
     expect(screen.getByTestId('synthesis-consent-source-summary')).toHaveTextContent(/3 sources/i);
 
@@ -758,5 +759,67 @@ describe('InlineSynthesisBar pre-send consent gate', () => {
 
     expect(screen.getByTestId('synthesis-consent-error')).toHaveTextContent('Settings file is read-only.');
     expect(port.respond).not.toHaveBeenCalled();
+  });
+
+  it('preserves full Monthly note synthesis scope and accurately discloses whole-month Daily notes before sending', async () => {
+    const user = userEvent.setup();
+    const port = makeSuccessPort();
+    const monthlyPath = 'Monthly/2026-12.md';
+    const monthlyFiles: VaultFile[] = [{ path: monthlyPath, kind: 'note' }];
+    const monthlyTexts = new Map<string, string>([
+      [monthlyPath, '# December 2026\nMonthly themes and reflections.'],
+    ]);
+    const periodicNotes = new Map<string, string>();
+    for (let day = 1; day <= 12; day += 1) {
+      const iso = `2026-12-${String(day).padStart(2, '0')}`;
+      const path = `Daily/${iso}.md`;
+      monthlyFiles.push({ path, kind: 'note' });
+      monthlyTexts.set(
+        path,
+        `> [!tldr]\n> Day ${day} highlight.\n\n### Captures\n- 09:00 Capture ${day} [captured:: ${iso}T09:00:00Z] ^cap-${String(day).padStart(12, '0')}`,
+      );
+      periodicNotes.set(`day:${iso}`, path);
+    }
+    const monthlyResolve = linkResolver(monthlyFiles);
+
+    render(
+      <InlineSynthesisBar
+        contextInput={{
+          notePath: monthlyPath,
+          noteText: monthlyTexts.get(monthlyPath)!,
+          files: monthlyFiles,
+          texts: monthlyTexts,
+          links: createLinkIndex()(monthlyTexts, monthlyFiles, false, monthlyResolve),
+          relationships: createRelationshipIndex()(monthlyTexts, monthlyFiles, monthlyResolve),
+          periodicNotes,
+          activePeriod: { period: 'month', date: new Date(2026, 11, 1) },
+          todayIso: '2026-12-12',
+        }}
+        settings={{ enabled: true, provider: 'openai', model: 'gpt-6.1-sol', effort: 'default' }}
+        port={port}
+        onInsertAtCursor={vi.fn()}
+        onAppendSection={vi.fn()}
+        onCreateEvergreen={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByTestId('synthesis-run-btn'));
+    expect(port.respond).not.toHaveBeenCalled();
+
+    const modal = screen.getByTestId('synthesis-consent-modal');
+    expect(modal).toHaveTextContent(/Daily notes from the entire active month/i);
+    expect(modal).toHaveTextContent(/up to 31 days/i);
+    expect(modal).not.toHaveTextContent(/Up to 7 prior Daily notes/i);
+    expect(screen.getByTestId('synthesis-consent-source-summary')).toHaveTextContent(/13 sources/i);
+    expect(screen.getByTestId('synthesis-consent-source-summary')).toHaveTextContent(/12 Daily notes from the active month/i);
+
+    // After explicit opt-in, Monthly synthesis proceeds with all 12 Daily notes preserved in the payload.
+    await user.click(screen.getByTestId('synthesis-consent-checkbox'));
+    await user.click(screen.getByTestId('synthesis-consent-confirm'));
+    expect(port.respond).toHaveBeenCalledTimes(1);
+    const req = (port.respond as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as { input: Array<{ content: string }> };
+    const payload = JSON.parse(req.input[0]!.content) as { periodicReflections: unknown[] };
+    expect(payload.periodicReflections).toHaveLength(12);
   });
 });

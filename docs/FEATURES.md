@@ -84,7 +84,8 @@ Contributors can follow the [Core Plugin guide](module-design.md#add-or-change-a
 Language exercises and saved study notes work offline. In Settings → Language, choose a review
 provider if you want feedback on a submission. Codex uses its own consumer ChatGPT login; OpenAI API
 usage is billed separately. Inline Synthesis asks for explicit first-use and provider-switch consent
-before sending the active note, up to 7 prior Daily notes, and linked notes. Dictation defaults to
+before sending the active note, periodic Daily notes (up to 7 Daily notes for Daily/Weekly/Distill,
+or Daily notes across the active month for Monthly notes within the token budget), and linked notes. Dictation defaults to
 on-device macOS Speech Recognition even when using OpenAI API for text review; on-device recognition
 requires a supported language and macOS permission. Optional cloud audio transcription (OpenAI API or
 OpenRouter, up to 20 MB per recording) requires explicit selection and first-use audio consent naming
