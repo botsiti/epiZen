@@ -444,3 +444,33 @@ and conflict-checked writes.
 - **Inline Synthesis shortcut choice (`⇧⌘K`) & minimalist bulb trigger:** `⌘K` is already owned by CodeMirror's Markdown link insertion command (`MARKDOWN_KEYS` in `src/components/workspace/markdownKeys.ts`). Synthesis therefore binds `⇧⌘K` (`Shift+Cmd+K`), Command Palette (`⇧⌘P` → `Inline Synthesis`), and a quiet borderless minimalist bulb icon (`SynthesisIcon` / `SynthesisTrigger`) rendered beside `NoteViewToggle` across Daily Notes (both dashboard and plain), Weekly/Monthly Notes, Library Notes, Language Notes, and regular Markdown notes.
 - **Preview-first & read-only AI transport:** Inline Synthesis calls Epizen's structured read-only `propose_note_synthesis` tool through `assistant_respond` (supporting both Codex CLI and OpenAI Keychain credentials), returns a calm setup hint linking directly to `Settings → Synthesis` when unconfigured, and never overwrites note prose until the user explicitly chooses Insert at cursor, Append section, Create Evergreen note (auto-linked back via `related_to`), Copy, or Discard.
 - **Modular Synthesis Core Plugin (`synthesis`):** Synthesis is registered as a first-class per-vault Core Plugin in `src/lib/builtins/synthesis.ts` / `src/lib/pluginCatalog.ts` with dedicated `Settings → Synthesis` controls (`SynthesisSettings.tsx`). Existing configured vaults retain Synthesis enabled by default while new vaults stay Markdown-only. AI provider credentials (`codex` / `openai` / `offline`, model, reasoning effort, API key) stay synced with `vaultReviewSettings`, alongside per-vault `SynthesisSettings` (`maxTokens`, `defaultPreset`, `showCornerIcon`). Disabling the plugin hides the trigger, disables `⇧⌘K` and Command Palette entries, and mounts nothing.
+
+## ADR-0012 · Incremental async Live Preview indexing, lazy self-note handles and delta-synced search worker
+
+Recorded 2026-12-29. In effect.
+
+### Context
+
+Large Markdown notes (5k–10k lines) and large vaults (5k–10k notes) exposed three main-thread bottlenecks on macOS WebKit:
+
+1. Background Lezer syntax-tree extensions (`docChanged === false`) triggered full-document `buildPreviewIndex` rebuilds with `lastDirtyWindow: null`, cascading full decoration rebuilds across `richBlockField`, `mermaidPreviewField` and `tablePreviewField`.
+2. Visible WikiLinks and local Markdown links caused `livePreviewPlugin` (and callout/table inline renderers) to flatten CodeMirror's `Text` rope via `state.doc.toString()` and scan `index.blocks` linearly on every keystroke, caret move and scroll frame, while re-parsing headings and block IDs synchronously on edits.
+3. Persistent search worker synchronization (`ensureSyncedWorker`) looped over every vault file and computed character-by-character signatures on the main thread after each search keystroke, even when `files`, `texts` and `extra` references had not changed.
+
+### Decision
+
+1. **Incremental suffix indexing for `docChanged === false` tree growth (`src/components/editor/previewIndex.ts`):**
+   - Track the indexed tree frontier (`indexedTreeTo`) and span buckets (`codeSpans`, `htmlCommentSpans`, `obsidianCommentSpans`) on `PreviewIndex`.
+   - On async Lezer tree growth, return the previous index in O(1) for post-edit catch-up within `indexedTreeTo` (or when `bodyTree` already covers the document), and otherwise expand a safe container window across any crossing block/comment/table at the frontier, classify only the newly parsed suffix, splice prefix/window/suffix arrays, and emit a bounded `lastDirtyWindow` so downstream fields patch only the newly parsed range.
+2. **Revision-keyed lazy `SelfDocHandle` and O(log N) visible-range lookups (`src/lib/noteLinkAdapters.ts`, `src/components/editor/previewIndex.ts`, `livePreview.ts`, `richBlocks.ts`, `liveTables.ts`, `livePreviewRenderer.ts`, `Editor.tsx`):**
+   - Maintain a monotonic `docRevision` (incremented only on `docChanged`) and lazy, incrementally updated self-note heading and `^block-id` caches directly on `PreviewIndex` without flattening `Text` via `doc.toString()`.
+   - Pass a lazy `SelfDocHandle` (`string | SelfDocHandle` for backward compatibility) across live-preview link adapters so external and whole-note links never materialize self text, full-note self anchors read the cached revision index in O(1), and slice-mode `overlaySelfDoc` memoizes by revision.
+   - Replace linear `index.blocks` scans in `livePreview.ts` with binary search (`findOverlappingBlockRange`) over `view.visibleRanges`.
+3. **O(1) snapshot short-circuit and monotonic vault-delta sync in `searchWorkerClient.ts`:**
+   - Remove main-thread character-by-character `textSignature` hashing.
+   - Short-circuit `ensureSyncedWorker` in O(1) when `files`, `texts` and `extra` references (or empty extra maps) are unchanged, checking only exclusions.
+   - Use `getFilesDelta` and `getTextMapDelta` (`src/lib/vaultDelta.ts`) to sync only mutated metadata, text and extra entries in O(K), falling back to pointer/value reconciliation on structural adds/deletes or missing delta chains, and cleanly re-initializing on worker error, timeout or vault switch.
+
+### Consequences
+
+Editing, scrolling, caret movement and search typing remain O(visible viewport) or O(changed entries) on the main thread without introducing databases, sidecars or changes to Markdown file format. All three optimizations are purely derived in-memory caches and remain independently revertible without affecting vault files.
