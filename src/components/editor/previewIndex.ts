@@ -4,10 +4,18 @@ import { Facet, Prec, StateEffect, StateField, type ChangeDesc, type EditorState
 import { keymap } from '@codemirror/view';
 import type { SyntaxNode, Tree } from '@lezer/common';
 import type { MarkdownParser } from '@lezer/markdown';
+import {
+  extractNoteBlocks,
+  parseHeadingBlockLine,
+  type BlockMatchResult,
+  type NoteBlock,
+} from '../../lib/blockLinks';
 import { frontmatterHeader, parseNote, type Properties } from '../../lib/frontmatter';
+import { headingLinkKey, type NoteHeading } from '../../lib/headingLinks';
 import { externalSyncAnnotation, previewJumpAnnotation } from './editorSync';
 import { findGfmTables, type GfmTable } from '../../lib/gfmTables';
 import { parseCalloutMarker, type CalloutMarker } from '../../lib/markdown';
+import type { LivePreviewDocInput, SelfDocHandle } from '../../lib/noteLinkAdapters';
 import type { FragmentKind } from '../../lib/wikilinkSyntax';
 import { isMermaidLanguage } from './mermaidLoader';
 
@@ -36,7 +44,8 @@ export interface LivePreviewLinkInfo {
   isSameNote?: boolean;
 }
 
-export type LivePreviewLinkResolver = (rawDestination: string, currentDoc: string) => LivePreviewLinkInfo | undefined;
+export type LivePreviewLinkResolver = (rawDestination: string, currentDoc: LivePreviewDocInput) => LivePreviewLinkInfo | undefined;
+export type { LivePreviewDocInput, SelfDocHandle };
 
 export interface LivePreviewAssetInfo {
   kind: 'image' | 'note' | 'base' | 'missing';
@@ -242,12 +251,32 @@ export interface PreviewIndex {
   htmlCommentSpans: readonly Span[];
   /** Sorted non-overlapping Obsidian `%% ... %%` comment spans. */
   obsidianCommentSpans: readonly Span[];
+  /** Monotonic document revision incremented only on `tr.docChanged`. */
+  docRevision: number;
+  /** Lazy incremental self-note heading cache (computed on demand, updated incrementally on edits). */
+  selfHeadingsCache: SelfHeadingsSlot;
+  /** Lazy incremental self-note block-ID cache (computed on demand, updated incrementally on edits). */
+  selfBlocksCache: SelfBlocksSlot;
   /** Diagnostic counter incremented each time a full index rebuild runs. */
   rebuilds: number;
   /** Diagnostic counter incremented each time a localized incremental window update runs. */
   incrementalUpdates: number;
   /** Dirty range updated by the most recent incremental transaction, or `null` after a full rebuild. */
   lastDirtyWindow: Span | null;
+}
+
+interface SelfHeadingsSlot {
+  value: readonly NoteHeading[] | null;
+}
+
+interface SelfBlocksData {
+  idBlocks: readonly NoteBlock[];
+  byId: ReadonlyMap<string, NoteBlock>;
+  duplicateIds: ReadonlySet<string>;
+}
+
+interface SelfBlocksSlot {
+  value: SelfBlocksData | null;
 }
 
 // Bounded LRU cache for validated YAML frontmatter headers so body edits never re-parse YAML.
@@ -911,7 +940,584 @@ function claimCandidatesInPriorityOrder(
   return { blocks: owned, tables };
 }
 
-export function buildPreviewIndex(state: EditorState, prevRebuilds = 0, prevIncremental = 0): PreviewIndex {
+const SELF_FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/;
+const SELF_BLOCK_ID_CANDIDATE_RE = /(?:^|[ \t])\^[A-Za-z0-9-]/;
+const SELF_STANDALONE_ID_RE = /^[ \t]*\^([A-Za-z0-9-]+)[ \t]*$/;
+const EMPTY_SELF_BLOCKS: SelfBlocksData = {
+  idBlocks: [],
+  byId: new Map(),
+  duplicateIds: new Set(),
+};
+
+function stripHtmlCommentsOnLine(line: string, inComment: boolean): { text: string; inComment: boolean } {
+  let active = inComment;
+  let cursor = 0;
+  let out = '';
+  while (cursor < line.length) {
+    if (active) {
+      const closeIdx = line.indexOf('-->', cursor);
+      if (closeIdx < 0) return { text: out, inComment: true };
+      cursor = closeIdx + 3;
+      active = false;
+    } else {
+      const openIdx = line.indexOf('<!--', cursor);
+      if (openIdx < 0) {
+        out += line.slice(cursor);
+        return { text: out, inComment: false };
+      }
+      out += line.slice(cursor, openIdx);
+      cursor = openIdx + 4;
+      active = true;
+    }
+  }
+  return { text: out, inComment: active };
+}
+
+function isEscapedInLine(line: string, pos: number): boolean {
+  let slashes = 0;
+  for (let i = pos - 1; i >= 0 && line.charCodeAt(i) === 92; i -= 1) slashes += 1;
+  return slashes % 2 === 1;
+}
+
+/**
+ * Extracts ATX headings directly from CodeMirror's `Text` rope without flattening via `doc.toString()`,
+ * matching `extractHeadings` (BOM, YAML frontmatter, fenced code, HTML/Obsidian comments, 1-based lines).
+ */
+function extractHeadingsFromDoc(doc: Text): NoteHeading[] {
+  if (doc.length === 0) return [];
+  const headings: NoteHeading[] = [];
+  let ln = 1;
+
+  const firstLine = doc.line(1).text.replace(/^\uFEFF/, '');
+  if (/^---[ \t]*$/.test(firstLine)) {
+    for (let j = 2; j <= doc.lines; j += 1) {
+      if (/^(?:---|\.\.\.)[ \t]*$/.test(doc.line(j).text)) {
+        ln = j + 1;
+        break;
+      }
+    }
+  }
+
+  let fenceChar: string | undefined;
+  let fenceLen = 0;
+  let inHtmlComment = false;
+  let inObsidianComment = false;
+
+  for (; ln <= doc.lines; ln += 1) {
+    const rawLine = ln === 1 ? firstLine : doc.line(ln).text;
+    if (fenceChar) {
+      const close = new RegExp(`^[ \\t]{0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
+      if (close.test(rawLine)) {
+        fenceChar = undefined;
+        fenceLen = 0;
+      }
+      continue;
+    }
+    const stripped = stripHtmlCommentsOnLine(rawLine, inHtmlComment);
+    inHtmlComment = stripped.inComment;
+    let line = '';
+    let c = 0;
+    while (c < stripped.text.length) {
+      if (inObsidianComment) {
+        const end = stripped.text.indexOf('%%', c);
+        if (end < 0) break;
+        c = end + 2;
+        inObsidianComment = false;
+      } else if (stripped.text.startsWith('%%', c) && !isEscapedInLine(stripped.text, c)) {
+        inObsidianComment = true;
+        c += 2;
+      } else {
+        line += stripped.text[c]!;
+        c += 1;
+      }
+    }
+    if (!line.trim()) continue;
+
+    const open = SELF_FENCE_OPEN_RE.exec(line);
+    if (open) {
+      const marker = open[1]!;
+      const info = open[2] ?? '';
+      if (!(marker[0] === '`' && info.includes('`'))) {
+        fenceChar = marker[0]!;
+        fenceLen = marker.length;
+        continue;
+      }
+    }
+    if (!line.includes('#')) continue;
+    const parsedHeading = parseHeadingBlockLine(line);
+    if (!parsedHeading) continue;
+    headings.push({
+      text: parsedHeading.text,
+      level: parsedHeading.level,
+      line: ln,
+      key: headingLinkKey(parsedHeading.text),
+    });
+  }
+
+  return headings;
+}
+
+function buildSelfBlocksData(idBlocks: readonly NoteBlock[]): SelfBlocksData {
+  if (idBlocks.length === 0) return EMPTY_SELF_BLOCKS;
+  const counts = new Map<string, number>();
+  for (const block of idBlocks) {
+    if (!block.id) continue;
+    const key = block.id.toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const byId = new Map<string, NoteBlock>();
+  const duplicateIds = new Set<string>();
+  for (const block of idBlocks) {
+    if (!block.id) continue;
+    const key = block.id.toLowerCase();
+    if ((counts.get(key) ?? 0) > 1) {
+      duplicateIds.add(key);
+    } else {
+      byId.set(key, block);
+    }
+  }
+  return { idBlocks, byId, duplicateIds };
+}
+
+function extractIdBlocksInLineWindow(doc: Text, startLine: number, endLine: number): NoteBlock[] {
+  const fromOffset = doc.line(startLine).from;
+  const toOffset = doc.line(endLine).to;
+  // Prepend a leading newline when `startLine > 1` so a body `---` rule is never parsed as YAML frontmatter.
+  const useLeadingNewline = startLine > 1;
+  const sliceText = useLeadingNewline
+    ? doc.sliceString(fromOffset - 1, toOffset)
+    : doc.sliceString(fromOffset, toOffset);
+  const offsetShift = useLeadingNewline ? fromOffset - 1 : fromOffset;
+  const lineShift = useLeadingNewline ? startLine - 2 : startLine - 1;
+  const extracted = extractNoteBlocks(sliceText);
+  const out: NoteBlock[] = [];
+  for (const b of extracted.blocks) {
+    if (!b.id) continue;
+    out.push({
+      ...b,
+      from: b.from + offsetShift,
+      to: b.to + offsetShift,
+      line: b.line + lineShift,
+      endLine: b.endLine + lineShift,
+      insertAt: b.insertAt + offsetShift,
+      idSpan: b.idSpan
+        ? { from: b.idSpan.from + offsetShift, to: b.idSpan.to + offsetShift }
+        : undefined,
+    });
+  }
+  return out;
+}
+
+/**
+ * Extracts all `^block-id`-bearing blocks directly from CodeMirror's `Text` rope without flattening
+ * the full document via `doc.toString()`, parsing only tiny blank-line windows around lines carrying `^id`.
+ */
+function extractSelfBlocksFromDoc(doc: Text): SelfBlocksData {
+  if (doc.length === 0) return EMPTY_SELF_BLOCKS;
+  let startLine = 1;
+  const firstLineNoBom = doc.line(1).text.replace(/^\uFEFF/, '');
+  if (firstLineNoBom.trim() === '---') {
+    let closedAt = -1;
+    for (let ln = 2; ln <= doc.lines; ln += 1) {
+      const trimmed = doc.line(ln).text.trim();
+      if (trimmed === '---' || trimmed === '...') {
+        closedAt = ln;
+        break;
+      }
+    }
+    if (closedAt < 0) return EMPTY_SELF_BLOCKS;
+    startLine = closedAt + 1;
+  }
+
+  let fenceChar: string | undefined;
+  let fenceLen = 0;
+  let inHtmlComment = false;
+  let inObsidianComment = false;
+  let safeFloorLine = startLine;
+  const candidateWindows: { startLine: number; endLine: number }[] = [];
+
+  for (let ln = startLine; ln <= doc.lines; ln += 1) {
+    const rawLine = ln === 1 ? firstLineNoBom : doc.line(ln).text;
+    if (fenceChar) {
+      const close = new RegExp(`^[ \\t]{0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
+      if (close.test(rawLine)) {
+        fenceChar = undefined;
+        fenceLen = 0;
+        safeFloorLine = ln + 1;
+      }
+      continue;
+    }
+    const wasInComment = inHtmlComment || inObsidianComment;
+    const stripped = stripHtmlCommentsOnLine(rawLine, inHtmlComment);
+    inHtmlComment = stripped.inComment;
+    let visible = '';
+    let c = 0;
+    while (c < stripped.text.length) {
+      if (inObsidianComment) {
+        const end = stripped.text.indexOf('%%', c);
+        if (end < 0) break;
+        c = end + 2;
+        inObsidianComment = false;
+      } else if (stripped.text.startsWith('%%', c) && !isEscapedInLine(stripped.text, c)) {
+        inObsidianComment = true;
+        c += 2;
+      } else {
+        visible += stripped.text[c]!;
+        c += 1;
+      }
+    }
+    if (wasInComment && !inHtmlComment && !inObsidianComment) {
+      safeFloorLine = ln + 1;
+    }
+    if (wasInComment && !visible.trim()) continue;
+    if (!visible.trim()) continue;
+
+    const open = SELF_FENCE_OPEN_RE.exec(visible);
+    if (open) {
+      const marker = open[1]!;
+      const info = open[2] ?? '';
+      if (!(marker[0] === '`' && info.includes('`'))) {
+        fenceChar = marker[0]!;
+        fenceLen = marker.length;
+        continue;
+      }
+    }
+
+    if (!visible.includes('^') || !SELF_BLOCK_ID_CANDIDATE_RE.test(visible)) continue;
+
+    // Expand backward to include the block (and preceding block across at most 1 blank line for standalone `^id`).
+    let wStart = ln;
+    if (SELF_STANDALONE_ID_RE.test(visible)) {
+      let probe = ln - 1;
+      if (probe >= safeFloorLine && !doc.line(probe).text.trim()) probe -= 1;
+      while (probe >= safeFloorLine && doc.line(probe).text.trim().length > 0) {
+        wStart = probe;
+        probe -= 1;
+      }
+    } else {
+      while (wStart > safeFloorLine && doc.line(wStart - 1).text.trim().length > 0) {
+        wStart -= 1;
+      }
+    }
+    let wEnd = ln;
+    while (wEnd < doc.lines && doc.line(wEnd + 1).text.trim().length > 0) {
+      const nextText = doc.line(wEnd + 1).text;
+      if (SELF_FENCE_OPEN_RE.test(nextText) || nextText.includes('<!--') || nextText.includes('%%')) break;
+      wEnd += 1;
+    }
+
+    const last = candidateWindows[candidateWindows.length - 1];
+    if (last && wStart <= last.endLine + 1) {
+      if (wEnd > last.endLine) last.endLine = wEnd;
+    } else {
+      candidateWindows.push({ startLine: wStart, endLine: wEnd });
+    }
+  }
+
+  if (candidateWindows.length === 0) return EMPTY_SELF_BLOCKS;
+  const idBlocks: NoteBlock[] = [];
+  for (const w of candidateWindows) {
+    for (const b of extractIdBlocksInLineWindow(doc, w.startLine, w.endLine)) {
+      idBlocks.push(b);
+    }
+  }
+  return buildSelfBlocksData(idBlocks);
+}
+
+function getCachedSelfHeadings(doc: Text, index: PreviewIndex): readonly NoteHeading[] {
+  if (index.selfHeadingsCache.value === null) {
+    index.selfHeadingsCache.value = extractHeadingsFromDoc(doc);
+  }
+  return index.selfHeadingsCache.value;
+}
+
+function findCachedSelfBlock(doc: Text, index: PreviewIndex, blockId: string): BlockMatchResult {
+  const clean = blockId.trim().toLowerCase();
+  if (!clean) return { status: 'missing' };
+  if (index.selfBlocksCache.value === null) {
+    index.selfBlocksCache.value = extractSelfBlocksFromDoc(doc);
+  }
+  const data = index.selfBlocksCache.value;
+  if (data.duplicateIds.has(clean)) return { status: 'duplicate' };
+  const block = data.byId.get(clean);
+  return block ? { status: 'found', block } : { status: 'missing' };
+}
+
+/**
+ * Create a lazy `SelfDocHandle` backed by `state.doc` and `previewIndexField` so live-preview
+ * link resolution never calls `state.doc.toString()` on keystrokes, caret moves, or scroll frames.
+ */
+export function createSelfDocHandle(state: EditorState, providedIndex?: PreviewIndex): SelfDocHandle {
+  const index = providedIndex ?? state.field(previewIndexField, false);
+  let textCache: string | undefined;
+  return {
+    revision: index?.docRevision ?? 0,
+    getText: () => (textCache ??= state.doc.toString()),
+    ...(index
+      ? {
+          getSelfHeadings: () => getCachedSelfHeadings(state.doc, index),
+          findSelfBlock: (blockId: string) => findCachedSelfBlock(state.doc, index, blockId),
+        }
+      : {}),
+  };
+}
+
+function findHeadingRangeByLine(
+  headings: readonly NoteHeading[],
+  startLine: number,
+  endLine: number,
+): { start: number; end: number } {
+  let lo = 0;
+  let hi = headings.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (headings[mid]!.line < startLine) lo = mid + 1;
+    else hi = mid;
+  }
+  const start = lo;
+  hi = headings.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (headings[mid]!.line <= endLine) lo = mid + 1;
+    else hi = mid;
+  }
+  return { start, end: lo };
+}
+
+function overlapsFencedOrComment(
+  from: number,
+  to: number,
+  blocks: readonly OwnedBlock[],
+  htmlCommentSpans: readonly Span[],
+  obsidianCommentSpans: readonly Span[],
+): boolean {
+  if (overlapsAnySpan(from, to, htmlCommentSpans) || overlapsAnySpan(from, to, obsidianCommentSpans)) {
+    return true;
+  }
+  const range = findOverlappingBlockRange(blocks, from, to);
+  for (let i = range.start; i < range.end; i += 1) {
+    const b = blocks[i]!;
+    if (b.kind === 'mermaid' || (b.kind === 'codeBlock' && b.fenced)) return true;
+  }
+  return false;
+}
+
+function updateSelfHeadingsIncremental(
+  prevSlot: SelfHeadingsSlot,
+  tr: Transaction,
+  dirtyFromA: number,
+  dirtyToA: number,
+  dirtyFrom: number,
+  dirtyTo: number,
+  lineDelta: number,
+  nextBlocks: readonly OwnedBlock[],
+  nextHtmlCommentSpans: readonly Span[],
+  nextObsidianCommentSpans: readonly Span[],
+): SelfHeadingsSlot {
+  const prevHeadings = prevSlot.value;
+  if (prevHeadings === null) return { value: null };
+
+  const prevDoc = tr.startState.doc;
+  const doc = tr.state.doc;
+  const editStartLineA = prevDoc.lineAt(Math.min(prevDoc.length, dirtyFromA)).number;
+  const editEndLineA = prevDoc.lineAt(Math.min(prevDoc.length, dirtyToA)).number;
+  const editStartLineB = doc.lineAt(Math.min(doc.length, dirtyFrom)).number;
+  const editEndLineB = doc.lineAt(Math.min(doc.length, dirtyTo)).number;
+
+  const hRange = findHeadingRangeByLine(prevHeadings, editStartLineA, editEndLineA);
+  const hadOldHeading = hRange.start < hRange.end;
+
+  let newHasHash = false;
+  for (let ln = editStartLineB; ln <= editEndLineB; ln += 1) {
+    if (doc.line(ln).text.includes('#')) {
+      newHasHash = true;
+      break;
+    }
+  }
+
+  if (!hadOldHeading && !newHasHash) {
+    if (lineDelta === 0) return prevSlot;
+    const next: NoteHeading[] = prevHeadings.slice(0, hRange.end);
+    for (let i = hRange.end; i < prevHeadings.length; i += 1) {
+      const h = prevHeadings[i]!;
+      next.push({ ...h, line: h.line + lineDelta });
+    }
+    return { value: next };
+  }
+
+  const lineFrom = doc.line(editStartLineB).from;
+  const lineTo = doc.line(editEndLineB).to;
+  if (overlapsFencedOrComment(lineFrom, lineTo, nextBlocks, nextHtmlCommentSpans, nextObsidianCommentSpans)) {
+    return { value: null };
+  }
+
+  const winHeadings: NoteHeading[] = [];
+  for (let ln = editStartLineB; ln <= editEndLineB; ln += 1) {
+    const text = doc.line(ln).text;
+    if (!text.includes('#')) continue;
+    const parsed = parseHeadingBlockLine(text);
+    if (!parsed) continue;
+    winHeadings.push({
+      text: parsed.text,
+      level: parsed.level,
+      line: ln,
+      key: headingLinkKey(parsed.text),
+    });
+  }
+
+  const next: NoteHeading[] = prevHeadings.slice(0, hRange.start);
+  for (const h of winHeadings) next.push(h);
+  for (let i = hRange.end; i < prevHeadings.length; i += 1) {
+    const h = prevHeadings[i]!;
+    next.push(lineDelta === 0 ? h : { ...h, line: h.line + lineDelta });
+  }
+  return { value: next };
+}
+
+function shiftNoteBlock(block: NoteBlock, charDelta: number, lineDelta: number): NoteBlock {
+  if (charDelta === 0 && lineDelta === 0) return block;
+  return {
+    ...block,
+    from: block.from + charDelta,
+    to: block.to + charDelta,
+    line: block.line + lineDelta,
+    endLine: block.endLine + lineDelta,
+    insertAt: block.insertAt + charDelta,
+    idSpan: block.idSpan
+      ? { from: block.idSpan.from + charDelta, to: block.idSpan.to + charDelta }
+      : undefined,
+  };
+}
+
+function mapNoteBlock(block: NoteBlock, changes: ChangeDesc, doc: Text): NoteBlock {
+  const from = changes.mapPos(block.from, 1);
+  const to = changes.mapPos(block.to, -1);
+  const insertAt = changes.mapPos(block.insertAt, -1);
+  const line = doc.lineAt(Math.min(from, doc.length)).number;
+  const endLine = doc.lineAt(Math.min(to, doc.length)).number;
+  return {
+    ...block,
+    from,
+    to,
+    line,
+    endLine,
+    insertAt,
+    idSpan: block.idSpan
+      ? { from: changes.mapPos(block.idSpan.from, 1), to: changes.mapPos(block.idSpan.to, -1) }
+      : undefined,
+  };
+}
+
+function updateSelfBlocksIncremental(
+  prevSlot: SelfBlocksSlot,
+  tr: Transaction,
+  bodyStart: number,
+  winFrom: number,
+  winTo: number,
+  dirtyFromA: number,
+  dirtyToA: number,
+  charDelta: number,
+  lineDelta: number,
+  singleContiguous: boolean,
+  nextBlocks: readonly OwnedBlock[],
+  nextHtmlCommentSpans: readonly Span[],
+  nextObsidianCommentSpans: readonly Span[],
+): SelfBlocksSlot {
+  const prevData = prevSlot.value;
+  if (prevData === null) return { value: null };
+
+  const prevDoc = tr.startState.doc;
+  const doc = tr.state.doc;
+  const bodyStartLine = bodyStart < doc.length ? doc.lineAt(bodyStart).number : doc.lines;
+
+  // Expand `[winFrom, winTo]` by up to 1 blank line + adjacent block on each side so standalone
+  // `^block-id` lines attaching across 1 blank line stay inside the localized re-parse slice.
+  let sliceStartLine = Math.max(bodyStartLine, doc.lineAt(Math.min(doc.length, winFrom)).number);
+  {
+    let probe = sliceStartLine - 1;
+    if (probe >= bodyStartLine && !doc.line(probe).text.trim()) probe -= 1;
+    while (probe >= bodyStartLine && doc.line(probe).text.trim().length > 0) {
+      sliceStartLine = probe;
+      probe -= 1;
+    }
+  }
+  let sliceEndLine = doc.lineAt(Math.min(doc.length, winTo)).number;
+  {
+    let probe = sliceEndLine + 1;
+    if (probe <= doc.lines && !doc.line(probe).text.trim()) probe += 1;
+    if (probe <= doc.lines && SELF_STANDALONE_ID_RE.test(doc.line(probe).text)) {
+      sliceEndLine = probe;
+    }
+  }
+
+  const sliceFrom = Math.max(bodyStart, doc.line(sliceStartLine).from);
+  const sliceTo = doc.line(sliceEndLine).to;
+  const invChanges = tr.changes.invert(prevDoc);
+  const oldSliceFrom = Math.max(0, Math.min(prevDoc.length, invChanges.mapPos(sliceFrom, -1)));
+  const oldSliceTo = Math.max(0, Math.min(prevDoc.length, invChanges.mapPos(sliceTo, 1)));
+
+  let touchesExistingIdBlock = false;
+  for (const b of prevData.idBlocks) {
+    const spanTo = Math.max(b.to, b.idSpan?.to ?? b.to);
+    if (spanTo >= oldSliceFrom && b.from <= oldSliceTo) {
+      touchesExistingIdBlock = true;
+      break;
+    }
+  }
+
+  const newSliceText = doc.sliceString(sliceFrom, sliceTo);
+  const oldSliceText = prevDoc.sliceString(oldSliceFrom, oldSliceTo);
+  const touchesCaret = newSliceText.includes('^') || oldSliceText.includes('^');
+
+  if (!touchesExistingIdBlock && !touchesCaret) {
+    if (prevData.idBlocks.length === 0 || (charDelta === 0 && lineDelta === 0)) {
+      return prevSlot;
+    }
+    const shifted = prevData.idBlocks.map((b) => {
+      const spanTo = Math.max(b.to, b.idSpan?.to ?? b.to);
+      if (spanTo < dirtyFromA) return b;
+      if (singleContiguous && b.from > dirtyToA) return shiftNoteBlock(b, charDelta, lineDelta);
+      return mapNoteBlock(b, tr.changes, doc);
+    });
+    return { value: buildSelfBlocksData(shifted) };
+  }
+
+  if (overlapsFencedOrComment(sliceFrom, sliceTo, nextBlocks, nextHtmlCommentSpans, nextObsidianCommentSpans)) {
+    return { value: null };
+  }
+
+  const winIdBlocks = extractIdBlocksInLineWindow(doc, sliceStartLine, sliceEndLine);
+  const nextIdBlocks: NoteBlock[] = [];
+  let inserted = false;
+  for (const b of prevData.idBlocks) {
+    const oldSpanTo = Math.max(b.to, b.idSpan?.to ?? b.to);
+    if (oldSpanTo >= oldSliceFrom && b.from <= oldSliceTo) {
+      if (!inserted) {
+        for (const w of winIdBlocks) nextIdBlocks.push(w);
+        inserted = true;
+      }
+      continue;
+    }
+    const mapped =
+      oldSpanTo < dirtyFromA
+        ? b
+        : singleContiguous && b.from > dirtyToA
+          ? shiftNoteBlock(b, charDelta, lineDelta)
+          : mapNoteBlock(b, tr.changes, doc);
+    if (!inserted && mapped.from > sliceTo) {
+      for (const w of winIdBlocks) nextIdBlocks.push(w);
+      inserted = true;
+    }
+    nextIdBlocks.push(mapped);
+  }
+  if (!inserted) {
+    for (const w of winIdBlocks) nextIdBlocks.push(w);
+  }
+
+  return { value: buildSelfBlocksData(nextIdBlocks) };
+}
+
+export function buildPreviewIndex(state: EditorState, prevRebuilds = 0, prevIncremental = 0, docRevision = 1): PreviewIndex {
   const config = state.facet(previewConfigFacet);
   const allowFrontmatter = config.documentMode === 'note';
   const doc = state.doc;
@@ -985,6 +1591,9 @@ export function buildPreviewIndex(state: EditorState, prevRebuilds = 0, prevIncr
     codeSpans,
     htmlCommentSpans,
     obsidianCommentSpans,
+    docRevision,
+    selfHeadingsCache: { value: null },
+    selfBlocksCache: { value: null },
     rebuilds: prevRebuilds + 1,
     incrementalUpdates: prevIncremental,
     lastDirtyWindow: null,
@@ -1348,6 +1957,34 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
   const nextExcluded = mapSpanList(prev.excludedRanges, winExcluded, true);
   const mappedIndexedTo = Math.min(doc.length, tr.changes.mapPos(prev.indexedTreeTo, 1));
 
+  const nextSelfHeadings = updateSelfHeadingsIncremental(
+    prev.selfHeadingsCache,
+    tr,
+    dirtyFromA,
+    dirtyToA,
+    dirtyFrom,
+    dirtyTo,
+    lineDelta,
+    nextBlocks,
+    nextHtmlCommentSpans,
+    nextObsidianCommentSpans,
+  );
+  const nextSelfBlocks = updateSelfBlocksIncremental(
+    prev.selfBlocksCache,
+    tr,
+    bodyStart,
+    winFrom,
+    winTo,
+    dirtyFromA,
+    dirtyToA,
+    charDelta,
+    lineDelta,
+    singleContiguous,
+    nextBlocks,
+    nextHtmlCommentSpans,
+    nextObsidianCommentSpans,
+  );
+
   return {
     ...prev,
     blocks: nextBlocks,
@@ -1357,6 +1994,9 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
     codeSpans: nextCodeSpans,
     htmlCommentSpans: nextHtmlCommentSpans,
     obsidianCommentSpans: nextObsidianCommentSpans,
+    docRevision: prev.docRevision + 1,
+    selfHeadingsCache: nextSelfHeadings,
+    selfBlocksCache: nextSelfBlocks,
     incrementalUpdates: prev.incrementalUpdates + 1,
     lastDirtyWindow: { from: winFrom, to: winTo },
   };
@@ -1672,22 +2312,29 @@ export const initialCaretUntouchedField = StateField.define<boolean>({
  */
 export const previewIndexField = StateField.define<PreviewIndex>({
   create(state) {
-    return buildPreviewIndex(state, 0, 0);
+    return buildPreviewIndex(state, 0, 0, 1);
   },
   update(value, tr) {
     const modeChanged = tr.startState.facet(previewConfigFacet).documentMode !== tr.state.facet(previewConfigFacet).documentMode;
     if (!modeChanged && tr.docChanged) {
       const incremental = tryIncrementalUpdate(value, tr);
       if (incremental) return incremental;
-      return buildPreviewIndex(tr.state, value.rebuilds, value.incrementalUpdates);
+      return buildPreviewIndex(tr.state, value.rebuilds, value.incrementalUpdates, value.docRevision + 1);
     }
     if (modeChanged) {
-      return buildPreviewIndex(tr.state, value.rebuilds, value.incrementalUpdates);
+      const nextRev = tr.docChanged ? value.docRevision + 1 : value.docRevision;
+      return buildPreviewIndex(tr.state, value.rebuilds, value.incrementalUpdates, nextRev);
     }
     if (syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
       const grown = tryIncrementalTreeGrowth(value, tr);
       if (grown) return grown;
-      return buildPreviewIndex(tr.state, value.rebuilds, value.incrementalUpdates);
+      // Preserve cached self-note heading/block slots across docChanged=false rebuilds.
+      const rebuilt = buildPreviewIndex(tr.state, value.rebuilds, value.incrementalUpdates, value.docRevision);
+      return {
+        ...rebuilt,
+        selfHeadingsCache: value.selfHeadingsCache,
+        selfBlocksCache: value.selfBlocksCache,
+      };
     }
     return value;
   },

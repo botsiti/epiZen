@@ -25,6 +25,7 @@ import {
 } from './richBlocks';
 import {
   computeActiveBlocks,
+  createSelfDocHandle,
   findOverlappingBlockRange,
   initialCaretUntouchedField,
   isPosInSpans,
@@ -40,11 +41,13 @@ import {
   type LivePreviewAssetInfo,
   type LivePreviewAssetResolver,
   type LivePreviewConfig,
+  type LivePreviewDocInput,
   type LivePreviewDocumentMode,
   type LivePreviewLinkInfo,
   type LivePreviewLinkResolver,
   type MermaidBlock,
   type OwnedBlock,
+  type SelfDocHandle,
   type Span,
 } from './previewIndex';
 
@@ -54,8 +57,10 @@ export type {
   LivePreviewAssetResolver,
   LivePreviewConfig,
   LivePreviewDocumentMode,
+  LivePreviewDocInput,
   LivePreviewLinkInfo,
   LivePreviewLinkResolver,
+  SelfDocHandle,
 };
 
 class HeadingSeparatorWidget extends WidgetType {
@@ -293,17 +298,34 @@ function preview(
   const treeOffset = index.bodyTree ? index.bodyTreeOffset : 0;
   const edited = (from: number, to: number) => isRangeActive(state, from, to);
   const hide = (from: number, to: number) => { if (from < to) marks.push(Decoration.replace({}).range(from, to)); };
-  let docText: string | undefined;
-  const currentDoc = () => (docText ??= state.doc.toString());
+  const selfDoc = createSelfDocHandle(state, index);
 
-  // Suppress ALL descendant replacements and marker dimming inside active callouts so raw source is editable as a unit.
+  // Binary-search `index.blocks` against `view.visibleRanges` in O(log N + K_visible) for BOTH
+  // visible callouts (suppressing descendant replacements while active) and horizontal rules.
   const calloutSpans: Span[] = [];
   const activeCalloutSpans: Span[] = [];
-  for (const block of index.blocks) {
-    if (block.kind === 'callout') {
-      calloutSpans.push({ from: block.from, to: block.to });
-      if (edited(block.from, block.to)) {
-        activeCalloutSpans.push({ from: block.from, to: block.to });
+  const seenCallouts = new Set<number>();
+  const placedRules = new Set<number>();
+  for (const bounds of view.visibleRanges) {
+    const { start, end } = findOverlappingBlockRange(index.blocks, bounds.from, bounds.to);
+    for (let i = start; i < end; i += 1) {
+      const block = index.blocks[i]!;
+      if (block.kind === 'callout') {
+        if (seenCallouts.has(block.from)) continue;
+        seenCallouts.add(block.from);
+        calloutSpans.push({ from: block.from, to: block.to });
+        if (edited(block.from, block.to)) {
+          activeCalloutSpans.push({ from: block.from, to: block.to });
+        }
+      } else if (block.kind === 'horizontalRule') {
+        if (placedRules.has(block.from)) continue;
+        if (edited(block.from, block.to)) continue;
+        placedRules.add(block.from);
+        marks.push(
+          Decoration.replace({
+            widget: new HorizontalRuleWidget(state.sliceDoc(block.from, block.to)),
+          }).range(block.from, block.to),
+        );
       }
     }
   }
@@ -314,24 +336,6 @@ function preview(
   const decoratedHeadingLines = new Set<number>();
   const decoratedQuoteLines = new Set<number>();
   const decoratedListLines = new Set<number>();
-
-  // Replace genuine HorizontalRule nodes visible in the viewport (never Setext headings or YAML).
-  const placedRules = new Set<number>();
-  for (const bounds of view.visibleRanges) {
-    for (const block of index.blocks) {
-      if (block.kind !== 'horizontalRule') continue;
-      if (block.to < bounds.from) continue;
-      if (block.from > bounds.to) break;
-      if (placedRules.has(block.from)) continue;
-      if (edited(block.from, block.to)) continue;
-      placedRules.add(block.from);
-      marks.push(
-        Decoration.replace({
-          widget: new HorizontalRuleWidget(state.sliceDoc(block.from, block.to)),
-        }).range(block.from, block.to),
-      );
-    }
-  }
 
   // Inspect complete phrasing parents so both tags can be paired even at a viewport edge.
   // Only parsed HTMLTag children participate. Code, escapes and raw HTML blocks stay literal.
@@ -571,7 +575,7 @@ function preview(
           }
           const localTarget = href && fromPath !== undefined ? markdownLinkTarget(href, fromPath) : undefined;
           const isLocalNoteLink = Boolean(
-            localTarget && (/\.(md|base)$/i.test(localTarget) || resolveLink?.(localTarget, currentDoc())?.noteExists),
+            localTarget && (/\.(md|base)$/i.test(localTarget) || resolveLink?.(localTarget, selfDoc)?.noteExists),
           );
           const linkAttrs: Record<string, string> = {};
           if (isLocalNoteLink && localTarget) {
@@ -602,7 +606,7 @@ function preview(
         const rawInner = state.sliceDoc(from + 2, to - 2);
         const split = splitWikilinkAlias(rawInner);
         const destination = split.rawDestination;
-        const info = resolveLink?.(destination, currentDoc());
+        const info = resolveLink?.(destination, selfDoc);
         const classes = ['cm-note-link'];
         if (info && !info.noteExists) classes.push('cm-note-link-missing');
         else if (info?.missingHeading || info?.missingBlock || info?.duplicateBlock) classes.push('cm-note-link-missing-heading');

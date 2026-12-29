@@ -2,7 +2,7 @@ import type { VaultFile } from './api';
 import { blockLinkSource, type ResolvedBlockTarget } from './blockCompletion';
 import type { TargetIo } from './blockIdApply';
 import { getLiveEditors } from './editorRegistry';
-import { findBlockMatch, getCachedNoteBlocks } from './blockLinks';
+import { findBlockMatch, getCachedNoteBlocks, type BlockMatchResult, type ExtractedBlocks } from './blockLinks';
 import {
   extractHeadings,
   findHeadingMatch,
@@ -31,9 +31,27 @@ export interface PreviewAssetResolution {
   path?: string;
 }
 
+/**
+ * Lazy document handle passed by live-preview surfaces so non-self links never flatten
+ * CodeMirror's `Text` rope and self-note heading/block links read cached incremental
+ * indexes keyed by document revision.
+ */
+export interface SelfDocHandle {
+  /** Monotonic revision incremented only on document text changes (`docChanged`). */
+  readonly revision: number;
+  /** Lazily materialize full document text only when genuinely needed (e.g. slice overlay). */
+  getText: () => string;
+  /** Cached self-note headings maintained incrementally by document revision. */
+  getSelfHeadings?: () => readonly NoteHeading[];
+  /** Cached self-note block lookup maintained incrementally by document revision. */
+  findSelfBlock?: (blockId: string) => BlockMatchResult;
+}
+
+export type LivePreviewDocInput = string | SelfDocHandle;
+
 export interface NoteLinkAdapters {
-  headingsFor: (noteQuery: string, currentDoc: string) => readonly NoteHeading[];
-  resolvePreviewLink: (rawDestination: string, currentDoc: string) => PreviewLinkResolution;
+  headingsFor: (noteQuery: string, currentDoc: LivePreviewDocInput) => readonly NoteHeading[];
+  resolvePreviewLink: (rawDestination: string, currentDoc: LivePreviewDocInput) => PreviewLinkResolution;
   resolvePreviewAsset: (target: string) => PreviewAssetResolution;
 }
 
@@ -54,19 +72,55 @@ export function createNoteLinkAdapters(options: {
   const resolveFile = linkResolver([...files]);
   const fullSelfDoc = (currentDoc: string) => (overlaySelfDoc ? overlaySelfDoc(currentDoc) : currentDoc);
 
-  // Memoize self-note heading extraction per document text so multi-link notes scan headings once per revision.
+  // Memoize self-note heading/block extraction by revision (or exact string) so multi-link notes
+  // and scroll/caret frames never flatten CodeMirror's rope or re-parse unchanged documents.
   let cachedSelfDoc: string | undefined;
+  let cachedSelfHeadingRev: number | undefined;
   let cachedSelfHeadings: readonly NoteHeading[] = [];
-  const getSelfHeadings = (currentDoc: string): readonly NoteHeading[] => {
+  let cachedSelfBlockRev: number | undefined;
+  let cachedSelfBlocks: ExtractedBlocks | undefined;
+
+  const getSelfHeadings = (currentDoc: LivePreviewDocInput): readonly NoteHeading[] => {
+    if (typeof currentDoc !== 'string') {
+      if (!overlaySelfDoc && currentDoc.getSelfHeadings) {
+        return currentDoc.getSelfHeadings();
+      }
+      if (cachedSelfHeadingRev === currentDoc.revision) {
+        return cachedSelfHeadings;
+      }
+      const full = fullSelfDoc(currentDoc.getText());
+      cachedSelfHeadingRev = currentDoc.revision;
+      cachedSelfDoc = full;
+      cachedSelfHeadings = extractHeadings(full);
+      return cachedSelfHeadings;
+    }
     const full = fullSelfDoc(currentDoc);
     if (full !== cachedSelfDoc) {
+      cachedSelfHeadingRev = undefined;
       cachedSelfDoc = full;
       cachedSelfHeadings = extractHeadings(full);
     }
     return cachedSelfHeadings;
   };
 
-  const headingsFor = (noteQuery: string, currentDoc: string): readonly NoteHeading[] => {
+  const matchSelfBlock = (currentDoc: LivePreviewDocInput, blockId: string): BlockMatchResult => {
+    if (typeof currentDoc !== 'string') {
+      if (!overlaySelfDoc && currentDoc.findSelfBlock) {
+        return currentDoc.findSelfBlock(blockId);
+      }
+      if (cachedSelfBlockRev !== currentDoc.revision || !cachedSelfBlocks) {
+        const targetText = fullSelfDoc(currentDoc.getText());
+        cachedSelfBlockRev = currentDoc.revision;
+        cachedSelfBlocks = getCachedNoteBlocks(vaultRoot, path, targetText);
+      }
+      return findBlockMatch(cachedSelfBlocks, blockId);
+    }
+    const targetText = fullSelfDoc(currentDoc);
+    const parsed = getCachedNoteBlocks(vaultRoot, path, targetText);
+    return findBlockMatch(parsed, blockId);
+  };
+
+  const headingsFor = (noteQuery: string, currentDoc: LivePreviewDocInput): readonly NoteHeading[] => {
     if (!noteQuery) return getSelfHeadings(currentDoc);
     const target = resolveFile(noteQuery, path);
     if (!target || target.kind !== 'note') return [];
@@ -74,7 +128,7 @@ export function createNoteLinkAdapters(options: {
     return headings?.get(target.path) ?? [];
   };
 
-  const resolvePreviewLink = (rawDestination: string, currentDoc: string): PreviewLinkResolution => {
+  const resolvePreviewLink = (rawDestination: string, currentDoc: LivePreviewDocInput): PreviewLinkResolution => {
     const resolved = resolveHeadingWikilink(rawDestination, resolveFile, path);
     const noteExists = Boolean(resolved.file);
     let missingHeading = false;
@@ -84,13 +138,17 @@ export function createNoteLinkAdapters(options: {
 
     if (resolved.file && resolved.file.kind === 'note') {
       if (resolved.fragmentKind === 'block' && resolved.blockId) {
-        const targetText =
-          resolved.file.path === path
-            ? fullSelfDoc(currentDoc)
-            : texts?.get(resolved.file.path);
-        if (targetText !== undefined) {
-          const parsed = getCachedNoteBlocks(vaultRoot, resolved.file.path, targetText);
-          const match = findBlockMatch(parsed, resolved.blockId);
+        let match: BlockMatchResult | undefined;
+        if (resolved.file.path === path) {
+          match = matchSelfBlock(currentDoc, resolved.blockId);
+        } else {
+          const targetText = texts?.get(resolved.file.path);
+          if (targetText !== undefined) {
+            const parsed = getCachedNoteBlocks(vaultRoot, resolved.file.path, targetText);
+            match = findBlockMatch(parsed, resolved.blockId);
+          }
+        }
+        if (match) {
           if (match.status === 'found') {
             blockExcerpt = match.block.text.replace(/\s+/g, ' ').trim().slice(0, 72);
           } else if (match.status === 'duplicate') {
