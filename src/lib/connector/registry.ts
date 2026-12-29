@@ -20,6 +20,13 @@ export interface OperationDescriptor {
  */
 export const OPERATIONS: Readonly<Record<string, OperationDescriptor>> = {
   // Read operations
+  projects: {
+    name: 'projects',
+    group: 'read',
+    scope: 'read',
+    sig: 'project?, item?, offset? (IDs from shared Business briefs and reviewed documents only)',
+    ex: {},
+  },
   help: {
     name: 'help',
     group: 'read',

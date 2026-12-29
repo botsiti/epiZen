@@ -278,8 +278,8 @@ fn default_effort() -> String { "default".into() }
 impl AgentRequest {
     fn body(&self) -> Result<Vec<u8>, String> {
         if self.tools.len() != 1 || self.tools[0]["type"] != "function" ||
-            !matches!(self.tools[0]["name"].as_str(), Some("report_language_evaluation" | "propose_language_curriculum" | "propose_study_note_card" | "propose_note_synthesis")) {
-            return Err("Only structured Language requests are supported.".into());
+            !matches!(self.tools[0]["name"].as_str(), Some("report_language_evaluation" | "propose_language_curriculum" | "propose_study_note_card" | "propose_note_synthesis" | "answer_project_question")) {
+            return Err("Only supported structured requests are allowed.".into());
         }
         if !matches!(self.effort.as_str(), "default" | "low" | "medium" | "high" | "xhigh") { return Err("Choose a supported reasoning effort.".into()); }
         if !is_valid_model_id(&self.model) {
@@ -642,6 +642,12 @@ mod fixtures {
             return Ok(call("propose_language_curriculum", curriculum_arguments(user)));
         }
         if has_tool("propose_study_note_card") { return Ok(call("propose_study_note_card", study_note_arguments())); }
+        if has_tool("answer_project_question") {
+            return Ok(call("answer_project_question", json!({
+                "answer": "The project brief sets the next step.",
+                "sources": [0]
+            })));
+        }
         if has_tool("propose_note_synthesis") {
             let payload: Value = serde_json::from_str(user).unwrap_or(Value::Null);
             let active_title = payload["activeNote"]["title"].as_str().unwrap_or("Active Note");
@@ -751,6 +757,22 @@ mod tests {
         assert_eq!(curr_out["output"][0]["name"], "propose_language_curriculum");
         let curr_args: Value = serde_json::from_str(curr_out["output"][0]["arguments"].as_str().unwrap()).unwrap();
         assert_eq!(curr_args["exercise"]["topic"], "the future of AI");
+    }
+    #[test]
+    fn project_question_returns_only_a_structured_answer() {
+        let mut req = AgentRequest {
+            effort: "default".into(),
+            provider: Provider::Codex,
+            model: "test".into(),
+            instructions: "Answer from the supplied project brief.".into(),
+            input: vec![json!({ "role": "user", "content": "What is next?" })],
+            tools: vec![json!({ "type": "function", "name": "answer_project_question" })],
+        };
+        assert!(req.body().is_ok());
+        let out = fixtures::respond(&req).unwrap();
+        assert_eq!(out["output"][0]["name"], "answer_project_question");
+        req.tools.push(json!({ "type": "function", "name": "project_transfer" }));
+        assert!(req.body().is_err());
     }
     #[test]
     fn note_synthesis_request_is_validated_and_fixture_supported() {

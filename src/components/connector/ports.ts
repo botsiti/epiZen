@@ -113,6 +113,7 @@ export function agentPorts(get: () => Host, review: (item?: Review) => void): Po
   const context = () => currentAssistantContext(get().context);
   return {
     context, workspace: () => ({ ...get(), context: context() }), review,
+    projectContext: (root, query) => api.projectContext(root, query),
     search: (query, signal) => searchForAgent({ ...get().context, exclusions: get().exclusions }, query, signal),
     readNote: api.assistantReadNote, readBase: api.readBase, lookupMedia: searchCatalog,
     listCalendars: api.listCalendars, listEvents: api.calendarEvents,

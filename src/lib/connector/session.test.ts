@@ -239,3 +239,37 @@ it('resolves relative day queries using calendarTimeZone across midnight boundar
   work.context.calendarTimeZone='America/New_York';
   expect(await query('day',{date:'today'})).toMatchObject({date:'2026-12-17'});
 });
+
+it('offers shared Business context on both read profiles and never passes through arbitrary paths or actions', async () => {
+  const { session, context, ports, query, action } = setup('read');
+  const project = 'c'.repeat(24), item = project + '-' + 'd'.repeat(24);
+  const read = vi.fn().mockResolvedValue({ projects: [{ id: project, name: 'Atlas' }] });
+  ports.projectContext = read;
+  expect((await session.request('epizen_context', {})).queries).toContain('projects');
+  expect(await query('projects')).toEqual({ projects: [{ id: project, name: 'Atlas' }] });
+  expect(read).toHaveBeenLastCalledWith(context.root, { offset: 0 });
+  read.mockResolvedValue({ text: 'Approved draft' });
+  expect(await session.request('epizen_read', { op: 'projects', args: { project, item, offset: 8 } })).toEqual({ text: 'Approved draft' });
+  expect(read).toHaveBeenLastCalledWith(context.root, { project, item, offset: 8 });
+  for (const invalid of [{ path: '/private' }, { project: '../' }, { item }, { project, item: 'AGENTS.md' }, { offset: -1 }]) {
+    expect((await query('projects', invalid)).error).toBeTruthy();
+  }
+  expect((await action('projects', { project })).error).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(2);
+  read.mockRejectedValue(new Error('secret location'));
+  expect(await query('projects')).toMatchObject({ code: 'denied', error: 'Review sharing and document versions in Business.' });
+  expect(await query('read_note', { path: 'Other.md', limit: 4 })).toMatchObject({ text: 'Code' });
+});
+
+it('discards late project responses after vault change', async () => {
+  const { context, ports, query } = setup('direct');
+  let finish!: (value: Record<string, unknown>) => void;
+  const pending = new Promise<Record<string, unknown>>(resolve => { finish = resolve; });
+  ports.projectContext = () => pending;
+  const response = query('projects');
+  context.root = '/fixture/switched';
+  finish({ projects: ['private'] });
+  const result = await response;
+  expect(result).toMatchObject({ code: 'scope_changed' });
+  expect(result).not.toHaveProperty('projects');
+});

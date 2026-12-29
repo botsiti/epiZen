@@ -3,6 +3,8 @@
 //! Markdown that only Obsidian's own files sit beside.
 
 mod vaults;
+#[cfg(target_os = "macos")]
+mod projects;
 
 use std::fs;
 use std::io::{self, Write};

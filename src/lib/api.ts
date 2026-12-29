@@ -1,4 +1,5 @@
 import type { TrayDestination } from './tray';
+import type { ProjectCatalog, ProjectChange, ProjectDocument, ProjectInventory, ProjectPlan, ProjectQuery, ProjectTransfer } from './projects';
 import type { VoiceProvider, VoiceSettings } from './assistant/voice';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -25,6 +26,17 @@ export interface VaultFile {
 export type Settings = Record<string, unknown>;
 
 export const vaultStatus = () => invoke<VaultStatus>('vault_status');
+// Project paths enter through a native picker. Webviews only submit registered IDs.
+export const projectCatalog = (root: string) => invoke<ProjectCatalog>('project_catalog', { root });
+export const projectChange = (root: string, revision: number, change: ProjectChange) =>
+  invoke<ProjectCatalog>('project_change', { root, revision, change });
+export const projectInventory = (root: string, project: string) => invoke<ProjectInventory>('project_inventory', { root, project });
+export const projectDocument = (root: string, project: string, item: string) =>
+  invoke<ProjectDocument>('project_document', { root, project, item });
+export const projectReveal = (root: string, project: string, target: { item: string } | { source: string }) =>
+  invoke<void>('project_reveal', { root, project, ...target });
+export const projectContext = (root: string, query: ProjectQuery) => invoke<Record<string, unknown>>('project_context', { root, query });
+export const projectTransfer = (root: string, request: ProjectTransfer) => invoke<ProjectPlan>('project_transfer', { root, request });
 /** Shows the system's folder picker and opens the folder picked. `null` when the user cancels. */
 export const pickVault = () => invoke<VaultStatus | null>('pick_vault');
 export interface RecentVault { root: string; name: string }
