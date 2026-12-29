@@ -761,6 +761,23 @@ describe('the demo vault (library, calendar and tray)', () => {
     const before = readFileSync(file, 'utf8');
     const beforePlanning = snapshotVault(root);
     const planSelector = '[data-testid="cal-col"][data-date="2026-08-12"] [data-testid="cal-plan"]';
+    const editPlan = async () => {
+      // The embedded Actions driver emits two independent clicks with detail 0,
+      // each hit-tested again. The first is a keyboard activation and the second
+      // can hit a category in the newly opened editor. Send the browser sequence
+      // to the original title and exercise the real double-click handler.
+      await browser.execute((selector) => {
+        const title = document.querySelector<HTMLElement>(selector + ' .cal-block-title');
+        if (!title) throw new Error('Missing calendar block title');
+        title.focus({ preventScroll: true });
+        for (const detail of [1, 2]) {
+          title.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+          if (document.querySelector('[data-testid="edit-task"]')) throw new Error('A single mouse click opened the editor');
+        }
+        title.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, detail: 2 }));
+      }, planSelector);
+      await expect($('[data-testid="edit-task-close"]')).toBeDisplayedInViewport();
+    };
     // Press at 19:02 and drag to 20:00 on Wednesday, as a person would with the mouse.
     const draw = () => browser.execute((date) => {
       const column = document.querySelector(`[data-testid="cal-col"][data-date="${date}"]`);
@@ -799,7 +816,8 @@ describe('the demo vault (library, calendar and tray)', () => {
     await browser.execute(() => document.querySelector('[data-testid="cal-col"][data-date="2026-08-12"] [data-testid="cal-plan"]')?.scrollIntoView({ block: 'center' }));
     await screenshot('56-calendar-plans');
     const beforeEdit = snapshotVault(root);
-    await plan.$('.cal-block-title').doubleClick();
+    await editPlan();
+    await expect($('[data-testid="edit-task-category"][data-category="sport"]')).toHaveAttribute('aria-checked', 'true');
     await expect($('[data-testid="edit-task-text"]')).toHaveValue('evening run');
     await expect($('[data-testid="edit-task"]')).toHaveText(expect.stringContaining('12 Aug'));
     await screenshot('56-calendar-edit-task');
@@ -808,7 +826,7 @@ describe('the demo vault (library, calendar and tray)', () => {
     await expect($('[data-testid="edit-task"]')).not.toBeExisting();
     await expect(plan).toHaveText(expect.stringContaining('routine'));
     expect(readFileSync(file, 'utf8')).toBe(added.replace('#daily/sport — evening run', '#daily/routine — evening run'));
-    await plan.$('.cal-block-title').doubleClick();
+    await editPlan();
     await expect($('[data-testid="edit-task-category"][data-category="routine"]')).toHaveAttribute('aria-checked', 'true');
     await $('[data-testid="edit-task-category"][data-category="sport"]').click();
     await $('[data-testid="edit-task-text"]').setValue('evening intervals');
@@ -819,7 +837,7 @@ describe('the demo vault (library, calendar and tray)', () => {
     expect(readFileSync(file, 'utf8')).toBe(added.replace('evening run', 'evening intervals'));
     expect(diffSnapshots(beforeEdit, snapshotVault(root))).toEqual([`changed: ${DAYS}/12.08.2026.md`]);
     const renamed = readFileSync(file, 'utf8');
-    await plan.$('.cal-block-title').doubleClick();
+    await editPlan();
     const completed = $('[data-testid="edit-task"] input[type="checkbox"]');
     await expect(completed).not.toBeSelected();
     await completed.click();
@@ -827,7 +845,7 @@ describe('the demo vault (library, calendar and tray)', () => {
     await expect($('[data-testid="edit-task"]')).not.toBeExisting();
     await expect(plan.$('[aria-label="Completed"]')).toExist();
     expect(readFileSync(file, 'utf8')).toContain('- [x] #daily/sport — evening intervals');
-    await plan.$('.cal-block-title').doubleClick();
+    await editPlan();
     await expect(completed).toBeSelected();
     await screenshot('56-calendar-completed-task');
     await completed.click();

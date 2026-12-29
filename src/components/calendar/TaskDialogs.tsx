@@ -387,6 +387,7 @@ function CalendarEditor({
           onSubmit={handleSubmit}
           onMouseDown={stop}
           role="dialog"
+          aria-modal="true"
           aria-label={label}
           data-testid={`edit-${kind}`}
         >
@@ -404,7 +405,9 @@ function CalendarEditor({
             </div>
             {when && <p className="cal-editor-meta">{when}</p>}
           </header>
-          <fieldset disabled={deleting}>{children}</fieldset>
+          <div className="cal-editor-fields">
+            <fieldset disabled={deleting}>{children}</fieldset>
+          </div>
           {alertMessage && (
             <p className="note-warning" role="alert">
               {alertMessage}
