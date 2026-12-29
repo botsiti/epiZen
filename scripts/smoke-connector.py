@@ -56,6 +56,16 @@ def main():
         base = Path(tmp).resolve()
         vault, config = base / "demo-vault", base / "cfg"
         shutil.copytree(ROOT / "demo-vault", vault)
+        project = base / "project-fixtures" / "Atlas"
+        project.mkdir(parents=True)
+        second = project.parent / "Studio"
+        second.mkdir()
+        (project / "AGENTS.md").write_text("Use local samples.")
+        (project / "README.md").write_text("Private context.")
+        skill = project / ".agents" / "skills" / "outline"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("Create a short outline.")
+        (skill / "reference.txt").write_text("Never run code.")
         config.mkdir()
         before = digest(vault)
         # This scenario checks that a pending proposal has no side effects.
@@ -145,6 +155,48 @@ def main():
         wait(lambda: (config / "agent.sock").exists(), "No socket")
         state = text("context")
         assert state["access"] == "review" and state["vault"] == vault.name, state
+        # Sharing a project is independent from vault access. Use real UI approvals
+        # with the E2E picker's isolated locations and the actual stdio client.
+        def projects(**fields):
+            return text("query", operation="projects", fields=fields)
+
+        assert projects()["projects"] == []
+        click('[data-testid=workspace-business]')
+        click('[data-testid=new-project]')
+        click('[data-testid=link-folders]')
+        click('.biz [aria-label="Open Atlas"]')
+        click('.biz-access .biz-btn')
+        click('.biz-sheet .biz-btn.is-primary')
+        wait(lambda: len(projects().get("projects", [])) == 1, "The project brief never became available")
+        atlas = projects()["projects"][0]
+        assert atlas["name"] == "Atlas"
+        assert projects(project=atlas["id"])["documents"] == []
+        click('.biz [aria-label="Read AGENTS.md"]')
+        click('.biz-sharing .biz-btn')
+        wait(lambda: len(projects(project=atlas["id"]).get("documents", [])) == 1, "Missing shared document")
+        listing = projects(project=atlas["id"])
+        assert str(base) not in json.dumps(listing) and "README" not in json.dumps(listing)
+        item = listing["documents"][0]["item"]
+        assert projects(project=atlas["id"], item=item)["text"] == "Use local samples."
+        assert "error" in projects(project=atlas["id"], path="../README.md")
+        (project / "AGENTS.md").write_text("New private text.")
+        blocked = projects(project=atlas["id"], item=item)
+        assert blocked.get("code") == "denied" and "New private text" not in json.dumps(blocked), blocked
+        click('.biz-access .biz-btn')
+        wait(lambda: projects().get("projects") == [], "Stop sharing did not revoke access")
+        click('[data-testid=project-tab-skills]')
+        click('.biz [aria-label="Copy outline"]')
+        click('.biz [aria-label="All projects"]')
+        click('.biz [aria-label="Open Studio"]')
+        click('.biz-clipboard .biz-link')
+        click('.biz-sheet .biz-btn.is-primary')
+        wait(lambda: js("return document.querySelectorAll('.biz-file-list code').length === 2"), "Missing review")
+        assert not (second / ".agents").exists()
+        click('.biz-sheet .biz-btn.is-primary')
+        wait(lambda: (second / ".agents/skills/outline/SKILL.md").exists(), "Skill not transferred")
+        assert digest(skill) == digest(second / ".agents/skills/outline")
+        click('[data-testid=workspace-life]')
+        assert digest(vault) == before
         click('.agent-status')
         wait(lambda: js("return !!document.querySelector('[role=dialog] .agent-access-card')"), "Access indicator not actionable")
         click('[role=dialog] [aria-label=Close]')
@@ -208,7 +260,7 @@ def main():
         final = digest(vault)
         del final[saved["path"]]
         assert final == before
-        print("PASS hidden app, MCP handshake, index and advanced search, weekly PNG, review, album, replay, conflict, isolation, reconnect")
+        print("PASS hidden app, MCP handshake, project consent, revocation, skill transfer, index and advanced search, weekly PNG, review, album, replay, conflict, isolation, reconnect")
         print("Search response bytes", len(json.dumps(matches,ensure_ascii=False).encode()), "write response bytes", len(json.dumps(saved).encode()))
 
 

@@ -113,6 +113,7 @@ import { noteLinkTargets } from './lib/fileLinks';
 import { relocatedNoteSettings, taskPathResolver } from './lib/noteRelocation';
 import type { SettingsDraft } from './components/SettingsScreen';
 const SettingsScreen = lazy(() => import('./components/SettingsScreen').then((m) => ({ default: m.SettingsScreen })));
+const BusinessWorkspace = lazy(() => import('./components/projects/BusinessWorkspace'));
 import { Sidebar } from './components/Sidebar';
 import { NoteActionDialog, NoteMenu, type NoteAction } from './components/workspace/NoteActions';
 import { useTrayTaskColors } from './components/tray/useTrayTaskColors';
@@ -294,6 +295,9 @@ export function App() {
   const [setup, setSetup] = useState<'existing' | 'create'>();
   const [status, setStatus] = useState<VaultStatus>();
   const vault = status?.state === 'open' ? status.root : undefined;
+  const [businessRoot, setBusinessRoot] = useState<string>();
+  const inBusiness = Boolean(vault && businessRoot === vault);
+  const returnToLife = useCallback(() => setBusinessRoot(undefined), []);
   const vaultRef = useRef(vault);
   useEffect(() => { vaultRef.current = vault; }, [vault]);
   useEffect(() => {
@@ -653,6 +657,7 @@ export function App() {
   const capturePrefs = useMemo(() => capturePreferences(settings.capture), [settings.capture]);
   const editorPrefs = useMemo(() => editorPreferences(settings.editor), [settings.editor]);
   const go = useCallback((next: View, newTab?: boolean) => {
+    setBusinessRoot(undefined);
     setRequestedSettingsSection(undefined);
     const destination = next.kind === 'note' && next.editing === undefined && editorPrefs.defaultView === 'reading'
       ? { ...next, editing: false } : next;
@@ -685,6 +690,12 @@ export function App() {
       hoverHostRef.current?.closeAll(options) ?? Promise.resolve(true),
     [],
   );
+  const openBusiness = useCallback(() => {
+    if (!vault || fileBusy) return;
+    void closeAllHoverPopovers({ restoreFocus: false }).then(closed => {
+      if (closed && vaultRef.current === vault) setBusinessRoot(vault);
+    }).catch(() => setCloseProblem('Finish saving the note preview before switching to Business.'));
+  }, [closeAllHoverPopovers, fileBusy, vault]);
   const recoveryTabIdForPath = useCallback(
     (targetPath: string): number | undefined => {
       const norm = targetPath.normalize('NFC').toLowerCase();
@@ -1194,7 +1205,10 @@ export function App() {
   );
   // Text an editor couldn't save goes to its own tab, brought to the front, or to a new tab if that one was closed.
   const showUnsaved = useCallback(
-    (id: number, path: string, text: string, message: string) => update((prev) => showIn(prev, id, { kind: 'unsaved', path, text, message })),
+    (id: number, path: string, text: string, message: string) => {
+      setBusinessRoot(undefined);
+      update((prev) => showIn(prev, id, { kind: 'unsaved', path, text, message }));
+    },
     [update],
   );
   const changeRight = useCallback((next: RightSidebarState) => {
@@ -1612,7 +1626,7 @@ export function App() {
       const target = prev.tabs[Math.min(at, prev.tabs.length - 1)];
       return target ? activate(prev, target.id) : prev;
     }),
-  }, status?.state === 'open' && !setup && !fileBusy && !mobileMode.isMobileShell, fileKeys);
+  }, status?.state === 'open' && !setup && !fileBusy && !inBusiness && !mobileMode.isMobileShell, fileKeys);
   // A link to a missing day, week or month creates that note, like the calendar; any other
   // missing note is only explained, never created.
   const openLink = useCallback(
@@ -3294,6 +3308,7 @@ export function App() {
     ...(plugins.synthesis && frontNote && /\.md$/i.test(frontNote) ? [{ name: 'Inline Synthesis', run: () => openInlineSynthesis() }] : []),
     ...(frontNote || neighborhood ? [{ name: 'Open Neighborhood', run: () => openNeighborhoodMode() }] : []),
     { name: 'Vault Sync & Storage', run: () => setVaultSyncOpen(true) },
+    { name: 'Open Business projects', run: openBusiness },
     { name: 'Settings', run: () => go({ kind: 'settings' }) },
     { name: 'Agent access', run: () => go({ kind: 'settings', section: 'agents' }) },
     { name: 'Manage Core Plugins', run: () => go({ kind: 'settings', section: 'plugins' }) },
@@ -3724,7 +3739,7 @@ export function App() {
           />
         </Suspense>
       </ErrorBoundary>
-    ) : (<div ref={appShellRef} className={['app', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
+    ) : (<><div ref={appShellRef} inert={inBusiness} className={['app', inBusiness && 'is-suspended', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
       style={{ '--left-sidebar-width': `${activeLeftWidth}px` } as CSSProperties}
       onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
@@ -3795,6 +3810,7 @@ export function App() {
       )}
       {captureNotice && <CaptureToast notice={captureNotice} onDismiss={() => setCaptureNotice(undefined)} />}
       {leftOpen && <Sidebar key={status.root} ref={sidebar} revealedFile={revealedFile}
+        onBusiness={openBusiness}
         searchPanel={finder?.mode === 'search' && plugins.search && <ErrorBoundary label="File search"><Suspense fallback={null}><FileFinder key={JSON.stringify([status.root, finder.folder, finder.initialQuery, !!finder.fullText])} {...finder} focus={finder} history={ws.recentSearches}
           onRemember={(query) => { if (query.length <= 2048) update((old) => ({ ...old, recentSearches: query ? [query, ...(old.recentSearches ?? []).filter((item) => item !== query)].slice(0, 10) : [] })); }}
           exclusions={inheritedExclusions} root={status.root} files={filesWithMeta} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)}
@@ -3847,6 +3863,7 @@ export function App() {
       />}
       <div className="workspace" ref={workspaceRef}>
         <TabBar
+          onBusiness={openBusiness}
           agentStatus={AGENT_STATUS_EL}
           ws={ws}
           onActivate={onTabActivate}
@@ -3899,7 +3916,7 @@ export function App() {
       {noteAction && <NoteActionDialog key={`${noteAction.action}:${noteAction.path}`} {...noteAction} folders={folders} updateLinks={preferences.fileDefaults.updateLinks} onClose={() => setNoteAction(undefined)} onRun={runNoteAction} />}
       <HoverNoteHost
         ref={hoverHostRef}
-        enabled={status.state === 'open' && !setup && !fileBusy && !mobileMode.isMobileShell}
+        enabled={status.state === 'open' && !setup && !fileBusy && !inBusiness && !mobileMode.isMobileShell}
         vaultRoot={status.root}
         files={files}
         frontNote={frontNote}
@@ -3954,7 +3971,15 @@ export function App() {
           }
         />
       )}
-    </div>)}</CategoryColors.Provider></PluginDisplayProvider>
+    </div>
+    {inBusiness && <ErrorBoundary label="Business" key={status.root}
+      frame={message => <div className="business-fallback">{message}<button type="button" onClick={returnToLife}>Back to Life</button></div>}>
+      <Suspense fallback={<div className="business-fallback" role="status">Opening Business…<button type="button" onClick={returnToLife}>Back to Life</button></div>}>
+        <BusinessWorkspace root={status.root} assistant={reviewSettings} onLife={returnToLife}
+          agentStatus={AGENT_STATUS_EL} onSettings={openSettingsSection} />
+      </Suspense>
+    </ErrorBoundary>}
+    </>)}</CategoryColors.Provider></PluginDisplayProvider>
     </AgentAccessProvider>
     </TimerProvider>
   );

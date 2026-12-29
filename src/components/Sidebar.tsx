@@ -1,4 +1,5 @@
 import { PluginIcon } from './PluginIcon';
+import { WorkspaceSwitch } from './workspace/WorkspaceSwitch';
 import { PluginShortcuts, type PluginDestination } from './workspace/PluginShortcuts';
 import type { PluginDisplays } from '../lib/pluginDisplay';
 import type { View } from '../lib/tabs';
@@ -65,6 +66,7 @@ interface Props {
   selected?: string;
   currentView?: View['kind'];
   onCommands?: () => void;
+  onBusiness?: () => void;
   pluginDisplay?: PluginDisplays;
   isFolderOpen: (path: string) => boolean;
   onToggleFolder: (path: string) => void;
@@ -362,6 +364,7 @@ export const Sidebar = memo(function Sidebar(props: Props) {
       onDragEnd={drag.cancel}
     >
       <div className="sidebar-chrome">
+        {props.onBusiness && <WorkspaceSwitch onChange={props.onBusiness} />}
         <div className="sidebar-head">
           <button type="button" className="vault-name" title={vaultName} aria-current={props.currentView === 'home' ? 'page' : undefined} {...openClicks(onHome)} data-testid="sidebar-vault">
             <img className="app-mark" src="/brand/epizen.png" alt="" />

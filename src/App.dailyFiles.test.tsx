@@ -49,6 +49,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
   mockIPC((command, args) => {
     const { path, text, expected, patch } = args as { path: string; text: string; expected: string; patch: Settings };
     switch (command) {
+      case 'project_catalog': return { revision: 0, projects: [] };
       case 'tray_publish': panel = (args as { status: { panel?: PanelView } }).status.panel; return;
       case 'vault_status': return { state: 'open', root, name: 'Test', dailyNaming: { folder: 'Calendar', format: 'YYYY/[days ]YYYY/DD.MM.YYYY' } };
       case 'read_vault_snapshot': snapshotReads += 1; return { files: [...notes.keys()].map((path) => ({ path, kind: 'note' })), folders: ['Notes', 'Notes/Projects'], notes: [...notes].map(([path, text]) => ({ path, text })) };
@@ -423,6 +424,28 @@ it('shares reversible daily Routine visibility with Calendar without changing so
   await user.click(screen.getByTestId('settings-nav-periodic'));
   expect(screen.getByLabelText('Hide routine from daily tasks')).not.toBeChecked();
   expect(notes).toEqual(before);
+});
+
+it('preserves the live note and suspends Life shortcuts in Business with either sidebar state', async () => {
+  const { user, notes } = workspace([], false, undefined, undefined, false, false);
+  const previous = new Map(notes);
+  await screen.findByTestId('markdown-home');
+  await user.click(screen.getByTestId('workspace-business'));
+  await screen.findByTestId('project-empty');
+  command(',');
+  expect(screen.queryByTestId('settings')).not.toBeInTheDocument();
+  await user.click(screen.getByTestId('workspace-life'));
+  command('f', true);
+  await user.type(await screen.findByRole('searchbox', { name: 'Search in all files' }), 'content:"distinct line"{Enter}');
+  const editor = await screen.findByTestId('note-editor');
+  await user.click(screen.getByTestId('workspace-business'));
+  await screen.findByTestId('project-empty');
+  expect(editor.closest('.app')).toHaveAttribute('inert');
+  command('w');
+  await user.click(screen.getByTestId('workspace-life'));
+  expect(screen.getByTestId('note-editor')).toBe(editor);
+  expect(editor.closest('.app')).not.toHaveAttribute('inert');
+  expect(notes).toEqual(previous);
 });
 
 it('includes enabled Language and Search in Commands with the explorer closed', async () => {

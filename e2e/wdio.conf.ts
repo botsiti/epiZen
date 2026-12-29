@@ -32,6 +32,7 @@ const SHARDS = {
     './specs/vault-library-calendar.e2e.ts',
   ],
   settings: [
+    './specs/business.e2e.ts',
     './specs/preferences.e2e.ts',
     './specs/bases.e2e.ts',
     './specs/base-files.e2e.ts',
@@ -73,6 +74,24 @@ function copyDemoVault() {
   if (needsSpec('./specs/vault-periodic.e2e.ts')) cpSync(DEMO_VAULT, join(parent, 'periodic-vault'), { recursive: true });
   if (needsSpec('./specs/vault-library-calendar.e2e.ts')) cpSync(DEMO_VAULT, join(parent, 'library-calendar-vault'), { recursive: true });
   if (needsSpec('./specs/preferences.e2e.ts')) cpSync(DEMO_VAULT, join(parent, 'preferences-vault'), { recursive: true });
+  if (needsSpec('./specs/business.e2e.ts')) {
+    cpSync(DEMO_VAULT, join(parent, 'business-vault'), { recursive: true });
+    const fixtures = join(parent, 'project-fixtures');
+    const write = (base: string, file: string, contents: string) => {
+      mkdirSync(dirname(join(base, file)), { recursive: true });
+      writeFileSync(join(base, file), contents, { flag: 'wx' });
+    };
+    write(fixtures, 'Atlas/AGENTS.md', 'Use the test vault. Do not execute project commands.');
+    write(fixtures, 'Atlas/CLAUDE.md', 'Keep original files intact.');
+    write(fixtures, 'Atlas/README.md', 'Atlas research tools');
+    write(fixtures, 'Atlas/.agents/skills/report/SKILL.md', '---\nname: report\n---\nReview the weekly notes.');
+    write(fixtures, 'Atlas/.agents/skills/report/references/example.md', 'A sample report.');
+    write(fixtures, 'Atlas/.worktrees/copy/AGENTS.md', 'Ignore this worktree.');
+    write(fixtures, 'Atlas/plugins/studio/.claude-plugin/plugin.json', '{"name":"studio"}');
+    write(fixtures, 'Studio/Sequence.mp4', 'Metadata only');
+    write(fixtures, 'Outline.md', 'Season one');
+    write(parent, 'project-home/.agents/skills/global-check/SKILL.md', 'Global test skill');
+  }
   if (needsSpec('./specs/bases.e2e.ts')) {
     cpSync(DEMO_VAULT, join(parent, 'bases-vault'), { recursive: true });
     addBaseFixtures(join(parent, 'bases-vault'));
@@ -123,6 +142,8 @@ function copyDemoVault() {
         [join(canonicalParent, 'periodic-vault')]: { complete: true, autoCreateDaily: false, periodic: PERIODIC },
         [join(canonicalParent, 'library-calendar-vault')]: { complete: true, autoCreateDaily: false, periodic: PERIODIC },
         [join(canonicalParent, 'preferences-vault')]: { complete: true, autoCreateDaily: false, periodic: PERIODIC },
+        [join(canonicalParent, 'business-vault')]: { complete: true, autoCreateDaily: false, periodic: PERIODIC,
+          languageReview: { enabled: true, provider: 'codex', model: 'test' } },
         [join(canonicalParent, 'bases-vault')]: { complete: true, autoCreateDaily: false, periodic: PERIODIC },
         [join(canonicalParent, 'base-files-vault')]: { complete: true, autoCreateDaily: false, periodic: PERIODIC },
         [join(canonicalParent, 'language-vault')]: { complete: true, autoCreateDaily: false, periodic: rememberPeriodic(DEFAULT_PERIODIC, PERIODIC) },
@@ -156,6 +177,7 @@ const allCapabilities: TauriCapabilities[] = [
   launch(4459, './specs/vault-library-calendar.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'library-calendar-vault')]),
   launch(4448, './specs/graph-2000.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'big-vault')]),
   launch(4450, './specs/preferences.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'preferences-vault')]),
+  launch(4460, './specs/business.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'business-vault')]),
   launch(4451, './specs/bases.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'bases-vault')]),
   launch(4452, './specs/base-files.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'base-files-vault')]),
   launch(4453, './specs/plugins.e2e.ts', ['--vault', join(dirname(vaultCopy()), 'plugins-vault')]),
