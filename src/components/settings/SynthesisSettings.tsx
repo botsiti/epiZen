@@ -16,6 +16,7 @@ import { SettingRow } from './SettingRow';
 interface Props {
   value: SynthesisPreferences;
   onChange: (next: SynthesisPreferences) => void;
+  onResetConsent?: () => Promise<void>;
   assistant?: AssistantSettings;
   onSaveAssistant?: (next: AssistantSettings) => Promise<void>;
 }
@@ -37,7 +38,7 @@ const PRESET_OPTIONS: readonly { value: SynthesisDefaultPreset; label: string }[
 ];
 
 /** Dedicated Settings → Synthesis panel: shared AI provider credentials + per-vault synthesis preferences. */
-export function SynthesisSettings({ value, onChange, assistant, onSaveAssistant }: Props) {
+export function SynthesisSettings({ value, onChange, onResetConsent, assistant, onSaveAssistant }: Props) {
   const [seenAssistant, setSeenAssistant] = useState(assistant);
   const [provider, setProvider] = useState(assistant?.enabled ? assistant.provider : 'offline');
   const [model, setModel] = useState(assistant?.model ?? 'gpt-6.1-sol');
@@ -259,7 +260,20 @@ export function SynthesisSettings({ value, onChange, assistant, onSaveAssistant 
               type="button"
               className="quiet-button"
               data-testid="synthesis-reset-consent-btn"
-              onClick={() => onChange({ ...value, consent: undefined })}
+              disabled={busy}
+              onClick={() => {
+                if (onResetConsent) {
+                  setBusy(true);
+                  setError('');
+                  setStatus('');
+                  void onResetConsent()
+                    .then(() => setStatus('Synthesis consent reset.'))
+                    .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+                    .finally(() => setBusy(false));
+                } else {
+                  onChange({ ...value, consent: undefined });
+                }
+              }}
             >
               Reset consent
             </button>

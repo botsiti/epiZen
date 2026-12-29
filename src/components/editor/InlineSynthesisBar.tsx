@@ -104,7 +104,7 @@ export const InlineSynthesisBar = memo(function InlineSynthesisBar({
   const [consentError, setConsentError] = useState<string | undefined>();
 
   // If the configured provider changes while the consent modal is open, cancel the stale prompt immediately.
-  if (pendingConsent && pendingConsent.provider !== settings.provider) {
+  if (pendingConsent && (!settings.enabled || pendingConsent.provider !== settings.provider)) {
     setPendingConsent(undefined);
     setConsentChecked(false);
     setConsentError(undefined);
