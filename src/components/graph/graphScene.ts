@@ -272,7 +272,7 @@ export class GraphScene {
     if (this.physics && this.worker) {
       if (!this.awaitingLayout) {
         this.awaitingLayout = true;
-        this.postLayout({ type: 'step', revision: this.layoutRevision });
+        this.postLayout({ type: 'step', revision: this.layoutRevision, settleOnly: reduced && !this.gesture?.dragged });
       }
     } else if (this.physics) {
       this.edgesDirty = true;
@@ -336,7 +336,8 @@ export class GraphScene {
         layer.canvas.width = Math.ceil(this.width); layer.canvas.height = Math.ceil(this.height);
         refresh = true;
       }
-      layer.canvas.style.opacity = active ? '.27' : '1';
+      const opacity = active ? '0.27' : '1';
+      if (layer.canvas.style.opacity !== opacity) layer.canvas.style.opacity = opacity;
     }
     // Reuse the projected viewport for hover-only paints. Geometry, replay, resize
     // and camera changes already invalidate the cached overview together.
