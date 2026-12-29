@@ -473,4 +473,4 @@ Large Markdown notes (5k–10k lines) and large vaults (5k–10k notes) exposed 
 
 ### Consequences
 
-Editing, scrolling, caret movement and search typing remain O(visible viewport) or O(changed entries) on the main thread without introducing databases, sidecars or changes to Markdown file format. All three optimizations are purely derived in-memory caches and remain independently revertible without affecting vault files.
+Scrolling, caret movement and visible link decoration stay O(visible viewport + log N), localized edits re-parse only the touched container window with lightweight offset shifts (and zero full-doc rope flattening), and search typing stays O(1) on unchanged snapshots or O(changed entries) via vault deltas without introducing databases, sidecars or changes to Markdown file format. All three optimizations are purely derived in-memory caches and remain independently revertible without affecting vault files.
