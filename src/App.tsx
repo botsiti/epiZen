@@ -275,7 +275,7 @@ import {
   type RightSidebar as RightSidebarState,
   type View,
 } from './lib/tabs';
-import { checkToday, useToday, useTodayCheckTick } from './lib/useToday';
+import { checkToday, useToday, useTodayCheck } from './lib/useToday';
 import { autoDailyDecision } from './lib/autoDaily';
 import type { TrayDestination } from './lib/tray';
 import { buildTree, countFolders, countTreeFolders, type TreeNode } from './lib/tree';
@@ -391,10 +391,10 @@ export function App() {
   const view = currentView(tab);
   const main = useRef<HTMLElement>(null);
   const calendarTimeZone = useMemo(() => calendarZonePreference(settings.calendarTimeZone), [settings.calendarTimeZone]);
-  const effectiveTimeZone = useMemo(() => calendarTimeZone ?? systemCalendarZone(), [calendarTimeZone]);
+  const { tick: todayCheckTick, zone: macZone } = useTodayCheck();
+  const effectiveTimeZone = calendarTimeZone ?? macZone;
   const now = useToday(calendarTimeZone);
   const localToday = useToday();
-  const todayCheckTick = useTodayCheckTick();
   const focusToday = now;
 
   // One cleaned-up native macOS wake / clock / zone listener routing through `checkToday()`.

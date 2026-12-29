@@ -5,7 +5,7 @@ import { calendarDay, calendarDayStart, systemCalendarZone } from './calendarZon
 const CHECK = 'epizen:check-today';
 
 /**
- * Makes every `useToday` and `useTodayCheckTick` look at the clock again now: for a moment when
+ * Makes every `useToday` and `useTodayCheck` look at the clock again now: for a moment when
  * the day may have turned without the window knowing, like the menu bar's panel opening, macOS
  * waking from sleep, or a system clock / time-zone change.
  */
@@ -45,13 +45,17 @@ export function useToday(timeZone?: string): Date {
 }
 
 /**
- * Increments whenever a wake/focus/visible/`checkToday()` signal arrives, so callers like
- * auto-daily creation can retry transient failures even when React retained the same `Date` object.
+ * Refresh the Mac zone with the wake/focus tick. A flight can change which day a
+ * note belongs to even if today itself hasn't changed. Avoid resolving the Mac
+ * zone on each editor render.
  */
-export function useTodayCheckTick(): number {
-  const [tick, setTick] = useState(0);
+export function useTodayCheck() {
+  const [check, setCheck] = useState(() => ({ tick: 0, zone: systemCalendarZone() }));
   useEffect(() => {
-    const bump = () => setTick((value) => value + 1);
+    const bump = () => {
+      const zone = systemCalendarZone();
+      setCheck(value => ({ tick: value.tick + 1, zone }));
+    };
     const onVisible = () => {
       if (document.visibilityState === 'visible') bump();
     };
@@ -64,5 +68,5 @@ export function useTodayCheckTick(): number {
       window.removeEventListener(CHECK, bump);
     };
   }, []);
-  return tick;
+  return check;
 }
