@@ -3,6 +3,13 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.39.0
+
+Control-3 collapses folders in all three sidebar layouts. Life spheres adds a Progress view
+beside Balance on Home and Quests. The desktop refresh also improves keyboard navigation,
+date selection, Calendar controls, Library scrolling, English practice and large-vault indexing.
+The Markdown format is unchanged.
+
 ## 0.38.0 — 2026-12-26
 
 Introduces the `⌘ + Hover` interactive floating Note Editor popover (and `⌥⌘P` keyboard peek)
