@@ -6,6 +6,7 @@ import type { SyntaxNode, Tree } from '@lezer/common';
 import type { MarkdownParser } from '@lezer/markdown';
 import {
   extractNoteBlocks,
+  maskCommentsOnLine,
   parseHeadingBlockLine,
   type BlockMatchResult,
   type NoteBlock,
@@ -1131,8 +1132,7 @@ function extractSelfBlocksFromDoc(doc: Text): SelfBlocksData {
 
   let fenceChar: string | undefined;
   let fenceLen = 0;
-  let inHtmlComment = false;
-  let inObsidianComment = false;
+  const commentState = { inHtml: false, inObsidian: false };
   let safeFloorLine = startLine;
   const candidateWindows: { startLine: number; endLine: number }[] = [];
 
@@ -1147,26 +1147,9 @@ function extractSelfBlocksFromDoc(doc: Text): SelfBlocksData {
       }
       continue;
     }
-    const wasInComment = inHtmlComment || inObsidianComment;
-    const stripped = stripHtmlCommentsOnLine(rawLine, inHtmlComment);
-    inHtmlComment = stripped.inComment;
-    let visible = '';
-    let c = 0;
-    while (c < stripped.text.length) {
-      if (inObsidianComment) {
-        const end = stripped.text.indexOf('%%', c);
-        if (end < 0) break;
-        c = end + 2;
-        inObsidianComment = false;
-      } else if (stripped.text.startsWith('%%', c) && !isEscapedInLine(stripped.text, c)) {
-        inObsidianComment = true;
-        c += 2;
-      } else {
-        visible += stripped.text[c]!;
-        c += 1;
-      }
-    }
-    if (wasInComment && !inHtmlComment && !inObsidianComment) {
+    const wasInComment = commentState.inHtml || commentState.inObsidian;
+    const visible = maskCommentsOnLine(rawLine, commentState);
+    if (wasInComment && !commentState.inHtml && !commentState.inObsidian) {
       safeFloorLine = ln + 1;
     }
     if (wasInComment && !visible.trim()) continue;
@@ -1310,6 +1293,7 @@ function updateSelfHeadingsIncremental(
   dirtyFrom: number,
   dirtyTo: number,
   lineDelta: number,
+  mappedIndexedTo: number,
   nextBlocks: readonly OwnedBlock[],
   nextHtmlCommentSpans: readonly Span[],
   nextObsidianCommentSpans: readonly Span[],
@@ -1347,7 +1331,11 @@ function updateSelfHeadingsIncremental(
 
   const lineFrom = doc.line(editStartLineB).from;
   const lineTo = doc.line(editEndLineB).to;
-  if (overlapsFencedOrComment(lineFrom, lineTo, nextBlocks, nextHtmlCommentSpans, nextObsidianCommentSpans)) {
+  // Past `mappedIndexedTo`, enclosing multiline fences/comments may not be parsed yet: invalidate lazily.
+  if (
+    lineTo > mappedIndexedTo ||
+    overlapsFencedOrComment(lineFrom, lineTo, nextBlocks, nextHtmlCommentSpans, nextObsidianCommentSpans)
+  ) {
     return { value: null };
   }
 
@@ -1419,6 +1407,7 @@ function updateSelfBlocksIncremental(
   charDelta: number,
   lineDelta: number,
   singleContiguous: boolean,
+  mappedIndexedTo: number,
   nextBlocks: readonly OwnedBlock[],
   nextHtmlCommentSpans: readonly Span[],
   nextObsidianCommentSpans: readonly Span[],
@@ -1429,19 +1418,17 @@ function updateSelfBlocksIncremental(
   const prevDoc = tr.startState.doc;
   const doc = tr.state.doc;
   const bodyStartLine = bodyStart < doc.length ? doc.lineAt(bodyStart).number : doc.lines;
+  const invChanges = tr.changes.invert(prevDoc);
 
-  // Expand `[winFrom, winTo]` by up to 1 blank line + adjacent block on each side so standalone
-  // `^block-id` lines attaching across 1 blank line stay inside the localized re-parse slice.
+  // Start from the localized container window `[winFrom, winTo]` (trimming leading blank separator lines
+  // so an edited paragraph right after a fenced code block never pulls the fence into the slice).
   let sliceStartLine = Math.max(bodyStartLine, doc.lineAt(Math.min(doc.length, winFrom)).number);
-  {
-    let probe = sliceStartLine - 1;
-    if (probe >= bodyStartLine && !doc.line(probe).text.trim()) probe -= 1;
-    while (probe >= bodyStartLine && doc.line(probe).text.trim().length > 0) {
-      sliceStartLine = probe;
-      probe -= 1;
-    }
-  }
   let sliceEndLine = doc.lineAt(Math.min(doc.length, winTo)).number;
+  while (sliceStartLine < sliceEndLine && !doc.line(sliceStartLine).text.trim()) {
+    sliceStartLine += 1;
+  }
+
+  // Expand forward across at most 1 blank line ONLY when a trailing standalone `^block-id` attaches here.
   {
     let probe = sliceEndLine + 1;
     if (probe <= doc.lines && !doc.line(probe).text.trim()) probe += 1;
@@ -1450,9 +1437,51 @@ function updateSelfBlocksIncremental(
     }
   }
 
+  // Expand backward across at most 1 blank line ONLY when the window touches a standalone `^block-id`
+  // (or an existing block whose `idSpan` overlaps `[winFrom, winTo]`), avoiding unnecessary fence overlap.
+  const baseFrom = Math.max(bodyStart, doc.line(sliceStartLine).from);
+  const baseTo = doc.line(sliceEndLine).to;
+  const oldBaseFrom = Math.max(0, Math.min(prevDoc.length, invChanges.mapPos(baseFrom, -1)));
+  const oldBaseTo = Math.max(0, Math.min(prevDoc.length, invChanges.mapPos(baseTo, 1)));
+
+  let needsBackwardAttach = false;
+  for (let ln = sliceStartLine; ln <= sliceEndLine; ln += 1) {
+    if (SELF_STANDALONE_ID_RE.test(doc.line(ln).text)) {
+      needsBackwardAttach = true;
+      break;
+    }
+  }
+  if (!needsBackwardAttach) {
+    const oldStartLn = prevDoc.lineAt(oldBaseFrom).number;
+    const oldEndLn = prevDoc.lineAt(oldBaseTo).number;
+    for (let ln = oldStartLn; ln <= oldEndLn; ln += 1) {
+      if (SELF_STANDALONE_ID_RE.test(prevDoc.line(ln).text)) {
+        needsBackwardAttach = true;
+        break;
+      }
+    }
+  }
+  if (!needsBackwardAttach) {
+    for (const b of prevData.idBlocks) {
+      const spanTo = Math.max(b.to, b.idSpan?.to ?? b.to);
+      if (b.from < oldBaseFrom && spanTo >= oldBaseFrom) {
+        needsBackwardAttach = true;
+        break;
+      }
+    }
+  }
+
+  if (needsBackwardAttach) {
+    let probe = sliceStartLine - 1;
+    if (probe >= bodyStartLine && !doc.line(probe).text.trim()) probe -= 1;
+    while (probe >= bodyStartLine && doc.line(probe).text.trim().length > 0) {
+      sliceStartLine = probe;
+      probe -= 1;
+    }
+  }
+
   const sliceFrom = Math.max(bodyStart, doc.line(sliceStartLine).from);
   const sliceTo = doc.line(sliceEndLine).to;
-  const invChanges = tr.changes.invert(prevDoc);
   const oldSliceFrom = Math.max(0, Math.min(prevDoc.length, invChanges.mapPos(sliceFrom, -1)));
   const oldSliceTo = Math.max(0, Math.min(prevDoc.length, invChanges.mapPos(sliceTo, 1)));
 
@@ -1473,6 +1502,15 @@ function updateSelfBlocksIncremental(
     if (prevData.idBlocks.length === 0 || (charDelta === 0 && lineDelta === 0)) {
       return prevSlot;
     }
+    let needsShift = false;
+    for (let i = prevData.idBlocks.length - 1; i >= 0; i -= 1) {
+      const b = prevData.idBlocks[i]!;
+      if (Math.max(b.to, b.idSpan?.to ?? b.to) >= dirtyFromA) {
+        needsShift = true;
+        break;
+      }
+    }
+    if (!needsShift) return prevSlot;
     const shifted = prevData.idBlocks.map((b) => {
       const spanTo = Math.max(b.to, b.idSpan?.to ?? b.to);
       if (spanTo < dirtyFromA) return b;
@@ -1482,7 +1520,11 @@ function updateSelfBlocksIncremental(
     return { value: buildSelfBlocksData(shifted) };
   }
 
-  if (overlapsFencedOrComment(sliceFrom, sliceTo, nextBlocks, nextHtmlCommentSpans, nextObsidianCommentSpans)) {
+  // Past `mappedIndexedTo`, enclosing multiline fences/comments may not be parsed yet: invalidate lazily.
+  if (
+    sliceTo > mappedIndexedTo ||
+    overlapsFencedOrComment(sliceFrom, sliceTo, nextBlocks, nextHtmlCommentSpans, nextObsidianCommentSpans)
+  ) {
     return { value: null };
   }
 
@@ -1734,15 +1776,21 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
   let changeCount = 0;
   let structural = false;
 
-  tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
+  tr.changes.iterChanges((fromA, toA, fromB, toB) => {
     if (structural) return;
     if (fromA < fmEnd || fromB < fmEnd) {
       structural = true;
       return;
     }
-    const oldSlice = tr.startState.doc.sliceString(fromA, toA);
-    const newSlice = inserted.toString();
-    if (STRUCTURAL_CHANGE_RE.test(oldSlice) || STRUCTURAL_CHANGE_RE.test(newSlice)) {
+    const prevDoc = tr.startState.doc;
+    const oldLineFrom = prevDoc.lineAt(fromA).from;
+    const oldLineTo = prevDoc.lineAt(toA).to;
+    const newLineFrom = doc.lineAt(fromB).from;
+    const newLineTo = doc.lineAt(toB).to;
+    if (
+      STRUCTURAL_CHANGE_RE.test(prevDoc.sliceString(oldLineFrom, oldLineTo)) ||
+      STRUCTURAL_CHANGE_RE.test(doc.sliceString(newLineFrom, newLineTo))
+    ) {
       structural = true;
       return;
     }
@@ -1965,6 +2013,7 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
     dirtyFrom,
     dirtyTo,
     lineDelta,
+    mappedIndexedTo,
     nextBlocks,
     nextHtmlCommentSpans,
     nextObsidianCommentSpans,
@@ -1980,6 +2029,7 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
     charDelta,
     lineDelta,
     singleContiguous,
+    mappedIndexedTo,
     nextBlocks,
     nextHtmlCommentSpans,
     nextObsidianCommentSpans,
@@ -2040,7 +2090,8 @@ function tryIncrementalTreeGrowth(prev: PreviewIndex, tr: Transaction): PreviewI
   const nextTo = nextTree.length;
   const bodyStart = prev.frontmatter ? prev.frontmatter.bodyStart : 0;
 
-  // Post-edit async parse catch-up within already-indexed document prefix: nothing new to classify.
+  // Post-edit async parse catch-up within already-indexed document prefix: verify O(1) that no
+  // spanning block across `prevTree.length` diverged from `prev`, otherwise fall back to full rebuild.
   if (nextTo <= prev.indexedTreeTo) {
     if (nextTo > prevTree.length) {
       if (
@@ -2051,6 +2102,30 @@ function tryIncrementalTreeGrowth(prev: PreviewIndex, tr: Transaction): PreviewI
         hasDerailedFrontmatterTree(nextTree, bodyStart)
       ) {
         return null;
+      }
+      if (prevTree.length > bodyStart) {
+        const crossing = nextTree.topNode.childBefore(Math.min(nextTree.length, prevTree.length + 1));
+        if (crossing && crossing.from < prevTree.length && crossing.to > prevTree.length) {
+          const name = crossing.name;
+          if (name === 'FencedCode' || name === 'CodeBlock') {
+            const existing = findOwnedBlockAt(prev.blocks, crossing.from);
+            if (!existing || existing.from !== crossing.from || existing.to !== crossing.to) {
+              return null;
+            }
+          } else if (name === 'CommentBlock') {
+            const hRange = findOverlappingSpanRange(prev.htmlCommentSpans, crossing.from, crossing.to);
+            const matched =
+              hRange.start < hRange.end &&
+              prev.htmlCommentSpans[hRange.start]!.from <= crossing.from &&
+              prev.htmlCommentSpans[hRange.start]!.to >= crossing.to;
+            if (!matched) return null;
+          } else if (name === 'Blockquote' && detectCallout(doc, crossing, 0)) {
+            const existing = findOwnedBlockAt(prev.blocks, crossing.from);
+            if (!existing || existing.kind !== 'callout' || existing.from !== crossing.from || existing.to !== crossing.to) {
+              return null;
+            }
+          }
+        }
       }
       return prev;
     }
@@ -2069,7 +2144,11 @@ function tryIncrementalTreeGrowth(prev: PreviewIndex, tr: Transaction): PreviewI
   }
 
   const allowFrontmatter = prev.documentMode === 'note';
-  const rawTables = getCachedGfmTables(doc, allowFrontmatter);
+  // Reuse cached full-doc raw tables ONLY on a WeakMap hit (zero `doc.toString()` on post-edit growth!).
+  const cachedFullTables = tableCache.get(doc);
+  const rawTables = cachedFullTables && cachedFullTables.allowFrontmatter === allowFrontmatter
+    ? cachedFullTables.tables
+    : null;
 
   // Start from the previous indexed frontier and back up to a blank-line container boundary so any
   // construct crossing `prev.indexedTreeTo` (callout, fence, comment, list, embed, table) is re-classified cleanly.
@@ -2081,8 +2160,9 @@ function tryIncrementalTreeGrowth(prev: PreviewIndex, tr: Transaction): PreviewI
   let winFrom = Math.max(bodyStart, doc.line(startLine).from);
   let winTo = Math.min(doc.length, nextTo);
 
-  // Expand `[winFrom, winTo]` until no Lezer block node in `nextTree`, no existing owned block,
-  // no cached GFM table, and no existing code/HTML-comment span straddles its boundaries.
+  // Expand `[winFrom, winTo]` backward past any straddling node/block/span/table, and forward past
+  // `nextTo` ONLY for GFM tables straddling `nextTo` (never expanding non-table spans past `nextTo`
+  // so previously indexed blocks in `(nextTo, ...]` cannot be dropped before Lezer parses them).
   let expanded = true;
   while (expanded) {
     expanded = false;
@@ -2121,23 +2201,25 @@ function tryIncrementalTreeGrowth(prev: PreviewIndex, tr: Transaction): PreviewI
         winFrom = Math.max(bodyStart, doc.lineAt(b.from).from);
         expanded = true;
       }
-      if (b.to > winTo) {
+      if (b.kind === 'table' && b.to > winTo) {
         winTo = Math.min(doc.length, b.to);
         expanded = true;
       }
     }
 
-    const tRange = findOverlappingTableRange(rawTables, winFrom, winTo);
-    for (let i = tRange.start; i < tRange.end; i += 1) {
-      const t = rawTables[i]!;
-      if (t.from < bodyStart) continue;
-      if (t.from < winFrom) {
-        winFrom = Math.max(bodyStart, doc.lineAt(t.from).from);
-        expanded = true;
-      }
-      if (t.to > winTo) {
-        winTo = Math.min(doc.length, t.to);
-        expanded = true;
+    if (rawTables) {
+      const tRange = findOverlappingTableRange(rawTables, winFrom, winTo);
+      for (let i = tRange.start; i < tRange.end; i += 1) {
+        const t = rawTables[i]!;
+        if (t.from < bodyStart) continue;
+        if (t.from < winFrom) {
+          winFrom = Math.max(bodyStart, doc.lineAt(t.from).from);
+          expanded = true;
+        }
+        if (t.to > winTo) {
+          winTo = Math.min(doc.length, t.to);
+          expanded = true;
+        }
       }
     }
 
@@ -2150,46 +2232,39 @@ function tryIncrementalTreeGrowth(prev: PreviewIndex, tr: Transaction): PreviewI
           winFrom = Math.max(bodyStart, doc.lineAt(s.from).from);
           expanded = true;
         }
-        if (s.to > winTo && s.to < doc.length) {
-          winTo = Math.min(doc.length, s.to);
-          expanded = true;
-        }
       }
     }
   }
 
   // Classify ONLY `[winFrom, Math.min(nextTo, winTo)]` from the extended syntaxTree.
-  const winCandidates = collectTreeRange(doc, nextTree, 0, winFrom, Math.min(nextTo, winTo), {
+  const treeIterTo = Math.min(nextTo, winTo);
+  const winCandidates = collectTreeRange(doc, nextTree, 0, winFrom, treeIterTo, {
     bodyStart,
-    clipWindow: { from: winFrom, to: winTo },
+    clipWindow: { from: winFrom, to: treeIterTo },
     collectRefsAndFootnotes: true,
   });
 
-  const nextCodeSpans = spliceSpansInWindow(prev.codeSpans, winFrom, winTo, winCandidates.codeSpans);
-  const nextHtmlCommentSpans = spliceSpansInWindow(prev.htmlCommentSpans, winFrom, winTo, winCandidates.htmlCommentSpans);
+  const nextCodeSpans = spliceSpansInWindow(prev.codeSpans, winFrom, treeIterTo, winCandidates.codeSpans);
+  const nextHtmlCommentSpans = spliceSpansInWindow(prev.htmlCommentSpans, winFrom, treeIterTo, winCandidates.htmlCommentSpans);
 
-  // Reconcile Obsidian `%% ... %%` comments in O(1) when none overlap `[winFrom, doc.length]`.
-  // If any existing Obsidian comment overlaps `[winFrom, doc.length]`, re-scan from its start so
-  // `%%` inside newly discovered fenced code / HTML comments is unmasked accurately.
+  // Reconcile Obsidian `%% ... %%` comments in O(log M) when none actually overlap `[winFrom, winTo]`.
+  // Avoids quadratic rescans when an Obsidian comment sits near EOF far past the current parse chunk.
   let nextObsidianCommentSpans = prev.obsidianCommentSpans;
-  const lastObs = prev.obsidianCommentSpans[prev.obsidianCommentSpans.length - 1];
-  if (lastObs && lastObs.to >= winFrom) {
-    const obsRange = findOverlappingSpanRange(prev.obsidianCommentSpans, winFrom, doc.length);
-    const firstOverlap = prev.obsidianCommentSpans[obsRange.start]!;
+  const overlappingObs = findOverlappingSpanRange(prev.obsidianCommentSpans, winFrom, winTo);
+  if (overlappingObs.start < overlappingObs.end) {
+    const firstOverlap = prev.obsidianCommentSpans[overlappingObs.start]!;
     const obsStart = Math.max(bodyStart, Math.min(winFrom, firstOverlap.from));
     const fmSpans: Span[] = prev.frontmatter ? [{ from: 0, to: prev.frontmatter.to }] : [];
     const nextPreSkip = mergeSpans([...fmSpans, ...nextCodeSpans, ...nextHtmlCommentSpans]);
     const recomputedSuffix = findObsidianComments(doc, obsStart, nextPreSkip);
-    const prevSuffix = prev.obsidianCommentSpans.slice(obsRange.start);
+    const prevSuffix = prev.obsidianCommentSpans.slice(overlappingObs.start);
     if (!sameSpanList(prevSuffix, recomputedSuffix)) {
-      // Check whether Obsidian comment coverage changed outside `[winFrom, winTo]` (e.g. an unclosed `%%`
-      // inside a newly parsed code fence previously masked blocks past `winTo`). If so, fall back to full build.
       const prevOutside = prevSuffix.filter((s) => s.from < winFrom || s.to > winTo);
       const nextOutside = recomputedSuffix.filter((s) => s.from < winFrom || s.to > winTo);
       if (!sameSpanList(prevOutside, nextOutside)) {
         return null;
       }
-      nextObsidianCommentSpans = [...prev.obsidianCommentSpans.slice(0, obsRange.start), ...recomputedSuffix];
+      nextObsidianCommentSpans = [...prev.obsidianCommentSpans.slice(0, overlappingObs.start), ...recomputedSuffix];
     }
   }
 
@@ -2197,11 +2272,43 @@ function tryIncrementalTreeGrowth(prev: PreviewIndex, tr: Transaction): PreviewI
   const winObsidianComments = nextObsidianCommentSpans.slice(winObsRange.start, winObsRange.end);
   const winCommentOnly = mergeSpans([...winCandidates.htmlCommentSpans, ...winObsidianComments]);
 
-  const winTableRange = findOverlappingTableRange(rawTables, winFrom, winTo);
-  const winRawTables: GfmTable[] = [];
-  for (let i = winTableRange.start; i < winTableRange.end; i += 1) {
-    const t = rawTables[i]!;
-    if (t.from >= winFrom && t.to <= winTo) winRawTables.push(t);
+  // Obtain GFM tables strictly inside `[winFrom, winTo]` without ever flattening the full document!
+  let winRawTables: GfmTable[];
+  if (rawTables) {
+    const winTableRange = findOverlappingTableRange(rawTables, winFrom, winTo);
+    winRawTables = [];
+    for (let i = winTableRange.start; i < winTableRange.end; i += 1) {
+      const t = rawTables[i]!;
+      if (t.from >= winFrom && t.to <= winTo) winRawTables.push(t);
+    }
+  } else {
+    // Post-edit growth (new `Text` instance not in `tableCache`): scan ONLY the local window slice.
+    // Extend table scan to finish any pipe-table row straddling `winTo` without widening tree splicing.
+    let tableScanEndLine = doc.lineAt(Math.min(doc.length, winTo)).number;
+    if (doc.line(tableScanEndLine).text.includes('|')) {
+      while (tableScanEndLine < doc.lines) {
+        const nextText = doc.line(tableScanEndLine + 1).text;
+        if (!nextText.trim() || !nextText.includes('|')) break;
+        tableScanEndLine += 1;
+      }
+    }
+    const tableScanTo = doc.line(tableScanEndLine).to;
+    const winSlice = doc.sliceString(winFrom, tableScanTo);
+    if (winSlice.includes('|')) {
+      const winLineOffset = doc.lineAt(winFrom).number - 1;
+      winRawTables = findGfmTables(winSlice, { allowFrontmatter: false }).map((t) => ({
+        ...t,
+        from: t.from + winFrom,
+        to: t.to + winFrom,
+        startLine: t.startLine + winLineOffset,
+        endLine: t.endLine + winLineOffset,
+      }));
+      for (const t of winRawTables) {
+        if (t.to > winTo) winTo = t.to;
+      }
+    } else {
+      winRawTables = [];
+    }
   }
 
   const { blocks: winOwned, tables: winTables } = claimCandidatesInPriorityOrder(
@@ -2211,12 +2318,23 @@ function tryIncrementalTreeGrowth(prev: PreviewIndex, tr: Transaction): PreviewI
     winCommentOnly,
   );
 
-  // Splice blocks & tables in O(log N + K_window) without touching untouched prefix/suffix entries.
+  // Splice blocks & tables cleanly: preserve any non-table blocks starting strictly after `treeIterTo`
+  // (e.g. from an earlier localized edit past `indexedTreeTo`) when `winTo` extended for a straddling table.
   const bSplice = findOverlappingBlockRange(prev.blocks, winFrom, winTo);
   const spliceStart = prev.frontmatter && bSplice.start === 0 && prev.blocks[0]?.kind === 'frontmatter' ? 1 : bSplice.start;
+  const preservedTailBlocks: OwnedBlock[] = [];
+  if (winTo > treeIterTo) {
+    for (let i = bSplice.start; i < bSplice.end; i += 1) {
+      const b = prev.blocks[i]!;
+      if (b.kind !== 'table' && b.from > treeIterTo) preservedTailBlocks.push(b);
+    }
+  }
+  const mergedWinBlocks = preservedTailBlocks.length
+    ? [...winOwned, ...preservedTailBlocks].sort((a, b) => a.from - b.from || a.to - b.to)
+    : winOwned;
   const nextBlocks = [
     ...prev.blocks.slice(0, spliceStart),
-    ...winOwned,
+    ...mergedWinBlocks,
     ...prev.blocks.slice(bSplice.end),
   ];
 
@@ -2230,9 +2348,9 @@ function tryIncrementalTreeGrowth(prev: PreviewIndex, tr: Transaction): PreviewI
   const winExcluded = mergeSpans([
     ...winCandidates.codeSpans,
     ...winCandidates.htmlCommentSpans,
-    ...winObsidianComments,
+    ...winObsidianComments.filter((s) => s.from <= treeIterTo),
   ]);
-  const exSplice = findOverlappingSpanRange(prev.excludedRanges, winFrom, winTo);
+  const exSplice = findOverlappingSpanRange(prev.excludedRanges, winFrom, treeIterTo);
   const exStart =
     prev.frontmatter &&
     exSplice.start === 0 &&

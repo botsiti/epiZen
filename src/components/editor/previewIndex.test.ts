@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 import { forceParsing, syntaxTree } from '@codemirror/language';
-import { Compartment, EditorState } from '@codemirror/state';
+import { Compartment, EditorState, Text } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLivePreview, noteMarkdown, previewIndexField } from './livePreview';
@@ -546,5 +546,230 @@ describe('previewIndexField ownership, YAML/Thoughts guards, and safe LinkMark h
     const afterCatchUp = view.state.field(previewIndexField);
     expect(afterCatchUp.rebuilds).toBe(rebuildsBeforeEdit);
     assertIndexMatchesFullBuild(afterCatchUp, view.state);
+  });
+
+  it('maintains full-rebuild parity after character-by-character structural delimiter edits and async catch-up', () => {
+    const lines: string[] = [
+      '---',
+      'title: Delimiter Parity',
+      '---',
+      '``',
+      '',
+      '%',
+      '',
+      '[late-ref] https://example.com/ref',
+      '',
+      '<!-',
+      '',
+    ];
+    for (let i = 1; i <= 30; i += 1) {
+      lines.push(`> [!note] Callout ${i}`);
+      lines.push(`> Body ${i}`);
+      lines.push('');
+      for (let j = 0; j < 45; j += 1) {
+        lines.push(`Filler line ${i}-${j} to exceed 1,500 lines.`);
+      }
+      lines.push('');
+    }
+    const doc = lines.join('\n');
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [noteMarkdown, createLivePreview()],
+      }),
+    });
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
+    expect(view.state.field(previewIndexField).blocks.filter((b) => b.kind === 'callout')).toHaveLength(30);
+
+    // 1. Type 3rd backtick onto `` -> forms ``` opening an unclosed fence across all 30 callouts.
+    const fenceLine = view.state.doc.line(4);
+    expect(fenceLine.text).toBe('``');
+    view.dispatch({ changes: { from: fenceLine.to, to: fenceLine.to, insert: '`' } });
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
+    const afterFenceOpen = view.state.field(previewIndexField);
+    assertIndexMatchesFullBuild(afterFenceOpen, view.state);
+    expect(afterFenceOpen.codeSpans).toHaveLength(1);
+    expect(afterFenceOpen.blocks.filter((b) => b.kind === 'callout')).toHaveLength(0);
+
+    // Delete that single backtick -> restores all 30 callouts.
+    const fenceLineOpen = view.state.doc.line(4);
+    view.dispatch({ changes: { from: fenceLineOpen.to - 1, to: fenceLineOpen.to, insert: '' } });
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
+    const afterFenceClose = view.state.field(previewIndexField);
+    assertIndexMatchesFullBuild(afterFenceClose, view.state);
+    expect(afterFenceClose.codeSpans).toHaveLength(0);
+    expect(afterFenceClose.blocks.filter((b) => b.kind === 'callout')).toHaveLength(30);
+
+    // 2. Type 2nd `%` onto `%` -> forms unclosed Obsidian `%%` masking all 30 callouts.
+    const pctLine = view.state.doc.line(6);
+    expect(pctLine.text).toBe('%');
+    view.dispatch({ changes: { from: pctLine.to, to: pctLine.to, insert: '%' } });
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
+    const afterPctOpen = view.state.field(previewIndexField);
+    assertIndexMatchesFullBuild(afterPctOpen, view.state);
+    expect(afterPctOpen.obsidianCommentSpans).toHaveLength(1);
+    expect(afterPctOpen.blocks.filter((b) => b.kind === 'callout')).toHaveLength(0);
+
+    // Delete that `%` -> restores all 30 callouts.
+    const pctLineOpen = view.state.doc.line(6);
+    view.dispatch({ changes: { from: pctLineOpen.to - 1, to: pctLineOpen.to, insert: '' } });
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
+    assertIndexMatchesFullBuild(view.state.field(previewIndexField), view.state);
+
+    // 3. Type `:` onto `[late-ref] https://example.com/ref` -> registers link reference.
+    const refLine = view.state.doc.line(8);
+    const refBracket = refLine.from + refLine.text.indexOf(']') + 1;
+    view.dispatch({ changes: { from: refBracket, to: refBracket, insert: ':' } });
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
+    const afterRef = view.state.field(previewIndexField);
+    assertIndexMatchesFullBuild(afterRef, view.state);
+    expect(afterRef.linkReferences.has('late-ref')).toBe(true);
+
+    // 4. Type `-` onto `<!-` -> opens unclosed HTML comment.
+    const htmlLine = view.state.doc.line(10);
+    expect(htmlLine.text).toBe('<!-');
+    view.dispatch({ changes: { from: htmlLine.to, to: htmlLine.to, insert: '-' } });
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
+    assertIndexMatchesFullBuild(view.state.field(previewIndexField), view.state);
+  });
+
+  it('avoids full-doc flattening on post-edit async tree growth and stays linear with an EOF Obsidian comment', () => {
+    const lines: string[] = [
+      '---',
+      'title: Post-Edit Growth & EOF Comment',
+      '---',
+      '',
+      'Editable top paragraph.',
+      '',
+    ];
+    for (let i = 1; i <= 260; i += 1) {
+      lines.push(`## Section ${i}`);
+      lines.push('');
+      lines.push(`Paragraph ${i} with **bold** and filler text to push past lazy parse frontiers.`);
+      lines.push('');
+      if (i % 6 === 0) {
+        lines.push('| Col A | Col B |');
+        lines.push('| --- | --- |');
+        lines.push(`| Row ${i} | ${i * 2} |`);
+        lines.push('');
+      }
+      if (i % 8 === 0) {
+        lines.push(`> [!note] Callout ${i}`);
+        lines.push(`> Body ${i}`);
+        lines.push('');
+      }
+    }
+    lines.push('%% footer comment near EOF %%');
+    lines.push('');
+
+    const doc = lines.join('\n');
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [noteMarkdown, createLivePreview()],
+      }),
+    });
+
+    const initialLen = syntaxTree(view.state).length;
+    expect(initialLen).toBeLessThan(doc.length);
+
+    const origToString = Object.getOwnPropertyDescriptor(Text.prototype, 'toString')?.value as (this: Text) => string;
+    const origLine = Object.getOwnPropertyDescriptor(Text.prototype, 'line')?.value as (this: Text, n: number) => ReturnType<Text['line']>;
+    let fullDocFlattens = 0;
+    let lineCalls = 0;
+    const toStringSpy = vi.spyOn(Text.prototype, 'toString').mockImplementation(function (this: Text) {
+      if (this.length > 256) fullDocFlattens += 1;
+      return origToString.call(this);
+    });
+    const lineSpy = vi.spyOn(Text.prototype, 'line').mockImplementation(function (this: Text, n: number) {
+      lineCalls += 1;
+      return origLine.call(this, n);
+    });
+
+    try {
+      // Edit line 5 BEFORE async growth completes (produces a new `Text` instance not in `tableCache`).
+      const editLine = view.state.doc.line(5);
+      view.dispatch({ changes: { from: editLine.to, to: editLine.to, insert: '!' } });
+      expect(fullDocFlattens).toBe(0);
+
+      // Advance async Lezer parse across 15+ staggered chunks to EOF.
+      lineCalls = 0;
+      let cursor = syntaxTree(view.state).length;
+      let chunks = 0;
+      while (cursor < view.state.doc.length) {
+        const nextTarget = Math.min(view.state.doc.length, cursor + 4096);
+        expect(forceParsing(view, nextTarget, 5000)).toBe(true);
+        chunks += 1;
+        cursor = Math.max(nextTarget, syntaxTree(view.state).length);
+      }
+
+      expect(chunks).toBeGreaterThanOrEqual(5);
+      // Zero full-doc Rope flattens across the edit AND all post-edit async growth chunks!
+      expect(fullDocFlattens).toBe(0);
+      // EOF Obsidian comment does not trigger quadratic O(N^2) line rescans across growth chunks.
+      expect(lineCalls).toBeLessThan(view.state.doc.lines * 3);
+      expect(view.state.field(previewIndexField).rebuilds).toBe(1);
+    } finally {
+      toStringSpy.mockRestore();
+      lineSpy.mockRestore();
+    }
+
+    assertIndexMatchesFullBuild(view.state.field(previewIndexField), view.state);
+  });
+
+  it('preserves previously indexed non-table tail blocks when winTo extends past nextTo for a straddling table', () => {
+    const lines: string[] = [];
+    for (let i = 1; i <= 260; i += 1) {
+      lines.push(`Filler paragraph ${i} padding past initial lazy Lezer parse frontier.`);
+      lines.push('');
+    }
+    const tableHeaderLine = lines.length + 1;
+    lines.push('| Metric | Value |');
+    lines.push('| --- | --- |');
+    lines.push('| Row 1 | 10 |');
+    lines.push('| Row 2 | 20 |');
+    lines.push('| Row 3 | 30 |');
+    lines.push('');
+    const tailCalloutLine = lines.length + 1;
+    lines.push('> [!note] Tail Callout');
+    lines.push('> Editable line');
+    lines.push('');
+
+    const doc = lines.join('\n');
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [noteMarkdown, createLivePreview()],
+      }),
+    });
+
+    const tableMid = view.state.doc.line(tableHeaderLine + 2).from;
+    expect(syntaxTree(view.state).length).toBeLessThan(tableMid);
+
+    // Edit the tail callout past `indexedTreeTo` so `tryIncrementalUpdate` indexes it locally.
+    const editLine = view.state.doc.line(tailCalloutLine + 1);
+    view.dispatch({ changes: { from: editLine.to, to: editLine.to, insert: ' updated' } });
+    expect(view.state.field(previewIndexField).blocks.some((b) => b.kind === 'callout')).toBe(true);
+
+    // Advance Lezer parse into the middle of the table (before the tail callout).
+    expect(forceParsing(view, tableMid, 5000)).toBe(true);
+    // Tail callout after the table must remain intact until Lezer reaches it.
+    expect(view.state.field(previewIndexField).blocks.some((b) => b.kind === 'callout')).toBe(true);
+
+    // Finish full parse and assert exact parity with fresh full build.
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
+    assertIndexMatchesFullBuild(view.state.field(previewIndexField), view.state);
   });
 });
