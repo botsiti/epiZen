@@ -1,10 +1,12 @@
 /* @vitest-environment jsdom */
-import { forceParsing } from '@codemirror/language';
+import { forceParsing, syntaxTree } from '@codemirror/language';
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLivePreview, noteMarkdown, previewIndexField } from './livePreview';
-import type { LivePreviewConfig } from './previewIndex';
+import { buildPreviewIndex, type LivePreviewConfig, type PreviewIndex } from './previewIndex';
+import { richBlockField } from './richBlocks';
+import { tablePreviewField } from './liveTables';
 
 vi.mock('./mermaidLoader', () => ({
   isMermaidLanguage: (lang: string) => lang.trim().toLowerCase() === 'mermaid',
@@ -274,5 +276,275 @@ describe('previewIndexField ownership, YAML/Thoughts guards, and safe LinkMark h
     expect(view.state.field(previewIndexField, false)).toBeUndefined();
     expect(view.state.doc.toString()).toBe(doc);
     expect(view.state.selection.main.head).toBe(9);
+  });
+
+  function collectDecorationSpans(decos: { iter: () => { value: unknown; from: number; to: number; next: () => void } }) {
+    const spans: { from: number; to: number }[] = [];
+    for (let cursor = decos.iter(); cursor.value; cursor.next()) {
+      spans.push({ from: cursor.from, to: cursor.to });
+    }
+    return spans;
+  }
+
+  function assertIndexMatchesFullBuild(current: PreviewIndex, state: EditorState) {
+    const fresh = buildPreviewIndex(state);
+    expect(current.frontmatter).toEqual(fresh.frontmatter);
+    expect(current.blocks).toEqual(fresh.blocks);
+    expect(current.tables).toEqual(fresh.tables);
+    expect(current.excludedRanges).toEqual(fresh.excludedRanges);
+    expect([...current.linkReferences].sort()).toEqual([...fresh.linkReferences].sort());
+    expect([...current.linkReferenceUrls.entries()].sort()).toEqual([...fresh.linkReferenceUrls.entries()].sort());
+    expect([...current.footnoteDefinitions.entries()]).toEqual([...fresh.footnoteDefinitions.entries()]);
+  }
+
+  it('incrementally indexes docChanged=false async Lezer tree growth with bounded lastDirtyWindow and matches full index', () => {
+    const sections: string[] = [
+      '---',
+      'title: Async Growth Fixture',
+      'tags:',
+      '  - perf',
+      '---',
+      '',
+      '> [!note] Top Callout',
+      '> Stays mounted while suffix parses.',
+      '',
+      '| Top | Val |',
+      '| --- | --- |',
+      '| A | 1 |',
+      '',
+      '```mermaid',
+      'graph TD',
+      '  A --> B',
+      '```',
+      '',
+      'Footnote ref[^late] and [late ref][late-ref].',
+      '',
+    ];
+
+    // Pad past CM6 initial lazy parse prefix (~10-20KB) with varied crossing structures.
+    for (let i = 1; i <= 140; i += 1) {
+      sections.push(`## Section ${i}`);
+      sections.push('');
+      sections.push(`Paragraph ${i} with **bold**, *italic*, and filler text to push past the viewport parse frontier.`);
+      sections.push('');
+      if (i % 5 === 0) {
+        sections.push(`> [!tip] Callout ${i}`);
+        sections.push(`> Line 1 of callout ${i}`);
+        sections.push('> | Nested | Table |');
+        sections.push('> | --- | --- |');
+        sections.push(`> | InCallout | ${i} |`);
+        sections.push('');
+      }
+      if (i % 7 === 0) {
+        sections.push('```mermaid');
+        sections.push('graph LR');
+        sections.push(`  N${i} --> M${i}`);
+        sections.push('```');
+        sections.push('');
+      }
+      if (i % 9 === 0) {
+        sections.push('```ts');
+        sections.push(`export const item_${i} = ${i};`);
+        sections.push('```');
+        sections.push('');
+      }
+      if (i % 11 === 0) {
+        sections.push('<!--');
+        sections.push(`HTML comment ${i}`);
+        sections.push('| Commented | Table |');
+        sections.push('| --- | --- |');
+        sections.push(`| Ignored | ${i} |`);
+        sections.push('-->');
+        sections.push('');
+      }
+      if (i % 13 === 0) {
+        sections.push('| Metric | Value |');
+        sections.push('| --- | ---: |');
+        sections.push(`| Row ${i} | ${i * 10} |`);
+        sections.push('');
+      }
+      if (i % 17 === 0) {
+        sections.push('---');
+        sections.push('');
+        sections.push(`![[diagram-${i}.svg|200]]`);
+        sections.push('');
+      }
+    }
+    sections.push('[^late]: Late footnote definition near document end.');
+    sections.push('');
+    sections.push('[late-ref]: https://example.com/late');
+    sections.push('');
+
+    const doc = sections.join('\n');
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [
+          noteMarkdown,
+          createLivePreview({
+            resolveAsset: (target) => ({ kind: 'image', path: `_attachments/${target}` }),
+          }),
+        ],
+      }),
+    });
+
+    const initialTreeLen = syntaxTree(view.state).length;
+    expect(initialTreeLen).toBeLessThan(doc.length);
+    const initialIndex = view.state.field(previewIndexField);
+    expect(initialIndex.rebuilds).toBe(1);
+
+    // Capture top-of-doc DOM widgets to prove downstream fields do NOT rebuild untouched prefix decorations.
+    const topCalloutEl = view.dom.querySelector('[data-testid="live-callout"]');
+    const topTableEl = view.dom.querySelector('[data-testid="live-table"]');
+    expect(topCalloutEl).not.toBeNull();
+    expect(topTableEl).not.toBeNull();
+
+    // Advance Lezer parse in staggered chunks simulating async WebKit tree growth across crossing structures.
+    let cursor = initialTreeLen;
+    let growthSteps = 0;
+    while (cursor < doc.length) {
+      const nextTarget = Math.min(doc.length, cursor + 4321);
+      const prevUpdates = view.state.field(previewIndexField).incrementalUpdates;
+      const prevIndexedTo = view.state.field(previewIndexField).indexedTreeTo;
+      expect(forceParsing(view, nextTarget, 5000)).toBe(true);
+      const curTreeLen = syntaxTree(view.state).length;
+      const curIndex = view.state.field(previewIndexField);
+
+      if (curTreeLen > prevIndexedTo) {
+        growthSteps += 1;
+        expect(curIndex.rebuilds).toBe(1);
+        expect(curIndex.incrementalUpdates).toBe(prevUpdates + 1);
+        expect(curIndex.lastDirtyWindow).not.toBeNull();
+        expect(curIndex.lastDirtyWindow!.from).toBeGreaterThan(0);
+        expect(curIndex.lastDirtyWindow!.to).toBeLessThanOrEqual(doc.length);
+        assertIndexMatchesFullBuild(curIndex, view.state);
+      }
+      cursor = Math.max(nextTarget, curTreeLen);
+    }
+
+    expect(growthSteps).toBeGreaterThanOrEqual(3);
+    const finalIndex = view.state.field(previewIndexField);
+    expect(finalIndex.rebuilds).toBe(1);
+    expect(finalIndex.indexedTreeTo).toBe(doc.length);
+    expect(finalIndex.linkReferences.has('late-ref')).toBe(true);
+    expect(finalIndex.linkReferenceUrls.get('late-ref')).toBe('https://example.com/late');
+    expect(finalIndex.footnoteDefinitions.get('late')).toBe(1);
+    assertIndexMatchesFullBuild(finalIndex, view.state);
+
+    // Downstream untouched widgets at top of document were never remounted during async tree growth.
+    expect(view.dom.querySelector('[data-testid="live-callout"]')).toBe(topCalloutEl);
+    expect(view.dom.querySelector('[data-testid="live-table"]')).toBe(topTableEl);
+
+    // Downstream richBlockField and tablePreviewField decorations match a fresh fully-parsed EditorView.
+    const freshHost = document.createElement('div');
+    document.body.appendChild(freshHost);
+    const freshView = new EditorView({
+      parent: freshHost,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [
+          noteMarkdown,
+          createLivePreview({
+            resolveAsset: (target) => ({ kind: 'image', path: `_attachments/${target}` }),
+          }),
+        ],
+      }),
+    });
+    try {
+      expect(forceParsing(freshView, doc.length, 5000)).toBe(true);
+      expect(collectDecorationSpans(view.state.field(richBlockField).decorations)).toEqual(
+        collectDecorationSpans(freshView.state.field(richBlockField).decorations),
+      );
+      expect(collectDecorationSpans(view.state.field(tablePreviewField).decorations)).toEqual(
+        collectDecorationSpans(freshView.state.field(tablePreviewField).decorations),
+      );
+    } finally {
+      freshView.destroy();
+      freshHost.remove();
+    }
+  });
+
+  it('handles crossing callout, mermaid, HTML comment, Obsidian comment, and post-edit async catch-up accurately', () => {
+    // Build a document with crossing blocks placed right around a mid-document frontier plus a `%%` inside code.
+    const prefix = Array.from({ length: 240 }, (_, i) => `Paragraph line ${i + 1} padding content for lazy parse frontier.\n`).join('\n');
+    const crossing = [
+      '> [!warning] Crossing Callout',
+      '> Line A before frontier',
+      '> Line B after frontier',
+      '> | Inside | Callout |',
+      '> | --- | --- |',
+      '> | No | Table |',
+      '',
+      '```mermaid',
+      'graph TD',
+      '  CrossingA --> CrossingB',
+      '  CrossingB --> CrossingC',
+      '```',
+      '',
+      '<!--',
+      'HTML comment crossing boundary',
+      '> [!note] Should stay ignored inside HTML comment',
+      '-->',
+      '',
+      '%% obsidian comment',
+      'across boundary %%',
+      '',
+      '```ts',
+      'const literalPercent = "%% not an obsidian comment";',
+      '```',
+      '',
+      '| After | Code |',
+      '| --- | --- |',
+      '| Real | Table |',
+      '',
+    ].join('\n');
+    const suffix = Array.from({ length: 120 }, (_, i) => `Tail paragraph ${i + 1}.\n`).join('\n');
+    const doc = `${prefix}\n${crossing}\n${suffix}`;
+
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [noteMarkdown, createLivePreview()],
+      }),
+    });
+
+    const calloutMid = doc.indexOf('Line B after frontier');
+    const mermaidMid = doc.indexOf('CrossingB --> CrossingC');
+    const htmlMid = doc.indexOf('Should stay ignored');
+    const codePctMid = doc.indexOf('literalPercent');
+    expect(calloutMid).toBeGreaterThan(0);
+
+    // Step through each crossing structure midpoint, then to the end.
+    for (const stop of [calloutMid, mermaidMid, htmlMid, codePctMid, doc.length]) {
+      if (syntaxTree(view.state).length < stop) {
+        expect(forceParsing(view, stop, 5000)).toBe(true);
+      }
+      assertIndexMatchesFullBuild(view.state.field(previewIndexField), view.state);
+    }
+
+    const afterFullParse = view.state.field(previewIndexField);
+    expect(afterFullParse.blocks.some((b) => b.kind === 'callout' && doc.slice(b.from, b.to).includes('Crossing Callout'))).toBe(true);
+    expect(afterFullParse.blocks.some((b) => b.kind === 'mermaid' && b.source.includes('CrossingB --> CrossingC'))).toBe(true);
+    // Table inside callout is NOT claimed; real table after code fence IS claimed!
+    expect(afterFullParse.tables).toHaveLength(1);
+    expect(afterFullParse.tables[0]!.headers).toEqual(['After', 'Code']);
+
+    // Now simulate a localized mid-doc edit followed by async parse catch-up (docChanged=false).
+    const rebuildsBeforeEdit = afterFullParse.rebuilds;
+    const editPos = view.state.doc.line(10).to;
+    view.dispatch({ changes: { from: editPos, to: editPos, insert: ' edited' }, selection: { anchor: editPos + 7 } });
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
+    const afterCatchUp = view.state.field(previewIndexField);
+    expect(afterCatchUp.rebuilds).toBe(rebuildsBeforeEdit);
+    assertIndexMatchesFullBuild(afterCatchUp, view.state);
   });
 });

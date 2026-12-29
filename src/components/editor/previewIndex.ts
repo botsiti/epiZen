@@ -234,6 +234,14 @@ export interface PreviewIndex {
   bodyTree: Tree | null;
   /** Document offset added to `bodyTree` positions (equals `frontmatter.bodyStart` when `bodyTree` is non-null). */
   bodyTreeOffset: number;
+  /** Character offset in the document up to which Lezer syntaxTree blocks have been indexed. */
+  indexedTreeTo: number;
+  /** Sorted non-overlapping fenced/indented code block spans collected from the syntax tree. */
+  codeSpans: readonly Span[];
+  /** Sorted non-overlapping HTML comment spans collected from the syntax tree. */
+  htmlCommentSpans: readonly Span[];
+  /** Sorted non-overlapping Obsidian `%% ... %%` comment spans. */
+  obsidianCommentSpans: readonly Span[];
   /** Diagnostic counter incremented each time a full index rebuild runs. */
   rebuilds: number;
   /** Diagnostic counter incremented each time a localized incremental window update runs. */
@@ -644,6 +652,265 @@ export function getCachedGfmTables(doc: Text, allowFrontmatter: boolean): GfmTab
 // Weak cache of body re-parses when YAML contains fence-like text.
 const bodyTreeCache = new WeakMap<Text, { bodyStart: number; tree: Tree }>();
 
+interface TreeRangeCandidates {
+  codeSpans: Span[];
+  htmlCommentSpans: Span[];
+  callouts: CalloutBlock[];
+  mermaids: MermaidBlock[];
+  codeBlocks: CodeBlockInfo[];
+  rules: HorizontalRuleBlock[];
+  imageEmbeds: ImageEmbedBlock[];
+  linkReferences: { norm: string; url?: string }[];
+  footnoteIds: string[];
+}
+
+function collectTreeRange(
+  doc: Text,
+  tree: Tree,
+  treeOffset: number,
+  iterFrom: number,
+  iterTo: number,
+  options: {
+    bodyStart: number;
+    clipWindow?: Span;
+    collectRefsAndFootnotes: boolean;
+  },
+): TreeRangeCandidates {
+  const codeSpans: Span[] = [];
+  const htmlCommentSpans: Span[] = [];
+  const callouts: CalloutBlock[] = [];
+  const mermaids: MermaidBlock[] = [];
+  const codeBlocks: CodeBlockInfo[] = [];
+  const rules: HorizontalRuleBlock[] = [];
+  const imageEmbeds: ImageEmbedBlock[] = [];
+  const linkReferences: { norm: string; url?: string }[] = [];
+  const footnoteIds: string[] = [];
+
+  const { bodyStart, clipWindow, collectRefsAndFootnotes } = options;
+
+  tree.iterate({
+    from: iterFrom,
+    to: iterTo,
+    enter(node) {
+      if (node.name === 'Document') return;
+      const from = node.from + treeOffset;
+      const to = node.to + treeOffset;
+      if (bodyStart > 0 && from < bodyStart) {
+        // Never classify nodes inside frontmatter.
+        if (to <= bodyStart) return false;
+      }
+      if (clipWindow && (from < clipWindow.from || to > clipWindow.to)) {
+        if (
+          node.name === 'Blockquote' ||
+          node.name === 'FencedCode' ||
+          node.name === 'CodeBlock' ||
+          node.name === 'CommentBlock'
+        ) {
+          return false;
+        }
+        return;
+      }
+
+      const name = node.name;
+      if (name === 'CommentBlock' || name === 'Comment') {
+        htmlCommentSpans.push({ from, to });
+        return false;
+      }
+
+      if (name === 'LinkReference') {
+        if (collectRefsAndFootnotes) {
+          const label = node.node.getChild('LinkLabel');
+          if (label) {
+            const rawLabel = doc.sliceString(label.from + treeOffset, label.to + treeOffset);
+            const norm = normalizeLinkRefLabel(rawLabel);
+            if (norm) {
+              const urlNode = node.node.getChild('URL');
+              const url = urlNode ? doc.sliceString(urlNode.from + treeOffset, urlNode.to + treeOffset) : undefined;
+              linkReferences.push({ norm, url });
+            }
+          }
+        }
+        return false;
+      }
+
+      if (name === 'Blockquote') {
+        const callout = detectCallout(doc, node.node, treeOffset);
+        if (callout) {
+          callouts.push(callout);
+          // A callout owns its descendants in both rendered and raw states.
+          return false;
+        }
+        return;
+      }
+
+      if (name === 'FencedCode') {
+        codeSpans.push({ from, to });
+        const info = node.node.getChild('CodeInfo');
+        const lang = info ? doc.sliceString(info.from + treeOffset, info.to + treeOffset).trim() : '';
+        const textNode = node.node.getChild('CodeText');
+        const codeFrom = textNode ? textNode.from + treeOffset : from;
+        const codeTo = textNode ? textNode.to + treeOffset : from;
+        if (lang && isMermaidLanguage(lang)) {
+          mermaids.push({
+            kind: 'mermaid',
+            from,
+            to,
+            codeFrom,
+            codeTo,
+            source: textNode ? doc.sliceString(codeFrom, codeTo) : '',
+          });
+        } else {
+          codeBlocks.push({
+            kind: 'codeBlock',
+            from,
+            to,
+            fenced: true,
+            language: lang,
+            codeFrom,
+            codeTo,
+          });
+        }
+        return false;
+      }
+
+      if (name === 'CodeBlock') {
+        codeSpans.push({ from, to });
+        codeBlocks.push({
+          kind: 'codeBlock',
+          from,
+          to,
+          fenced: false,
+          language: '',
+          codeFrom: from,
+          codeTo: to,
+        });
+        return false;
+      }
+
+      if (name === 'HorizontalRule') {
+        rules.push({ kind: 'horizontalRule', from, to });
+        return false;
+      }
+
+      if (name === 'Paragraph') {
+        if (collectRefsAndFootnotes) {
+          // Detect GFM footnote definitions (`[^id]: ...`) at start of paragraph lines outside excluded spans.
+          const startLn = doc.lineAt(from).number;
+          const endLn = doc.lineAt(Math.max(from, to - 1)).number;
+          for (let ln = startLn; ln <= endLn; ln += 1) {
+            const lineText = doc.line(ln).text;
+            const fnMatch = /^[ ]{0,3}\[\^([^\s\]]+)\]:[ \t]*/.exec(lineText);
+            if (fnMatch) {
+              footnoteIds.push(fnMatch[1]!.toLowerCase());
+            }
+          }
+        }
+        // Standalone wiki-embed (`![[image.png|240]]`) or Markdown image (`![alt](url)`) paragraph outside blockquotes.
+        const parent = node.node.parent;
+        if (parent && parent.name === 'Document') {
+          const first = node.node.firstChild;
+          if (first && first.name === 'WikiEmbed' && !first.nextSibling) {
+            const embedFrom = first.from + treeOffset;
+            const embedTo = first.to + treeOffset;
+            const paraText = doc.sliceString(from, to).trim();
+            const embedText = doc.sliceString(embedFrom, embedTo);
+            if (paraText === embedText) {
+              imageEmbeds.push({
+                kind: 'imageEmbed',
+                from,
+                to,
+                syntax: 'wiki',
+                rawInner: doc.sliceString(embedFrom + 3, embedTo - 2),
+              });
+            }
+          } else if (first && first.name === 'Image' && !first.nextSibling) {
+            const imgFrom = first.from + treeOffset;
+            const imgTo = first.to + treeOffset;
+            const paraText = doc.sliceString(from, to).trim();
+            const imgText = doc.sliceString(imgFrom, imgTo);
+            if (paraText === imgText) {
+              const urlNode = first.getChild('URL');
+              const url = urlNode ? doc.sliceString(urlNode.from + treeOffset, urlNode.to + treeOffset) : '';
+              const marks = first.getChildren('LinkMark');
+              const closeBracket = marks[1];
+              const alt = closeBracket
+                ? doc.sliceString(imgFrom + 2, closeBracket.from + treeOffset)
+                : '';
+              imageEmbeds.push({
+                kind: 'imageEmbed',
+                from,
+                to,
+                syntax: 'markdown',
+                rawInner: imgText,
+                alt,
+                url,
+              });
+            }
+          }
+        }
+      }
+    },
+  });
+
+  return {
+    codeSpans,
+    htmlCommentSpans,
+    callouts,
+    mermaids,
+    codeBlocks,
+    rules,
+    imageEmbeds,
+    linkReferences,
+    footnoteIds,
+  };
+}
+
+function claimCandidatesInPriorityOrder(
+  initialOwned: OwnedBlock[],
+  candidates: TreeRangeCandidates,
+  rawTables: readonly GfmTable[],
+  commentOnlySpans: readonly Span[],
+): { blocks: OwnedBlock[]; tables: GfmTable[] } {
+  // Claim owned blocks in strict disjoint priority order:
+  // 1. frontmatter (if in `initialOwned`)
+  // 2. callouts (owning descendants)
+  // 3. mermaid (before generic fenced code)
+  // 4. generic code blocks
+  // 5. GFM tables
+  // 6. horizontal rules
+  // 7. standalone image embeds
+  const owned = [...initialOwned];
+  const claimedSpans: Span[] = owned.map((b) => ({ from: b.from, to: b.to }));
+
+  const tryClaim = (block: OwnedBlock): boolean => {
+    if (block.from >= block.to) return false;
+    if (overlapsAnySpan(block.from, block.to, commentOnlySpans)) return false;
+    if (overlapsAnySpan(block.from, block.to, claimedSpans)) return false;
+    owned.push(block);
+    let idx = claimedSpans.length;
+    while (idx > 0 && claimedSpans[idx - 1]!.from > block.from) idx -= 1;
+    claimedSpans.splice(idx, 0, { from: block.from, to: block.to });
+    return true;
+  };
+
+  for (const c of candidates.callouts) tryClaim(c);
+  for (const m of candidates.mermaids) tryClaim(m);
+  for (const c of candidates.codeBlocks) tryClaim(c);
+
+  const tables: GfmTable[] = [];
+  for (const table of rawTables) {
+    if (tryClaim({ kind: 'table', from: table.from, to: table.to, table })) {
+      tables.push(table);
+    }
+  }
+
+  for (const hr of candidates.rules) tryClaim(hr);
+  for (const img of candidates.imageEmbeds) tryClaim(img);
+
+  owned.sort((a, b) => a.from - b.from || a.to - b.to);
+  return { blocks: owned, tables };
+}
+
 export function buildPreviewIndex(state: EditorState, prevRebuilds = 0, prevIncremental = 0): PreviewIndex {
   const config = state.facet(previewConfigFacet);
   const allowFrontmatter = config.documentMode === 'note';
@@ -670,244 +937,43 @@ export function buildPreviewIndex(state: EditorState, prevRebuilds = 0, prevIncr
     }
   }
 
-  const excludedRaw: Span[] = [];
-  if (frontmatter) {
-    excludedRaw.push({ from: 0, to: frontmatter.to });
-  }
+  const excludedRaw: Span[] = frontmatter ? [{ from: 0, to: frontmatter.to }] : [];
+  const initialOwned: OwnedBlock[] = frontmatter ? [frontmatter] : [];
 
-  const owned: OwnedBlock[] = [];
-  if (frontmatter) {
-    owned.push(frontmatter);
-  }
+  const iterFrom = bodyTree ? 0 : bodyStart;
+  const candidates = collectTreeRange(doc, activeTree, treeOffset, iterFrom, activeTree.length, {
+    bodyStart,
+    collectRefsAndFootnotes: true,
+  });
 
   const linkReferences = new Set<string>();
   const linkReferenceUrls = new Map<string, string>();
+  for (const ref of candidates.linkReferences) {
+    linkReferences.add(ref.norm);
+    if (ref.url !== undefined) linkReferenceUrls.set(ref.norm, ref.url);
+  }
   const footnoteDefinitions = new Map<string, number>();
-  const codeAndHtmlCommentSpans: Span[] = [];
-  const candidateCallouts: CalloutBlock[] = [];
-  const candidateMermaids: MermaidBlock[] = [];
-  const candidateCodeBlocks: CodeBlockInfo[] = [];
-  const candidateRules: HorizontalRuleBlock[] = [];
-  const candidateImageEmbeds: ImageEmbedBlock[] = [];
-
-  const iterFrom = bodyTree ? 0 : bodyStart;
-  activeTree.iterate({
-    from: iterFrom,
-    to: activeTree.length,
-    enter(node) {
-      const from = node.from + treeOffset;
-      const to = node.to + treeOffset;
-      if (frontmatter && from < frontmatter.bodyStart) {
-        // Never classify nodes inside frontmatter.
-        if (to <= frontmatter.bodyStart) return false;
-      }
-
-      const name = node.name;
-      if (name === 'CommentBlock' || name === 'Comment') {
-        codeAndHtmlCommentSpans.push({ from, to });
-        return false;
-      }
-
-      if (name === 'LinkReference') {
-        const label = node.node.getChild('LinkLabel');
-        if (label) {
-          const rawLabel = doc.sliceString(label.from + treeOffset, label.to + treeOffset);
-          const norm = normalizeLinkRefLabel(rawLabel);
-          if (norm) {
-            linkReferences.add(norm);
-            const urlNode = node.node.getChild('URL');
-            if (urlNode) {
-              linkReferenceUrls.set(norm, doc.sliceString(urlNode.from + treeOffset, urlNode.to + treeOffset));
-            }
-          }
-        }
-        return false;
-      }
-
-      if (name === 'Blockquote') {
-        const callout = detectCallout(doc, node.node, treeOffset);
-        if (callout) {
-          candidateCallouts.push(callout);
-          // Callout owns all its descendants; still scan descendants for LinkReference? CommonMark ignores
-          // link definitions inside quotes only if inside lazy text, actually LinkReference inside blockquote
-          // is valid in CommonMark, so don't return false? Wait: if we return false, nested FencedCode/HR/Callout
-          // inside the callout won't become competing top-level owned blocks! That's exactly what we want:
-          // "A callout owns descendants in both rendered and raw states."
-          return false;
-        }
-        return;
-      }
-
-      if (name === 'FencedCode') {
-        codeAndHtmlCommentSpans.push({ from, to });
-        const info = node.node.getChild('CodeInfo');
-        const lang = info ? doc.sliceString(info.from + treeOffset, info.to + treeOffset).trim() : '';
-        const textNode = node.node.getChild('CodeText');
-        const codeFrom = textNode ? textNode.from + treeOffset : from;
-        const codeTo = textNode ? textNode.to + treeOffset : from;
-        if (lang && isMermaidLanguage(lang)) {
-          candidateMermaids.push({
-            kind: 'mermaid',
-            from,
-            to,
-            codeFrom,
-            codeTo,
-            source: textNode ? doc.sliceString(codeFrom, codeTo) : '',
-          });
-        } else {
-          candidateCodeBlocks.push({
-            kind: 'codeBlock',
-            from,
-            to,
-            fenced: true,
-            language: lang,
-            codeFrom,
-            codeTo,
-          });
-        }
-        return false;
-      }
-
-      if (name === 'CodeBlock') {
-        codeAndHtmlCommentSpans.push({ from, to });
-        candidateCodeBlocks.push({
-          kind: 'codeBlock',
-          from,
-          to,
-          fenced: false,
-          language: '',
-          codeFrom: from,
-          codeTo: to,
-        });
-        return false;
-      }
-
-      if (name === 'HorizontalRule') {
-        candidateRules.push({ kind: 'horizontalRule', from, to });
-        return false;
-      }
-
-      if (name === 'Paragraph') {
-        // Detect GFM footnote definitions (`[^id]: ...`) at start of paragraph lines outside excluded spans.
-        const startLn = doc.lineAt(from).number;
-        const endLn = doc.lineAt(Math.max(from, to - 1)).number;
-        for (let ln = startLn; ln <= endLn; ln += 1) {
-          const lineText = doc.line(ln).text;
-          const fnMatch = /^[ ]{0,3}\[\^([^\s\]]+)\]:[ \t]*/.exec(lineText);
-          if (fnMatch) {
-            const key = fnMatch[1]!.toLowerCase();
-            if (!footnoteDefinitions.has(key)) {
-              footnoteDefinitions.set(key, footnoteDefinitions.size + 1);
-            }
-          }
-        }
-        // Standalone wiki-embed (`![[image.png|240]]`) or Markdown image (`![alt](url)`) paragraph outside blockquotes.
-        const parent = node.node.parent;
-        if (parent && parent.name === 'Document') {
-          const first = node.node.firstChild;
-          if (first && first.name === 'WikiEmbed' && !first.nextSibling) {
-            const embedFrom = first.from + treeOffset;
-            const embedTo = first.to + treeOffset;
-            const paraText = doc.sliceString(from, to).trim();
-            const embedText = doc.sliceString(embedFrom, embedTo);
-            if (paraText === embedText) {
-              candidateImageEmbeds.push({
-                kind: 'imageEmbed',
-                from,
-                to,
-                syntax: 'wiki',
-                rawInner: doc.sliceString(embedFrom + 3, embedTo - 2),
-              });
-            }
-          } else if (first && first.name === 'Image' && !first.nextSibling) {
-            const imgFrom = first.from + treeOffset;
-            const imgTo = first.to + treeOffset;
-            const paraText = doc.sliceString(from, to).trim();
-            const imgText = doc.sliceString(imgFrom, imgTo);
-            if (paraText === imgText) {
-              const urlNode = first.getChild('URL');
-              const url = urlNode ? doc.sliceString(urlNode.from + treeOffset, urlNode.to + treeOffset) : '';
-              const marks = first.getChildren('LinkMark');
-              const closeBracket = marks[1];
-              const alt = closeBracket
-                ? doc.sliceString(imgFrom + 2, closeBracket.from + treeOffset)
-                : '';
-              candidateImageEmbeds.push({
-                kind: 'imageEmbed',
-                from,
-                to,
-                syntax: 'markdown',
-                rawInner: imgText,
-                alt,
-                url,
-              });
-            }
-          }
-        }
-      }
-    },
-  });
-
-  // Merge code + HTML comment spans, then find Obsidian `%% ... %%` comments outside them.
-  const preObsidianSkip = mergeSpans([...excludedRaw, ...codeAndHtmlCommentSpans]);
-  const obsidianComments = findObsidianComments(doc, bodyStart, preObsidianSkip);
-  const excludedRanges = mergeSpans([...preObsidianSkip, ...obsidianComments]);
-
-  // Comment-only spans (HTML + Obsidian) prevent blocks inside comments from being claimed.
-  const commentOnlySpans = mergeSpans([
-    ...codeAndHtmlCommentSpans.filter((s) => {
-      // Only HTML comments (code blocks are owned directly below).
-      return !candidateMermaids.some((m) => m.from === s.from && m.to === s.to)
-        && !candidateCodeBlocks.some((c) => c.from === s.from && c.to === s.to);
-    }),
-    ...obsidianComments,
-  ]);
-
-  // Claim owned blocks in strict disjoint priority order:
-  // 1. frontmatter (already in `owned`)
-  // 2. callouts (owning descendants)
-  // 3. mermaid (before generic fenced code)
-  // 4. generic code blocks
-  // 5. GFM tables (single findGfmTables pass)
-  // 6. horizontal rules
-  // 7. standalone image embeds
-  const claimedSpans: Span[] = owned.map((b) => ({ from: b.from, to: b.to }));
-
-  const tryClaim = (block: OwnedBlock): boolean => {
-    if (block.from >= block.to) return false;
-    if (overlapsAnySpan(block.from, block.to, commentOnlySpans)) return false;
-    if (overlapsAnySpan(block.from, block.to, claimedSpans)) return false;
-    owned.push(block);
-    // Keep claimedSpans sorted for binary search.
-    let idx = claimedSpans.length;
-    while (idx > 0 && claimedSpans[idx - 1]!.from > block.from) idx -= 1;
-    claimedSpans.splice(idx, 0, { from: block.from, to: block.to });
-    return true;
-  };
-
-  for (const c of candidateCallouts) tryClaim(c);
-  for (const m of candidateMermaids) tryClaim(m);
-  for (const c of candidateCodeBlocks) tryClaim(c);
-
-  // Single findGfmTables pass shared with `#98` tablePreviewField.
-  const rawTables = getCachedGfmTables(doc, allowFrontmatter);
-  const tables: GfmTable[] = [];
-  for (const table of rawTables) {
-    const block: TableBlock = { kind: 'table', from: table.from, to: table.to, table };
-    if (tryClaim(block)) {
-      tables.push(table);
+  for (const key of candidates.footnoteIds) {
+    if (!footnoteDefinitions.has(key)) {
+      footnoteDefinitions.set(key, footnoteDefinitions.size + 1);
     }
   }
 
-  for (const hr of candidateRules) tryClaim(hr);
-  for (const img of candidateImageEmbeds) tryClaim(img);
+  const codeSpans = mergeSpans(candidates.codeSpans);
+  const htmlCommentSpans = mergeSpans(candidates.htmlCommentSpans);
+  const preObsidianSkip = mergeSpans([...excludedRaw, ...codeSpans, ...htmlCommentSpans]);
+  const obsidianCommentSpans = findObsidianComments(doc, bodyStart, preObsidianSkip);
+  const excludedRanges = mergeSpans([...preObsidianSkip, ...obsidianCommentSpans]);
+  const commentOnlySpans = mergeSpans([...htmlCommentSpans, ...obsidianCommentSpans]);
 
-  owned.sort((a, b) => a.from - b.from || a.to - b.to);
+  // Single findGfmTables pass shared with `#98` tablePreviewField.
+  const rawTables = getCachedGfmTables(doc, allowFrontmatter);
+  const { blocks, tables } = claimCandidatesInPriorityOrder(initialOwned, candidates, rawTables, commentOnlySpans);
 
   return {
     documentMode: config.documentMode,
     frontmatter,
-    blocks: owned,
+    blocks,
     tables,
     excludedRanges,
     linkReferences,
@@ -915,6 +981,10 @@ export function buildPreviewIndex(state: EditorState, prevRebuilds = 0, prevIncr
     footnoteDefinitions,
     bodyTree,
     bodyTreeOffset: treeOffset,
+    indexedTreeTo: bodyTree ? doc.length : cmTree.length,
+    codeSpans,
+    htmlCommentSpans,
+    obsidianCommentSpans,
     rebuilds: prevRebuilds + 1,
     incrementalUpdates: prevIncremental,
     lastDirtyWindow: null,
@@ -1162,134 +1232,80 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
   }
 
   // Re-classify ONLY `[winFrom, winTo]`.
-  const winExcluded: Span[] = [];
-  const winCallouts: CalloutBlock[] = [];
-  const winMermaids: MermaidBlock[] = [];
-  const winCodeBlocks: CodeBlockInfo[] = [];
-  const winRules: HorizontalRuleBlock[] = [];
-  const winEmbeds: ImageEmbedBlock[] = [];
-  const winCommentOnly: Span[] = [];
-
-  activeWinTree.iterate({
-    from: winIterFrom,
-    to: winIterTo,
-    enter(node) {
-      if (node.name === 'Document') return;
-      const from = node.from + winTreeOffset;
-      const to = node.to + winTreeOffset;
-      if (from < winFrom || to > winTo) {
-        if (node.name === 'Blockquote' || node.name === 'FencedCode' || node.name === 'CodeBlock' || node.name === 'CommentBlock') {
-          return false;
-        }
-        return;
-      }
-      const { name } = node;
-      if (name === 'CommentBlock' || name === 'Comment') {
-        winExcluded.push({ from, to });
-        winCommentOnly.push({ from, to });
-        return false;
-      }
-      if (name === 'Blockquote') {
-        const callout = detectCallout(doc, node.node, winTreeOffset);
-        if (callout) {
-          winCallouts.push(callout);
-          return false;
-        }
-        return;
-      }
-      if (name === 'FencedCode') {
-        winExcluded.push({ from, to });
-        const info = node.node.getChild('CodeInfo');
-        const lang = info ? doc.sliceString(info.from + winTreeOffset, info.to + winTreeOffset).trim() : '';
-        const textNode = node.node.getChild('CodeText');
-        const codeFrom = textNode ? textNode.from + winTreeOffset : from;
-        const codeTo = textNode ? textNode.to + winTreeOffset : from;
-        if (lang && isMermaidLanguage(lang)) {
-          winMermaids.push({
-            kind: 'mermaid',
-            from,
-            to,
-            codeFrom,
-            codeTo,
-            source: textNode ? doc.sliceString(codeFrom, codeTo) : '',
-          });
-        } else {
-          winCodeBlocks.push({ kind: 'codeBlock', from, to, fenced: true, language: lang, codeFrom, codeTo });
-        }
-        return false;
-      }
-      if (name === 'CodeBlock') {
-        winExcluded.push({ from, to });
-        winCodeBlocks.push({ kind: 'codeBlock', from, to, fenced: false, language: '', codeFrom: from, codeTo: to });
-        return false;
-      }
-      if (name === 'HorizontalRule') {
-        winRules.push({ kind: 'horizontalRule', from, to });
-        return false;
-      }
-      if (name === 'Paragraph' && node.node.parent?.name === 'Document') {
-        const first = node.node.firstChild;
-        if (first && first.name === 'WikiEmbed' && !first.nextSibling) {
-          const paraText = doc.sliceString(from, to).trim();
-          const embedFrom = first.from + winTreeOffset;
-          const embedTo = first.to + winTreeOffset;
-          const embedText = doc.sliceString(embedFrom, embedTo);
-          if (paraText === embedText) {
-            winEmbeds.push({ kind: 'imageEmbed', from, to, syntax: 'wiki', rawInner: doc.sliceString(embedFrom + 3, embedTo - 2) });
-          }
-        } else if (first && first.name === 'Image' && !first.nextSibling) {
-          const paraText = doc.sliceString(from, to).trim();
-          const imgFrom = first.from + winTreeOffset;
-          const imgTo = first.to + winTreeOffset;
-          const imgText = doc.sliceString(imgFrom, imgTo);
-          if (paraText === imgText) {
-            const urlNode = first.getChild('URL');
-            const url = urlNode ? doc.sliceString(urlNode.from + winTreeOffset, urlNode.to + winTreeOffset) : '';
-            const closeBracket = first.getChildren('LinkMark')[1];
-            const alt = closeBracket ? doc.sliceString(imgFrom + 2, closeBracket.from + winTreeOffset) : '';
-            winEmbeds.push({ kind: 'imageEmbed', from, to, syntax: 'markdown', rawInner: imgText, alt, url });
-          }
-        }
-      }
-    },
+  const winCandidates = collectTreeRange(doc, activeWinTree, winTreeOffset, winIterFrom, winIterTo, {
+    bodyStart,
+    clipWindow: { from: winFrom, to: winTo },
+    collectRefsAndFootnotes: false,
   });
 
-  const winOwned: OwnedBlock[] = [];
-  const winClaimed: Span[] = [];
-  const claimWin = (block: OwnedBlock): boolean => {
-    if (block.from >= block.to) return false;
-    if (overlapsAnySpan(block.from, block.to, winCommentOnly)) return false;
-    if (overlapsAnySpan(block.from, block.to, winClaimed)) return false;
-    winOwned.push(block);
-    let idx = winClaimed.length;
-    while (idx > 0 && winClaimed[idx - 1]!.from > block.from) idx -= 1;
-    winClaimed.splice(idx, 0, { from: block.from, to: block.to });
-    return true;
+  const mapSpanList = (prevSpans: readonly Span[], replacement: readonly Span[], keepFrontmatter = false): Span[] => {
+    const out: Span[] = [];
+    for (let i = 0; i < prevSpans.length; i += 1) {
+      const sp = prevSpans[i]!;
+      let mFrom: number;
+      let mTo: number;
+      if (sp.to < dirtyFromA) {
+        mFrom = sp.from;
+        mTo = sp.to;
+      } else if (singleContiguous && sp.from > dirtyToA) {
+        mFrom = sp.from + charDelta;
+        mTo = sp.to + charDelta;
+      } else {
+        mFrom = tr.changes.mapPos(sp.from, 1);
+        mTo = tr.changes.mapPos(sp.to, -1);
+      }
+      if (keepFrontmatter && prev.frontmatter && sp.to <= prev.frontmatter.to) {
+        out.push({ from: mFrom, to: mTo });
+        continue;
+      }
+      if (mTo >= winFrom && mFrom <= winTo) continue;
+      out.push({ from: mFrom, to: mTo });
+    }
+    for (const sp of replacement) out.push(sp);
+    return replacement.length > 0 ? mergeSpans(out) : out;
   };
 
-  for (const c of winCallouts) claimWin(c);
-  for (const m of winMermaids) claimWin(m);
-  for (const c of winCodeBlocks) claimWin(c);
+  // Preserve mapped Obsidian comments outside `[winFrom, winTo]` (non-structural edits never touch `%%`).
+  const nextObsidianCommentSpans: Span[] = [];
+  const winObsidianComments: Span[] = [];
+  for (let i = 0; i < prev.obsidianCommentSpans.length; i += 1) {
+    const sp = prev.obsidianCommentSpans[i]!;
+    let mFrom: number;
+    let mTo: number;
+    if (sp.to < dirtyFromA) {
+      mFrom = sp.from;
+      mTo = sp.to;
+    } else if (singleContiguous && sp.from > dirtyToA) {
+      mFrom = sp.from + charDelta;
+      mTo = sp.to + charDelta;
+    } else {
+      mFrom = tr.changes.mapPos(sp.from, 1);
+      mTo = tr.changes.mapPos(sp.to, -1);
+    }
+    const mapped = { from: mFrom, to: mTo };
+    nextObsidianCommentSpans.push(mapped);
+    if (mTo >= winFrom && mFrom <= winTo) winObsidianComments.push(mapped);
+  }
 
+  const winCommentOnly = mergeSpans([...winCandidates.htmlCommentSpans, ...winObsidianComments]);
   const winLineOffset = doc.lineAt(winFrom).number - 1;
   const winText = doc.sliceString(winFrom, winTo);
-  const winTablesRaw = winText.includes('|') ? findGfmTables(winText, { allowFrontmatter: false }) : [];
-  const winTables: GfmTable[] = [];
-  for (const t of winTablesRaw) {
-    const shifted: GfmTable = {
-      ...t,
-      from: t.from + winFrom,
-      to: t.to + winFrom,
-      startLine: t.startLine + winLineOffset,
-      endLine: t.endLine + winLineOffset,
-    };
-    if (claimWin({ kind: 'table', from: shifted.from, to: shifted.to, table: shifted })) {
-      winTables.push(shifted);
-    }
-  }
-  for (const hr of winRules) claimWin(hr);
-  for (const img of winEmbeds) claimWin(img);
-  winOwned.sort((a, b) => a.from - b.from || a.to - b.to);
+  const winTablesRaw = winText.includes('|')
+    ? findGfmTables(winText, { allowFrontmatter: false }).map((t) => ({
+        ...t,
+        from: t.from + winFrom,
+        to: t.to + winFrom,
+        startLine: t.startLine + winLineOffset,
+        endLine: t.endLine + winLineOffset,
+      }))
+    : [];
+
+  const { blocks: winOwned, tables: winTables } = claimCandidatesInPriorityOrder(
+    [],
+    winCandidates,
+    winTablesRaw,
+    winCommentOnly,
+  );
 
   // Splice untouched prefix (zero alloc!) + window + shifted suffix (no `doc.lineAt`!).
   const nextBlocks: OwnedBlock[] = [];
@@ -1326,35 +1342,306 @@ function tryIncrementalUpdate(prev: PreviewIndex, tr: Transaction): PreviewIndex
     for (const t of winTables) nextTables.push(t);
   }
 
-  const nextExcluded: Span[] = [];
-  for (let i = 0; i < prev.excludedRanges.length; i += 1) {
-    const ex = prev.excludedRanges[i]!;
-    let mFrom: number;
-    let mTo: number;
-    if (ex.to < dirtyFromA) {
-      mFrom = ex.from;
-      mTo = ex.to;
-    } else if (singleContiguous && ex.from > dirtyToA) {
-      mFrom = ex.from + charDelta;
-      mTo = ex.to + charDelta;
-    } else {
-      mFrom = tr.changes.mapPos(ex.from, 1);
-      mTo = tr.changes.mapPos(ex.to, -1);
-    }
-    if (prev.frontmatter && ex.to <= prev.frontmatter.to) {
-      nextExcluded.push({ from: mFrom, to: mTo });
-      continue;
-    }
-    if (mTo >= winFrom && mFrom <= winTo) continue;
-    nextExcluded.push({ from: mFrom, to: mTo });
-  }
-  for (const ex of winExcluded) nextExcluded.push(ex);
+  const nextCodeSpans = mapSpanList(prev.codeSpans, winCandidates.codeSpans);
+  const nextHtmlCommentSpans = mapSpanList(prev.htmlCommentSpans, winCandidates.htmlCommentSpans);
+  const winExcluded = [...winCandidates.codeSpans, ...winCandidates.htmlCommentSpans, ...winObsidianComments];
+  const nextExcluded = mapSpanList(prev.excludedRanges, winExcluded, true);
+  const mappedIndexedTo = Math.min(doc.length, tr.changes.mapPos(prev.indexedTreeTo, 1));
 
   return {
     ...prev,
     blocks: nextBlocks,
     tables: nextTables,
-    excludedRanges: winExcluded.length > 0 ? mergeSpans(nextExcluded) : nextExcluded,
+    excludedRanges: nextExcluded,
+    indexedTreeTo: mappedIndexedTo,
+    codeSpans: nextCodeSpans,
+    htmlCommentSpans: nextHtmlCommentSpans,
+    obsidianCommentSpans: nextObsidianCommentSpans,
+    incrementalUpdates: prev.incrementalUpdates + 1,
+    lastDirtyWindow: { from: winFrom, to: winTo },
+  };
+}
+
+function sameSpanList(a: readonly Span[], b: readonly Span[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]!.from !== b[i]!.from || a[i]!.to !== b[i]!.to) return false;
+  }
+  return true;
+}
+
+function spliceSpansInWindow(prevSpans: readonly Span[], winFrom: number, winTo: number, replacement: readonly Span[]): Span[] {
+  const { start, end } = findOverlappingSpanRange(prevSpans, winFrom, winTo);
+  if (start === end && replacement.length === 0) return prevSpans as Span[];
+  const mergedReplacement = replacement.length > 1 ? mergeSpans(replacement) : replacement;
+  return [
+    ...prevSpans.slice(0, start),
+    ...mergedReplacement,
+    ...prevSpans.slice(end),
+  ];
+}
+
+/**
+ * Incrementally index newly parsed Lezer syntaxTree suffix on `docChanged === false` async tree-growth
+ * transactions (e.g. background idle parse ~50ms post-edit or scrolling past the lazily parsed prefix).
+ * Emits a strictly bounded `lastDirtyWindow` so downstream richBlocks/mermaid/liveTables fields patch
+ * only the newly parsed suffix without full-document rebuilds or widget remounts.
+ */
+function tryIncrementalTreeGrowth(prev: PreviewIndex, tr: Transaction): PreviewIndex | null {
+  if (prev.bodyTree) {
+    // Full body tree already covers the document; CM syntaxTree growth does not affect the index.
+    return prev;
+  }
+
+  const state = tr.state;
+  const doc = state.doc;
+  const prevTree = syntaxTree(tr.startState);
+  const nextTree = syntaxTree(state);
+  const nextTo = nextTree.length;
+  const bodyStart = prev.frontmatter ? prev.frontmatter.bodyStart : 0;
+
+  // Post-edit async parse catch-up within already-indexed document prefix: nothing new to classify.
+  if (nextTo <= prev.indexedTreeTo) {
+    if (nextTo > prevTree.length) {
+      if (
+        prev.frontmatter &&
+        (prev.frontmatter.status === 'valid' || prev.frontmatter.status === 'invalid') &&
+        bodyStart < doc.length &&
+        prevTree.length <= bodyStart &&
+        hasDerailedFrontmatterTree(nextTree, bodyStart)
+      ) {
+        return null;
+      }
+      return prev;
+    }
+    return null;
+  }
+
+  // If frontmatter hadn't been covered by CM's tree yet and now derails it, fall back to full build (bodyTree).
+  if (
+    prev.frontmatter &&
+    (prev.frontmatter.status === 'valid' || prev.frontmatter.status === 'invalid') &&
+    bodyStart < doc.length &&
+    prev.indexedTreeTo <= bodyStart &&
+    hasDerailedFrontmatterTree(nextTree, bodyStart)
+  ) {
+    return null;
+  }
+
+  const allowFrontmatter = prev.documentMode === 'note';
+  const rawTables = getCachedGfmTables(doc, allowFrontmatter);
+
+  // Start from the previous indexed frontier and back up to a blank-line container boundary so any
+  // construct crossing `prev.indexedTreeTo` (callout, fence, comment, list, embed, table) is re-classified cleanly.
+  const frontier = Math.max(bodyStart, Math.min(doc.length, prev.indexedTreeTo));
+  let startLine = Math.max(1, doc.lineAt(frontier).number - 1);
+  while (startLine > 1 && doc.line(startLine).from > bodyStart && doc.line(startLine).text.trim().length > 0) {
+    startLine -= 1;
+  }
+  let winFrom = Math.max(bodyStart, doc.line(startLine).from);
+  let winTo = Math.min(doc.length, nextTo);
+
+  // Expand `[winFrom, winTo]` until no Lezer block node in `nextTree`, no existing owned block,
+  // no cached GFM table, and no existing code/HTML-comment span straddles its boundaries.
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+
+    const straddlingChild = nextTree.topNode.childBefore(Math.min(nextTree.length, winFrom + 1));
+    if (straddlingChild && straddlingChild.to >= winFrom && straddlingChild.from < winFrom) {
+      const candidateFrom = Math.max(bodyStart, doc.lineAt(straddlingChild.from).from);
+      if (candidateFrom < winFrom) {
+        winFrom = candidateFrom;
+        expanded = true;
+      }
+    }
+    if (winFrom < nextTree.length) {
+      nextTree.iterate({
+        from: winFrom,
+        to: Math.min(nextTree.length, winFrom + 1),
+        enter(node) {
+          if (node.name === 'Document') return;
+          if (node.from < winFrom && node.to >= winFrom) {
+            const candidateFrom = Math.max(bodyStart, doc.lineAt(node.from).from);
+            if (candidateFrom < winFrom) {
+              winFrom = candidateFrom;
+              expanded = true;
+            }
+          }
+          return false;
+        },
+      });
+    }
+
+    const bRange = findOverlappingBlockRange(prev.blocks, winFrom, winTo);
+    for (let i = bRange.start; i < bRange.end; i += 1) {
+      const b = prev.blocks[i]!;
+      if (b.kind === 'frontmatter') continue;
+      if (b.from < winFrom) {
+        winFrom = Math.max(bodyStart, doc.lineAt(b.from).from);
+        expanded = true;
+      }
+      if (b.to > winTo) {
+        winTo = Math.min(doc.length, b.to);
+        expanded = true;
+      }
+    }
+
+    const tRange = findOverlappingTableRange(rawTables, winFrom, winTo);
+    for (let i = tRange.start; i < tRange.end; i += 1) {
+      const t = rawTables[i]!;
+      if (t.from < bodyStart) continue;
+      if (t.from < winFrom) {
+        winFrom = Math.max(bodyStart, doc.lineAt(t.from).from);
+        expanded = true;
+      }
+      if (t.to > winTo) {
+        winTo = Math.min(doc.length, t.to);
+        expanded = true;
+      }
+    }
+
+    for (const spans of [prev.codeSpans, prev.htmlCommentSpans, prev.excludedRanges]) {
+      const sRange = findOverlappingSpanRange(spans, winFrom, winTo);
+      for (let i = sRange.start; i < sRange.end; i += 1) {
+        const s = spans[i]!;
+        if (prev.frontmatter && s.to <= prev.frontmatter.to) continue;
+        if (s.from < winFrom) {
+          winFrom = Math.max(bodyStart, doc.lineAt(s.from).from);
+          expanded = true;
+        }
+        if (s.to > winTo && s.to < doc.length) {
+          winTo = Math.min(doc.length, s.to);
+          expanded = true;
+        }
+      }
+    }
+  }
+
+  // Classify ONLY `[winFrom, Math.min(nextTo, winTo)]` from the extended syntaxTree.
+  const winCandidates = collectTreeRange(doc, nextTree, 0, winFrom, Math.min(nextTo, winTo), {
+    bodyStart,
+    clipWindow: { from: winFrom, to: winTo },
+    collectRefsAndFootnotes: true,
+  });
+
+  const nextCodeSpans = spliceSpansInWindow(prev.codeSpans, winFrom, winTo, winCandidates.codeSpans);
+  const nextHtmlCommentSpans = spliceSpansInWindow(prev.htmlCommentSpans, winFrom, winTo, winCandidates.htmlCommentSpans);
+
+  // Reconcile Obsidian `%% ... %%` comments in O(1) when none overlap `[winFrom, doc.length]`.
+  // If any existing Obsidian comment overlaps `[winFrom, doc.length]`, re-scan from its start so
+  // `%%` inside newly discovered fenced code / HTML comments is unmasked accurately.
+  let nextObsidianCommentSpans = prev.obsidianCommentSpans;
+  const lastObs = prev.obsidianCommentSpans[prev.obsidianCommentSpans.length - 1];
+  if (lastObs && lastObs.to >= winFrom) {
+    const obsRange = findOverlappingSpanRange(prev.obsidianCommentSpans, winFrom, doc.length);
+    const firstOverlap = prev.obsidianCommentSpans[obsRange.start]!;
+    const obsStart = Math.max(bodyStart, Math.min(winFrom, firstOverlap.from));
+    const fmSpans: Span[] = prev.frontmatter ? [{ from: 0, to: prev.frontmatter.to }] : [];
+    const nextPreSkip = mergeSpans([...fmSpans, ...nextCodeSpans, ...nextHtmlCommentSpans]);
+    const recomputedSuffix = findObsidianComments(doc, obsStart, nextPreSkip);
+    const prevSuffix = prev.obsidianCommentSpans.slice(obsRange.start);
+    if (!sameSpanList(prevSuffix, recomputedSuffix)) {
+      // Check whether Obsidian comment coverage changed outside `[winFrom, winTo]` (e.g. an unclosed `%%`
+      // inside a newly parsed code fence previously masked blocks past `winTo`). If so, fall back to full build.
+      const prevOutside = prevSuffix.filter((s) => s.from < winFrom || s.to > winTo);
+      const nextOutside = recomputedSuffix.filter((s) => s.from < winFrom || s.to > winTo);
+      if (!sameSpanList(prevOutside, nextOutside)) {
+        return null;
+      }
+      nextObsidianCommentSpans = [...prev.obsidianCommentSpans.slice(0, obsRange.start), ...recomputedSuffix];
+    }
+  }
+
+  const winObsRange = findOverlappingSpanRange(nextObsidianCommentSpans, winFrom, winTo);
+  const winObsidianComments = nextObsidianCommentSpans.slice(winObsRange.start, winObsRange.end);
+  const winCommentOnly = mergeSpans([...winCandidates.htmlCommentSpans, ...winObsidianComments]);
+
+  const winTableRange = findOverlappingTableRange(rawTables, winFrom, winTo);
+  const winRawTables: GfmTable[] = [];
+  for (let i = winTableRange.start; i < winTableRange.end; i += 1) {
+    const t = rawTables[i]!;
+    if (t.from >= winFrom && t.to <= winTo) winRawTables.push(t);
+  }
+
+  const { blocks: winOwned, tables: winTables } = claimCandidatesInPriorityOrder(
+    [],
+    winCandidates,
+    winRawTables,
+    winCommentOnly,
+  );
+
+  // Splice blocks & tables in O(log N + K_window) without touching untouched prefix/suffix entries.
+  const bSplice = findOverlappingBlockRange(prev.blocks, winFrom, winTo);
+  const spliceStart = prev.frontmatter && bSplice.start === 0 && prev.blocks[0]?.kind === 'frontmatter' ? 1 : bSplice.start;
+  const nextBlocks = [
+    ...prev.blocks.slice(0, spliceStart),
+    ...winOwned,
+    ...prev.blocks.slice(bSplice.end),
+  ];
+
+  const tSplice = findOverlappingTableRange(prev.tables, winFrom, winTo);
+  const nextTables = [
+    ...prev.tables.slice(0, tSplice.start),
+    ...winTables,
+    ...prev.tables.slice(tSplice.end),
+  ];
+
+  const winExcluded = mergeSpans([
+    ...winCandidates.codeSpans,
+    ...winCandidates.htmlCommentSpans,
+    ...winObsidianComments,
+  ]);
+  const exSplice = findOverlappingSpanRange(prev.excludedRanges, winFrom, winTo);
+  const exStart =
+    prev.frontmatter &&
+    exSplice.start === 0 &&
+    prev.excludedRanges[0] !== undefined &&
+    prev.excludedRanges[0].to <= prev.frontmatter.to
+      ? 1
+      : exSplice.start;
+  const nextExcludedRanges = mergeSpans([
+    ...prev.excludedRanges.slice(0, exStart),
+    ...winExcluded,
+    ...prev.excludedRanges.slice(exSplice.end),
+  ]);
+
+  // Copy-on-write link references and footnote definitions discovered in the newly parsed suffix.
+  let nextLinkReferences = prev.linkReferences;
+  let nextLinkReferenceUrls = prev.linkReferenceUrls;
+  for (const ref of winCandidates.linkReferences) {
+    if (!nextLinkReferences.has(ref.norm)) {
+      if (nextLinkReferences === prev.linkReferences) nextLinkReferences = new Set(prev.linkReferences);
+      (nextLinkReferences as Set<string>).add(ref.norm);
+    }
+    if (ref.url !== undefined && nextLinkReferenceUrls.get(ref.norm) !== ref.url) {
+      if (nextLinkReferenceUrls === prev.linkReferenceUrls) nextLinkReferenceUrls = new Map(prev.linkReferenceUrls);
+      (nextLinkReferenceUrls as Map<string, string>).set(ref.norm, ref.url);
+    }
+  }
+
+  let nextFootnoteDefinitions = prev.footnoteDefinitions;
+  for (const key of winCandidates.footnoteIds) {
+    if (!nextFootnoteDefinitions.has(key)) {
+      if (nextFootnoteDefinitions === prev.footnoteDefinitions) {
+        nextFootnoteDefinitions = new Map(prev.footnoteDefinitions);
+      }
+      (nextFootnoteDefinitions as Map<string, number>).set(key, nextFootnoteDefinitions.size + 1);
+    }
+  }
+
+  return {
+    ...prev,
+    blocks: nextBlocks,
+    tables: nextTables,
+    excludedRanges: nextExcludedRanges,
+    linkReferences: nextLinkReferences,
+    linkReferenceUrls: nextLinkReferenceUrls,
+    footnoteDefinitions: nextFootnoteDefinitions,
+    indexedTreeTo: nextTo,
+    codeSpans: nextCodeSpans,
+    htmlCommentSpans: nextHtmlCommentSpans,
+    obsidianCommentSpans: nextObsidianCommentSpans,
     incrementalUpdates: prev.incrementalUpdates + 1,
     lastDirtyWindow: { from: winFrom, to: winTo },
   };
@@ -1394,7 +1681,12 @@ export const previewIndexField = StateField.define<PreviewIndex>({
       if (incremental) return incremental;
       return buildPreviewIndex(tr.state, value.rebuilds, value.incrementalUpdates);
     }
-    if (modeChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
+    if (modeChanged) {
+      return buildPreviewIndex(tr.state, value.rebuilds, value.incrementalUpdates);
+    }
+    if (syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
+      const grown = tryIncrementalTreeGrowth(value, tr);
+      if (grown) return grown;
       return buildPreviewIndex(tr.state, value.rebuilds, value.incrementalUpdates);
     }
     return value;
