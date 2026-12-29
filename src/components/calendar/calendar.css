@@ -1631,8 +1631,25 @@ section.timer-card[data-density="compact"] { padding: 8px 10px; gap: 3px; }
 
 /* Task and event editors (real-time autosave; Delete left, Close right). */
 .cal-editor {
+  grid-template-rows: auto minmax(0, 1fr);
   max-height: calc(100dvh - 40px);
   overflow: hidden auto;
+}
+
+.cal-editor-fields {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  /* Leave room for keyboard focus rings at the edges of the scroll area. */
+  padding: 4px;
+  margin: -4px;
+}
+
+@media (max-height: 700px) {
+  .new-task.glass.cal-editor { padding-block: 14px; gap: 10px; max-height: calc(100dvh - 24px); }
+  .cal-editor-fields fieldset { gap: 8px; }
+  .cal-editor .cal-editor-title-row h2 { font-size: 22px; }
 }
 
 .cal-editor::after { inset: 0; }
