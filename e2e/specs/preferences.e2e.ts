@@ -6,15 +6,6 @@ import { vaultCopy } from '../paths';
 import { clickAs, clickInPage, prepareWindow, pressCommand, reloadWindow, screenshot, scrollIntoView, selectOption, setRightSidebar, showMonth } from '../support';
 
 const root = join(dirname(vaultCopy()), 'preferences-vault');
-async function select(css: string, value: string) {
-  await browser.execute((selector, next) => {
-    const control = document.querySelector<HTMLSelectElement>(selector);
-    if (!control) throw new Error(`Missing ${selector}`);
-    control.value = next;
-    control.dispatchEvent(new Event('change', { bubbles: true }));
-  }, css, value);
-  await expect($(css)).toHaveValue(value);
-}
 async function section(name: string) {
   const target = $(`[data-testid="settings-nav-${name}"]`);
   if (!await target.isDisplayed()) await $('[aria-label="Browse settings sections"]').click();
@@ -129,9 +120,9 @@ describe('focused preferences and file creation', () => {
     await $('[data-testid="settings-birth-date"]').setValue('1995-01-02');
     await screenshot('162-settings-home');
     await section('library');
-    await select('[data-testid="settings-source-book"]', 'wikipedia-book');
-    await select('[data-testid="settings-source-podcast"]', 'wikipedia-podcast');
-    await select('[data-testid="settings-source-album"]', 'wikipedia-album');
+    await selectOption('[data-testid="settings-source-book"]', 'wikipedia-book');
+    await selectOption('[data-testid="settings-source-podcast"]', 'wikipedia-podcast');
+    await selectOption('[data-testid="settings-source-album"]', 'wikipedia-album');
     await save();
     await browser.execute(() => document.querySelector('.main')?.scrollTo(0, 0));
     await screenshot('162-settings-library');
@@ -147,7 +138,7 @@ describe('focused preferences and file creation', () => {
     await $('[data-testid="open-settings"]').click(); await section('home');
     await expect($('[data-testid="settings-birth-date"]')).toHaveValue('1995-01-02');
     await section('library');
-    await expect($('[data-testid="settings-source-book"]')).toHaveValue('wikipedia-book');
+    await expect($('[data-testid="settings-source-book"]')).toHaveAttribute('data-value', 'wikipedia-book');
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
     await browser.setWindowSize(880, 760);
     await screenshot('164-settings-narrow');
@@ -217,8 +208,12 @@ describe('focused preferences and file creation', () => {
     await section('quests');
     await $('.reward-category-list').$('button=piano').click();
     await $('[aria-label="XP per minute"]').setValue('7');
-    const musicId = await $('[aria-label="Reward sphere 1"]').$('option=Music').getValue();
-    await select('[aria-label="Reward sphere 1"]', musicId);
+    const rewardSphere = '[aria-label="Reward sphere 1"]';
+    await $(rewardSphere).click();
+    const music = $('[role="listbox"]').$('span=Music');
+    await music.waitForDisplayed();
+    await music.click();
+    await expect($(rewardSphere)).toHaveText('Music');
     await save();
     await $('[data-testid="sidebar-vault"]').click();
     await expect($('[data-testid="spheres"] [data-sphere="Music"] .sphere-xp')).toHaveText('0 XP');
@@ -228,7 +223,7 @@ describe('focused preferences and file creation', () => {
     await $('[data-testid="open-settings"]').click(); await section('quests');
     await $('.reward-category-list').$('button=piano').click();
     await expect($('[aria-label="XP per minute"]')).toHaveValue('7');
-    await expect($('[aria-label="Reward sphere 1"] option:checked')).toHaveText('Music');
+    await expect($(rewardSphere)).toHaveText('Music');
     await scrollIntoView('.reward-workbench');
     await screenshot('174-settings-quest-rewards');
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
@@ -246,7 +241,7 @@ describe('focused preferences and file creation', () => {
       await section('plugins');
       await expect($('[data-testid="settings-nav-plugins"]')).toHaveAttribute('aria-current', 'page');
       await expect($('[aria-label="Browse settings sections"]')).toHaveAttribute('aria-expanded', 'false');
-      await expect($('[aria-label="Graph sidebar shortcut"]')).toHaveValue('left');
+      await expect($('[aria-label="Graph sidebar shortcut"]')).toHaveAttribute('data-value', 'left');
       await scrollIntoView('[aria-label="Graph sidebar shortcut"]');
       await screenshot('176-settings-shortcut-placement');
       await section('home');
@@ -274,9 +269,9 @@ describe('focused preferences and file creation', () => {
     await expect($('[data-testid="tree-folder"][data-path="Fresh ideas"]')).toBeDisplayed();
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
     await $('[data-testid="open-settings"]').click(); await section('files');
-    await select('[aria-label="Location for new notes"]', 'folder');
+    await selectOption('[aria-label="Location for new notes"]', 'folder');
     await $('label=Notes folder').$('input').setValue('Fresh ideas');
-    await select('[aria-label="New link paths"]', 'relative');
+    await selectOption('[aria-label="New link paths"]', 'relative');
     await $('[aria-label="Use wikilinks"]').click();
     await save();
     await screenshot('167-settings-files');
@@ -284,7 +279,7 @@ describe('focused preferences and file creation', () => {
     await reloadWindow();
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
     await $('[data-testid="open-settings"]').click(); await section('files');
-    await expect($('[aria-label="New link paths"]')).toHaveValue('relative');
+    await expect($('[aria-label="New link paths"]')).toHaveAttribute('data-value', 'relative');
     await expect($('[aria-label="Use wikilinks"]')).not.toBeSelected();
     await $('[data-testid="new-note-button"]').click();
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
@@ -415,7 +410,7 @@ describe('focused preferences and file creation', () => {
     await section('calendar');
     const source = '[aria-label="Import from Google · Work"]';
     await $(source).click();
-    await select('[aria-label="Other event titles in Google · Work"]', 'sport');
+    await selectOption('[aria-label="Other event titles in Google · Work"]', 'sport');
     await $('.import-exclusions:not(.calendar-only-categories) summary').click();
     await $('[aria-label="Exclude routine"]').click();
     await save();

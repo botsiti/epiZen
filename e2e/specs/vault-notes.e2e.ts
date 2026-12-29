@@ -485,9 +485,16 @@ describe('the demo vault (notes, workspace and graph)', () => {
     await screenshot('117-backlinks-renamed');
     await clickInPage('[data-testid="note"] [data-wikilink="Backlink rename check"]');
     await waitForNote('Rating/music/Backlink rename check.md');
-    await $('[aria-label="Rename Backlink rename check"]').click();
-    await $('[data-testid="note-action-name"]').setValue('Glasshouse Weather');
-    await $('[data-testid="note-action-confirm"]').click();
+    // Media titles edit in place. Enter renames the file through the same
+    // guarded operation as the context menu above.
+    await expect($('[data-testid="media-title"]')).toHaveText('Backlink rename check');
+    await $('[data-testid="media-title"]').click();
+    await $('[data-testid="media-title-input"]').setValue('Glasshouse Weather');
+    await browser.execute(() => {
+      const field = document.querySelector<HTMLTextAreaElement>('[data-testid="media-title-input"]');
+      if (!field) throw new Error('Missing inline media title');
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+    });
     await waitForNote(ALBUM);
     expect(diffSnapshots(before, snapshotVault(vaultCopy()))).toEqual([]);
   });

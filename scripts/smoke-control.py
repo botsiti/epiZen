@@ -75,7 +75,8 @@ Preserve [[links]] and unrelated bytes.
                  "plugins": dict.fromkeys(["periodic", "search", "library", "checkins", "habits", "timer", "statistics"], True)}
         note_to_restore = "Rating/music/Glasshouse Weather.md"
         settings = config / "settings.json"
-        settings.write_text(json.dumps({"vaults": {str(vault): prefs},
+        # Task completion is opt-in. Only this disposable fixture grants it.
+        settings.write_text(json.dumps({"controlAllowComplete": True, "vaults": {str(vault): prefs},
             "workspace": {"vault": str(vault), "active": 0, "tabs": [
                 {"view": {"kind": "note", "path": note_to_restore}, "pinned": False}]}}))
         with socket.socket() as sock:

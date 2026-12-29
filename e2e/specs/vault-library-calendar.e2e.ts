@@ -887,29 +887,17 @@ describe('the demo vault (library, calendar and tray)', () => {
     const kept = () => (JSON.parse(readFileSync(settings, 'utf8')) as { podcasts?: { artwork?: string } }).podcasts?.artwork;
     await $('[data-testid="open-settings"]').click();
     await $('[data-testid="settings-nav-library"]').click();
-    const artwork = () => $('[data-testid="settings-podcast-artwork"]');
-    // The WebDriver's native option click does nothing in a non-focused macOS window.
-    // Dispatch the select's normal events; the assertions below still verify the UI and persisted setting.
-    const selectArtwork = async (value: 'show' | 'episode') => {
-      await browser.execute((next) => {
-        const select = document.querySelector<HTMLSelectElement>('[data-testid="settings-podcast-artwork"]');
-        if (!select) throw new Error('The podcast artwork control is missing');
-        select.value = next;
-        select.dispatchEvent(new Event('input', { bubbles: true }));
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-      }, value);
-      await expect(artwork()).toHaveValue(value);
-    };
+    const artwork = '[data-testid="settings-podcast-artwork"]';
     await scrollIntoView('[data-testid="settings-podcasts"]');
-    await expect(artwork()).toHaveValue('show');
-    await selectArtwork('episode');
+    await expect($(artwork)).toHaveAttribute('data-value', 'show');
+    await selectOption(artwork, 'episode');
     await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved');
     await browser.waitUntil(() => kept() === 'episode', { timeoutMsg: 'the podcast preference was not saved' });
     await $('[data-testid="sidebar-vault"]').click();
     await $('[data-testid="open-settings"]').click();
     await $('[data-testid="settings-nav-library"]').click();
-    await expect(artwork()).toHaveValue('episode');
-    await selectArtwork('show');
+    await expect($(artwork)).toHaveAttribute('data-value', 'episode');
+    await selectOption(artwork, 'show');
     await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved');
     await browser.waitUntil(() => kept() === 'show', { timeoutMsg: 'show thumbnails were not saved as the preference' });
     await scrollIntoView('[data-testid="settings-podcasts"]');

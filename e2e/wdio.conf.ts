@@ -113,15 +113,21 @@ function copyDemoVault() {
       recentVaults: [fieldNotes, readingRoom],
       periodic: PERIODIC,
       legacyPeriodicVault: join(canonicalParent, 'demo-vault'),
+      // Each journey compares its copy with an exact starting inventory.
+      // Keep midnight creation separate from those checks and exercise the
+      // toggle explicitly in the setup journey.
       vaults: {
-        [join(canonicalParent, 'periodic-vault')]: { complete: true, periodic: PERIODIC },
-        [join(canonicalParent, 'library-calendar-vault')]: { complete: true, periodic: PERIODIC },
-        [join(canonicalParent, 'preferences-vault')]: { complete: true, periodic: PERIODIC },
-        [join(canonicalParent, 'bases-vault')]: { complete: true, periodic: PERIODIC },
-        [join(canonicalParent, 'base-files-vault')]: { complete: true, periodic: PERIODIC },
-        [join(canonicalParent, 'language-vault')]: { complete: true, periodic: rememberPeriodic(DEFAULT_PERIODIC, PERIODIC) },
-        [join(canonicalParent, 'filters-vault')]: { complete: true, periodic: PERIODIC },
-        [join(canonicalParent, 'big-vault')]: { complete: true, periodic: DEFAULT_PERIODIC },
+        [join(canonicalParent, 'demo-vault')]: { autoCreateDaily: false },
+        [join(canonicalParent, 'plugins-vault')]: { autoCreateDaily: false },
+        [join(canonicalParent, 'starter-vault')]: { autoCreateDaily: false },
+        [join(canonicalParent, 'periodic-vault')]: { complete: true, autoCreateDaily: false, periodic: PERIODIC },
+        [join(canonicalParent, 'library-calendar-vault')]: { complete: true, autoCreateDaily: false, periodic: PERIODIC },
+        [join(canonicalParent, 'preferences-vault')]: { complete: true, autoCreateDaily: false, periodic: PERIODIC },
+        [join(canonicalParent, 'bases-vault')]: { complete: true, autoCreateDaily: false, periodic: PERIODIC },
+        [join(canonicalParent, 'base-files-vault')]: { complete: true, autoCreateDaily: false, periodic: PERIODIC },
+        [join(canonicalParent, 'language-vault')]: { complete: true, autoCreateDaily: false, periodic: rememberPeriodic(DEFAULT_PERIODIC, PERIODIC) },
+        [join(canonicalParent, 'filters-vault')]: { complete: true, autoCreateDaily: false, periodic: PERIODIC },
+        [join(canonicalParent, 'big-vault')]: { complete: true, autoCreateDaily: false, periodic: DEFAULT_PERIODIC },
       },
     }),
   );

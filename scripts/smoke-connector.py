@@ -58,7 +58,9 @@ def main():
         shutil.copytree(ROOT / "demo-vault", vault)
         config.mkdir()
         before = digest(vault)
-        prefs = {"complete": True, "periodic": {"day": {"folder": "Calendar/2026/days 2026", "format": "DD.MM.YYYY", "template": ""}},
+        # This scenario checks that a pending proposal has no side effects.
+        # Keep the independent daily-note creator out of the comparison.
+        prefs = {"complete": True, "autoCreateDaily": False, "periodic": {"day": {"folder": "Calendar/2026/days 2026", "format": "DD.MM.YYYY", "template": ""}},
                  "plugins": dict.fromkeys(["periodic", "search", "library", "checkins", "habits", "timer", "statistics"], True)}
         note_to_restore = "Rating/music/Glasshouse Weather.md"
         settings = config / "settings.json"
@@ -136,9 +138,10 @@ def main():
         assert not js("return window.__TAURI__.window.getCurrentWindow().isVisible()")
         click('[data-testid=open-settings]')
         click('[data-testid=settings-nav-agents]')
-        wait(lambda: js("return !!document.querySelector('.agent-access-card select')"), "Access panel missing")
-        js("const el=document.querySelector('.agent-access-card select');el.value='review';el.dispatchEvent(new Event('change',{bubbles:true}));return true;")
-        click('.agent-access-card button')
+        click('.agent-access-card [role=combobox][aria-label=Access]')
+        click('[role=option][data-value=review]')
+        wait(lambda: js("return document.querySelector('.agent-access-card [aria-label=Access]')?.dataset.value === 'review'"), "Review access was not selected")
+        click('.agent-access-card button.quiet-button')
         wait(lambda: (config / "agent.sock").exists(), "No socket")
         state = text("context")
         assert state["access"] == "review" and state["vault"] == vault.name, state
@@ -158,7 +161,8 @@ def main():
                     date="yesterday", rating=70, comments="I really liked it.")
         planned = text("log_media", **args)
         assert planned["status"] == "pending", planned
-        assert digest(vault) == before
+        actual = digest(vault)
+        assert actual == before, [key for key in actual.keys() | before.keys() if actual.get(key) != before.get(key)]
         wait(lambda: js("return document.querySelector('.agent-status')?.textContent === 'Review action'"), "Approval unavailable")
         (EVIDENCE / "agent-access.png").write_bytes(base64.b64decode(web(session + "/screenshot")))
         click('.agent-access-review .primary-button')
@@ -191,14 +195,14 @@ def main():
         wait(lambda: text("query", operation="status", fields={"requestId":"guarded-file-1"}).get("status") == "failed", "Expected a stale source refusal")
         assert (vault / saved["path"]).read_text() == changed
         click('.agent-access-review .quiet-button')
-        click('.agent-access-card button')
+        click('.agent-access-card button.quiet-button')
         wait(lambda: not (config / "agent.sock").exists(), "Agent socket still present")
         assert "error" in text("context")
-        click('.agent-access-card button')
+        click('.agent-access-card button.quiet-button')
         wait(lambda: (config / "agent.sock").exists(), "No socket on reconnect")
         assert "error" in text("context")
         assert text("context", reconnect=True)["vault"] == vault.name
-        click('.agent-access-card button')
+        click('.agent-access-card button.quiet-button')
         wait(lambda: not (config / "agent.sock").exists(), "Did not disconnect")
         assert not js("return window.__TAURI__.window.getCurrentWindow().isVisible()")
         final = digest(vault)
