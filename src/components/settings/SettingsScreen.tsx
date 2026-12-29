@@ -162,6 +162,9 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
   const [state, setState] = useState<{ saved?: boolean; error?: string }>({});
   const initialRules = useMemo(() => rewardDocument && rewardDate ? editQuestPreferences(rewardDocument.value, rewardDocument.revision, rewardDate, observedTags) : undefined, [rewardDocument, rewardDate, observedTags]);
   const [rulesDraft, setRulesDraft] = useState<QuestPreferences>();
+  // useQuestRules returns the exact value it wrote. Only that acknowledgement
+  // can advance a draft edited while its previous save was in flight.
+  const submittedRules = useRef<RewardSettings | undefined>(undefined);
   const rules = rulesDraft ?? initialRules;
   const isBlankNewCategory = (item: QuestPreferences['categories'][number], base: QuestPreferences['base']) =>
     !item.tag.trim() && !item.aliases.length && !base.categories.some((category) => category.id === item.id);
@@ -190,7 +193,12 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
     if (rulesDraft && !keepBlankCategory) {
       try {
         if (rewardDate && rulesDraft.effectiveFrom < rewardDate) throw new Error(`The next available date for XP changes is ${rewardDate}. Retry to apply the rules from that day.`);
-        rewards = { revision: rulesDraft.revision, value: saveQuestPreferences(rulesDraft, observedTags) };
+        const confirmed = rewardDocument?.value && rewardDocument.value === submittedRules.current
+          && rewardDocument.revision > rulesDraft.revision
+          ? { ...rulesDraft, base: rewardDocument.value, revision: rewardDocument.revision }
+          : rulesDraft;
+        rewards = { revision: confirmed.revision, value: saveQuestPreferences(confirmed, observedTags) };
+        submittedRules.current = rewards.value;
       } catch (error) {
         if (rewardDate && rulesDraft.effectiveFrom < rewardDate) setRulesDraft({ ...rulesDraft, effectiveFrom: rewardDate });
         if (error instanceof CategoryNameError) { setSection('periodic'); setSelectedPeriod('day'); }
@@ -208,7 +216,8 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
       await onSave({ ...(captureDraft ? { capture: captureDraft } : {}), ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(categoryCalendarsDraft !== undefined ? { categoryCalendars: categoryCalendarsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage, synthesis: nextSynthesis } : { ...(language ? { language: nextLanguage } : {}), ...(synthesis ? { synthesis: nextSynthesis } : {}) }), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, autoCreateDaily: autoDailyDraft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft, ...(navDraft ? { navigator: navDraft } : {}) });
       if (rewards) deferredRewardsRef.current = false;
       if (revisionRef.current === startedRevision) {
-        if (!keepBlankCategory) setRulesDraft(undefined);
+        // Adding a blank category defers persistence but is still a new draft.
+        if (!keepBlankCategory) setRulesDraft(current => current === rulesDraft ? undefined : current);
         setCaptureDraft(undefined); setEditorDraft(undefined); setZoneDraft(undefined); setImportsDraft(undefined); setCategoryCalendarsDraft(undefined); setNavDraft(undefined); setState({ saved: true });
       }
     } catch (error) { setState({ error: String(error) }); return 'Settings'; }

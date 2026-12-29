@@ -254,3 +254,32 @@ it('links from Edit task categories to Settings -> Calendar and finds Calendar v
   await user.type(search, 'category calendars{Enter}');
   expect(screen.getByTestId('settings-nav-calendar')).toHaveAttribute('aria-current', 'page');
 });
+
+it('keeps a just-added category when an earlier reward save finishes and advances only on its own acknowledgment', async () => {
+  const user = userEvent.setup();
+  let resolve!: () => void;
+  const first = new Promise<void>(done => { resolve = done; });
+  const save = vi.fn<(settings: SettingsDraft) => Promise<void>>().mockReturnValueOnce(first).mockResolvedValue(undefined);
+  const props = { initialSection: 'quests' as const, rewardDate: '2026-12-27', plugins: ALL_PLUGINS, periodic: DEFAULT_PERIODIC,
+    features: DEFAULT_PERIODIC_FEATURES, birthDate: '', podcasts: { artwork: 'show' as const }, folders: [], onSave: save };
+  const rendered = render(<SettingsScreen {...props} rewardDocument={{ revision: 0 }} />);
+  await user.click(screen.getByRole('button', { name: 'Add sphere' }));
+  fireEvent.change(screen.getByLabelText('Sphere name · new sphere'), { target: { value: 'Music' } });
+  let flushing!: Promise<string[]>;
+  act(() => { flushing = flushAll(); });
+  expect(save).toHaveBeenCalledTimes(1);
+  const saved = save.mock.calls[0]![0].rewards!;
+  await user.click(screen.getByRole('button', { name: /Manage categories/ }));
+  await user.click(screen.getByRole('button', { name: 'Add category' }));
+  const added = screen.getByLabelText('Category name · new category');
+  rendered.rerender(<SettingsScreen {...props} rewardDocument={{ revision: 1, value: saved.value }} />);
+  await act(async () => { resolve(); await flushing; });
+  expect(added).toBeInTheDocument();
+  expect(added).toHaveFocus();
+  fireEvent.change(added, { target: { value: 'piano' } });
+  await act(async () => { await flushAll(); });
+  const next = save.mock.lastCall![0].rewards!;
+  expect(next.revision).toBe(1);
+  expect(next.value.areas.some(area => area.name === 'Music')).toBe(true);
+  expect(next.value.categories.some(category => category.tag === 'piano')).toBe(true);
+});
