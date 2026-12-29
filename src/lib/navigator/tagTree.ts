@@ -8,8 +8,10 @@ interface MutableTagNode {
   tag: string;
   segment: string;
   depth: number;
-  directSet: Set<number>;
-  totalSet: Set<number>;
+  directCount: number;
+  totalCount: number;
+  lastDirect: number;
+  lastTotal: number;
   children: Map<string, MutableTagNode>;
 }
 
@@ -19,37 +21,46 @@ interface MutableTagNode {
  */
 export function buildTagTree(items: readonly { tags: readonly string[] }[]): TagTreeNode[] {
   const roots = new Map<string, MutableTagNode>();
+  const paths = new Map<string, MutableTagNode[]>();
 
+  // Resolve a repeated tag once per rebuild. Different spellings still share
+  // case-insensitive nodes and retain the labels from their first appearance.
+  const resolveTag = (rawTag: string) => {
+    const known = paths.get(rawTag);
+    if (known) return known;
+    const path: MutableTagNode[] = [];
+    let map = roots;
+    let tag = '';
+    for (const segment of rawTag.split('/')) {
+      if (!segment) continue;
+      tag = tag ? tag + '/' + segment : segment;
+      const key = segment.toLowerCase();
+      let node = map.get(key);
+      if (!node) {
+        node = { tag, segment, depth: path.length, directCount: 0, totalCount: 0, lastDirect: -1, lastTotal: -1, children: new Map() };
+        map.set(key, node);
+      }
+      path.push(node);
+      map = node.children;
+    }
+    paths.set(rawTag, path);
+    return path;
+  };
+
+  // We visit each note exactly once, so the last counted note is sufficient
+  // to deduplicate both a repeated tag and siblings with a common parent.
   for (let idx = 0; idx < items.length; idx += 1) {
-    const item = items[idx]!;
-    for (let t = 0; t < item.tags.length; t += 1) {
-      const rawTag = item.tags[t]!;
-      const segments = rawTag.split('/').filter(Boolean);
-      if (segments.length === 0) continue;
-
-      let map = roots;
-      let accTag = '';
-      for (let depth = 0; depth < segments.length; depth += 1) {
-        const segment = segments[depth]!;
-        accTag = accTag ? `${accTag}/${segment}` : segment;
-        const key = segment.toLowerCase();
-        let node = map.get(key);
-        if (!node) {
-          node = {
-            tag: accTag,
-            segment,
-            depth,
-            directSet: new Set<number>(),
-            totalSet: new Set<number>(),
-            children: new Map(),
-          };
-          map.set(key, node);
-        }
-        node.totalSet.add(idx);
-        if (depth === segments.length - 1) {
-          node.directSet.add(idx);
-        }
-        map = node.children;
+    for (const rawTag of items[idx]!.tags) {
+      const path = resolveTag(rawTag);
+      const leaf = path[path.length - 1];
+      if (!leaf || leaf.lastDirect === idx) continue;
+      leaf.lastDirect = idx;
+      leaf.directCount += 1;
+      for (let depth = path.length - 1; depth >= 0; depth -= 1) {
+        const node = path[depth]!;
+        if (node.lastTotal === idx) break;
+        node.lastTotal = idx;
+        node.totalCount += 1;
       }
     }
   }
@@ -61,8 +72,8 @@ export function buildTagTree(items: readonly { tags: readonly string[] }[]): Tag
         tag: node.tag,
         segment: node.segment,
         depth: node.depth,
-        directCount: node.directSet.size,
-        totalCount: node.totalSet.size,
+        directCount: node.directCount,
+        totalCount: node.totalCount,
         children: finalize(node.children),
       }));
 
@@ -74,7 +85,6 @@ interface MutableFolderNode {
   name: string;
   depth: number;
   directCount: number;
-  totalCount: number;
   children: Map<string, MutableFolderNode>;
 }
 
@@ -89,20 +99,15 @@ export function buildFolderCountTree(
   isExcluded?: (path: string) => boolean,
 ): { allCount: number; rootDirectCount: number; nodes: FolderTreeNode[] } {
   const roots = new Map<string, MutableFolderNode>();
+  const byPath = new Map<string, MutableFolderNode>();
   let allCount = 0;
   let rootDirectCount = 0;
 
-  const isHiddenPath = (folderPath: string): boolean => {
-    if (!folderPath) return false;
-    const parts = folderPath.split('/');
-    if (parts.some((p) => !p || p.startsWith('.') || p === '_attachments')) return true;
-    if (hiddenRoots && hiddenRoots.has(parts[0]!)) return true;
-    return false;
-  };
-
   const ensureFolder = (folderPath: string): MutableFolderNode | undefined => {
-    if (!folderPath || isHiddenPath(folderPath)) return undefined;
+    const known = byPath.get(folderPath);
+    if (known) return known;
     const parts = folderPath.split('/');
+    if (hiddenRoots?.has(parts[0]!) || parts.some((p) => !p || p.startsWith('.') || p === '_attachments')) return;
     let map = roots;
     let acc = '';
     let current: MutableFolderNode | undefined;
@@ -111,8 +116,9 @@ export function buildFolderCountTree(
       acc = acc ? `${acc}/${name}` : name;
       let node = map.get(name);
       if (!node) {
-        node = { path: acc, name, depth, directCount: 0, totalCount: 0, children: new Map() };
+        node = { path: acc, name, depth, directCount: 0, children: new Map() };
         map.set(name, node);
+        byPath.set(acc, node);
       }
       current = node;
       map = node.children;
@@ -129,40 +135,24 @@ export function buildFolderCountTree(
     if (file.kind !== 'note') continue;
     if (isExcluded?.(file.path)) continue;
     const folder = noteFolder(file.path);
-    if (isHiddenPath(folder)) continue;
-    allCount += 1;
-    if (!folder) {
+    if (folder) {
+      const node = ensureFolder(folder);
+      if (!node) continue;
+      node.directCount += 1;
+    } else {
       rootDirectCount += 1;
-      continue;
     }
-    const parts = folder.split('/');
-    let map = roots;
-    let acc = '';
-    for (let depth = 0; depth < parts.length; depth += 1) {
-      const name = parts[depth]!;
-      acc = acc ? `${acc}/${name}` : name;
-      let node = map.get(name);
-      if (!node) {
-        node = { path: acc, name, depth, directCount: 0, totalCount: 0, children: new Map() };
-        map.set(name, node);
-      }
-      node.totalCount += 1;
-      if (depth === parts.length - 1) node.directCount += 1;
-      map = node.children;
-    }
+    allCount += 1;
   }
 
   const finalize = (map: Map<string, MutableFolderNode>): FolderTreeNode[] =>
     [...map.values()]
       .sort((a, b) => naturalOrder.compare(a.name, b.name))
-      .map((node) => ({
-        path: node.path,
-        name: node.name,
-        depth: node.depth,
-        directCount: node.directCount,
-        totalCount: node.totalCount,
-        children: finalize(node.children),
-      }));
+      .map(({ path, name, depth, directCount, children: descendants }) => {
+        const children = finalize(descendants);
+        const totalCount = children.reduce((total, child) => total + child.totalCount, directCount);
+        return { path, name, depth, directCount, totalCount, children };
+      });
 
   return { allCount, rootDirectCount, nodes: finalize(roots) };
 }

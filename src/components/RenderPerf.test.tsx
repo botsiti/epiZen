@@ -354,6 +354,7 @@ it('causes 0 wasted NotebookNavigator and NoteView re-renders across hover open/
   const alwaysClosed = () => false;
   const emptyTree = [] as ReturnType<typeof buildTree>;
   const emptyTargets = [] as never[];
+  const readNoteLinks = vi.fn(() => ({ linkTargets: emptyTargets }));
   const recentFiles: readonly string[] = [];
   const folders = ['Notes'];
   const prefs = { ...DEFAULT_NAVIGATOR_PREFERENCES, mode: 'dual' as const, calendarDockedOpen: true };
@@ -463,7 +464,7 @@ it('causes 0 wasted NotebookNavigator and NoteView re-renders across hover open/
             frontNote="Notes/Note-0.md"
             resolveVaultLink={resolveLink}
             texts={texts}
-            linkTargets={emptyTargets}
+            readNoteLinks={readNoteLinks}
             recoveryTabIdForPath={recoveryFor}
             onFocusRecoveryTab={noop}
             onSaved={noop}
@@ -510,11 +511,13 @@ it('causes 0 wasted NotebookNavigator and NoteView re-renders across hover open/
   const sbAfterCalendar = sidebarCommits;
 
   // 3. Opening and closing HoverNotePopover via HoverNoteHost -> re-renders ONLY HoverNoteHost, 0 re-renders of parent/Sidebar/NoteView!
+  expect(readNoteLinks).not.toHaveBeenCalled();
   const trigger = screen.getByTestId('trigger-hover-peek');
   trigger.focus();
   fireEvent.click(trigger);
   await waitFor(() => expect(document.querySelector('[data-hover-popover-depth]')).toBeTruthy());
   expect(hostCommits).toBeGreaterThan(hostBase);
+  expect(readNoteLinks).toHaveBeenCalled();
   expect(harnessRenders).toBe(harnessAfterTicks);
   expect(sidebarCommits).toBe(sbAfterCalendar);
   expect(noteViewCommits).toBe(nvBase);

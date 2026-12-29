@@ -10,6 +10,15 @@ const row = (name: string, properties: Record<string, unknown>): BaseRow => ({ p
 const rows = [row('Earlier', { Artist: 'Someone', rating: 99, listened: '2025-01-01', genre: ['post-punk'], Year: 1980 }), row('Latest', { artist: 'Else', rating: 70, listened: '2025-12-31', genre: ['ambient'], 'favorite tracks': ['One', 'Two'] }), row('Old', { rating: 80, listened: '2024-12-31', genre: ['post-punk'] }), row('Future', { rating: 90, listened: '2026-01-01' }), row('Undated', {}), row('00. Music MOC', {})];
 
 describe('Obsidian-compatible vault tables', () => {
+  it('sorts numbered titles naturally and leaves empty properties last in either direction', () => {
+    const view = parseBase('views: [{type: table, order: [Artist]}]').views[0]!;
+    const items = [row('A', { Artist: 'Studio 10' }), row('B', {}), row('C', { Artist: 'Studio 2' })];
+    const sorted = (direction: 'ASC' | 'DESC') =>
+      queryBase(items, view, [{ property: 'Artist', direction }]).map(item => item.properties.Artist);
+    expect(sorted('ASC')).toEqual(['Studio 2', 'Studio 10', undefined]);
+    expect(sorted('DESC')).toEqual(['Studio 10', 'Studio 2', undefined]);
+  });
+
   it('renders the supplied nested year filters, property labels and named sort views', () => {
     const base = parseBase(MUSIC_BASE);
     expect(queryBase(rows, base.views[0]!).map((r) => r.path)).toEqual(['Rating/music/Latest.md', 'Rating/music/Earlier.md']);

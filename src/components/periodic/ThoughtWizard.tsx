@@ -1,6 +1,7 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useState, type CSSProperties } from 'react';
 import { DISTORTIONS, EMOTIONS, emotionOf, type RecordInput, type ThoughtRecord } from '../../lib/cbt';
 import { Layer } from '../Layer';
+import { CalendarGlyph } from '../calendar/CalendarGlyph';
 
 // A thought record, five steps at a time, as the vault's Obsidian wizard walks it (rpg-day.js):
 // the moment, how it felt, the thinking traps, a fairer view, and how it feels now.
@@ -8,12 +9,12 @@ import { Layer } from '../Layer';
 const STEPS = [
   {
     title: "What's on your mind?",
-    subtitle: 'Name the moment and the thought that came with it, just as it sounded in your head.',
+    subtitle: 'What happened, and what went through your mind?',
   },
   { title: 'How did that feel?', subtitle: 'Name the emotions underneath the thought.' },
-  { title: 'Does the thought bend the truth?', subtitle: 'These are common thinking traps. Tap Example on any, and check the ones that fit (optional).' },
-  { title: 'A fairer way to see it', subtitle: 'Not forced positivity, just kinder and more balanced.' },
-  { title: 'And now?', subtitle: 'After looking at it clearly, where do you land?' },
+  { title: 'Do any of these patterns fit?', subtitle: 'Choose any that sound familiar, or continue without selecting one.' },
+  { title: 'A fairer way to see it', subtitle: 'What would you say to a friend in the same situation?' },
+  { title: 'And now?', subtitle: 'How do you feel after considering that perspective?' },
 ] as const;
 
 const EMPTY: RecordInput = { situation: '', before: [], distortions: [], balanced: '', after: [] };
@@ -26,6 +27,7 @@ interface Props {
 }
 
 export function ThoughtWizard({ record, onSave, onClose }: Props) {
+  const prompt = useId();
   const [step, setStep] = useState(0);
   const [input, setInput] = useState<RecordInput>(() =>
     record ? { situation: record.situation, before: record.before, distortions: record.distortions, balanced: record.balanced, after: record.after } : EMPTY,
@@ -56,13 +58,13 @@ export function ThoughtWizard({ record, onSave, onClose }: Props) {
         <div className="wizard" role="dialog" aria-modal="true" aria-label="Thought record">
           <div className="wizard-top">
             <button type="button" className="wizard-round" onClick={() => (step ? setStep(step - 1) : close())} aria-label="Back" title="Back">
-              ←
+              <CalendarGlyph name="previous" />
             </button>
             <span className="wizard-progress" aria-hidden="true">
               <span style={{ width: `${(Math.min(step, STEPS.length) / STEPS.length) * 100}%` }} />
             </span>
             <button type="button" className="wizard-round is-small" onClick={close} aria-label="Close" title="Close (Esc)">
-              ×
+              <CalendarGlyph name="close" />
             </button>
           </div>
 
@@ -73,20 +75,18 @@ export function ThoughtWizard({ record, onSave, onClose }: Props) {
               <>
                 <header className="wizard-head">
                   <p className="kicker">Thought record · {['The moment', 'Feelings', 'Thinking traps', 'A fairer view', 'Checking in'][step]}</p>
-                  <h2>{STEPS[step]?.title}</h2>
+                  <h2 id={prompt}>{STEPS[step]?.title}</h2>
                   <p>{STEPS[step]?.subtitle}</p>
                 </header>
                 {step === 0 && (
-                  <>
-                    <textarea
-                      autoFocus
-                      value={input.situation}
-                      onChange={(event) => set({ situation: event.target.value })}
-                      placeholder="e.g. Reviewed the day and thought “I barely moved the needle, I'm falling behind.”"
-                      data-testid="wizard-situation"
-                    />
-                    <p className="wizard-hint">Write the raw thought, not a tidied version. You'll get to reframe it in a minute.</p>
-                  </>
+                  <textarea
+                    autoFocus
+                    aria-labelledby={prompt}
+                    value={input.situation}
+                    onChange={(event) => set({ situation: event.target.value })}
+                    placeholder="Write the thought as you remember it…"
+                    data-testid="wizard-situation"
+                  />
                 )}
                 {step === 1 && <Feelings picked={input.before} start="Sad" label="You're feeling" onChange={(before) => set({ before })} />}
                 {step === 2 && <Traps picked={input.distortions} onChange={(distortions) => set({ distortions })} />}
@@ -95,12 +95,12 @@ export function ThoughtWizard({ record, onSave, onClose }: Props) {
                     {input.situation.trim() && <blockquote className="wizard-quote">“{input.situation.trim()}”</blockquote>}
                     <textarea
                       autoFocus
+                      aria-labelledby={prompt}
                       value={input.balanced}
                       onChange={(event) => set({ balanced: event.target.value })}
-                      placeholder="If a good friend had this thought, what would you gently say to them?"
+                      placeholder="Write another way to look at it…"
                       data-testid="wizard-balanced"
                     />
-                    <p className="wizard-hint">A balanced thought isn't forced positivity. It's just fairer and kinder than the first one.</p>
                   </>
                 )}
                 {step === 4 && <Feelings picked={input.after} start="Peaceful" label="You're feeling now" onChange={(after) => set({ after })} />}

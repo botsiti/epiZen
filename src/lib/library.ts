@@ -446,17 +446,22 @@ export interface LibraryStats {
 }
 
 export function libraryStats(entries: MediaEntry[], today: Date): LibraryStats {
-  const ratings = entries.flatMap((entry) => (entry.rating === undefined ? [] : [entry.rating]));
+  const year = `${today.getFullYear()}-`;
   const histogram = Array.from({ length: 10 }, () => 0);
-  for (const rating of ratings) {
+  let thisYear = 0, rated = 0, sum = 0;
+  for (const { date, rating } of entries) {
+    if (date?.startsWith(year)) thisYear++;
+    if (rating === undefined) continue;
+    rated++;
+    sum += rating;
     const bucket = Math.max(0, Math.min(9, Math.floor(rating / 10)));
     histogram[bucket] = (histogram[bucket] ?? 0) + 1;
   }
   return {
     total: entries.length,
-    thisYear: entries.filter((entry) => entry.date?.startsWith(`${today.getFullYear()}-`)).length,
-    average: ratings.length ? Math.round(ratings.reduce((sum, rating) => sum + rating, 0) / ratings.length) : undefined,
-    rated: ratings.length,
+    thisYear,
+    average: rated ? Math.round(sum / rated) : undefined,
+    rated,
     histogram,
   };
 }
@@ -473,11 +478,12 @@ export interface Sort {
 
 export const LATEST_FIRST: Sort = { by: 'recent' };
 
-const words = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
-const byTitle = (a: MediaEntry, b: MediaEntry) => words(a.title, b.title);
+/** Reuse the same natural ordering across shelves, the list and the calendar. */
+export const compareLibraryText = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true }).compare;
+const byTitle = (a: MediaEntry, b: MediaEntry) => compareLibraryText(a.title, b.title);
 const byDate = (a: MediaEntry, b: MediaEntry) => (b.date ?? '').localeCompare(a.date ?? '');
 const byRating = (a: MediaEntry, b: MediaEntry) => (b.rating ?? -1) - (a.rating ?? -1);
-const byMaker = (a: MediaEntry, b: MediaEntry) => words(a.maker ?? '', b.maker ?? '');
+const byMaker = (a: MediaEntry, b: MediaEntry) => compareLibraryText(a.maker ?? '', b.maker ?? '');
 const yearOf = (entry: MediaEntry) => (entry.year && /^\d{1,4}$/.test(entry.year) ? Number(entry.year) : undefined);
 const byYear = (a: MediaEntry, b: MediaEntry) => (yearOf(b) ?? -1) - (yearOf(a) ?? -1);
 
@@ -611,25 +617,31 @@ export function periodName(period: Period): string {
 /** True when the filters are This year and nothing else. */
 export const isDefaultFilters = (filters: LibraryFilters) => filters.period === 'this-year' && Object.keys(filters).length === 1;
 
+/** Compute the calendar boundaries once per filter, including for large collections. */
+function periodMatch(period: Period, today: Date): (entry: MediaEntry) => boolean {
+  if (period === 'all') return () => true;
+  if (period === 'last-12') {
+    const since = isoDate(new Date(today.getFullYear() - 1, today.getMonth(), today.getDate()));
+    const through = isoDate(today);
+    return ({ date }) => date !== undefined && date > since && date <= through;
+  }
+  const year = `${period === 'this-year' ? today.getFullYear() : period}-`;
+  return ({ date }) => date?.startsWith(year) ?? false;
+}
+
 /** Whether an entry falls in the period; one without a date only in All time. */
 export function inPeriod(entry: MediaEntry, period: Period, today: Date): boolean {
-  if (period === 'all') return true;
-  if (!entry.date) return false;
-  if (period === 'this-year') return entry.date.startsWith(`${today.getFullYear()}-`);
-  if (period === 'last-12') {
-    const since = new Date(today.getFullYear() - 1, today.getMonth(), today.getDate());
-    return entry.date > isoDate(since) && entry.date <= isoDate(today);
-  }
-  return entry.date.startsWith(`${period}-`);
+  return periodMatch(period, today)(entry);
 }
 
 /** What the filters let through on a tab, `except` one of them (for the counts of its own choices). */
 export function filterEntries(entries: MediaEntry[], filters: LibraryFilters, tab: LibraryTab, today: Date, except?: 'kinds' | 'genres'): MediaEntry[] {
   const { released, rating, cover } = filters;
+  const matchesPeriod = periodMatch(filters.period, today);
   const kinds = tab === 'all' && except !== 'kinds' && filters.kinds?.length ? new Set(filters.kinds) : undefined;
   const genres = except === 'genres' ? undefined : filters.genres?.[tab];
   return entries.filter((entry) => {
-    if (!inPeriod(entry, filters.period, today)) return false;
+    if (!matchesPeriod(entry)) return false;
     if (filters.years?.length && (!entry.date || !filters.years.includes(entry.date.slice(0, 4)))) return false;
     if (kinds && !kinds.has(entry.kind)) return false;
     if (genres?.length && !entry.genres.some((genre) => genres.includes(genre))) return false;
@@ -742,10 +754,12 @@ export function monthCounts(entries: MediaEntry[], year: number): number[] {
 export function monthCovers(entries: MediaEntry[], year: number, month: number): Map<number, MediaEntry[]> {
   const days = new Map<number, MediaEntry[]>();
   const prefix = `${year}-${String(month + 1).padStart(2, '0')}-`;
-  for (const entry of sortEntries(entries, 'rating')) {
-    if (!entry.date?.startsWith(prefix)) continue;
-    const date = Number(entry.date.slice(8, 10));
-    days.set(date, [...(days.get(date) ?? []), entry]);
+  const matches = entries.filter((entry) => entry.date?.startsWith(prefix));
+  for (const entry of sortEntries(matches, 'rating')) {
+    const date = Number(entry.date!.slice(8, 10));
+    const onDay = days.get(date);
+    if (onDay) onDay.push(entry);
+    else days.set(date, [entry]);
   }
   return days;
 }
@@ -753,8 +767,12 @@ export function monthCovers(entries: MediaEntry[], year: number, month: number):
 /** The month the calendar opens on: this month if something is in it, or else the latest month that has something. */
 export function calendarStart(entries: MediaEntry[], today: Date): { year: number; month: number } {
   const now = { year: today.getFullYear(), month: today.getMonth() };
-  const latest = entries.map((entry) => entry.date ?? '').filter((date) => date <= isoDate(today)).sort().at(-1);
-  if (!latest || latest.startsWith(isoDate(today).slice(0, 8))) return now;
+  const through = isoDate(today);
+  let latest = '';
+  for (const { date } of entries) {
+    if (date && date <= through && date > latest) latest = date;
+  }
+  if (!latest || latest.startsWith(through.slice(0, 8))) return now;
   return { year: Number(latest.slice(0, 4)), month: Number(latest.slice(5, 7)) - 1 };
 }
 

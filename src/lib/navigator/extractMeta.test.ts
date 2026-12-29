@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { NoteNavMeta, VaultFile } from '../api';
+import { upsertTextMap } from '../vaultDelta';
 import { createNavMetaIndex, extractNoteNavMeta, normalizeNavMeta } from './extractMeta';
 
 function walkMarkdownFiles(root: string, dir = root, out: string[] = []): string[] {
@@ -18,6 +19,25 @@ function walkMarkdownFiles(root: string, dir = root, out: string[] = []): string
 }
 
 describe('extractNoteNavMeta (TS mirror of Rust vault_index)', () => {
+  it('keeps incremental edits aligned after a fresh inventory, reorder or same-size replacement', () => {
+    const read = createNavMetaIndex();
+    const files: VaultFile[] = [{ path: 'One.md', kind: 'note' }, { path: 'Two.md', kind: 'note' }];
+    const texts = new Map([['One.md', 'First'], ['Two.md', 'Second']]);
+    const original = read(files, texts);
+    expect(read(files.map((file) => ({ ...file })), new Map(texts))).toBe(original);
+    const moved = [files[1]!, files[0]!];
+    read(moved, texts);
+    const edited = upsertTextMap(texts, 'One.md', 'Edited first');
+    expect(read(moved, edited).get('One.md')?.excerpt).toBe('Edited first');
+    expect(original.get('One.md')?.excerpt).toBe('First');
+    const replaced: VaultFile[] = [{ path: 'New.md', kind: 'note' }, files[0]!];
+    const refreshed = read(replaced, new Map(edited).set('New.md', 'New'));
+    expect(refreshed.has('Two.md')).toBe(false);
+    expect(refreshed.get('New.md')?.excerpt).toBe('New');
+    const changedKind: VaultFile[] = [{ path: 'New.md', kind: 'image' }, files[0]!];
+    expect([...read(changedKind, edited).keys()]).toEqual(['One.md']);
+  });
+
   it('keeps real tags and highlighted words, omits color values, markup and tag-only preview lines', () => {
     const note = [
       '---\ntags: [frontmatter, cafe]\n---',

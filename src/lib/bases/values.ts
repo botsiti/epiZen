@@ -36,13 +36,16 @@ export function equalValues(a: Value, b: Value): boolean {
   if (kind(a, 'date') || kind(b, 'date')) return dateTime(a) !== undefined && dateTime(a) === dateTime(b);
   return typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b);
 }
+// Natural ordering is shared by table sorting, grouping and formulas.
+const naturalOrder = new Intl.Collator(undefined, { numeric: true });
+
 export function compareValues(a: Value, b: Value): number {
   if (equalValues(a, b)) return 0;
   if (a === null) return 1; if (b === null) return -1;
   const left = dateTime(a), right = dateTime(b);
   if (left !== undefined && right !== undefined) return left - right;
   if (typeof a === 'number' && typeof b === 'number') return a - b;
-  return textValue(a).localeCompare(textValue(b), undefined, { numeric: true });
+  return naturalOrder.compare(textValue(a), textValue(b));
 }
 export function containsValue(value: Value, part: Value): boolean {
   return Array.isArray(value) ? value.some((item) => equalValues(item, part)) : typeof value === 'string' && typeof part === 'string' && value.includes(part);

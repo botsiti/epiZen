@@ -120,6 +120,30 @@ function Harness({
 }
 
 describe('NotebookNavigator 3-mode sidebar', () => {
+  it('lets the keyboard change sorting and returns focus to the list options button', () => {
+    render(<Harness initialMode="dual" />);
+    const trigger = screen.getByRole('button', { name: 'Sort and view options' });
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    const selected = screen.getByRole('menuitemradio', { name: 'Modified (newest)' });
+    expect(selected).toHaveFocus();
+    fireEvent.keyDown(selected, { key: 'ArrowUp' });
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Compact rows' })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: 'Home' });
+    expect(selected).toHaveFocus();
+    fireEvent.keyDown(selected, { key: 'ArrowDown' });
+    const oldest = screen.getByRole('menuitemradio', { name: 'Modified (oldest)' });
+    expect(oldest).toHaveFocus();
+    fireEvent.click(oldest);
+    expect(screen.getAllByTestId('nav-note-card').at(-1)).toHaveAttribute('data-path', 'Design/Glass.md');
+    expect(trigger).toHaveFocus();
+    fireEvent.click(trigger);
+    const checked = screen.getByRole('menuitemradio', { name: 'Modified (oldest)' });
+    expect(checked).toHaveFocus();
+    fireEvent.keyDown(checked, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
   it('defaults to Classic Tree and switches seamlessly between Classic, Single-Pane, and Dual-Pane', () => {
     setVaultImageProtocolMode('protocol');
     setVaultImageScope('/vault-nav');

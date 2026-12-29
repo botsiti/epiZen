@@ -19,9 +19,8 @@ export interface HoverNoteHostProps {
   files: VaultFile[];
   frontNote?: string;
   resolveVaultLink: (target: string, fromPath: string) => VaultFile | undefined;
-  headings?: HeadingIndex;
   texts: ReadonlyMap<string, string>;
-  linkTargets: LinkTarget[];
+  readNoteLinks: () => { headings?: HeadingIndex; linkTargets: LinkTarget[] };
   editingMode?: EditorPreferences['editingMode'];
   recoveryTabIdForPath: (path: string) => number | undefined;
   onFocusRecoveryTab: (tabId: number) => void;
@@ -45,9 +44,8 @@ export const HoverNoteHost = memo(function HoverNoteHost({
   files,
   frontNote,
   resolveVaultLink,
-  headings,
+  readNoteLinks,
   texts,
-  linkTargets,
   editingMode,
   recoveryTabIdForPath,
   onFocusRecoveryTab,
@@ -118,6 +116,7 @@ export const HoverNoteHost = memo(function HoverNoteHost({
   );
 
   if (stack.length === 0) return null;
+  const { headings, linkTargets } = readNoteLinks();
 
   return (
     <Suspense fallback={null}>

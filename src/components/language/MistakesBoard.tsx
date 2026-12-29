@@ -49,10 +49,7 @@ export function MistakesBoard({
     () => mistakes.filter((m) => !m.existingStudyNotePath).length,
     [mistakes],
   );
-  const notedCount = useMemo(
-    () => mistakes.filter((m) => Boolean(m.existingStudyNotePath)).length,
-    [mistakes],
-  );
+  const notedCount = mistakes.length - needsNoteCount;
 
   const filtered = useMemo(() => {
     if (filter === 'needs-note') return mistakes.filter((m) => !m.existingStudyNotePath);
@@ -67,7 +64,7 @@ export function MistakesBoard({
   );
 
   return (
-    <section className="card glass lang-mistakes-card" data-testid="mistakes-board">
+    <section className="lang-mistakes-card" data-testid="mistakes-board">
       <header className="lang-mistakes-head">
         <div>
           <p className="kicker">Review library</p>
@@ -138,7 +135,6 @@ export function MistakesBoard({
                   data-concept={mistake.concept}
                 >
                   <div className="lang-mistake-top">
-                    <span className="lang-mistake-dot" data-has-note={hasNote ? 'true' : 'false'} aria-hidden="true" />
                     <span className="lang-mistake-name">{mistake.concept}</span>
                     <span className="lang-mistake-count count">
                       {mistake.nextDue === undefined ? 'Practice' : mistake.isDue ? 'Due' : mistake.nextDue}

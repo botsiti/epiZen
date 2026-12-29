@@ -117,6 +117,18 @@ interface Props {
   onSave: (settings: SettingsDraft) => Promise<void>;
 }
 
+function ExistingNotes({ children }: { children: ReactNode }) {
+  // The matcher indexes every note and offers each filename in a datalist. Mount
+  // on first use, then keep the fields intact when the disclosure is closed.
+  const [visited, setVisited] = useState(false);
+  return <details className="preferences-disclosure" onToggle={(event) => {
+    if (event.currentTarget.open) setVisited(true);
+  }}>
+    <summary><span><strong>Review existing notes</strong><small>Resolve duplicate dates or link a note with an unusual name.</small></span></summary>
+    {visited && <div className="preferences-disclosure-body">{children}</div>}
+  </details>;
+}
+
 export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, categoryCalendars, planCalendars, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, synthesisAssistant, periodic, autoCreateDaily = true, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, synthesis, sources = DEFAULT_SOURCES, albumStorefront = DEFAULT_STOREFRONT, fileDefaults = DEFAULT_FILE_PREFERENCES, navigatorPrefs, files = [], texts = new Map(), onSave }: Props) {
   const id = useId();
   const heading = useRef<HTMLElement>(null);
@@ -363,7 +375,9 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
               </section>
             )}
             {period === 'day' && recognition && <DailyImport folders={folders} files={files} texts={texts} periodic={draft} value={recognitionDraft} onChange={setReading} />}
-            {recognition && <details className="preferences-disclosure"><summary><span><strong>Review existing notes</strong><small>Resolve duplicate dates or link a note with an unusual name.</small></span></summary><div className="preferences-disclosure-body"><PeriodicRecognitionFields periodFilter={period} periodic={draft} value={recognitionDraft} files={files} texts={texts} onChange={setReading} key={period} /></div></details>}
+            {recognition && <ExistingNotes>
+              <PeriodicRecognitionFields periodFilter={period} periodic={draft} value={recognitionDraft} files={files} texts={texts} onChange={setReading} key={period} />
+            </ExistingNotes>}
             {period === 'day' && !plugins && <section className="preferences-section" data-testid="settings-features"><h3>On your daily dashboard</h3><div className="preferences-card">{([
               ['habits', 'Habits', 'Your daily routine, with progress across weeks and months.'],
               ['thoughtRecords', 'Thought records', 'A quiet space to work through a thought.'],

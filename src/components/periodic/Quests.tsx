@@ -2,6 +2,7 @@ import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { formatDate } from '../../lib/dates';
 import { dueDate, earned, MYTHIC, penalty, progress, sphereColor, TIERS, type Quest, type QuestChange, type QuestEntry } from '../../lib/quests';
 import { VaultImage } from '../VaultImage';
+import { SphereSymbol } from '../SphereSymbol';
 import { order, spark } from './effects';
 import { Section } from './parts';
 import { TierGem } from './QuestTier';
@@ -53,11 +54,18 @@ export function QuestBoard({ quests, presets, art, today, onToggle, onProgress, 
         .sort((a, b) => Number(a.quest.done) - Number(b.quest.done) || (a.quest.deadline ?? '9').localeCompare(b.quest.deadline ?? '9') || b.quest.xp - a.quest.xp),
     [quests],
   );
-  const regular = quests.filter(({ quest }) => quest.scope !== 'custom');
-  const count = (scope: Filter) => regular.filter(({ quest }) => scope === 'all' || quest.scope === scope).length;
-  const shown = (['weekly', 'monthly'] as const).filter((scope) => filter === 'all' || filter === scope);
-  const visible = [...mythic, ...regular.filter(({ quest }) => filter === 'all' || quest.scope === filter)].slice(0, limit);
-  const hasMore = mythic.length + regular.filter(({ quest }) => filter === 'all' || quest.scope === filter).length > limit;
+  const regular = useMemo(() => {
+    const all = quests.filter(({ quest }) => quest.scope !== 'custom');
+    return {
+      all,
+      weekly: all.filter(({ quest }) => quest.scope === 'weekly'),
+      monthly: all.filter(({ quest }) => quest.scope === 'monthly'),
+    };
+  }, [quests]);
+  // Keep the original order when paging a mixed list. An unlimited board
+  // doesn't need to search the full list for every card it renders.
+  const hasMore = mythic.length + regular[filter].length > limit;
+  const visible = hasMore ? new Set(regular[filter].slice(0, Math.max(0, limit - mythic.length))) : undefined;
   if (!quests.length) return <p className="empty-line">No quests here. Add one from a weekly or monthly note.</p>;
   return (
     <div className="quest-board" data-testid="quest-board">
@@ -73,28 +81,30 @@ export function QuestBoard({ quests, presets, art, today, onToggle, onProgress, 
 
           </div>
           <div className="quest-grid">
-            {mythic.filter((entry) => visible.includes(entry)).map((entry, i) => (
+            {mythic.slice(0, limit).map((entry, i) => (
               <QuestCard key={`${entry.quest.path}:${entry.quest.line}`} entry={entry} i={i} art={art(entry.quest)} today={today} onToggle={onToggle} onProgress={onProgress} onOpen={onOpen} />
             ))}
           </div>
         </section>
       )}
-      {regular.length > 0 && (
+      {regular.all.length > 0 && (
         <>
-          <div className="quest-filters" role="tablist">
+          <div className="quest-filters" role="tablist" aria-label="Quest period">
             {(['all', 'weekly', 'monthly'] as const).map((scope) => (
               <button key={scope} type="button" role="tab" aria-selected={filter === scope} className={filter === scope ? 'chip-filter is-on' : 'chip-filter'} onClick={() => { setFilter(scope); setLimit(pageSize ?? Infinity); }} data-testid="quest-filter" data-filter={scope}>
-                {scope === 'all' ? 'All' : scope === 'weekly' ? 'Weekly' : 'Monthly'} · {count(scope)}
+                {scope === 'all' ? 'All' : scope === 'weekly' ? 'Weekly' : 'Monthly'} · {regular[scope].length}
               </button>
             ))}
           </div>
-          {shown.map((scope) => {
-            const list = regular.filter(({ quest }) => quest.scope === scope);
-            if (!list.length) return null;
+          {(['weekly', 'monthly'] as const).map((scope) => {
+            if (filter !== 'all' && filter !== scope) return null;
+            const list = regular[scope];
+            const cards = visible ? list.filter((entry) => visible.has(entry)) : list;
+            if (!cards.length) return null;
             return (
               <Section key={scope} title={groups[scope]} note={`${list.filter(({ quest }) => quest.done).length}/${list.length} done`}>
                 <div className="quest-grid">
-                  {list.filter((entry) => visible.includes(entry)).map((entry, i) => (
+                  {cards.map((entry, i) => (
                     <QuestCard key={`${entry.quest.path}:${entry.quest.line}`} entry={entry} i={i} art={art(entry.quest)} today={today} onToggle={onToggle} onProgress={onProgress} onOpen={onOpen} />
                   ))}
                 </div>
@@ -129,18 +139,13 @@ export function QuestCard({ entry, i, art, today, onToggle, onProgress, onOpen }
       data-testid="quest-card"
       data-scope={quest.scope}
     >
-      <QuestArt quest={quest} onOpen={onOpen}>
-        {art ? <VaultImage path={art} alt="" thumbWidth={256} className="quest-art-image" /> : <span className="quest-art-blank" aria-hidden="true"><TierGem tier={quest.tier} /></span>}
-        <span className="quest-veil" aria-hidden="true" />
-        {sphere && <span className="quest-sphere">{sphere}</span>}
+      <QuestArt quest={quest} onOpen={onOpen} hasArt={Boolean(art)}>
+        {art && <><VaultImage lazy path={art} alt="" thumbWidth={384} className="quest-art-image" /><span className="quest-veil" aria-hidden="true" /></>}
+        {sphere && <span className="quest-sphere"><SphereSymbol name={sphere} size={15} /><span>{sphere}</span></span>}
         <span className="quest-tier" title={mythic ? undefined : tierGuidance[quest.tier]}>{mythic ? `${MYTHIC.glyph} Mythic` : <><TierGem tier={quest.tier} /> {quest.tier}</>}</span>
         {chip && <span className="quest-when">{chip}</span>}
       </QuestArt>
       <div className="quest-body">
-        <div className="quest-meta">
-          <span className="quest-scope">{mythic ? 'Mythic quest' : quest.scope}</span>
-          <span className="quest-xp">{quest.target && !quest.done ? `+${earned(quest)} / ${quest.xp} XP` : `+${quest.xp} XP`}</span>
-        </div>
         <div className="quest-title-row">
           <button
             type="button"
@@ -169,6 +174,10 @@ export function QuestCard({ entry, i, art, today, onToggle, onProgress, onOpen }
           </h3>
         </div>
         {quest.desc && <p className="quest-desc">{quest.desc}</p>}
+        <div className="quest-meta">
+          <span className="quest-scope">{mythic ? 'Mythic quest' : quest.scope}</span>
+          <span className="quest-xp">{quest.target && !quest.done ? `+${earned(quest)} / ${quest.xp} XP` : `+${quest.xp} XP`}</span>
+        </div>
         {quest.target !== undefined && (
           <div className="quest-progress">
             <span className="bar" aria-hidden="true">
@@ -198,10 +207,11 @@ export function QuestCard({ entry, i, art, today, onToggle, onProgress, onOpen }
 }
 
 /** A quest's art; with `onOpen`, a button that opens its detail. */
-function QuestArt({ quest, onOpen, children }: { quest: Quest; onOpen?: (quest: Quest) => void; children: ReactNode }) {
-  if (!onOpen) return <div className="quest-art">{children}</div>;
+function QuestArt({ quest, onOpen, children, hasArt }: { quest: Quest; onOpen?: (quest: Quest) => void; children: ReactNode; hasArt: boolean }) {
+  const className = hasArt ? 'quest-art' : 'quest-art is-plain';
+  if (!onOpen) return <div className={className}>{children}</div>;
   return (
-    <button type="button" className="quest-art is-open" onClick={() => onOpen(quest)} aria-label={`Details of ${quest.title}`} title="Open the quest's details" data-testid="quest-open">
+    <button type="button" className={`${className} is-open`} onClick={() => onOpen(quest)} aria-label={`Details of ${quest.title}`} title="Open the quest's details" data-testid="quest-open">
       {children}
     </button>
   );

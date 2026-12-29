@@ -1,5 +1,6 @@
 import { EditorView } from '@codemirror/view';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { VaultFile } from '../../lib/api';
 import { kindSpec } from '../../lib/library';
@@ -154,6 +155,36 @@ describe('MediaPage', () => {
 });
 
 describe('MediaPage activity logging', () => {
+  it('keeps the logging popover open while choosing a past date and writes only on confirmation', async () => {
+    const user = userEvent.setup();
+    const onLogActivity = vi.fn().mockResolvedValue(undefined);
+    render(
+      <MediaPage
+        spec={kindSpec('film')}
+        path="Rating/kino/Election.md"
+        text={FILM}
+        files={files}
+        onOpenLink={vi.fn()}
+        onSetProperty={vi.fn()}
+        onLogActivity={onLogActivity}
+        onSaveThoughts={vi.fn()}
+        onUnsavedThoughts={vi.fn()}
+        linkTargets={[]}
+        onEdit={vi.fn()}
+        onOpenLibrary={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByTestId('media-relog-trigger'));
+    await user.click(screen.getByTestId('media-log-past-date'));
+    await user.click(screen.getByTestId('date-picker-yesterday'));
+    const date = screen.getByTestId('media-log-past-date').getAttribute('value');
+    expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(onLogActivity).not.toHaveBeenCalled();
+    await user.click(screen.getByTestId('media-log-past-submit'));
+    await waitFor(() => expect(onLogActivity).toHaveBeenCalledWith({ date }));
+    expect(screen.queryByTestId('media-relog-popover')).not.toBeInTheDocument();
+  });
+
   it('renders Activity history and invokes onLogActivity for Log watched now', async () => {
     const onLogActivity = vi.fn<(input: { at?: number; date?: string }) => Promise<void>>(() => Promise.resolve());
     const withHistory = `---

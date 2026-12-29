@@ -3,7 +3,8 @@
   width: min(740px, calc(100vw - 48px));
   max-height: calc(100vh - 64px);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-dialog);
   background: var(--palette-bg);
   color: var(--text);
   overflow: auto;
@@ -12,11 +13,12 @@
 .vault-manager::backdrop { background: rgb(0 0 0 / 56%); }
 .vault-manager-header { display: flex; align-items: center; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--border); }
 .vault-manager-header img { border-radius: 6px; }
-.vault-manager-header h1 { font-size: 22px; font-weight: 600; margin: 0; flex: 1; }
+.vault-manager-header h1 { font-size: 19px; letter-spacing: -.02em; font-weight: 600; margin: 0; flex: 1; }
+.vault-manager-header h1:focus-visible { outline: none; color: var(--accent); }
 .vault-manager-header .icon-button { width: 32px; height: 32px; }
 .vault-manager-columns { display: grid; grid-template-columns: minmax(0, 248px) minmax(0, 1fr); min-height: 360px; }
 .vault-manager-recents { background: var(--palette-sidebar); border-right: 1px solid var(--border); padding: 24px 12px; }
-.vault-manager-recents h2 { margin: 0 12px 12px; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
+.vault-manager-recents h2 { margin: 0 12px 12px; font-size: 13px; font-weight: 570; color: var(--text-muted); }
 .vault-manager-recents p { margin: 0 12px; color: var(--text-muted); font-size: 13px; }
 .vault-manager-recents ul { display: grid; gap: 4px; list-style: none; padding: 0; margin: 0; max-height: min(320px, 45vh); overflow: auto; }
 .vault-manager-row,
@@ -46,7 +48,7 @@
 .vault-manager-current { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .vault-manager-content { min-width: 0; padding: 24px; }
 .vault-manager-actions { display: grid; gap: 8px; }
-.vault-manager-actions button { padding: 14px; background: var(--palette-surface); border-color: var(--border); }
+.vault-manager-actions button { padding: 14px; background: var(--surface-card); border-color: transparent; border-radius: var(--radius-md); }
 .vault-manager-actions button:hover { border-color: var(--accent); }
 .vault-manager-actions button > svg:last-child { color: var(--text-muted); }
 .vault-manager-selection { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }
@@ -56,7 +58,7 @@
 .vault-manager-controls .quiet-button { margin: 0; }
 .vault-manager-primary {
   background: var(--accent);
-  color: var(--palette-bg);
+  color: var(--on-accent);
   border: 1px solid var(--accent);
   border-radius: 6px;
   padding: 7px 12px;

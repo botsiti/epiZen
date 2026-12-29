@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react';
+import { useMemo, useState, type JSX } from 'react';
 import { formatDate, parseDate } from '../../lib/dates';
 import type { DailyCurriculumPlan, LanguageProfile, LanguageSettings } from '../../lib/language';
 import type { RecallPattern } from '../../lib/language/recall';
@@ -27,9 +27,14 @@ export function PracticeHeader({
   const [expanded, setExpanded] = useState(false);
   const count = patterns.length;
   const due = patterns.filter((pattern) => pattern.due).length;
-  const next = profile.ledger.map((entry) => entry.nextDue)
-    .filter((date) => date > (curriculum?.date ?? '')).sort()[0];
-  const nextDay = next && parseDate(next, 'YYYY-MM-DD');
+  const nextDay = useMemo(() => {
+    if (!canReview || due > 0) return undefined;
+    let next: string | undefined;
+    for (const { nextDue } of profile.ledger) {
+      if (nextDue > (curriculum?.date ?? '') && (!next || nextDue < next)) next = nextDue;
+    }
+    return next && parseDate(next, 'YYYY-MM-DD');
+  }, [canReview, due, profile.ledger, curriculum?.date]);
   const completed = curriculum?.completedToday.length ?? 0;
   const minutes = curriculum?.minutesCompletedToday ?? 0;
   const skills = [
@@ -41,31 +46,15 @@ export function PracticeHeader({
   ] as const;
 
   return (
-    <section className="lang-practice-header glass" data-testid="language-skill-strip" aria-label="English practice">
+    <section className="lang-practice-header" data-testid="language-skill-strip" aria-label="English practice">
       <div className="lang-practice-line">
-        <p className="kicker">English · {profile.overall.level}</p>
+        <h2>English <span>{profile.overall.level}</span></h2>
         <span className="lang-practice-today count">
+          <Bar share={Math.min(1, completed / Math.max(1, settings.dailyExercisesGoal))} />
           {completed} / {settings.dailyExercisesGoal} {settings.dailyExercisesGoal === 1 ? 'lesson' : 'lessons'}
           {minutes > 0 && ' · ' + minutes + 'm recorded'}
         </span>
       </div>
-      {canReview && count > 0 && (
-        <div className="lang-practice-cta">
-          <div>
-            <h2>{due > 0
-              ? 'Revisit ' + due + (due === 1 ? ' pattern' : ' patterns')
-              : nextDay ? 'Next review on ' + formatDate(nextDay, 'D MMM') : 'Practice from memory'}</h2>
-            <p>{due > 0
-              ? 'Recall each phrase, then write or say something new with it.'
-              : nextDay ? 'Practice early without changing your review dates.'
-                : 'Try a short round at ' + profile.overall.level + ' before starting your lesson.'}</p>
-          </div>
-          <button type="button" className={due ? 'primary-button' : 'nav-chip'} disabled={busy}
-            onClick={(event) => onStart(event.currentTarget)} data-testid="start-recall">
-            {due ? 'Start review' : 'Practice now'}
-          </button>
-        </div>
-      )}
       <div className="lang-practice-tools">
         <button type="button" className="lang-inline-link" onClick={onProfile} data-testid="open-profile-link">Profile</button>
         <button type="button" className="lang-inline-link" disabled={busy} onClick={onCheckIn} data-testid="retake-checkin-button">Check in</button>
@@ -99,6 +88,23 @@ export function PracticeHeader({
               )}
             </div>
           </div>
+      )}
+      {canReview && count > 0 && (
+        <div className="lang-practice-cta">
+          <div>
+            <h3>{due > 0
+              ? 'Revisit ' + due + (due === 1 ? ' pattern' : ' patterns')
+              : nextDay ? 'Next review on ' + formatDate(nextDay, 'D MMM') : 'Practice from memory'}</h3>
+            <p>{due > 0
+              ? 'Recall each phrase, then write or say something new with it.'
+              : nextDay ? 'Practice early without changing your review dates.'
+                : 'Try a short round at ' + profile.overall.level + ' before starting your lesson.'}</p>
+          </div>
+          <button type="button" className={due ? 'primary-button' : 'nav-chip'} disabled={busy}
+            onClick={(event) => onStart(event.currentTarget)} data-testid="start-recall">
+            {due ? 'Start review' : 'Practice now'}
+          </button>
+        </div>
       )}
     </section>
   );

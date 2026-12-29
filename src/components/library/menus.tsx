@@ -1,12 +1,32 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ToolMark } from './marks';
 
 type Mark = Parameters<typeof ToolMark>[0]['name'];
 
 /** The choices in a panel, in order, for the arrow keys. */
 const choicesIn = (panel: HTMLElement | null) => [
-  ...(panel?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled), [role="radio"]:not(:disabled), [role="checkbox"]:not(:disabled)') ?? []),
+  ...(panel?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled), [role="radio"]:not(:disabled), [role="checkbox"]:not(:disabled), select:not(:disabled)') ?? []),
 ];
+
+/** A split pane can be narrower than the toolbar and the open menu together.
+ * Keep popovers inside that pane as it resizes, including when a filter wraps. */
+function fitToolMenu(box: HTMLElement, menu: HTMLElement, pane: HTMLElement) {
+  const bounds = pane.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return;
+  const anchor = box.getBoundingClientRect();
+  const edge = 8;
+  menu.style.setProperty('--menu-room', Math.max(0, bounds.width - 2 * edge) + 'px');
+  const width = menu.offsetWidth;
+  const preferred = box.closest('.toolbar-end') ? anchor.right - width : anchor.left;
+  const left = Math.max(bounds.left + edge, Math.min(preferred, bounds.right - edge - width));
+  menu.style.left = left - anchor.left + 'px';
+
+  const below = bounds.bottom - anchor.bottom - 6 - edge;
+  const above = anchor.top - bounds.top - 6 - edge;
+  const flip = below < Math.min(280, menu.scrollHeight) && above > below;
+  menu.dataset.above = String(flip);
+  menu.style.maxHeight = Math.max(80, Math.min(650, flip ? above : below)) + 'px';
+}
 
 /**
  * A word in the library's toolbar, or a filter's pill, that opens a small glass panel under it: a
@@ -48,6 +68,20 @@ export function Tool({
     setOpen(false);
     button.current?.focus();
   };
+  useLayoutEffect(() => {
+    const trigger = box.current;
+    const menu = panel.current;
+    const pane = trigger?.closest<HTMLElement>('.main');
+    if (!open || !trigger || !menu || !pane) return;
+    const fit = () => fitToolMenu(trigger, menu, pane);
+    fit();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(pane);
+    observer.observe(trigger);
+    observer.observe(menu);
+    return () => observer.disconnect();
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const choices = choicesIn(panel.current);
@@ -65,7 +99,7 @@ export function Tool({
     if (open && panel.current && !panel.current.contains(document.activeElement)) choicesIn(panel.current)[0]?.focus();
   });
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
-    const inField = event.target instanceof HTMLInputElement;
+    const inField = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement;
     const choices = choicesIn(panel.current);
     const at = choices.indexOf(document.activeElement as HTMLElement);
     const moves: Record<string, number> = inField ? {} : { ArrowDown: (at + 1) % choices.length, ArrowUp: (at - 1 + choices.length) % choices.length, Home: 0, End: choices.length - 1 };

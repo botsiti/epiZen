@@ -2,6 +2,7 @@ import { memo, useState, type DragEvent, type MouseEvent } from 'react';
 import { formatCardDate } from '../../lib/navigator/grouping';
 import type { NavigatorDensity, NavigatorNoteItem } from '../../lib/navigator/types';
 import { useVaultImage } from '../useVaultImage';
+import { NavigatorGlyph } from './NavigatorGlyph';
 
 export interface NoteCardProps {
   item: NavigatorNoteItem;
@@ -116,12 +117,11 @@ export const NoteCard = memo(function NoteCard({
         <div className="nav-card-title-row">
           {item.pinned && (
             <span className="nav-card-pin" aria-label="Pinned" title="Pinned">
-              <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
-                <path d="M6 1.5l1.3 2.7 3 .4-2.2 2.1.5 3L6 8.3 3.4 9.7l.5-3L1.7 4.6l3-.4z" fill="currentColor" />
-              </svg>
+              <NavigatorGlyph name="star" size={13} filled />
             </span>
           )}
           <span className="nav-card-title" title={item.displayTitle}>{item.displayTitle}</span>
+          {dateLabel && <span className="nav-card-date" title={dateIso}>{dateLabel}</span>}
         </div>
 
         {!isCompact && item.meta.excerpt && (
@@ -129,8 +129,12 @@ export const NoteCard = memo(function NoteCard({
         )}
 
         <div className="nav-card-meta">
-          {dateLabel && <span className="nav-card-date">{dateLabel}</span>}
-          {folderShort && <span className="nav-card-folder" title={item.folder}>{folderShort}</span>}
+          {folderShort && (
+            <span className="nav-card-folder" title={item.folder}>
+              <NavigatorGlyph name="folder" size={13} />
+              <span>{folderShort}</span>
+            </span>
+          )}
           {item.meta.tasksTotal > 0 && (
             <span
               className={`nav-card-tasks ${item.meta.tasksOpen > 0 ? 'has-open' : ''}`}

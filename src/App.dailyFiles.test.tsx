@@ -43,6 +43,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
   }
   let panel: PanelView | undefined;
   let snapshotReads = 0;
+  const updateSettings = vi.fn<(patch: Settings) => Settings | Promise<Settings>>((patch) => structuredClone(Object.assign(settings, patch)));
   mockIPC((command, args) => {
     const { path, text, expected, patch } = args as { path: string; text: string; expected: string; patch: Settings };
     switch (command) {
@@ -76,7 +77,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
       }
       case 'list_wallpapers': return [];
       case 'get_settings': return structuredClone(settings);
-      case 'update_settings': return structuredClone(Object.assign(settings, patch));
+      case 'update_settings': return updateSettings(patch);
       case 'read_note': return notes.get(path);
       case 'rename_note': {
         const { destination, edits } = args as { destination: string; edits: NoteEdit[] };
@@ -99,7 +100,7 @@ function workspace(extraNotes: [string, string][] = [], focus = false, calendar?
   Element.prototype.scrollTo = vi.fn();
   const user = userEvent.setup();
   render(<App />);
-  return { notes, settings, user, panel: () => panel, snapshotReads: () => snapshotReads };
+  return { notes, settings, user, updateSettings, panel: () => panel, snapshotReads: () => snapshotReads };
 }
 
 afterEach(async () => {
@@ -418,6 +419,7 @@ it('includes enabled Language and Search in Commands with the explorer closed', 
   await screen.findByTestId('markdown-home');
   command('p', true);
   const picker = await screen.findByRole('dialog', { name: 'Commands' });
+  expect(within(picker).getByRole('textbox', { name: 'Find a command' })).toHaveFocus();
   expect(within(picker).getByRole('button', { name: 'Language' })).toBeVisible();
   await user.click(within(picker).getByRole('button', { name: 'Search' }));
   expect(await screen.findByRole('searchbox', { name: 'Search in all files' })).toHaveFocus();
@@ -429,6 +431,7 @@ it('applies incremental deltas for periodic note creation without triggering ful
   expect(snapshotReads()).toBe(1);
   command('p', true);
   const picker = await screen.findByRole('dialog', { name: 'Commands' });
+  expect(within(picker).getByRole('textbox', { name: 'Find a command' })).toHaveFocus();
   await user.click(within(picker).getByRole('button', { name: 'Periodic notes' }));
   await screen.findByTestId('periodic');
   expect(notes.size).toBeGreaterThan(4);
@@ -751,6 +754,98 @@ it('opens Calendar Settings when denied, auto-imports on window focus, and persi
   await waitFor(() => expect(notes.get(nextPath)).toContain('- [ ] #daily/sport — Evening run'));
   await waitFor(() => expect(settings.calendarPermissionDismissed).toBe(false));
   expect(screen.queryByTestId('calendar-import-banner')).not.toBeInTheDocument();
+});
+
+it.each(['single', 'dual'])('collapses every folder with Control 3 in %s without losing the open note, filters or tag tree', async (mode) => {
+  vi.stubGlobal('innerWidth', 1600);
+  try {
+    const path = 'Notes/Projects/2026/Outline.md';
+    const { notes, user, settings } = workspace([[path, 'Outline for next year. #topics/design']], false, undefined, undefined, false, false);
+    const before = new Map(notes);
+    await screen.findByTestId('markdown-home');
+    command('7');
+    await user.click(await screen.findByTestId('sidebar-mode-' + mode));
+    expect(screen.getByTestId('notebook-navigator')).toHaveAttribute('data-navigator-mode', mode);
+    const showTree = async () => {
+      if (mode === 'single') await user.click(screen.getByTestId('nav-back-to-tree'));
+    };
+    const row = (name: string) => within(screen.getByTestId('nav-navigation-pane')).getByRole('treeitem', { name });
+    const expand = async (name: string) => {
+      const target = row(name);
+      await user.click(target.querySelector('.nav-row-chevron')!);
+      expect(target).toHaveAttribute('aria-expanded', 'true');
+    };
+    await showTree();
+    await expand('#topics');
+    await expand('Notes');
+    await expand('Projects');
+    await user.click(row('2026'));
+    await user.click(await screen.findByTestId('nav-note-card'));
+    const noteTab = await screen.findByRole('tab', { name: /Outline/, selected: true });
+    expect(noteTab).toHaveAttribute('title', path);
+    await user.click(screen.getByTestId('nav-toggle-filter'));
+    const filter = screen.getByTestId('nav-filter-input');
+    await user.type(filter, 'outline');
+    fireEvent.keyDown(filter, { key: '3', ctrlKey: true });
+    expect(filter).toHaveValue('outline');
+    expect(filter).toHaveFocus();
+    expect(screen.getByTestId('nav-scope-title')).toHaveTextContent('2026');
+    expect(screen.getByTestId('nav-note-card')).toHaveAttribute('data-path', path);
+    await showTree();
+    expect(row('Notes')).toHaveAttribute('aria-expanded', 'false');
+    await expand('Notes');
+    const child = row('Projects');
+    expect(child).toHaveAttribute('aria-expanded', 'false');
+    act(() => child.focus());
+    fireEvent.keyDown(child, { key: '3', ctrlKey: true });
+    expect(row('Notes')).toHaveFocus();
+    expect(row('#topics')).toHaveAttribute('aria-expanded', 'true');
+    await expand('Notes');
+    await user.click(screen.getByRole('button', { name: 'Collapse all folders' }));
+    expect(row('Notes')).toHaveAttribute('aria-expanded', 'false');
+    await expand('Notes');
+    command('7');
+    await act(async () => { await emit('epizen://menu', 'collapse-folders'); });
+    command('7');
+    await showTree();
+    expect(row('Notes')).toHaveAttribute('aria-expanded', 'false');
+    expect(settings.vaults).toMatchObject({ [root]: { navigator: { mode, expandedFolders: [], expandedTags: ['topics'] } } });
+    expect(noteTab).toHaveAttribute('aria-selected', 'true');
+    expect(noteTab).toHaveAttribute('title', path);
+    expect(await screen.findByTestId('note-title')).toBeVisible();
+    expect(notes).toEqual(before);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('retains a failed sidebar collapse locally, retries it and ignores superseded failures', async () => {
+  const { settings, user, updateSettings } = workspace([], false, undefined, undefined, false, false);
+  await screen.findByTestId('markdown-home');
+  command('7');
+  await user.click(await screen.findByTestId('sidebar-mode-single'));
+  await user.click(screen.getByTestId('nav-back-to-tree'));
+  const folder = screen.getByRole('treeitem', { name: 'Notes' });
+  const disclosure = folder.querySelector('.nav-row-chevron')!;
+  await user.click(disclosure);
+  updateSettings.mockRejectedValueOnce(new Error('Preferences unavailable'));
+  fireEvent.keyDown(window, { key: '3', ctrlKey: true });
+  const retry = await screen.findByRole('button', { name: 'Retry saving sidebar settings' });
+  expect(folder).toHaveAttribute('aria-expanded', 'false');
+  expect(settings.vaults).toMatchObject({ [root]: { navigator: { expandedFolders: ['Notes'] } } });
+  expect(screen.getByTestId('markdown-home')).toBeVisible();
+  await user.click(retry);
+  expect(settings.vaults).toMatchObject({ [root]: { navigator: { expandedFolders: [] } } });
+  expect(retry).not.toBeInTheDocument();
+
+  let rejectOld!: () => void;
+  updateSettings.mockReturnValueOnce(new Promise<Settings>((_, reject) => {
+    rejectOld = () => reject(new Error('Older save failed'));
+  }));
+  await user.click(disclosure);
+  fireEvent.keyDown(window, { key: '3', ctrlKey: true });
+  await act(async () => { rejectOld(); await Promise.resolve(); });
+  expect(folder).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Retry saving sidebar settings' })).toBeNull();
+  expect(settings.vaults).toMatchObject({ [root]: { navigator: { expandedFolders: [] } } });
 });
 
 it('carries tags and a keyword beyond the Navigator preview into full text and returns to the filter', async () => {

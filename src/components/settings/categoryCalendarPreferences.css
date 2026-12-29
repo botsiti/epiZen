@@ -64,4 +64,5 @@
 .category-calendar-row .epizen-select-trigger {
   flex: 0 1 auto;
   max-width: min(260px, 60%);
+  border-radius: var(--radius-sm);
 }

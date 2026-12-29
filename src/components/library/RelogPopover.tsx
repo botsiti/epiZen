@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { isoDate, mediaRelogLabel, validatePastLogDate, type LogMediaActivityInput, type MediaKind } from '../../lib/library';
 import { DateField } from '../DateField';
 
@@ -48,13 +48,23 @@ export function RelogPopover({
     if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus());
   };
 
+  useLayoutEffect(() => {
+    if (open) todayBtnRef.current?.focus();
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
-    requestAnimationFrame(() => todayBtnRef.current?.focus());
+
+    // DateField renders its calendar in a portal. Only this input's calendar
+    // counts as part of the popover when testing outside clicks and Escape.
+    const calendar = () => {
+      const id = anchorRef.current?.querySelector('input[aria-controls]')?.getAttribute('aria-controls');
+      return id ? document.getElementById(id) : null;
+    };
 
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node | null;
-      if (!target || anchorRef.current?.contains(target)) return;
+      if (!target || anchorRef.current?.contains(target) || calendar()?.contains(target)) return;
       setOpen(false);
       setLocalError(undefined);
       onClearError();
@@ -63,7 +73,7 @@ export function RelogPopover({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       // If DateField's calendar is open inside the popover, let its own Escape handler close it first.
-      if (anchorRef.current?.querySelector('[data-testid="date-picker"]')) return;
+      if (calendar()) return;
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
@@ -154,6 +164,7 @@ export function RelogPopover({
             <div className="media-relog-past-row">
               <DateField
                 label={`Log ${dateLabel.toLowerCase()} date`}
+                inputProps={{ 'aria-label': 'Past date' }}
                 testId="media-log-past-date"
                 value={pastDate}
                 today={todayDate}

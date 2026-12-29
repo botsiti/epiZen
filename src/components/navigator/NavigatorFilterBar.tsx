@@ -5,6 +5,7 @@ import {
   type NavigatorFilter, type TagOption,
 } from '../../lib/navigator/tagFilter';
 import type { NavigatorNoteItem, NavigatorScope, TagTreeNode } from '../../lib/navigator/types';
+import { NavigatorGlyph } from './NavigatorGlyph';
 
 interface Props {
   filter: NavigatorFilter;
@@ -42,15 +43,6 @@ function useTagOptions(
     const inScope = filterNavigatorItems(items, scope, query, { todayIso, includeSubfolders, recentFiles });
     return relatedTags(countTagMatches(inScope), base.tags);
   }, [items, scope, todayIso, includeSubfolders, recentFiles, tags, prefix, everyTag, tagCounts]);
-}
-
-function SearchIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4">
-      <circle cx="7" cy="7" r="4.5" />
-      <path d="m10.5 10.5 3 3" strokeLinecap="round" />
-    </svg>
-  );
 }
 
 export function NavigatorFilterBar({
@@ -117,13 +109,13 @@ export function NavigatorFilterBar({
           {filter.tags.map((tag) => (
             <button type="button" key={tag} title={'Remove #' + tag} aria-label={'Remove #' + tag}
               onClick={() => onChange(toggleFilterTag(filter, tag))}>
-              <span>#{tag}</span><span aria-hidden="true">×</span>
+              <span>#{tag}</span><NavigatorGlyph name="close" size={12} />
             </button>
           ))}
         </div>
       )}
       <div className="nav-filter-input-wrap">
-        <SearchIcon />
+        <NavigatorGlyph name="search" size={16} />
         <input
           ref={inputRef}
           type="search"
@@ -156,20 +148,17 @@ export function NavigatorFilterBar({
             inputRef.current?.focus();
             setHighlight(-1);
             setBrowsingTags(!browsingTags);
-          }}>#</button>
+          }}><NavigatorGlyph name="tag" size={16} /></button>
         {expression && (
           <>
             <button type="button" className="nav-filter-clear" aria-label={saved ? 'Remove filter shortcut' : 'Pin filter as shortcut'}
               aria-pressed={saved} title={saved ? 'Remove filter shortcut' : 'Save filter to Shortcuts'}
               onClick={() => onSave(expression)} data-testid="nav-save-filter-shortcut">
-              <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.3"
-                fill={saved ? 'currentColor' : 'none'} strokeLinejoin="round" aria-hidden="true">
-                <path d="m8 1.5 2 4.1 4.6.7-3.3 3.2.8 4.6L8 12l-4.1 2.1.8-4.6-3.3-3.2L6 5.6z" />
-              </svg>
+              <NavigatorGlyph name="star" size={16} filled={saved} />
             </button>
             <button type="button" className="nav-filter-clear" aria-label="Clear filter" title="Clear all filters"
               onClick={() => { setBrowsingTags(false); onChange(emptyFilter); inputRef.current?.focus(); }} data-testid="nav-filter-clear">
-              ×
+              <NavigatorGlyph name="close" size={14} />
             </button>
           </>
         )}

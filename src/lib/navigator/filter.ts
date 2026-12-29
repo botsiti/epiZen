@@ -444,15 +444,22 @@ export function createNavigatorProjection() {
     ) {
       let nextItems: NavigatorNoteItem[] | undefined;
       const changes: ProjectionItemsChange[] = [];
-      for (let i = 0; i < currentItems.length; i += 1) {
-        const oldItem = currentItems[i]!;
-        const nextPinned = Boolean(pinnedSet?.has(oldItem.path));
-        if (oldItem.pinned !== nextPinned) {
-          const newItem: NavigatorNoteItem = { ...oldItem, pinned: nextPinned };
-          nextItems ??= currentItems.slice();
-          nextItems[i] = newItem;
-          changes.push({ oldItem, newItem });
-        }
+      // Settings normalization also returns a fresh pin set for unrelated
+      // preferences, e.g. every folder disclosure. Visit only changed pins.
+      const updatePin = (path: string, pinned: boolean) => {
+        const index = itemIndexByPath.get(path);
+        if (index === undefined) return;
+        const oldItem = currentItems[index]!;
+        const newItem = { ...oldItem, pinned };
+        nextItems ??= currentItems.slice();
+        nextItems[index] = newItem;
+        changes.push({ oldItem, newItem });
+      };
+      for (const path of prevPinned ?? []) {
+        if (!pinnedSet?.has(path)) updatePin(path, false);
+      }
+      for (const path of pinnedSet ?? []) {
+        if (!prevPinned?.has(path)) updatePin(path, true);
       }
       prevPinned = pinnedSet;
       if (!nextItems) return currentResult;

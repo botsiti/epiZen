@@ -55,6 +55,7 @@ export function Ring({ value, max, color = 'var(--accent)', size = 56, width = 5
           cy={size / 2}
           r={radius}
           strokeWidth={width}
+          strokeLinecap={arc > 0 ? 'round' : 'butt'}
           strokeDasharray={`${arc} ${length - arc}`}
           style={{ '--c': `${length}px`, stroke: color } as CSSProperties}
         />

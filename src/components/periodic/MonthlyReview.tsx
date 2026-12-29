@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { WheelOfLife } from './WheelOfLife';
 import { SPHERES } from '../../lib/categories';
 import type { VaultFile } from '../../lib/api';
 import { resolveLink } from '../../lib/links';
 import { addExpensePhoto, editExpenseText, expensePhotos, expenseText, removeExpensePhoto } from '../../lib/expensePhotos';
-import { readMonthlySection, readSphere, readSpending, spendingValue, sphereValue, writeMonthlySection, type MonthlyField } from '../../lib/monthlyReview';
+import { readMonthlySection, readSphere, readSpending, spendingValue, sphereValue, writeMonthlySection, type MonthlyField, type MonthlySection } from '../../lib/monthlyReview';
 import { flushBeforeClose, trackSave } from '../../lib/saving';
 import type { PeriodicActions } from './types';
+import { SphereSymbol } from '../SphereSymbol';
 import { VaultImage } from '../VaultImage';
 import './monthlyReview.css';
 
@@ -20,37 +21,63 @@ interface Props {
   onRecover: PeriodicActions['onRecoverMonthlySection'];
 }
 
-/** Kept mounted between month tabs so drafts do not disappear when switching sections. */
+/** Don't parse an editor or subscribe to close until it's been opened. Once visited,
+ * keep it mounted so switching tabs can't interrupt drafts or pending writes. */
+function ReviewPanel({ active, children }: { active: boolean; children: ReactNode }) {
+  const [visited, setVisited] = useState(active);
+  if (active && !visited) setVisited(true);
+  return visited ? <div hidden={!active}>{children}</div> : null;
+}
+
 export function MonthlyReview({ path, text, tab, files = [], onSave, onRecover, onImportPhoto }: Props) {
+  return <div className={['Reflection', 'Decisions', 'Expenses', 'Wheel of Life'].includes(tab) ? 'monthly-review is-open' : 'monthly-review'} data-testid="monthly-review">
+    <ReviewPanel active={tab === 'Reflection'}>
+      <ReviewField field="summary" path={path} text={text} onSave={onSave} onRecover={onRecover} title="The month in your own words" hint="What happened, what mattered, and what would you like to remember?" />
+    </ReviewPanel>
+    <ReviewPanel active={tab === 'Decisions'}>
+      <ReviewField field="decisions" path={path} text={text} onSave={onSave} onRecover={onRecover} title="Decisions" hint="What did you decide and why?" />
+    </ReviewPanel>
+    <ReviewPanel active={tab === 'Expenses'}>
+      <ExpenseEditor path={path} text={text} files={files} active={tab === 'Expenses'} onSave={onSave} onRecover={onRecover} onImportPhoto={onImportPhoto} />
+    </ReviewPanel>
+    <ReviewPanel active={tab === 'Wheel of Life'}>
+      <AreaReview path={path} text={text} onSave={onSave} onRecover={onRecover} />
+    </ReviewPanel>
+  </div>;
+}
+
+function AreaReview({ path, text, onSave, onRecover }: Pick<Props, 'path' | 'text' | 'onSave' | 'onRecover'>) {
   const [sphere, setSphere] = useState<string>(SPHERES[0].name);
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const previewRating = useCallback((name: string, rating: string) => setPreviews((before) => before[name] === rating ? before : { ...before, [name]: rating }), []);
-  const ratings = SPHERES.map((item) => previews[item.name] ?? readSphere(readMonthlySection(text, `sphere:${item.name}`).value).rating);
-  return <div className={['Reflection', 'Decisions', 'Expenses', 'Wheel of Life'].includes(tab) ? 'monthly-review is-open' : 'monthly-review'} data-testid="monthly-review">
-    <div hidden={tab !== 'Reflection'}>
-      <ReviewField field="summary" path={path} text={text} onSave={onSave} onRecover={onRecover} title="The month in your own words" hint="What happened, what mattered, and what would you like to remember?" />
+  // The wheel, list and editors share each read. A local rating or a keystroke
+  // doesn't change the underlying Markdown until a save comes back.
+  const areas = useMemo(() => SPHERES.map(({ name, color }) => {
+    const field = `sphere:${name}` as const;
+    const section = readMonthlySection(text, field);
+    return { name, color, field, section, rating: readSphere(section.value).rating };
+  }), [text]);
+  const ratings = areas.map((item) => previews[item.name] ?? item.rating);
+  return <section className="card glass monthly-areas">
+    <h2>Wheel of Life</h2>
+    <div className="monthly-area-layout">
+      <WheelOfLife ratings={ratings} selected={sphere} onSelect={setSphere} />
+      <div className="monthly-area-detail">
+        {areas.map((item) => <ReviewPanel key={item.name} active={sphere === item.name}>
+          <ReviewField field={item.field} section={item.section} path={path} text={text} onSave={onSave} onRecover={onRecover} title={item.name} hint="What shaped this area this month?" sphere onRating={previewRating} />
+        </ReviewPanel>)}
+      </div>
+      <div className="monthly-area-list" role="group" aria-label="Choose a life area">
+        {areas.map((item, index) => (
+          <button key={item.name} type="button" className={sphere === item.name ? 'monthly-area is-selected' : 'monthly-area'} data-sphere={item.name} aria-pressed={sphere === item.name} onClick={() => setSphere(item.name)}>
+            <span className="monthly-area-symbol" style={{ color: item.color }}><SphereSymbol name={item.name} size={16} /></span>
+            <span>{item.name}</span>
+            <strong>{ratings[index] || '—'}<small> / 10</small></strong>
+          </button>
+        ))}
+      </div>
     </div>
-    <div hidden={tab !== 'Decisions'}><ReviewField field="decisions" path={path} text={text} onSave={onSave} onRecover={onRecover} title="Decisions" hint="The choices that changed your direction. Record what you chose, why, and what happens next." /></div>
-    <div hidden={tab !== 'Expenses'}>
-      <ExpenseEditor path={path} text={text} files={files} active={tab === 'Expenses'} onSave={onSave} onRecover={onRecover} onImportPhoto={onImportPhoto} />
-    </div>
-    <div hidden={tab !== 'Wheel of Life'}>
-      <section className="card glass monthly-areas">
-        <div><h2>Wheel of Life</h2><p className="monthly-hint">Rate each area from 0 to 10 and capture what shaped it this month.</p></div>
-        <div className="monthly-area-layout"><div><WheelOfLife ratings={ratings} selected={sphere} onSelect={setSphere} /><div className="monthly-area-list" aria-label="Choose a life area">
-          {SPHERES.map((item) => {
-            const field = `sphere:${item.name}` as MonthlyField;
-            const rating = previews[item.name] ?? readSphere(readMonthlySection(text, field).value).rating;
-            return <button key={item.name} type="button" className={sphere === item.name ? 'monthly-area is-selected' : 'monthly-area'} data-sphere={item.name} aria-pressed={sphere === item.name} onClick={() => setSphere(item.name)}>
-              <span className="monthly-area-dot" style={{ backgroundColor: item.color }} /><span>{item.name}</span><strong>{rating || '—'}<small> / 10</small></strong>
-            </button>;
-          })}
-        </div></div><div className="monthly-area-detail">{SPHERES.map((item) => <div key={item.name} hidden={sphere !== item.name}>
-          <ReviewField field={`sphere:${item.name}`} path={path} text={text} onSave={onSave} onRecover={onRecover} title={item.name} hint="What made this area feel this way?" sphere onRating={previewRating} />
-        </div>)}</div></div>
-      </section>
-    </div>
-  </div>;
+  </section>;
 }
 
 interface FieldProps {
@@ -62,14 +89,21 @@ interface FieldProps {
   title: string;
   hint: string;
   sphere?: boolean;
+  section?: MonthlySection;
   onRating?: (name: string, rating: string) => void;
 }
 
-type DraftProps = Pick<FieldProps, 'path' | 'text' | 'field' | 'onSave' | 'onRecover'> & Pick<Props, 'onImportPhoto'>;
+type DraftProps = Pick<FieldProps, 'path' | 'text' | 'field' | 'onSave' | 'onRecover' | 'section'> & Pick<Props, 'onImportPhoto'>;
 
-function useMonthlyDraft({ field, path, text, onSave, onRecover, onImportPhoto }: DraftProps) {
-  const section = readMonthlySection(text, field);
-  if (field === 'spending' && !section.problem) { try { readSpending(section.value); } catch (err) { section.problem = String((err as Error).message); } }
+function useMonthlyDraft({ field, path, text, onSave, onRecover, onImportPhoto, section: prepared }: DraftProps) {
+  const section = useMemo(() => {
+    const current = prepared ?? readMonthlySection(text, field);
+    if (field === 'spending' && !current.problem) {
+      try { readSpending(current.value); }
+      catch (err) { return { ...current, problem: String((err as Error).message) }; }
+    }
+    return current;
+  }, [text, field, prepared]);
   const [draft, setDraft] = useState(section.value);
   const [base, setBase] = useState(section);
   const [status, setStatus] = useState<{ saving?: boolean; message?: string; failed?: boolean }>({});

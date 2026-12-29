@@ -31,7 +31,7 @@ import {
 import { DEFAULT_SOURCES, DEFAULT_STOREFRONT, type AlbumStorefront, type LibrarySources } from '../../lib/librarySources';
 import { order } from '../periodic/effects';
 import { CountUp } from '../periodic/motion';
-import { Section, Tabs } from '../periodic/parts';
+import { Tabs } from '../periodic/parts';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { VaultImage } from '../VaultImage';
 import { AddMedia } from './AddMedia';
@@ -43,7 +43,7 @@ import { LibraryToolbar } from './LibraryToolbar';
 import { LibraryActions, type LibrarySelection } from './LibraryActions';
 import { LibraryDialog } from './LibraryDialog';
 import { libraryYears, sortLibrary, sortDirection, LIST_PAGE_SIZE, type SortDirection, type LibrarySort } from '../../lib/libraryViews';
-import { KindMark, ToolMark } from './marks';
+import { ToolMark } from './marks';
 import { KindBadge } from './KindBadge';
 import '../periodic/periodic.css';
 import './library.css';
@@ -157,13 +157,13 @@ export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onL
   const onKinds = useMemo(() => new Set(activeFilters.kinds ?? []), [activeFilters.kinds]);
   const entries = spec ? (library.get(spec.kind) ?? NONE) : everything;
   // On All, the kinds narrow the covers, the list and the calendar, as the genre does; the hero counts everything.
-  const listed = useMemo(() => (spec ? entries : allEntries(library, onKinds)), [spec, entries, library, onKinds]);
+  const listed = useMemo(() => (spec || !onKinds.size ? entries : allEntries(library, onKinds)), [spec, entries, library, onKinds]);
   const stats = useMemo(() => libraryStats(entries, today), [entries, today]);
   const filtered = useMemo(() => filterEntries(entries, activeFilters, shownTab, today), [entries, activeFilters, shownTab, today]);
   const selectedGenres = activeFilters.genres?.[shownTab] ?? [];
   const filterGenres = useMemo(
-    () => genreCounts(filterEntries(entries, activeFilters, shownTab, today, 'genres')),
-    [entries, activeFilters, shownTab, today],
+    () => genreCounts(selectedGenres.length ? filterEntries(entries, activeFilters, shownTab, today, 'genres') : filtered),
+    [selectedGenres.length, entries, activeFilters, shownTab, today, filtered],
   );
   const genres = useMemo(() => filterGenres.slice(0, 12), [filterGenres]);
   const list = layout === 'list';
@@ -174,8 +174,9 @@ export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onL
     () => [{ field: choice.sort, direction }, ...(choice.secondary ? [choice.secondary] : choice.sort === 'recent' ? [{ field: 'rating', direction: 'desc' } as LibrarySort] : [])],
     [choice.sort, direction, choice.secondary],
   );
-  const searched = useMemo(() => searchEntries(filtered, search), [filtered, search]);
-  const shown = useMemo(() => sortLibrary(searched, rules), [searched, rules]);
+  // Typing narrows the ordered results. Re-sorting on every keystroke stalls large collections.
+  const ordered = useMemo(() => sortLibrary(filtered, rules), [filtered, rules]);
+  const shown = useMemo(() => searchEntries(ordered, search), [ordered, search]);
   const limit = choice.limit ?? LIST_PAGE_SIZE;
   const sortBy = (sort: SortOrder) => choose({ ...choice, sort, direction: sort === choice.sort ? (direction === 'asc' ? 'desc' : 'asc') : sortDirection(sort), limit: LIST_PAGE_SIZE });
   const coverKey = JSON.stringify([shownTab, activeFilters, choice.sort, direction, choice.secondary]);
@@ -189,11 +190,12 @@ export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onL
   const minimumRating = rating && rating !== 'unrated' ? rating.min : undefined;
   const summary = [...onKinds].map((kind) => kindSpec(kind).tab).concat(selectedGenres, activeFilters.years ?? [], minimumRating !== undefined ? [`Rating ≥ ${minimumRating}`] : [], rating === 'unrated' ? ['Not rated'] : []).join(' · ') || undefined;
   const filterKinds = useMemo<[MediaKind, number][]>(() => {
-    const kindChoices = filterEntries(everything, activeFilters, 'all', today, 'kinds');
+    if (spec || !onFilters) return [];
+    const kindChoices = onKinds.size ? filterEntries(everything, activeFilters, 'all', today, 'kinds') : filtered;
     const counts = new Map<MediaKind, number>();
     for (const entry of kindChoices) counts.set(entry.kind, (counts.get(entry.kind) ?? 0) + 1);
     return SHELVED_KINDS.map((kind) => [kind, counts.get(kind) ?? 0]);
-  }, [everything, activeFilters, today]);
+  }, [spec, onFilters, onKinds.size, everything, activeFilters, today, filtered]);
   const kindCountList = useMemo(() => kindCounts(library), [library]);
   const yearList = useMemo(() => libraryYears(listed), [listed]);
   const datedYearList = useMemo(() => datedYears(entries), [entries]);
@@ -208,35 +210,29 @@ export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onL
       const rect = target?.getBoundingClientRect();
       setSelection({ entry, x: event.clientX || rect?.left || 0, y: event.clientY || rect?.bottom || 0 });
     }}>
-      <header className="hero glass library-hero rise" style={order(0)} data-testid="library-hero">
-        <div className="hero-main">
-          <h1 className="hero-title" data-testid="hero-title">
-            {spec ? spec.tab : 'Library'}
-          </h1>
-          <div className="library-adds" role="group" aria-label="Add">
-            {/* The tab's own kind first, in the primary button; the rest quiet beside it. */}
-            {kinds.toSorted((x, y) => Number(y.kind === spec?.kind) - Number(x.kind === spec?.kind)).map((kind) => (
-              <button
-                key={kind.kind}
-                type="button"
-                className={kind.kind === spec?.kind ? 'primary-button library-add' : 'nav-chip library-add is-quiet'}
-                onClick={() => setAdding(kind.kind)}
-                data-testid="library-add"
-                data-kind={kind.kind}
-              >
-                + {kind.kind === spec?.kind ? `Add ${kind.kind === 'podcast' ? 'episode' : kind.one}` : capital(kind.kind === 'podcast' ? 'episode' : kind.one)}
-              </button>
-            ))}
-          </div>
-        </div>
+      <header className="library-hero" data-testid="library-hero">
+        <h1 data-testid="hero-title">{spec ? spec.tab : 'Library'}</h1>
         <Stats stats={stats} />
+        <Tabs
+          tabs={tabLabels}
+          active={spec?.tab ?? ALL}
+          onChange={(name) => onTab(kinds.find((candidate) => candidate.tab === name)?.kind ?? 'all')}
+        />
+        <div className="library-adds" role="group" aria-label="Add">
+          {kinds.toSorted((x, y) => Number(y.kind === spec?.kind) - Number(x.kind === spec?.kind)).map((kind) => (
+            <button
+              key={kind.kind}
+              type="button"
+              className={kind.kind === spec?.kind ? 'primary-button library-add' : 'nav-chip library-add is-quiet'}
+              onClick={() => setAdding(kind.kind)}
+              data-testid="library-add"
+              data-kind={kind.kind}
+            >
+              + {kind.kind === spec?.kind ? `Add ${kind.kind === 'podcast' ? 'episode' : kind.one}` : capital(kind.kind === 'podcast' ? 'episode' : kind.one)}
+            </button>
+          ))}
+        </div>
       </header>
-
-      <Tabs
-        tabs={tabLabels}
-        active={spec?.tab ?? ALL}
-        onChange={(name) => onTab(kinds.find((candidate) => candidate.tab === name)?.kind ?? 'all')}
-      />
 
       {entries.length === 0 ? (
         spec ? <Empty spec={spec} onAdd={() => setAdding(spec.kind)} /> : <EmptyAll onAdd={setAdding} />
@@ -268,20 +264,19 @@ export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onL
             onSearch={(next) => choose({ ...choice, search: next })}
           />
 
-          {onFilters && <FilterBar filters={activeFilters} onFilters={changeFilters} tab={shownTab} spec={spec} years={datedYearList} decades={decadeList} kinds={filterKinds} genres={filterGenres} />}
+          <div className="library-refinements">
+            {onFilters && <FilterBar filters={activeFilters} onFilters={changeFilters} tab={shownTab} spec={spec} years={datedYearList} decades={decadeList} kinds={filterKinds} genres={filterGenres} />}
+            {coverless.length > 0 && (
+              <p className="library-missing" data-testid="library-missing">
+                <span>{coverless.length} without a cover</span>{' '}
+                <span className="faint" aria-hidden="true">·</span>{' '}
+                <button type="button" className="library-find" onClick={() => setFinding(coverless)} data-testid="find-covers-open">
+                  Find covers
+                </button>
+              </p>
+            )}
+          </div>
           {filterError && <p className="library-filter-error" role="alert">Couldn't save these filters: {filterError} {onRetryFilters && <button type="button" className="quiet-button" onClick={onRetryFilters}>Retry saving</button>}</p>}
-
-          {coverless.length > 0 && (
-            <p className="library-missing" data-testid="library-missing">
-              <span>{coverless.length} without a cover</span>{' '}
-              <span className="faint" aria-hidden="true">
-                ·
-              </span>{' '}
-              <button type="button" className="library-find" onClick={() => setFinding(coverless)} data-testid="find-covers-open">
-                Find covers
-              </button>
-            </p>
-          )}
 
           {shown.length === 0 ? (
             <p className="library-none" data-testid="library-none">
@@ -338,7 +333,7 @@ function Stats({ stats }: { stats: ReturnType<typeof libraryStats> }) {
     <div className="library-stats" data-testid="library-stats">
       <dl className="library-numbers">
         <div>
-          <dt className="tile-label">In all</dt>
+          <dt className="tile-label">Total</dt>
           <dd className="library-number" data-testid="library-total">
             <CountUp value={stats.total} />
           </dd>
@@ -384,21 +379,17 @@ function Card({ entry, mixed, onOpen }: { entry: MediaEntry; mixed?: boolean; on
       data-kind={entry.kind}
     >
       <span className="library-cover">
-        {mixed && <KindBadge kind={entry.kind} />}
-        {entry.cover ? <VaultImage path={entry.cover} alt={entry.title} thumbWidth={384} className="library-cover-image" lazy /> : <span className="library-cover-blank">{entry.title}</span>}
+        {mixed && <KindBadge kind={entry.kind} showLabel />}
+        {entry.cover ? <VaultImage path={entry.cover} alt={entry.title} thumbWidth={384} className="library-cover-image" lazy /> : <span className="library-cover-blank" aria-hidden="true">{Array.from(entry.title)[0]}</span>}
         <span className={entry.rating === undefined ? 'library-badge is-unrated' : 'library-badge'} data-testid="library-rating">
           {entry.rating ?? '—'}
         </span>
       </span>
       <span className="library-card-title">{entry.title}</span>
       <span className="library-card-meta">
-        {mixed && (
-          <span className="library-card-kind" data-testid="library-card-kind">
-            <KindMark kind={entry.kind} />
-            {spec.one}
-          </span>
-        )}
-        {[entry.maker, entry.year].filter(Boolean).join(' · ') || ' '}
+        {entry.maker && <span>{entry.maker}</span>}
+        {entry.year && <time>{entry.year}</time>}
+        {!entry.maker && !entry.year && spec.one}
       </span>
     </button>
   );
@@ -449,86 +440,87 @@ function CoverCalendar({ spec, entries, today, onOpen }: { spec?: KindSpec; entr
   };
   const verb = spec ? ` ${spec.dateLabel.toLowerCase()}` : '';
   return (
-    <Section title="Calendar" note={`${counts[month.month] ?? 0}${verb} in ${formatDate(first, 'MMMM YYYY')}`} testId="cover-calendar">
-      <div className="card glass cover-calendar">
-        <div className="calendar-top">
+    <section className="cover-calendar" data-testid="cover-calendar" aria-label="Calendar">
+      <div className="calendar-top">
+        <div>
           <h3 className="cover-calendar-month" data-testid="cover-calendar-month">
             {formatDate(first, 'MMMM')} <span className="faint">{month.year}</span>
           </h3>
-          <div className="year-strip" role="group" aria-label={`${month.year} by month`}>
-            {counts.map((count, i) => (
-              <button
-                key={i}
-                type="button"
-                className={i === month.month ? 'year-month is-on' : 'year-month'}
-                onClick={() => setMonth({ year: month.year, month: i })}
-                title={`${formatDate(new Date(month.year, i, 1), 'MMMM')}: ${count}${verb}`}
-                data-testid="year-month"
-              >
-                <span className="year-month-bar" style={{ '--h': count / most } as CSSProperties} />
-                <span className="year-month-letter">{MONTH_LETTERS[i]}</span>
-              </button>
-            ))}
-          </div>
-          <div className="calendar-steps">
-            <button type="button" className="nav-chip" onClick={() => step(-1)} aria-label="Previous month" data-testid="cover-calendar-prev">
-              ‹
-            </button>
-            <button type="button" className="nav-chip" onClick={() => step(1)} aria-label="Next month" data-testid="cover-calendar-next">
-              ›
-            </button>
-          </div>
+          <span className="cover-calendar-count">{spec ? (counts[month.month] ?? 0) + verb : results(counts[month.month] ?? 0)}</span>
         </div>
-        <div className="cover-month" style={spec ? ({ '--aspect': spec.aspect } as CSSProperties) : undefined}>
-          {WEEKDAYS.map((name) => (
-            <span key={name} className="cover-weekday">
-              {name}
-            </span>
+        <div className="year-strip" role="group" aria-label={`${month.year} by month`}>
+          {counts.map((count, i) => (
+            <button
+              key={i}
+              type="button"
+              className={i === month.month ? 'year-month is-on' : 'year-month'}
+              onClick={() => setMonth({ year: month.year, month: i })}
+              title={`${formatDate(new Date(month.year, i, 1), 'MMMM')}: ${count}${verb}`}
+              data-testid="year-month"
+            >
+              <span className="year-month-bar" style={{ '--h': count / most } as CSSProperties} />
+              <span className="year-month-letter">{MONTH_LETTERS[i]}</span>
+            </button>
           ))}
-          {monthGrid(first)
-            // A week wholly in the next month adds nothing.
-            .filter((week) => week.some((date) => date.getMonth() === month.month))
-            .flat()
-            .map((date) => {
-              const inside = date.getMonth() === month.month;
-              const here = inside ? (byDay.get(date.getDate()) ?? []) : [];
-              const fan = here.slice(0, FAN);
-              return (
-                <div
-                  key={date.getTime()}
-                  className={inside ? (here.length ? 'cover-day has-covers' : 'cover-day') : 'cover-day is-outside'}
-                  data-testid={inside ? 'cover-day' : undefined}
-                  data-day={inside ? date.getDate() : undefined}
-                  data-count={here.length || undefined}
-                >
-                  <span className="cover-day-number">{date.getDate()}</span>
-                  {fan.length > 0 && (
-                    <div className={`cover-fan is-${fan.length}`} title={here.map((entry) => entry.title).join(', ')}>
-                      {fan
-                        .map((entry, i) => (
-                          <button
-                            key={entry.path}
-                            type="button"
-                            className={`cover-day-cover is-n${i}`}
-                            style={{ '--aspect': kindSpec(entry.kind).aspect } as CSSProperties}
-                            onClick={(event) => (event.metaKey || event.ctrlKey) ? onOpen(entry.path, true) : onOpen(entry.path)}
-                            title={entry.title}
-                            data-testid="cover-day-cover"
-                            data-path={entry.path}
-                          >
-                            {entry.cover ? <VaultImage path={entry.cover} alt={entry.title} thumbWidth={192} className="cover-day-image" lazy /> : <span className="cover-day-blank">{entry.title}</span>}
-                          </button>
-                        ))
-                        // The best rated is drawn last, on top of the others.
-                        .reverse()}
-                      {here.length > FAN && <span className="cover-day-more">+{here.length - FAN}</span>}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+        </div>
+        <div className="calendar-steps">
+          <button type="button" className="nav-chip" onClick={() => step(-1)} aria-label="Previous month" data-testid="cover-calendar-prev">
+            <ToolMark name="back" />
+          </button>
+          <button type="button" className="nav-chip" onClick={() => step(1)} aria-label="Next month" data-testid="cover-calendar-next">
+            <ToolMark name="forward" />
+          </button>
         </div>
       </div>
-    </Section>
+      <div className="cover-month" style={spec ? ({ '--aspect': spec.aspect } as CSSProperties) : undefined}>
+        {WEEKDAYS.map((name) => (
+          <span key={name} className="cover-weekday">
+            {name}
+          </span>
+        ))}
+        {monthGrid(first)
+          // A week wholly in the next month adds nothing.
+          .filter((week) => week.some((date) => date.getMonth() === month.month))
+          .flat()
+          .map((date) => {
+            const inside = date.getMonth() === month.month;
+            const here = inside ? (byDay.get(date.getDate()) ?? []) : [];
+            const fan = here.slice(0, FAN);
+            return (
+              <div
+                key={date.getTime()}
+                className={inside ? (here.length ? 'cover-day has-covers' : 'cover-day') : 'cover-day is-outside'}
+                data-testid={inside ? 'cover-day' : undefined}
+                data-day={inside ? date.getDate() : undefined}
+                data-count={here.length || undefined}
+              >
+                <span className="cover-day-number">{date.getDate()}</span>
+                {fan.length > 0 && (
+                  <div className={`cover-fan is-${fan.length}`} title={here.map((entry) => entry.title).join(', ')}>
+                    {fan
+                      .map((entry, i) => (
+                        <button
+                          key={entry.path}
+                          type="button"
+                          className={`cover-day-cover is-n${i}`}
+                          style={{ '--aspect': kindSpec(entry.kind).aspect } as CSSProperties}
+                          onClick={(event) => (event.metaKey || event.ctrlKey) ? onOpen(entry.path, true) : onOpen(entry.path)}
+                          title={entry.title}
+                          data-testid="cover-day-cover"
+                          data-path={entry.path}
+                        >
+                          {entry.cover ? <VaultImage path={entry.cover} alt={entry.title} thumbWidth={192} className="cover-day-image" lazy /> : <span className="cover-day-blank">{entry.title}</span>}
+                        </button>
+                      ))
+                      // The best rated is drawn last, on top of the others.
+                      .reverse()}
+                    {here.length > FAN && <span className="cover-day-more">+{here.length - FAN}</span>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+      </div>
+    </section>
   );
 }

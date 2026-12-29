@@ -699,8 +699,7 @@ export function App() {
   const linksTexts = linksHydrateReady ? texts : EMPTY_TEXTS;
   const readLinks = useMemo(() => createLinkIndex(), []);
   const links = useMemo(() => readLinks(linksTexts, files, graphVisible, resolveVaultLink), [readLinks, linksTexts, files, graphVisible, resolveVaultLink]);
-  const readHeadings = useMemo(() => createHeadingIndex(), []);
-  const headings = useMemo(() => readHeadings(texts), [readHeadings, texts]);
+  const readHeadings = useMemo(() => vault ? createHeadingIndex() : undefined, [vault]);
   const readRelationships = useMemo(() => createRelationshipIndex(), []);
   const relationships = useMemo(() => readRelationships(linksTexts, files, resolveVaultLink), [readRelationships, linksTexts, files, resolveVaultLink]);
   const graph = useMemo(() => graphVisible ? buildVaultGraph(files, texts, links) : undefined, [files, texts, links, graphVisible]);
@@ -776,12 +775,24 @@ export function App() {
     () => readNavMetaIndex(filesWithMeta, texts, navMetaSeed),
     [readNavMetaIndex, filesWithMeta, texts, navMetaSeed],
   );
+  const navWrite = useRef<Promise<void>>(undefined);
+  const navRevision = useRef(0);
+  const [failedNavSave, setFailedNavSave] = useState<{ root: string; snapshot: unknown }>();
   const saveNavPrefs = useCallback(
     (next: NavigatorPreferences) => {
       if (!vault) return;
+      const revision = ++navRevision.current;
       const patch = navigatorPreferencesPatch(settingsRef.current, vault, next);
+      setFailedNavSave(undefined);
       setSettings((prev) => ({ ...prev, ...patch }));
-      void updateSettings(patch).catch(() => undefined);
+      // Keep disclosures immediate. An older save must never land after a newer
+      // collapse or offer to retry obsolete settings in another vault.
+      const current = () => revision === navRevision.current && vaultRef.current === vault;
+      navWrite.current = (navWrite.current ?? Promise.resolve()).then(async () => {
+        if (!current()) return;
+        try { await updateSettings(patch); }
+        catch { if (current()) setFailedNavSave({ root: vault, snapshot: patch.vaults }); }
+      });
     },
     [vault],
   );
@@ -1027,10 +1038,19 @@ export function App() {
     return { period: activePeriodic.period, date: activePeriodic.date, dayOf, weekOf, exists, scales: dailyFacts.scales, media: mediaByTitle, scoredDay, questPresets, questAreas, categories, calendarOnlyCategories: importRules.calendarOnlyCategories, quests, art, features, habits: habitCatalog.habits, habitStats: activeHabitSummaries, language: activeLanguageSpec, activity: activeDayActivity, vaultRoot: vault };
   }, [view, activePeriodic, dayOf, weekOf, exists, dailyFacts.scales, texts, categories, importRules, questPresets, questAreas, mediaByTitle, quests, art, features, habitCatalog.habits, activeHabitSummaries, activeLanguageSpec, activeDayActivity, vault]);
   const currentNote = notePath(view);
-  const linkTargets = useMemo(() => noteLinkTargets(notes, currentNote ?? '', preferences.fileDefaults, plugins.periodic
-    ? ([[0, 'today'], [-1, 'yesterday'], [1, 'tomorrow']] as const).map(([offset, detail]) => ({
-      path: periodicPath('day', addDays(now, offset), periodic).replace(/\.md$/i, ''), detail,
-    })) : []), [notes, currentNote, preferences.fileDefaults, periodic, now, plugins.periodic]);
+  // Defer vault-wide heading scans and autocomplete until a note needs them.
+  // An early hover or restored note can always read the current snapshot.
+  const readNoteLinks = useCallback(() => ({
+    headings: readHeadings?.(texts),
+    linkTargets: noteLinkTargets(notes, currentNote ?? '', preferences.fileDefaults, plugins.periodic
+      ? ([[0, 'today'], [-1, 'yesterday'], [1, 'tomorrow']] as const).map(([offset, detail]) => ({
+        path: periodicPath('day', addDays(now, offset), periodic).replace(/\.md$/i, ''), detail,
+      })) : []),
+  }), [readHeadings, texts, notes, currentNote, preferences.fileDefaults, periodic, now, plugins.periodic]);
+  // Use the existing idle phase to warm large vaults for the first note switch.
+  useEffect(() => {
+    if (backgroundHydrateStage === 2 && !currentNote) readNoteLinks();
+  }, [backgroundHydrateStage, currentNote, readNoteLinks]);
   // Reads the vault's files and texts again only for explicit full refreshes or conflict recovery.
   // `readVaultSnapshot` validates the active vault atomically in Rust; `vaultRef` guards stale renders.
   const refresh = useCallback(async (overrideRoot?: string) => {
@@ -1190,6 +1210,11 @@ export function App() {
   );
   const newTab = useCallback(() => update((prev) => openTab(prev, HOME)), [update]);
   const explorer = useExplorer(tree, view.kind === 'note' ? view.path : undefined);
+  const collapseClassic = explorer.collapseAll;
+  const collapseFolders = useCallback(() => {
+    if (effectiveSidebarMode === 'classic') collapseClassic();
+    else if (navPrefs.expandedFolders.length) saveNavPrefs({ ...navPrefs, expandedFolders: [] });
+  }, [collapseClassic, effectiveSidebarMode, navPrefs, saveNavPrefs]);
   const resetExplorer = explorer.reset;
   const revealExplorerFolder = explorer.reveal;
   const toggleLeft = useCallback(() => {
@@ -1570,7 +1595,7 @@ export function App() {
       if (!leftOpen) void updateSettings({ leftSidebarOpen: true }).catch(() => undefined);
       requestAnimationFrame(() => sidebar.current?.focusNavigatorFilter?.());
     },
-    collapseFolders: explorer.collapseAll,
+    collapseFolders,
     newNote,
     settings: () => { if (view.kind !== 'settings') go({ kind: 'settings' }); },
     home: () => go(HOME),
@@ -2633,10 +2658,10 @@ export function App() {
     [mediaSpec, library],
   );
   const homeStats = useMemo(() => ({
-    notes: files.filter((file) => file.kind === 'note').length,
+    notes: notes.length,
     folders: effectiveSidebarMode === 'classic' ? countFolders(tree) : countTreeFolders(files, folders, revealedFile),
-    images: files.filter((file) => file.kind === 'image').length,
-  }), [effectiveSidebarMode, files, folders, revealedFile, tree]);
+    images: images.size,
+  }), [notes.length, images.size, effectiveSidebarMode, files, folders, revealedFile, tree]);
   const allLibrary = useMemo(() => [...library.values()].flat(), [library]);
   const activePeriodicWithFocus = useMemo((): PeriodicSpec | undefined => {
     if (!periodicPage || view.kind !== 'note') return undefined;
@@ -3397,7 +3422,7 @@ export function App() {
                 basesEnabled={plugins.bases}
                 onImageAdded={noteViewOnImageAdded}
                 files={files}
-                headings={headings}
+                {...readNoteLinks()}
                 texts={texts}
                 onOpenLink={openLink}
                 onOpenConnections={noteViewOnOpenConnections}
@@ -3422,7 +3447,6 @@ export function App() {
                 onAddCapture={openQuickEntry}
                 onNoteAction={chooseNoteAction}
                 onUnsaved={onAutosaveRecover}
-                linkTargets={linkTargets}
                 periodic={activePeriodicWithFocus}
                 media={mediaPage}
                 genreSuggestions={genreSuggestions}
@@ -3670,7 +3694,7 @@ export function App() {
             preferFrontmatterTitle={navPrefs.preferFrontmatterTitle}
             frontmatterTagsOnly={navPrefs.frontmatterTagsOnly}
             habits={mobileHabits}
-            linkTargets={linkTargets}
+            linkTargets={readNoteLinks().linkTargets}
             resolvePeriodicPath={resolveMobilePeriodicPath}
             onSavePeriodicNote={handleMobileSavePeriodic}
             onSaveNote={handleMobileSaveNote}
@@ -3784,7 +3808,9 @@ export function App() {
         selected={view.kind === 'note' ? view.path : undefined}
         isFolderOpen={explorer.isOpen}
         onToggleFolder={explorer.toggle}
-        onCollapseFolders={explorer.collapseAll}
+        onCollapseFolders={collapseFolders}
+        onRetrySidebarSave={failedNavSave?.root === status.root && failedNavSave.snapshot === settings.vaults
+          ? () => saveNavPrefs(navPrefs) : undefined}
         onSearchFiles={plugins.search ? onSidebarSearchFiles : undefined}
         onCloseSearch={closeSidebarSearch}
         onOpenNote={openNote}
@@ -3870,9 +3896,8 @@ export function App() {
         files={files}
         frontNote={frontNote}
         resolveVaultLink={resolveVaultLink}
-        headings={headings}
+        readNoteLinks={readNoteLinks}
         texts={texts}
-        linkTargets={linkTargets}
         editingMode={editorPrefs.editingMode}
         recoveryTabIdForPath={recoveryTabIdForPath}
         onFocusRecoveryTab={hoverOnFocusRecoveryTab}

@@ -463,7 +463,13 @@ describe('the demo vault (library, calendar and tray)', () => {
     await expect($('[data-testid="media-date-summary"]')).toHaveText('2026-09-21');
     await $('[data-testid="media-relog-trigger"]').click();
     await $('[data-testid="media-relog-popover"]').waitForDisplayed();
-    await $('[data-testid="media-log-past-date"]').setValue('2026-09-22');
+    await $('[data-testid="media-log-past-date"]').click();
+    await $('[data-testid="media-log-past-date"]').setValue('2026-09-21');
+    await $('[data-testid="date-picker-day"][data-date="2026-09-22"]').click();
+    await expect(picker()).not.toBeExisting();
+    await expect($('[data-testid="media-relog-popover"]')).toBeDisplayed();
+    await expect($('[data-testid="media-log-past-date"]')).toHaveValue('2026-09-22');
+    expect(readFileSync(file, 'utf8')).toBe(expectedLibraryNote(EPISODE, EPISODE_NOTE));
     await screenshot('84-podcast-episode');
     await $('[data-testid="media-log-past-submit"]').click();
     await browser.waitUntil(() => readFileSync(file, 'utf8').includes('Listened: 2026-09-22'), { timeout: 5000, timeoutMsg: 'the logged day never reached the note' });

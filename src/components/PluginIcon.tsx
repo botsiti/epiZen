@@ -6,36 +6,25 @@ const tint = { fill: 'currentColor', fillOpacity: 0.16 };
 const symbols = {
   search: <><circle cx="10.5" cy="10.5" r="6.5" {...tint} /><path d="m15.5 15.5 5 5" /></>,
   calendar: <>
-    <rect x="3" y="4.5" width="18" height="16" rx="3" {...tint} />
-    <path d="M7.5 3v4m9-4v4M3 9.5h18" />
-    <rect x="6.5" y="13" width="4" height="4" rx="1" fill="currentColor" stroke="none" />
-    <path d="M14 13.5h3m-3 3h2" />
+    <rect x="3" y="5" width="18" height="16" rx="3.5" />
+    <path d="M8 3v4m8-4v4M3 10h18" />
+    <rect x="7" y="13" width="4" height="4" rx="1" fill="currentColor" stroke="none" />
   </>,
   library: <>
-    <rect x="2.75" y="4" width="4.75" height="16" rx="1" {...tint} />
-    <path d="M3.5 8h3m-3 9h3" />
-    <rect x="8.25" y="6" width="4" height="14" rx="1" />
-    <path d="m13.2 5.6 4.1-1.1 4 14.5-4.1 1.1z" {...tint} />
-    <path d="m14.5 9.6 3.8-1" />
+    <rect x="3" y="4" width="5" height="16" rx="1.25" {...tint} />
+    <path d="M11 5v15M3 9h5m5.8-3.6 3.8-1 4 14.5-3.8 1z" />
   </>,
   quests: <>
-    <path d="M5 21V4m0 1c4.5-4.3 9.2 2.6 15-1l-3 5.5 3 4.6c-5.5 3.7-10.3-3-15 .8z" {...tint} />
-    <path d="m10.5 9 1.4 1.5 2.9-3" />
+    <path d="M5 21V4m0 1c5-4.1 9.5 2.8 15-1v10c-5.5 3.8-10-3.1-15 1" {...tint} />
   </>,
   habits: <>
-    <path d="M12 20v-6.2M12 16c-6.3.5-8.8-3.8-8.2-7.6 5.1-.2 8.1 2.7 8.2 7.6Z" {...tint} />
-    <path d="M12 13.7c-.7-6 2.9-9.5 8.4-10 .4 5.9-2.6 9.7-8.4 10Z" {...tint} />
-    <path d="m12 14 4.8-6.1M8.3 20.5h7.4" />
+    <path d="M12 21v-6.5M12 16C6 16 3 13 3 8c5 0 9 2.5 9 8ZM12 13c0-6 3-9.5 9-10 0 6-3 10-9 10Z" {...tint} />
   </>,
-  statistics: <>
-    <rect x="3.1" y="13" width="4.2" height="7.2" rx="1" {...tint} />
-    <rect x="9.9" y="8" width="4.2" height="12.2" rx="1" {...tint} />
-    <rect x="16.7" y="3.5" width="4.2" height="16.7" rx="1" fill="currentColor" fillOpacity=".42" />
-  </>,
+  statistics: <path d="M5 19v-5m7 5V9m7 10V4" strokeWidth="3.5" />,
   graph: <>
-    <path d="m8.3 8.1 7.9 2.5m-8.8-.8 3 7m2.8.5 3.8-4.1" />
-    <circle cx="6" cy="7" r="3" {...tint} /><circle cx="18.4" cy="11.4" r="2.6" />
-    <circle cx="11.4" cy="19" r="2.6" fill="currentColor" fillOpacity=".4" />
+    <path d="m8 7 8 2m-9 0 3 7m3 .5 4-5" />
+    <circle cx="5.5" cy="6.5" r="3" /><circle cx="18.5" cy="9.5" r="3" />
+    <circle cx="11" cy="18.5" r="3" {...tint} />
   </>,
   periodic: <>
     <path d="M4 8V5a2 2 0 0 1 2-2h10m-9 7V7a2 2 0 0 1 2-2h9" />
@@ -84,6 +73,6 @@ const symbols = {
 } satisfies Record<PluginId, ReactNode>;
 
 export function PluginIcon({ name }: { name: PluginId }) {
-  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55"
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{symbols[name]}</svg>;
 }

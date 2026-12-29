@@ -1,4 +1,4 @@
-import type { MediaEntry, SortOrder } from './library';
+import { compareLibraryText, type MediaEntry, type SortOrder } from './library';
 
 export type SortDirection = 'asc' | 'desc';
 export interface LibrarySort { field: SortOrder; direction: SortDirection }
@@ -17,7 +17,7 @@ export function filterLibrary(entries: MediaEntry[], years: readonly string[] = 
 /** Ordered sort rules, with missing values always last and stable title/path tie breakers. */
 export function sortLibrary(entries: MediaEntry[], rules: readonly LibrarySort[]): MediaEntry[] {
   const value = (entry: MediaEntry, field: SortOrder): string | number | undefined => field === 'recent' ? entry.date : field === 'year' ? (entry.year ? Number(entry.year) : undefined) : entry[field];
-  const compare = (a: string | number, b: string | number) => typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), undefined, { sensitivity: 'base', numeric: true });
+  const compare = (a: string | number, b: string | number) => typeof a === 'number' && typeof b === 'number' ? a - b : compareLibraryText(String(a), String(b));
   return entries.toSorted((a, b) => {
     for (const rule of rules) {
       const av = value(a, rule.field), bv = value(b, rule.field);

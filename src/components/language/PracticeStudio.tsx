@@ -625,7 +625,7 @@ export function PracticeStudio({
               <div className="lang-composer-wrap">
                 <textarea
                   className="lang-prose-composer"
-                  rows={10}
+                  rows={8}
                   value={lesson.response}
                   onChange={(event) =>
                     onChangeLesson({

@@ -16,8 +16,8 @@
 
   /* Ink (WCAG AA >= 4.5:1 across bg, surface and card on default Epizen). */
   --text: var(--palette-text);
-  --text-muted: #a6aca9;
-  --text-faint: #868d90;
+  --text-muted: #b1b6b5;
+  --text-faint: #949a9d;
   --accent: var(--palette-accent);
   --accent-soft: rgb(var(--accent-rgb) / 13%);
   --accent-soft-strong: rgb(var(--accent-rgb) / 22%);
@@ -31,7 +31,7 @@
   /* Semantic surfaces — Solid defaults. */
   --surface-canvas: var(--palette-bg);
   --surface-rail: var(--palette-sidebar);
-  --surface-card: color-mix(in srgb, var(--palette-surface) 94%, var(--text) 6%);
+  --surface-card: color-mix(in srgb, var(--palette-surface) 97%, var(--text) 3%);
   --surface-elevated: color-mix(in srgb, var(--palette-surface) 88%, var(--text) 12%);
   --surface-recessed: color-mix(in srgb, var(--palette-sidebar) 72%, var(--palette-bg));
   --surface-floating: color-mix(in srgb, var(--palette-surface) 92%, var(--text) 8%);
@@ -45,16 +45,16 @@
   --hairline: color-mix(in srgb, var(--palette-border) 82%, rgb(var(--scheme-tint) / 10%));
   --hairline-strong: rgb(var(--scheme-tint) / 16%);
   --hairline-accent: color-mix(in srgb, var(--accent) 44%, var(--hairline));
-  --rim-specular-soft: inset 0 1px 0 rgb(var(--scheme-tint) / 7%);
-  --rim-specular: inset 0 1px 0 rgb(var(--scheme-tint) / 14%), inset 0 0 0 0.5px rgb(var(--scheme-tint) / 5%);
+  --rim-specular-soft: inset 0 .5px 0 rgb(var(--scheme-tint) / 6%);
+  --rim-specular: inset 0 1px 0 rgb(var(--scheme-tint) / 8%);
   --rim-accent: inset 0 1px 0 rgb(var(--scheme-tint) / 28%);
   --rim-inset: inset 0 1px 2px rgb(var(--scheme-shade) / 28%);
-  --glass-sheen: linear-gradient(180deg, rgb(var(--scheme-tint) / 5.5%) 0%, rgb(var(--scheme-tint) / 1.4%) 42%, transparent 100%);
-  --glass-sheen-capsule: linear-gradient(145deg, rgb(var(--scheme-tint) / 11%) 0%, rgb(var(--scheme-tint) / 2%) 55%, transparent 100%);
+  --glass-sheen: linear-gradient(180deg, rgb(var(--scheme-tint) / 1.9%) 0%, rgb(var(--scheme-tint) / .55%) 42%, transparent 100%);
+  --glass-sheen-capsule: linear-gradient(145deg, rgb(var(--scheme-tint) / 5%) 0%, rgb(var(--scheme-tint) / 1%) 55%, transparent 100%);
 
   /* Elevation & form focus glow. */
   --shadow-control: 0 2px 6px -2px rgb(var(--scheme-shade) / 48%), 0 0.5px 1px rgb(var(--scheme-shade) / 30%);
-  --shadow-card: 0 12px 32px -20px rgb(var(--scheme-shade) / 72%), 0 2px 6px -2px rgb(var(--scheme-shade) / 32%);
+  --shadow-card: 0 2px 6px -3px rgb(var(--scheme-shade) / 22%);
   --shadow-float: 0 20px 44px -14px rgb(var(--scheme-shade) / 78%), 0 4px 12px -4px rgb(var(--scheme-shade) / 42%);
   --shadow-dialog: 0 28px 64px -18px rgb(var(--scheme-shade) / 85%), 0 6px 18px -6px rgb(var(--scheme-shade) / 48%);
   --focus-field: 0 0 0 3px rgb(var(--accent-rgb) / 22%);
@@ -78,10 +78,10 @@
 
   --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
-  --font-display: 'New York', ui-serif, 'Iowan Old Style', Georgia, serif;
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
   --font-numbers: -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
-  --track-ui: 0.06em;
-  --track-kicker: 0.11em;
+  --track-ui: 0.045em;
+  --track-kicker: 0.075em;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -98,8 +98,8 @@
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
-  --radius-xl: 18px;
-  --radius-hero: 24px;
+  --radius-xl: 16px;
+  --radius-hero: 20px;
   --radius-pill: 9999px;
   --radius: var(--radius-sm);
 
@@ -239,8 +239,21 @@ code {
   position: relative;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-9) var(--space-8) var(--space-9);
+  padding: var(--space-9) clamp(16px, 5.6%, var(--space-8));
 }
+
+/* Shared, low-emphasis actions in Home, Summaries and the insights pages.
+ * These routes load independently, so none depends on Home being visited first. */
+.shelf-all {
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--surface-interactive);
+  color: var(--accent);
+  font: 500 12.5px/18px var(--font-ui);
+  transition: background-color var(--dur-fast), color var(--dur-fast);
+}
+.shelf-all:hover { background: var(--accent-soft); }
+.shelf-all:active { background: var(--accent-soft-strong); }
 
 /* Sidebar */
 
@@ -360,21 +373,41 @@ code {
 .screen {
   max-width: var(--reading-width);
   margin: 0 auto;
-  padding-top: var(--space-8);
+  padding-top: var(--space-5);
 }
 
 .screen-full {
   min-height: 100%;
-  padding: 22vh var(--space-8) var(--space-8);
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  text-align: center;
+  padding: 48px 24px;
+}
+.welcome-mark {
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+  margin-bottom: 20px;
+}
+.welcome-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.welcome-actions .quiet-button { margin-top: 12px; }
+.welcome-actions .quiet-button:first-child {
+  color: var(--on-accent);
+  background: var(--accent);
+  font-weight: 560;
 }
 
 .screen h1,
 .note-header h1 {
   margin: 0 0 var(--space-4);
-  font-size: 30px;
-  line-height: 1.25;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font: 620 32px/1.22 var(--font-display);
+  letter-spacing: -.028em;
   overflow-wrap: anywhere;
 }
 
@@ -425,9 +458,20 @@ code {
   margin: 0 auto;
 }
 
-.note-header {
-  margin-bottom: var(--space-6);
+.note-header { margin-bottom: 24px; }
+.note-header .eyebrow {
+  margin-bottom: 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 470;
+  text-transform: none;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
 }
+.note-header .title-row h1 { margin-bottom: 0; }
+.note-header .title-row { gap: 8px; align-items: center; }
+.note-header .save-state:empty { display: none; }
+.note-header .synthesis-trigger + .note-view-toggle { margin-left: 0; }
 
 .note-warning {
   color: var(--text-muted);
@@ -436,27 +480,28 @@ code {
 }
 
 .properties {
-  margin: 0 0 var(--space-7);
-  padding: var(--space-4) 0;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  margin: 0 0 var(--space-6);
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-interactive);
   font-size: 13.5px;
 }
 
 .property {
   display: grid;
-  grid-template-columns: 160px 1fr;
+  grid-template-columns: minmax(0, 25%) minmax(0, 1fr);
   gap: var(--space-4);
   padding: var(--space-1) 0;
 }
 
 .property dt {
-  color: var(--text-faint);
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
 }
 
 .property dd {
   margin: 0;
-  color: var(--text-muted);
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 
@@ -627,9 +672,9 @@ code {
 
 .callout {
   margin: 0 0 var(--space-5);
-  padding: var(--space-4) var(--space-5);
-  background: var(--surface);
-  border-radius: var(--radius);
+  padding: 16px 20px;
+  background: var(--surface-card);
+  border-radius: var(--radius-md);
   font-size: 15px;
 }
 
@@ -639,11 +684,9 @@ code {
 
 .callout-title {
   margin-bottom: var(--space-2);
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: var(--track-ui);
-  text-transform: uppercase;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 590;
 }
 
 .embed {
@@ -912,11 +955,9 @@ code {
 }
 
 .field > span {
-  color: var(--text-faint);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: var(--track-ui);
-  text-transform: uppercase;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 530;
 }
 
 .field input,
@@ -1204,8 +1245,9 @@ code {
 }
 
 .backlink-title {
-  color: var(--accent);
-  font-size: 14px;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 550;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1222,11 +1264,12 @@ code {
 
 /* The line that links, at most two lines of it. */
 .backlink-context {
+  margin-top: 2px;
   grid-column: 1 / -1;
   display: -webkit-box;
   overflow: hidden;
   color: var(--text-muted);
-  font-size: 13.5px;
+  font-size: 12.5px;
   line-height: 1.45;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -1420,7 +1463,7 @@ button.dash-row:hover {
 }
 
 /* Filename actions */
-.note-title-button { font: inherit; color: inherit; text-align: left; cursor: text; }
+.note-title-button { padding: 0; font: inherit; color: inherit; text-align: left; cursor: text; overflow-wrap: anywhere; }
 .note-title-button:hover { color: var(--accent); }
 .note-title-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
 .note-action-label { display: grid; gap: 8px; color: var(--text-muted); font-size: 13px; }
@@ -1450,7 +1493,7 @@ button.dash-row:hover {
   --hairline-strong: rgb(var(--scheme-tint) / 22%);
   --rim-specular-soft: inset 0 1px 0 rgb(var(--scheme-tint) / 11%);
   --rim-specular: inset 0 1px 0 rgb(var(--scheme-tint) / 20%), inset 0 0 0 0.5px rgb(var(--scheme-tint) / 7%);
-  --glass-sheen: linear-gradient(180deg, rgb(var(--scheme-tint) / 8.5%) 0%, rgb(var(--scheme-tint) / 2%) 42%, transparent 100%);
+  --glass-sheen: linear-gradient(180deg, rgb(var(--scheme-tint) / 4%) 0%, rgb(var(--scheme-tint) / 1%) 42%, transparent 100%);
   --tray-alpha: clamp(58%, calc(var(--g) * 100%), 82%);
 }
 :root[data-appearance="glass"] .app { background: transparent; position: relative; isolation: isolate; }

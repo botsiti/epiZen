@@ -77,12 +77,18 @@ export const RightSidebar = memo(function RightSidebar({
           <button
             type="button"
             className={neighborhoodOpen ? 'right-sidebar-mode-btn is-active' : 'right-sidebar-mode-btn'}
+            aria-label="Neighborhood"
+            aria-keyshortcuts="Meta+Shift+N"
             aria-pressed={neighborhoodOpen}
             onClick={onToggleNeighborhood}
             title="Neighborhood Mode (⇧⌘N)"
             data-testid="right-sidebar-neighborhood-toggle"
           >
-            Neighborhood
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <circle cx="10" cy="10" r="2" fill="currentColor" />
+              <circle cx="10" cy="3" r="1.8" /><circle cx="4" cy="15" r="1.8" /><circle cx="16" cy="15" r="1.8" />
+              <path d="M10 5v3m-1 3-3.5 3m5.5-3 3.5 3" />
+            </svg>
           </button>
         )}
       </div>

@@ -10,8 +10,8 @@
   flex-direction: column;
   background: var(--glass-sheen), var(--surface-floating-opaque);
   border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--rim-specular), var(--shadow-float);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--rim-specular-soft), var(--shadow-float);
   color: var(--text);
   transform-origin: top left;
   animation: popover-in var(--dur-fast) var(--ease-popover);

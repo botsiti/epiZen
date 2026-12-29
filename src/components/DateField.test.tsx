@@ -32,6 +32,26 @@ const month = () => screen.getByTestId('date-picker-month').textContent;
 const dayButton = (date: string) => document.querySelector<HTMLButtonElement>(`[data-testid="date-picker-day"][data-date="${date}"]`);
 
 describe('DateField', () => {
+  it('keeps the picker and its quick actions inside a short window when neither side fits', () => {
+    render(<Field />);
+    const field = screen.getByTestId('date');
+    const anchor = field.parentElement!;
+    fireEvent.focus(field);
+    const panel = picker()!;
+    const height = Math.round(window.innerHeight * .65);
+    Object.defineProperty(panel, 'offsetHeight', { value: height, configurable: true });
+    Object.defineProperty(panel, 'offsetWidth', { value: 292, configurable: true });
+    vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(window.innerWidth - 120, window.innerHeight / 2, 100, 32));
+    fireEvent(window, new Event('resize'));
+    const top = Number.parseFloat(panel.style.top);
+    const left = Number.parseFloat(panel.style.left);
+    expect(top).toBeGreaterThan(0);
+    expect(top + height).toBeLessThan(window.innerHeight);
+    expect(left).toBeGreaterThan(0);
+    expect(left + panel.offsetWidth).toBeLessThan(window.innerWidth);
+    expect(screen.getByTestId('value')).toHaveTextContent('2026-09-21');
+  });
+
   it('opens on focus at the chosen day\'s month, Monday first, the day lit and today ringed', () => {
     render(<Field />);
     expect(picker()).toBeNull();

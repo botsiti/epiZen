@@ -50,6 +50,17 @@ describe('focused preferences and file creation', () => {
     expect(await monthTop()).toBe(y);
     await $('[data-testid="nav-back-to-tree"]').click();
     await expect($('[data-testid="calendar"]')).toBeDisplayed();
+    const calendarFolder = '[data-testid="nav-folder-row"][data-path="Calendar"]';
+    const yearFolder = '[data-testid="nav-folder-row"][data-path="Calendar/2026"]';
+    await $(calendarFolder + ' .nav-row-chevron').click();
+    await $(yearFolder + ' .nav-row-chevron').click();
+    await expect($(yearFolder)).toHaveAttribute('aria-expanded', 'true');
+    await pressCommand('3', { control: true, target: yearFolder });
+    await expect($(calendarFolder)).toHaveAttribute('aria-expanded', 'false');
+    await expect($(yearFolder)).not.toBeExisting();
+    await $(calendarFolder + ' .nav-row-chevron').click();
+    await expect($(yearFolder)).toHaveAttribute('aria-expanded', 'false');
+    await screenshot('navigator-single-folders');
     await $('[data-testid="nav-return-list"]').click();
     await screenshot('navigator-single-month');
 
@@ -60,6 +71,8 @@ describe('focused preferences and file creation', () => {
     await $('.nav-filter-input').setValue('#Daily #daily/code');
     await $('.nav-card-tag[data-nav-tag="Daily"]').waitForDisplayed();
     await $('.nav-card-tag[data-nav-tag="Daily"]').click();
+    await pressCommand('3', { control: true, target: '.nav-filter-input' });
+    await expect($(calendarFolder)).toHaveAttribute('aria-expanded', 'false');
     await expect($('[aria-label="Remove #daily/code"]')).toBeDisplayed();
     await screenshot('navigator-dual-filter');
     await $('[aria-label="Remove #daily/code"]').click();

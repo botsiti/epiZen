@@ -82,6 +82,15 @@ describe('the demo vault (notes, workspace and graph)', () => {
     await expect(sphere).toHaveAttribute('aria-pressed', 'true');
     await expect($('.sphere-milestone')).toHaveText(expect.stringContaining('XP to Lv'));
     await screenshot('34-home-spheres');
+    const chart = $('[data-testid="spheres"] .sphere-views');
+    await chart.$('button=Progress').click();
+    await expect(sphere).toHaveAttribute('aria-pressed', 'true');
+    await expect($('.sphere-rings')).toHaveAttribute('aria-label', expect.stringContaining('Personal Growth progress'));
+    await expect(sphere.$('.sphere-percent')).toHaveText(expect.stringContaining('%'));
+    await screenshot('34-home-spheres-progress');
+    await chart.$('button=Balance').click();
+    await expect(sphere).toHaveAttribute('aria-pressed', 'true');
+    await expect($('.sphere-map')).toHaveAttribute('aria-label', expect.stringContaining('shared scale'));
     await scrollIntoView('[data-testid="recent-library"]');
     await screenshot('36-home-shelves');
     await browser.execute(() => document.querySelector('.main')?.scrollTo(0, 0));

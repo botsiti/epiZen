@@ -17,15 +17,14 @@
 .pomo-stage-timer {
   display: grid;
   gap: 10px;
-  align-content: start;
+  align-content: stretch;
 }
 
 .pomo-cycle-card,
 .pomo-panel {
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
-  background: var(--glass-sheen), var(--surface-card);
-  box-shadow: var(--rim-specular-soft), var(--shadow-card);
+  border: 1px solid var(--hairline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
 }
 
 .pomo-cycle-card {
@@ -104,7 +103,7 @@
   align-items: center;
   padding: 4px 10px;
   border: 1px solid color-mix(in srgb, var(--rest) 34%, transparent);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--rest) 13%, var(--surface-recessed));
   color: var(--rest);
   font: 550 11.5px/1.2 var(--font-numbers);
@@ -163,15 +162,19 @@
 
 .pomo-preset-pills {
   display: inline-flex;
-  gap: 5px;
+  gap: 2px;
+  padding: 2px;
+  background: var(--surface-recessed);
+  border-radius: 8px;
   flex-wrap: wrap;
 }
 
 .pomo-preset-pill {
+  min-height: 26px;
   padding: 3px 9px;
-  border: 1px solid var(--hairline-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--surface-recessed);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--text-muted);
   font: 500 11.5px/1.3 var(--font-numbers);
   transition: background-color var(--dur-fast) var(--ease-press), border-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press);
@@ -183,9 +186,9 @@
 }
 
 .pomo-preset-pill.is-active {
-  border-color: var(--hairline-accent);
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--surface-elevated);
+  color: var(--text);
+  box-shadow: var(--rim-specular), var(--shadow-control);
 }
 
 .pomo-option-list {
@@ -219,7 +222,7 @@
 .pomo-option-title strong {
   color: var(--text);
   font-size: 13.5px;
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .pomo-option-copy small {
@@ -357,7 +360,7 @@
 .pomo-toggle-copy strong {
   color: var(--text);
   font-size: 13.5px;
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .pomo-toggle-copy small {
@@ -419,12 +422,12 @@
 
 .pomo-melody-chip {
   display: grid;
-  gap: 2px;
-  min-height: 46px;
+  gap: 4px;
+  min-height: 50px;
   padding: 8px 10px;
   border: 1px solid var(--hairline-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-recessed);
+  border-radius: var(--radius-sm);
+  background: var(--surface-interactive);
   text-align: left;
   transition:
     background-color var(--dur-fast) var(--ease-press),
@@ -476,6 +479,13 @@
   .pomo-settings-grid {
     grid-template-columns: 1fr;
   }
+}
+
+@container preference-page (max-width: 360px) {
+  .pomo-option-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .pomo-stepper { justify-self: start; }
+  .pomo-toggle-row { flex-wrap: wrap; }
+  .pomo-panel { padding: 14px; }
 }
 
 @container preference-page (max-width: 440px) {

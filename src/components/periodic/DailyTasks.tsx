@@ -29,7 +29,7 @@ interface TasksTabProps {
   onOpenMenu: (open: TaskMenuOpen) => void;
 }
 
-/** Redesigned Daily Note Tasks tab: full-width progressive-disclosure composer + editorial task sheets with inline subtasks. */
+/** Keep the task composer above the open and completed lists. */
 export function DailyTasksView({ day, spec, actions, isToday, onOpenMenu }: TasksTabProps) {
   const [completedOpen, setCompletedOpen] = useState(true);
   const categories = spec.categories.filter((cat) => !spec.calendarOnlyCategories?.includes(textIdentity(cat)));
@@ -37,7 +37,6 @@ export function DailyTasksView({ day, spec, actions, isToday, onOpenMenu }: Task
   const openTasks = useMemo(() => day.tasks.filter((task) => !task.done), [day.tasks]);
   const completedTasks = useMemo(() => day.tasks.filter((task) => task.done), [day.tasks]);
 
-  const openLogged = openTasks.reduce((sum, t) => sum + (t.minutes ?? 0), 0);
   const totalLogged = day.totals.logged;
   const totalXp = Math.round(day.totals.xp);
   const summaryParts = [
@@ -63,7 +62,7 @@ export function DailyTasksView({ day, spec, actions, isToday, onOpenMenu }: Task
                   <span className="kicker">Open</span>
                   <span className="tasks-group-count">{openTasks.length}</span>
                 </span>
-                {(summaryParts.length > 0 || openLogged > 0) && <span className="tasks-group-meta">{summaryParts.join(' · ')}</span>}
+                {summaryParts.length > 0 && <span className="tasks-group-meta">{summaryParts.join(' · ')}</span>}
               </div>
               <ul className="tasks-sheet glass">
                 {openTasks.map((task) => (
@@ -121,7 +120,7 @@ export function DailyTasksView({ day, spec, actions, isToday, onOpenMenu }: Task
   );
 }
 
-/** Compact full-width task bar with floating Liquid Glass category popover and optional inline draft steps. */
+/** Draft steps are identified independently of their editable text. */
 function TaskComposer({
   categories,
   onAdd,
@@ -137,7 +136,8 @@ function TaskComposer({
   const [words, setWords] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [stepsOpen, setStepsOpen] = useState(false);
-  const [steps, setSteps] = useState<string[]>([]);
+  const [steps, setSteps] = useState<{ id: number; text: string }[]>([]);
+  const nextStepId = useRef(0);
   const [stepDraft, setStepDraft] = useState('');
 
   const activeCategory = categories.includes(chosen) ? chosen : (categories[0] ?? chosen);
@@ -164,7 +164,7 @@ function TaskComposer({
 
   const submitAll = () => {
     if (!words.trim()) return;
-    const allSteps = [...steps, stepDraft.trim()].filter(Boolean);
+    const allSteps = [...steps.map((step) => step.text), stepDraft.trim()].filter(Boolean);
     if (allSteps.length > 0) onAdd(activeCategory, words, undefined, allSteps);
     else onAdd(activeCategory, words);
     setWords('');
@@ -196,7 +196,8 @@ function TaskComposer({
   const commitDraftStep = () => {
     const trimmed = stepDraft.trim();
     if (!trimmed) return false;
-    setSteps((prev) => [...prev, trimmed]);
+    const step = { id: nextStepId.current++, text: trimmed };
+    setSteps((prev) => [...prev, step]);
     setStepDraft('');
     return true;
   };
@@ -350,7 +351,7 @@ function TaskComposer({
 
           <span className="tasks-composer-sep" aria-hidden="true" />
 
-          <button type="submit" className="tasks-composer-submit" disabled={!words.trim()} data-testid="composer-add">
+          <button type="submit" className="primary-button tasks-composer-submit" disabled={!words.trim()} data-testid="composer-add">
             Add task
           </button>
         </div>
@@ -358,21 +359,24 @@ function TaskComposer({
 
       {stepsOpen && (
         <div className="tasks-composer-steps" data-testid="composer-steps">
-          {steps.map((step, index) => (
-            <div key={`${index}:${step}`} className="composer-step-row">
+          {steps.map(({ id, text }, index) => (
+            <div key={id} className="composer-step-row">
               <span className="composer-step-bullet" aria-hidden="true" />
               <input
-                value={step}
+                value={text}
                 aria-label={`Step ${index + 1}`}
                 className="composer-step-edit"
-                onChange={(event) => setSteps((prev) => prev.map((item, i) => (i === index ? event.target.value : item)))}
-                onBlur={() => setSteps((prev) => prev.filter((item) => item.trim()))}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setSteps((prev) => prev.map((item) => item.id === id ? { id, text: next } : item));
+                }}
+                onBlur={() => { if (!text.trim()) setSteps((prev) => prev.filter((item) => item.id !== id)); }}
               />
               <button
                 type="button"
                 className="subtask-delete"
-                aria-label={`Remove step ${step}`}
-                onClick={() => setSteps((prev) => prev.filter((_, i) => i !== index))}
+                aria-label={`Remove step ${text}`}
+                onClick={() => setSteps((prev) => prev.filter((item) => item.id !== id))}
               >
                 ×
               </button>
@@ -385,7 +389,7 @@ function TaskComposer({
               value={stepDraft}
               onChange={(event) => setStepDraft(event.target.value)}
               onKeyDown={handleStepKeyDown}
-              placeholder="Add an actionable step… (Enter to add)"
+              placeholder="Add a step and press Return"
               aria-label="New step"
               className="composer-step-input"
               data-testid="composer-step-input"
@@ -578,9 +582,9 @@ function TaskItem({
           </div>
 
           {task.category && (
-            <span className="task-item-chip">
+            <span className="task-item-chip" title={task.category.name}>
               <i aria-hidden="true" />
-              {task.category.name}
+              <span>{task.category.name}</span>
             </span>
           )}
 

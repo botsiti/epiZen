@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { addDays, formatDate } from '../../lib/dates';
 import { formatMinutes } from '../../lib/day';
 import type { DayEntry } from '../../lib/rollup';
@@ -74,11 +74,38 @@ function RecentFocus({ days, onSelect, active }: {
   </div>;
 }
 
+interface ActivityDay {
+  key: number;
+  iso: string;
+  index: number;
+  entry: DayEntry;
+  column: number;
+  row: number;
+  level: number;
+  label: string;
+  month?: string;
+}
+
+// Keep the 52-week grid mounted while the selected day changes. Only the
+// previously active and newly active week need new buttons and handlers.
+const ActivityWeek = memo(function ActivityWeek({ days, selected, onSelect, navigate }: {
+  days: ActivityDay[];
+  selected?: number;
+  onSelect: (date: number) => void;
+  navigate: (event: KeyboardEvent<HTMLButtonElement>, index: number) => void;
+}) {
+  return days.map(day => <button type="button" key={day.key} className="activity-dot"
+    style={{ gridColumn: day.column, gridRow: day.row }} data-date={day.iso} data-level={day.level}
+    aria-label={day.label} aria-pressed={day.key === selected} tabIndex={day.key === selected ? 0 : -1}
+    onMouseEnter={() => onSelect(day.key)} onFocus={() => onSelect(day.key)} onClick={() => onSelect(day.key)}
+    onKeyDown={(event) => navigate(event, day.index)}><span aria-hidden="true" /></button>);
+});
+
 /** Keep the grid and other statistics stationary while inspecting a day. */
 export function FocusActivity({ dayOf, today }: { dayOf: (date: Date) => DayEntry; today: Date }) {
   const [selected, setSelected] = useState<number>();
   const grid = useRef<HTMLDivElement>(null);
-  const { days, columns } = useMemo(() => {
+  const { days, weeks, labels } = useMemo(() => {
     const first = addDays(today, -363);
     const offset = (first.getDay() + 6) % 7; // Monday occupies the first row.
     const columns = Math.ceil((364 + offset) / 7);
@@ -90,14 +117,16 @@ export function FocusActivity({ dayOf, today }: { dayOf: (date: Date) => DayEntr
       // A partial edge month only gets a label when there is space for all three letters.
       const startsMonth = date.getDate() === 1 || (index === 0 && date.getDate() < 20);
       return {
-        entry, key: date.getTime(), iso: formatDate(date, 'YYYY-MM-DD'),
+        index, entry, key: date.getTime(), iso: formatDate(date, 'YYYY-MM-DD'),
         label: `${formatDate(date, 'MMM D, YYYY')}: ${formatMinutes(minutes)}`,
         level: LEVELS.findLastIndex(({ minimum }) => minutes >= minimum),
         column, row: (offset + index) % 7 + 2,
         month: startsMonth && column < columns ? formatDate(date, 'MMM') : undefined,
       };
     });
-    return { days, columns };
+    const weeks = Array.from({ length: columns }, (): ActivityDay[] => []);
+    for (const day of days) weeks[day.column - 1]!.push(day);
+    return { days, weeks, labels: days.filter(day => day.month) };
   }, [dayOf, today]);
 
   const active = days.find(({ key }) => key === selected) ?? days[days.length - 1]!;
@@ -105,7 +134,7 @@ export function FocusActivity({ dayOf, today }: { dayOf: (date: Date) => DayEntr
     if (grid.current) grid.current.scrollLeft = grid.current.scrollWidth;
   }, []);
 
-  function navigate(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+  const navigate = useCallback((event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     let next: number;
     switch (event.key) {
       case 'ArrowUp': next = index - 1; break;
@@ -119,7 +148,7 @@ export function FocusActivity({ dayOf, today }: { dayOf: (date: Date) => DayEntr
     event.preventDefault();
     const day = days[Math.max(0, Math.min(days.length - 1, next))]!;
     grid.current?.querySelector<HTMLButtonElement>(`[data-date="${day.iso}"]`)?.focus();
-  }
+  }, [days]);
 
   return <section className="card glass insight-card focus-activity" aria-labelledby="focus-activity-title">
     <RecentFocus days={days.slice(-14).map(d => d.entry)} onSelect={setSelected} active={active.key} />
@@ -127,14 +156,11 @@ export function FocusActivity({ dayOf, today }: { dayOf: (date: Date) => DayEntr
     <div className="activity-chart">
       <div className="activity-weekdays" aria-hidden="true"><span>Mon</span><span>Wed</span><span>Fri</span><span>Sun</span></div>
       <div ref={grid} className="activity-grid" role="group" aria-label="Focus activity over the last 52 weeks">
-        <div className="activity-days" style={{ '--weeks': columns } as CSSProperties}>
-          {days.filter(({ month }) => month).map((day) =>
+        <div className="activity-days" style={{ '--weeks': weeks.length } as CSSProperties}>
+          {labels.map((day) =>
             <span key={day.key} className="activity-month" aria-hidden="true" style={{ gridColumn: `${day.column} / span 2` }}>{day.month}</span>)}
-          {days.map((day, index) => <button type="button" key={day.key} className="activity-dot"
-            style={{ gridColumn: day.column, gridRow: day.row }} data-date={day.iso} data-level={day.level}
-            aria-label={day.label} aria-pressed={day === active} tabIndex={day === active ? 0 : -1}
-            onMouseEnter={() => setSelected(day.key)} onFocus={() => setSelected(day.key)} onClick={() => setSelected(day.key)}
-            onKeyDown={(event) => navigate(event, index)}><span aria-hidden="true" /></button>)}
+          {weeks.map((week, i) => <ActivityWeek key={week[0]!.key} days={week}
+            selected={active.column === i + 1 ? active.key : undefined} onSelect={setSelected} navigate={navigate} />)}
         </div>
       </div>
     </div>

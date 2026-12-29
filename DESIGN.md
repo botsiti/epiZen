@@ -2,6 +2,16 @@
 
 Dark and calm. One accent colour. A lot of space. The note is the subject; the app gets out of its way.
 
+## Desktop interface
+
+Follow the [Apple Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos).
+Use SF Pro for interface titles, labels and data. Controls have compact, softly rounded corners.
+Use the accent for actions and selection. Keep the weight and optical size of related icons consistent.
+Preserve typography inside authored notes. Keep a single main reading or working surface. Use
+space and alignment to group related values, a separator when necessary and elevation primarily
+for floating controls. Keep every function available at narrower pane widths. Shortcuts have a
+pointer equivalent, keyboard focus stays visible and selected data has a text equivalent.
+
 ## Colour
 
 Tokens live in `:root` in `src/styles.css`. Use them. A new colour gets added here first.
@@ -13,8 +23,8 @@ Tokens live in `:root` in `src/styles.css`. Use them. A new colour gets added he
 | `--surface`    | `#171a1d` | callouts, code, quiet fills                |
 | `--border`     | `#23272b` | hairlines only                             |
 | `--text`       | `#e7e5e0` | body text, titles                          |
-| `--text-muted` | `#9a9f9c` | secondary text, sidebar rows               |
-| `--text-faint` | `#5f6568` | labels, hints, empty values                |
+| `--text-muted` | `#b1b6b5` | secondary text, sidebar rows               |
+| `--text-faint` | `#949a9d` | labels, hints, empty values                |
 | `--accent`     | `#8fbcaa` | links, the selected note, focus, checkboxes |
 | `--rest`       | `#86d8ac` | the timer's rest, so a break never reads as focus |
 
@@ -40,16 +50,16 @@ Covers and other images bring their own colour; the interface doesn't.
 Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 
 - The reading column is at most 680px wide, centred.
-- The main pane has 96px above the content and 64px at the sides.
-- 48px above a heading inside a note, 32px under the note title, 48px under the properties.
+- The main pane starts with 96px above the content. Side gutters use 5.6% of the pane, bounded between 16px and 64px.
+- 48px above a heading inside a note, 24px under the note title, 32px under the properties.
 - When in doubt, add space rather than a line or a box.
 
 ## Type
 
 - The system font (SF Pro on macOS), `ui-monospace` for code. No web fonts.
-- Note body 16.5px with line height 1.7. Interface text 13.5–15px. Titles 30px, weight 600.
-- Labels (folder above a title, callout titles, vault name): 12px, weight 600, uppercase,
-  letter-spacing 0.08em, faint.
+- Note body 16.5px with line height 1.7. Most interface text is 13–15px. Note titles use 32px, weight 620.
+- Keep the case of folder and vault names. Use 12–14px labels with enough weight to guide scanning.
+  Give callouts a short, semibold title and a quiet fill.
 
 ## Shape and motion
 
@@ -98,7 +108,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   relative links pointing to their original targets. Delete asks once and moves
   only the Markdown file to the vault’s recoverable `.trash`.
 - **Properties**: a two-column list with faint labels. An empty value shows as a faint "—".
-- **Callouts**: a surface block with a small uppercase title, no icon, no colour by type.
+- **Callouts**: a surface block with a semibold title and no icon or colour by type.
 - **Tasks**: accent-tinted checkboxes. In a note's text they stay disabled; a daily note's page is
   where they are ticked, and that writes the one box back.
 - **Periodic pages**: see the section below.
@@ -106,7 +116,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 - **Menu bar item and panel**: see "Menu bar item and panel" below.
 - **Library and media pages**: see "Library and media pages" below.
 - **Home**: a periodic page in all but name (the frame, glass, hero and motion below), shaped like
-  the Obsidian homepage, "Kaizen cockpit". The hero shows the rank, `Level N` in the serif, and a 2×2 block
+  the Obsidian homepage, "Kaizen cockpit". The header shows the rank, `Level N` and a responsive row
   with XP to the next level, Streak, Life XP and Today; the vault's name and counts faint at its foot. Then the memento mori
   (the year, the month and, with a birth date from Settings, the percentage of a chosen lifetime already lived);
   a row of three cards: the last seven days' averages, their focus as bars (pointing at a day shows
@@ -148,7 +158,7 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   not under the note.
 - **Link suggestions**: after `[[` in the editor, a surface list with a hairline; the matched letters
   in accent, the note's folder faint.
-- **Forms**: a label above each field in the label style. Fields are surface fills with a hairline
+- **Forms**: a sentence-case label above each field. Fields are surface fills with a hairline
   that turns accent on focus.
 - **Settings**: a quiet, readable preferences page with built-in periodic features, future note locations and naming, homepage, library and quest preferences. Naming patterns apply only to new files. Existing notes are recognized from their dates and known older names; ambiguous numeric dates have an explicit day/month order, and unusual names can be linked to a date without changing Markdown. Duplicate dates require choosing the calendar note. These choices belong to the individual vault. Habits and thought records can be hidden without changing notes.
 - **Vaults**: File → Open Vault opens a dialog with recent folders in a narrow rail and actions
@@ -162,26 +172,26 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   An episode entered by hand uses its selected show's thumbnail. The preference lives in app settings.
 - **Date fields**: a faint calendar mark inside the field's right edge. A click or focus opens a small
   month calendar under the field (over it when there's no room), in the pages' glass: the field's
-  label small and faint, the month in the serif with the year faint, ‹ › as round chips; weekday
+  label small and faint, the month in the display face with the year faint, ‹ › as round chips; weekday
   initials Monday first, today's in accent; six weeks of round days, the other months' faint, today
   a thin sage ring, the chosen day a lit sage disc. Under a hairline, Today and Yesterday as quiet
-  chips and the chosen day in the serif's italic. The field keeps the focus, so YYYY-MM-DD can still be
+  chips and the chosen day in italic type. The field keeps the focus, so YYYY-MM-DD can still be
   typed and the calendar follows it; ↓ goes into the days, the arrows move by day and week, Page Up
   and Down by month, Enter picks, Escape closes it and nothing behind it. After Notion's and
   Calendars' date sheets, Timepage and Booking.com, in Epizen's look (`src/components/DateField.tsx`).
-- **Empty and error screens**: a label, a title and one or two quiet lines. No illustrations.
+- **Empty and error screens**: a title, concise guidance and an action when one is available. The welcome screen uses the Epizen app mark.
 
 ## Periodic pages
 
 - **Width**: up to 1000px, wider than a note. Under 760px of pane the grids fold to one or two columns.
 - **Glass**: cards are a faint top-lit gradient over the page, a 1px hairline, an inner top light
-  and a soft drop shadow, radius 18px (24px for the hero).
-- **Hero**: the period's name in the system serif (New York) at 58px, a kicker above it (weekday,
+  and a soft drop shadow, radius 16px (20px for large surfaces).
+- **Hero**: the period's name in SF Pro Display at 23–38px, with its date context above (weekday,
   ISO week, year) and the note's file name faint beside it. A quiet neutral surface keeps the day's summary readable immediately.
   A ring on the right shows the plan done. Below, chips to the day, week or month before and after
   and up a level; a chip whose note doesn't exist yet is dashed, and opening it creates the note
   with built-in starting text, as the calendar does.
-- **Tabs**: plain words with a sage line that slides under the chosen one. The page remembers the
+- **Tabs**: plain words with a sage line under the chosen one. Left and right arrow keys move between tabs. The page remembers the
   last tab per kind of period for the session.
 - **Numbers**: SF Pro Display, semibold, tabular. They show their actual value immediately and glide
   to updates over 420ms, continuing from the displayed value when interrupted.
@@ -191,37 +201,37 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   Tasks tab with a 54px progressive-disclosure composer (compact category popover `.composer-category-menu`
   and optional inline draft steps) over unified Open and collapsible Completed editorial sheets, where
   each task supports inline actionable Markdown subtasks (`    - [ ] step`), live step progress, quick
-  Pomodoro focus and inline editing; habit rows with illustrated icons and current and record streaks on
+  Pomodoro focus and inline editing; habit rows with filled symbols or user-chosen artwork and current and record streaks on
   hover or focus, the quests, and the stream (gratitude, important, the stream itself, and thought-record
   sessions). No timeline: the calendar draws time.
 - **Thought records**: the Obsidian CBT wizard in five steps, opened from the hero's Thought record
-  chip or the Stream tab. A dark sage glass dialog with the bird, serif italic titles, a progress
+  button or the CBT tab. A compact dialog with a clear title, a progress
   line, the emotion wheel (six cores around a soft colour ring, the open one lifted with a white
   ring, its shades as chips below), thinking-trap cards with an Example that shows the thought and a
   reframe, and a finish card, How you felt → now. Escape or a click outside asks before discarding.
-  Each session is a card on the Stream tab: its time, the situation in the serif, feelings before
+  Each session is a card on the Stream tab: its time, the situation in the display face, feelings before
   and after in their core emotion's colour, the traps, and the fairer thought.
 - **Quests**: cards in a grid, each with its art (the vault's `Templates/quest-art`) under a dark
   veil, glass chips for the sphere, tier and time left, the scope and XP in mono caps, a round tick
-  that fills with a counter's progress, and the title in the serif. Mythic quests sit on top,
+  that fills with a counter's progress, and the title in the display face. Mythic quests sit on top,
   "pinned above every filter", in a still holo foil frame; All / Weekly / Monthly chips
   filter the rest. A quest past its time shows its penalty and a rose edge. On a week's and a month's
-  Quests tab, "+ New quest" opens a glass composer above the cards: what counts as done in the serif,
+  Quests tab, "+ New quest" opens a glass composer above the cards: what counts as done in the display face,
   the life spheres as chips (the first pick filled, as the main sphere, each further one outlined with
   its bonus share, a − / + step for it and the XP it earns), a shared tier picker with guidance on hover and focus,
   editable XP and a target (0 for a single step). The same picker sets the configured reward when
   editing. Fixed reward rules stay locked. A successful save clears all selections for the next quest.
 - **Quest detail**: a quest's art or title opens it, a glass dialog over the window like the thought
   record's, edged in the quest's sphere colour: the art under its veil with the sphere and tier chips
-  and the scope in mono caps, the title in the serif, when it started and when it is due (an edit for
-  the deadline), what it has earned of its XP with a counter's bar and steps, its description in the
-  serif's italic, and the adventure log: each chapter with its date on a thread of dots, rewritten in
+  and the scope in mono caps, the title in the display face, when it started and when it is due (an edit for
+  the deadline), what it has earned of its XP with a counter's bar and steps, its description and
+  the adventure log: each chapter with its date on a thread of dots, rewritten in
   place, deleted on a second click ("Delete?"), XP stamps faint and left as they are; a field to add a
   chapter (⌘ + Enter). Mark complete or Reopen at its foot. Escape or a click outside closes it.
 - **Week and month**: totals as tiles, each daily number's average with its line across the days,
   the days as cards (a week) or a heatmap lit by plan done (a month), and covers of what was listened
-  to or watched. A week's Overview has Plus, Minus and Next as three cards written in place, in the
-  serif, each with its Save, as on the Obsidian weekly dashboard. Further tabs: the days as rows with
+  to or watched. A week's Overview has Plus, Minus and Next as three cards edited in place,
+  each with its Save, as on the Obsidian weekly dashboard. Further tabs: the days as rows with
   time stacked by category, the quests, the habit grid, and charts (numbers over the days, plan done
   with its spread, time by category). No timeline: the calendar draws time.
 - **Motion**: shared tokens in `src/styles.css` set feedback to 140ms, state transitions to 200ms,
@@ -273,7 +283,7 @@ Each plan has one destination. The picker shows the account, calendar name and c
 
 - **Daily note tasks**. Calendar plugin settings select sources for this vault. Each account calendar can contribute all events or just repeating ones. An event whose title matches a task category uses that category, with its first description line as the task. Other titles use the source’s chosen category or are skipped. Category exclusions apply across the selected calendars. Each occurrence is copied on its start date when the note is created. The copy begins unchecked with zero logged minutes. Calendar read failures leave the day usable with an explicit retry.
 
-- **Top**. The system serif (`New York`, `--font-display`) with lining tabular figures gives Calendar's
+- **Top**. The system display face (`--font-display`) with lining tabular figures gives Calendar's
   date headings the same display voice as periodic pages and Home. SF Pro uses tabular figures for times
   and durations. A fixed left-anchored `[ ‹ | Today | › ]` segmented glass capsule stays stationary across
   all week and month lengths while the date heading aligns right. A single underlined logged-time control
@@ -368,12 +378,12 @@ The menu bar shows the main window’s focus timer and gives quick access to the
 ## Library and media pages
 
 Albums, films, books, podcasts and videos: the rated notes in `Rating/music`, `kino`, `books`,
-`podcasts` and `youtube`. They are periodic pages in their look (the frame, glass, soft light, serif
+`podcasts` and `youtube`. They are periodic pages in their look (the frame, glass, soft light, system
 display face and restrained motion), opened from "Library" in the sidebar, a
 shelf's "See all", or the note itself. Their structure is Bookmory's library and book page and
 Letterboxd's film page; their palette is Epizen's. The covers bring the colour.
 
-- **Library**: a hero with the kind's name in the serif ("Library" on All), a line about it, an Add
+- **Library**: a hero with the kind's name in the display face ("Library" on All), a line about it, an Add
   for every kind on every tab (the tab's own kind in the primary button, "+ Add film", the others as
   quiet chips beside it: "+ Album", "+ Book", "+ Episode"), and on the right three numbers (in all,
   this year, the average in accent) over the spread of ratings, a bar per tenth of the scale
@@ -404,7 +414,7 @@ Letterboxd's film page; their palette is Epizen's. The covers bring the colour.
   when not rated yet), the title, and the maker and year faint. Mixed views, including Home, add a
   matching top-left pill with a thin-line media-type mark: music note, camera, book, microphone or play. Covers lift under the pointer and load as they
   near the view. A calendar button opens a dimmed dialog with a calendar of covers (Bookmory's book calendar), of everything the filters
-  show: the month's name in the serif beside a strip of the year's twelve months, each a small bar of
+  show: the month's name in the display face beside a strip of the year's twelve months, each a small bar of
   how many (the shown month in accent, with a glow), ‹ › to step, and the month's days as a grid,
   Monday first, each day showing the covers of what was listened to, watched or finished: up to
   three fanned like cards in a hand, the best rated in front and the others tilted behind, a little
@@ -413,7 +423,7 @@ Letterboxd's film page; their palette is Epizen's. The covers bring the colour.
 - **List**: everything the tab, the filters and the search show, as a table after a base's, on the
   page without a card: a header in the label style that stays at the top as the list scrolls, then a
   row per note, 64px, a hairline under each short of its rounded ends. The cover small (44px tall,
-  posters narrower; without one, its first letter in the serif), the title in the serif, who made it
+  posters narrower; without one, its first letter in the display face), the title in the display face, who made it
   ("By" on All, Artist, Director or Author on a kind's tab), the year faint, the kind with its mark
   (on All), the first genre as a hairline chip and "+n" faint for the rest, the rating as a thin sage
   bar out of 100 with the number in accent, and the day ("27 Sep 2026"; Listened, Watched or
@@ -430,20 +440,20 @@ Letterboxd's film page; their palette is Epizen's. The covers bring the colour.
   the last two words in accent. A cover is the note's first
   embedded image before any of its text (after the overview link); an image further down, after a
   heading, is a page of the note, not its cover.
-- **Empty tab**: a glass card: a kicker, "Your first book" in the serif, one line on what Add does,
+- **Empty tab**: a glass card: a kicker, "Your first book" in the display face, one line on what Add does,
   and the Add button. Videos aren't added from Epizen; their empty card says so.
 - **Media page**: a rated note in those folders opens as a page; Edit note opens its text in the
   editor. The hero is the cover large, a soft backdrop of the cover itself blurred far out and veiled
-  down to the page, the title in the serif, the maker and year, the genres as glass pills, and the date
+  down to the page, the title in the display face, the maker and year, the genres as glass pills, and the date
   listened, watched or finished (a book's start date too, and how many days it took). On the right the
   rating as a ring out of 100, after the timer's: a thin sage arc with a glowing dot at its end and a
   faint tick every ten; drag round it or use the arrow keys (Shift for tens), or type the number below
-  it. An album's favourite tracks follow in a glass card, numbered in accent, in the serif's italic;
+  it. An album's favourite tracks follow in a glass card, numbered in accent, in italic type;
   then the note's own text in a glass card (the cover embed left out, since the hero shows it). Its
   backlinks are in the right sidebar. Under a blank cover, a "Find cover" chip; over a cover, when it
   is pointed at, "Change cover" on a dark chip at its foot.
 - **Finding covers**: the sheet "Find covers" opens, in Add's dark glass, wider: the count of notes
-  without a cover in the serif, a thin sage line of how many were searched, and one honest line of
+  without a cover in the display face, a thin sage line of how many were searched, and one honest line of
   where it is ("Searched 120 of 533 · 98 found, 74 sure · about 7 min left. MusicBrainz takes one
   search a second."), then chips to show All, Sure, Unsure, Nothing found or Failed, each with its count.
   A row per note, filling in as its answer lands: a round sage tick, the note's title with its maker
@@ -479,7 +489,7 @@ Letterboxd's film page; their palette is Epizen's. The covers bring the colour.
 - **Adding a podcast episode**: the search finds shows; picking one lists its latest episodes (up to
   the 200 iTunes gives) under the show's own row, with a field that narrows them as it is typed, here,
   without asking again. Each episode is a row with the day it came out as a small leaf (the month in
-  accent caps, the day in the serif, the year faint), its title, its date and length muted, and two
+  accent caps, the day in the display face, the year faint), its title, its date and length muted, and two
   faint lines of what it is about. Picking one fills the form: its title without its number (the
   vault's notes leave "#494 –" and "- #1073" out), the show as Author, the year it came out, the show's
   genre and the episode's artwork as the cover. "Enter it yourself" is there too, with the show filled
@@ -523,11 +533,11 @@ in Finder. Arrow keys, Home and End move through actions. Escape returns focus t
 
 A calm macOS Liquid Glass strip over the matte workspace canvas.
 
-- **Tab bar**: a 44px strip (`--surface-rail`) across the top of the main pane, a subtle hairline under it
+- **Tab bar**: a 44px strip (`--surface-canvas`) across the top of the main pane, a subtle hairline under it
   that illuminates with a soft underside cast shadow as content scrolls beneath (`data-scrolled="true"`,
-  no `backdrop-filter`). Recessed glass control capsules group the left sidebar toggle with back/forward
+  no `backdrop-filter`). Spacing and a divider group the left sidebar toggle with back/forward
   on the left, and the right sidebar switch on the right. Between them sit floating
-  30px pill tabs (`10px` radius, up to 188px each, "…" on overflow) and `+` for a new tab. The active tab
+  30px tabs (`8px` radius, up to 188px each, "…" on overflow) and `+` for a new tab. The active tab
   lifts with `--surface-floating`, a top specular rim and a soft control shadow; inactive neighbors carry
   subtle vertical hairlines. Its × shows on the active tab and under the pointer.
 - **Pinned tabs** sit at the left with a small pin in accent where the × would be; a click on the pin
@@ -540,8 +550,9 @@ A calm macOS Liquid Glass strip over the matte workspace canvas.
 ### Keyboard shortcuts
 
 ⌘7 toggles the left sidebar and ⌘9 the right. Both have visible switches in the tab bar.
-⌃3 collapses every folder in the file explorer, including nested folders and the selected
-note's ancestors, without closing the note. Folder expansion survives hiding the sidebar.
+⌃3 and the collapse button close every nested folder in the active file explorer. Single and Dual
+Navigator share these expansions. The command keeps tags, filters, scope and the open note intact.
+It also works while the sidebar is hidden. Failed sidebar preference saves expose Retry in the rail.
 ⌘N opens New note, ⌘, opens Settings, and ⇧⌘H, ⇧⌘L and ⇧⌘D open Home, Library and today's
 daily note. Today creates its note if needed, just as the calendar does. Existing tab and
 history shortcuts remain. ⌥⌘1–8 select a tab and ⌥⌘9 selects the last. ⌃⇧O closes other tabs
@@ -714,14 +725,17 @@ queries in their original notes; no DataviewJS or Obsidian plugin code is execut
 ### Character progress and weekly charts
 
 The quest page opens with a still mountain landscape. The traveller anchors the right side
-and a dark foreground keeps the serif rank and numeric totals readable. Tier gems have
+and a dark foreground keeps the rank and numeric totals readable. Tier gems have
 distinct silhouettes. Their counts show completed quests across the vault. A separate
 monthly log preserves the date controls and quest actions.
 
-Home and Quests use the same life sphere profile. The axes stay in vault order and share a
-level scale. A ranked list pairs each icon with a name, exact XP and level. Hover or keyboard
-focus connects a row to its axis and shows the next milestone. At narrow widths the list moves
-below the chart. For fewer than three or more than twelve axes the selected level has its own ring.
+Home and Quests use the same life sphere profile. Balance keeps the axes in vault order on a
+shared level scale. Progress draws one ring per sphere, outside to inside in ranked order, for
+the fraction of each current level earned. A ranked list pairs each filled symbol with a name,
+XP and level. Selecting a row with pointer or keyboard highlights the corresponding mark and
+shows its next milestone. A change of chart retains that selection. At narrow widths the list
+moves below the chart. For fewer than three or more than twelve spheres the selection gets its
+own ring. The symbols use one colour per sphere and a neutral circular shape for custom names.
 
 A single left-to-right reveal draws the chart strokes, fills and samples together over 740 ms.
 Axes remain still. Gaps mark missing entries. The legend shows means until a day is selected,
@@ -825,6 +839,6 @@ for the research, scheduling and write rules.
   created notes, and a link to the full day. ⌘⇧Click and ⌥Click open the day showcase.
   Click and ⌘Click retain their daily note behavior in the mini-calendar. The full day uses the
   1000px periodic frame (while plain `Click` and `⌘+Click` keep opening Daily Notes unchanged), leading
-  with a `New York` serif date, italic `daySummary`, conditional bucket filters, asymmetric visual
+  with a system display date, italic `daySummary`, conditional bucket filters, asymmetric visual
   vs. prose note cards, a true-aspect Library cover shelf, and Captures media cards wired to
   `ActivityLightbox`.

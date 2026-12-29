@@ -3,7 +3,7 @@ import { configureLayout, graphSimulation, type LayoutFrame, type LayoutRequest 
 import type { Graph, GraphNode } from '../../lib/graph';
 import type { GraphOptions } from '../../lib/graphOptions';
 import { opensInNewTab } from '../../lib/tabs';
-import { GraphHitIndex, highlightBounds, graphLabels, graphTimeline, replayCount, zoomAt, type Camera, type Point, type ProjectedNode } from './graphDrawing';
+import { GraphHitIndex, highlightBounds, graphLabels, zoomAt, type Camera, type GraphPlayback, type Point, type ProjectedNode } from './graphDrawing';
 
 interface Edge extends SimulationLinkDatum<ProjectedNode> { source: ProjectedNode; target: ProjectedNode; reverse?: boolean }
 interface Events {
@@ -42,6 +42,7 @@ export class GraphScene {
   private focus?: string;
   private hovered?: string;
   private visible = 0;
+  private playbackOrder?: GraphPlayback['order'];
   private gesture?: Gesture;
   private camera: Camera = { x: 0, y: 0, k: 1 };
   private fitting = true;
@@ -92,7 +93,7 @@ export class GraphScene {
     cancelAnimationFrame(this.frame);
   }
 
-  update(graph: Graph, center: string | undefined, options: GraphOptions, focus: string | undefined, replay: number | undefined) {
+  update(graph: Graph, center: string | undefined, options: GraphOptions, focus: string | undefined, replay: GraphPlayback | undefined) {
     const changed = this.graph !== graph || this.center !== center;
     const previous = this.options;
     this.options = options;
@@ -106,14 +107,13 @@ export class GraphScene {
       if (this.center !== center) this.fitting = true;
       this.graph = graph;
       this.center = center;
-      const order = new Map(graphTimeline(graph.nodes).map((node, i) => [node.id, i]));
       if (layoutChanged || !previous) {
         for (const node of this.nodes) this.positions.set(node.id, { x: node.x ?? 0, y: node.y ?? 0 });
         this.nodes = graph.nodes.map((node) => {
           const old = this.positions.get(node.id);
           this.positions.delete(node.id);
           return { ...node, x: old?.x ?? node.x, y: old?.y ?? node.y, vx: 0, vy: 0, fx: undefined, fy: undefined,
-            sx: 0, sy: 0, sr: 0, order: order.get(node.id)! };
+            sx: 0, sy: 0, sr: 0, order: 0 };
         });
         this.byId = new Map(this.nodes.map((node) => [node.id, node]));
         this.priority = [...this.nodes].sort((a, b) => b.degree - a.degree || a.id.localeCompare(b.id));
@@ -133,13 +133,16 @@ export class GraphScene {
           const here = this.nodes[i]!;
           here.color = node.color; here.title = node.title; here.kind = node.kind;
           here.path = node.path; here.created = node.created; here.search = node.search; here.group = node.group; here.radius = node.radius;
-          here.order = order.get(node.id)!;
         });
         graph.links.forEach((link, i) => { this.edges[i]!.reverse = link.reverse; });
       }
       if (this.hovered && !this.byId.has(this.hovered)) this.hover(undefined);
     }
-    this.visible = replayCount(this.nodes.length, replay);
+    if (replay && (changed || this.playbackOrder !== replay.order)) {
+      for (const node of this.nodes) node.order = replay.order.get(node.id)!;
+    }
+    this.playbackOrder = replay?.order;
+    this.visible = replay?.visible ?? this.nodes.length;
     if (this.hovered && (this.byId.get(this.hovered)?.order ?? Infinity) >= this.visible) this.hover(undefined);
     const match = focus && this.byId.get(focus);
     if (match && focus !== this.focus && !this.fitting && match.order < this.visible) {

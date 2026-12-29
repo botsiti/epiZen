@@ -249,11 +249,12 @@ export const ListPane = memo(function ListPane({
                     <button
                       type="button"
                       className="nav-group-day-link"
+                      aria-label={`Open daily note for ${row.periodicDayIso}`}
                       title={`Open daily note for ${row.periodicDayIso}`}
                       onClick={() => onOpenPeriodicDay(row.periodicDayIso!)}
                       data-testid={`nav-group-day-${row.periodicDayIso}`}
                     >
-                      Daily
+                      Daily note
                     </button>
                   )}
                   <span className="nav-group-count">{row.count}</span>

@@ -1,9 +1,9 @@
 /* Knowledge Triage Inbox — calm dark Liquid Glass surface (css-guards compliant: zero backdrop-filter). */
 
 .triage-inbox {
-  max-width: 780px;
-  margin: 0 auto;
-  padding: var(--space-6) var(--space-5) var(--space-8);
+  max-width: 880px;
+  margin: -48px auto 0;
+  padding-bottom: var(--space-8);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -32,9 +32,8 @@
 
 .triage-title {
   margin: 2px 0 0;
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font: 630 34px/1.2 var(--font-display);
+  letter-spacing: -.03em;
   color: var(--text);
 }
 
@@ -74,18 +73,21 @@
 .triage-filters {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 2px;
   flex-wrap: wrap;
+  padding: 3px;
+  align-self: flex-start;
+  border-radius: 10px;
+  background: var(--surface-recessed);
 }
 
 .triage-filter-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--hairline-subtle);
-  background: var(--surface-recessed);
+  padding: 5px 12px;
+  border-radius: 7px;
+  border: 0;
   color: var(--text-muted);
   font-size: 13px;
   font-weight: 500;
@@ -93,8 +95,7 @@
 }
 
 .triage-filter-pill.is-active {
-  background: var(--accent-soft);
-  border-color: var(--hairline-accent);
+  background: var(--surface-elevated);
   color: var(--text);
   box-shadow: var(--rim-specular-soft);
 }
@@ -139,8 +140,7 @@
   position: relative;
   border-radius: var(--radius-lg);
   border: 1px solid var(--hairline-subtle);
-  background: var(--glass-sheen), var(--surface-card);
-  box-shadow: var(--rim-specular-soft), var(--shadow-card);
+  background: var(--surface-card);
   padding: var(--space-3) var(--space-4);
   display: flex;
   flex-direction: column;
@@ -436,10 +436,8 @@
 }
 
 .triage-empty {
-  padding: var(--space-7) var(--space-5);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--hairline-subtle);
-  background: var(--surface-recessed);
+  padding: var(--space-9) var(--space-4);
+  border-top: 1px solid var(--hairline);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -449,8 +447,8 @@
 
 .triage-empty h2 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: 19px;
+  font-weight: 580;
   color: var(--text);
 }
 

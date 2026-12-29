@@ -64,6 +64,7 @@ export interface NotebookNavigatorProps {
   prefs: NavigatorPreferences;
   effectiveMode: Exclude<SidebarMode, 'classic'>;
   onChangePrefs: (next: NavigatorPreferences) => void;
+  onCollapseFolders: () => void;
   searchPanel?: ReactNode;
   onCloseSearch?: () => void;
   onSearchFiles?: (folder?: string, initialQuery?: string, fullText?: boolean) => void;
@@ -97,6 +98,7 @@ export const NotebookNavigator = memo(function NotebookNavigator({
   prefs,
   effectiveMode,
   onChangePrefs,
+  onCollapseFolders,
   searchPanel,
   onCloseSearch,
   onSearchFiles,
@@ -573,6 +575,7 @@ export const NotebookNavigator = memo(function NotebookNavigator({
       activeQuery={filterQuery}
       tagCounts={tagCounts}
       onBackToList={effectiveMode === 'single' ? () => { setSinglePaneView('list'); setActivePane('list'); } : undefined}
+      onCollapseFolders={onCollapseFolders}
       onToggleFolder={handleToggleFolder}
       onToggleTag={handleToggleTag}
       onToggleSection={handleToggleSection}

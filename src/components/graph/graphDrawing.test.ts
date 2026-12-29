@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GraphHitIndex, highlightBounds, graphLabels, graphTimeline, replayCount, zoomAt, type ProjectedNode } from './graphDrawing';
+import { GraphHitIndex, highlightBounds, graphLabels, playbackTimeline, replayCount, zoomAt, type ProjectedNode } from './graphDrawing';
 
 const node = (id: string, x: number, y: number, degree = 1): ProjectedNode =>
   ({ id, title: id, radius: 3, degree, group: 0, sx: x, sy: y, sr: 3, order: 0 });
@@ -38,8 +38,9 @@ describe('graph projection', () => {
   });
   it('replays the chronological order with deterministic ties and undated items last', () => {
     const item = node('missing', 0, 0);
-    const ordered = graphTimeline([item, { ...item, id: 'b', created: 1 }, { ...item, id: 'c', created: 10 }, { ...item, id: 'a', created: 1 }]);
+    const { ordered, position } = playbackTimeline([item, { ...item, id: 'b', created: 1 }, { ...item, id: 'c', created: 10 }, { ...item, id: 'a', created: 1 }]);
     expect(ordered.map((n) => n.id)).toEqual(['a', 'b', 'c', 'missing']);
+    expect([position.get('c'), position.get('missing')]).toEqual([2, 3]);
     expect([replayCount(4, 0), replayCount(4, .5), replayCount(4, 1), replayCount(4)]).toEqual([0, 2, 4, 4]);
   });
 });

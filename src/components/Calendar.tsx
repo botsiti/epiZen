@@ -4,6 +4,7 @@ import { addDays, addMonths, formatDate, isoWeek, monthGrid, sameDay, startOfMon
 import type { Period } from '../lib/periodic';
 import { opensInNewTab } from '../lib/tabs';
 import { CalendarDayPopover } from './calendar/CalendarDayPopover';
+import { CalendarGlyph } from './calendar/CalendarGlyph';
 import { opensDayCreations, useCalendarDayHover } from './calendar/useCalendarDayHover';
 import { openClicks } from './workspace/clicks';
 
@@ -149,13 +150,13 @@ export const Calendar = memo(function Calendar({
           </svg>
         </button>}
         <button type="button" className="icon-button" onClick={() => moveMonth(addMonths(month, -1))} aria-label="Previous month" data-testid="calendar-prev">
-          ‹
+          <CalendarGlyph name="previous" />
         </button>
         <button type="button" className="icon-button" onClick={() => moveMonth(addMonths(now, 0))} aria-label="This month" title="This month">
           <span className="calendar-today-number">{now.getDate()}</span>
         </button>
         <button type="button" className="icon-button" onClick={() => moveMonth(addMonths(month, 1))} aria-label="Next month" data-testid="calendar-next">
-          ›
+          <CalendarGlyph name="next" />
         </button>
       </div>
       <table className="calendar-grid">

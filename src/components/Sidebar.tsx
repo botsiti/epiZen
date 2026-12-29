@@ -17,6 +17,8 @@ import { FileMenu, type FileMenuAction } from './workspace/FileMenu';
 import { InlineFolder } from './workspace/InlineFolder';
 import { useNoteDrag } from './workspace/useNoteDrag';
 import { SidebarDivider } from './navigator/SidebarDivider';
+import { CollapseFoldersButton } from './navigator/CollapseFoldersButton';
+import { NavigatorGlyph } from './navigator/NavigatorGlyph';
 import { ModeSwitcher } from './navigator/ModeSwitcher';
 import { NotebookNavigator, type NotebookNavigatorHandle } from './navigator/NotebookNavigator';
 
@@ -67,6 +69,7 @@ interface Props {
   isFolderOpen: (path: string) => boolean;
   onToggleFolder: (path: string) => void;
   onCollapseFolders: () => void;
+  onRetrySidebarSave?: () => void;
   onOpenNote: (path: string, newTab: boolean) => void;
   onHome: Open;
   onNewNote: (folder?: string) => void;
@@ -360,7 +363,7 @@ export const Sidebar = memo(function Sidebar(props: Props) {
     >
       <div className="sidebar-chrome">
         <div className="sidebar-head">
-          <button type="button" className="vault-name" aria-current={props.currentView === 'home' ? 'page' : undefined} {...openClicks(onHome)} data-testid="sidebar-vault">
+          <button type="button" className="vault-name" title={vaultName} aria-current={props.currentView === 'home' ? 'page' : undefined} {...openClicks(onHome)} data-testid="sidebar-vault">
             <img className="app-mark" src="/brand/epizen.png" alt="" />
             <span className="sidebar-vault-label">{vaultName}</span>
           </button>
@@ -429,6 +432,7 @@ export const Sidebar = memo(function Sidebar(props: Props) {
           prefs={nav.prefs}
           effectiveMode={nav.effectiveMode}
           onChangePrefs={nav.onChangePrefs}
+          onCollapseFolders={onCollapseFolders}
           searchPanel={props.searchPanel}
           onCloseSearch={props.onCloseSearch}
           onSearchFiles={props.onSearchFiles}
@@ -449,11 +453,9 @@ export const Sidebar = memo(function Sidebar(props: Props) {
           {props.searchPanel || <>
             <div className="explorer-tools" role="toolbar" aria-label="File actions"><span className={drag.over === '' ? 'tree-drop-root is-drop-target' : 'tree-drop-root'} {...drag.dropTarget('')} data-testid="tree-root-drop">{drag.dragged ? 'Vault root' : 'Files'}</span>
               {search && <button type="button" className="icon-button" onClick={() => search()} title="Search vault" aria-label="Search vault" data-testid="open-search"><PluginIcon name="search" /></button>}
-              <button type="button" className="icon-button" onClick={onCollapseFolders} title="Collapse all folders (⌃3)" aria-label="Collapse all folders" aria-keyshortcuts="Control+3" data-testid="collapse-folders">
-                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m4 6 4-3 4 3M4 10l4 3 4-3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
-              </button>
+              <CollapseFoldersButton onCollapse={onCollapseFolders} />
               <button type="button" className="icon-button" onClick={() => onNewNote()} title="New note (⌘N)" aria-label="New note" aria-keyshortcuts="Meta+N" data-testid="new-note-button">
-                <PreferenceIcon name="note" />
+                <NavigatorGlyph name="compose" size={18} />
               </button>
               {props.onNewBase && <button type="button" className="icon-button" onClick={() => props.onNewBase?.()} title="New base or import an Obsidian Base" aria-label="New base" data-testid="new-base-button"><PreferenceIcon name="bases" /></button>}
               {props.onCreateFolder && <button ref={newFolder} type="button" className="icon-button" onClick={() => beginFolder(props.folderParent ?? '')}
@@ -491,6 +493,12 @@ export const Sidebar = memo(function Sidebar(props: Props) {
         onClose={() => setFolderMenu(undefined)} returnFocus={folderMenu.trigger} testId="folder-menu"
         groups={folderMenuGroups(folderMenu)} />}
       <div className="sidebar-foot">
+        {props.onRetrySidebarSave && (
+          <div className="nav-save-error" role="alert">
+            <span>Sidebar changes couldn’t be saved.</span>
+            <button type="button" aria-label="Retry saving sidebar settings" onClick={props.onRetrySidebarSave}>Retry</button>
+          </div>
+        )}
         <div className="sidebar-utilities">
           <button type="button" className="sidebar-action" aria-current={props.currentView === 'settings' ? 'page' : undefined}
             {...openClicks(onSettings)} data-testid="open-settings"><PreferenceIcon name="settings" />Settings</button>
@@ -542,12 +550,14 @@ interface ItemsProps {
   folderDraft: (depth: number) => ReactNode;
 }
 
-// Each level indents one chevron's width, so a folder's notes sit under its name.
-const STEP = 16;
-const CHEVRON = 20;
+// Match the Navigator column. A note sits one step past its parent folder's label.
+function treeIndent(depth: number, kind: 'note' | 'folder') {
+  const labelOffset = kind === 'note' ? 48 : 0;
+  return { paddingLeft: `min(${depth * 16 + labelOffset}px, 100% - ${128 - labelOffset}px)` };
+}
 
 function TreeItems({ nodes, depth, selected, isOpen, toggle, onOpenNote, onNoteMenu, onFolderMenu, drag, canMove, draftParent, folderDraft }: ItemsProps) {
-  const indent = { paddingLeft: `${12 + depth * STEP}px` };
+  const indent = treeIndent(depth, 'folder');
   return nodes.map((node) => {
     if (node.kind === 'note') {
       const current = node.path === selected;
@@ -556,7 +566,7 @@ function TreeItems({ nodes, depth, selected, isOpen, toggle, onOpenNote, onNoteM
           <button
             type="button"
             className={current ? 'tree-row is-selected' : 'tree-row'}
-            style={{ paddingLeft: `${12 + depth * STEP + CHEVRON}px` }}
+            style={treeIndent(depth, 'note')}
             title={node.name}
             {...openClicks((newTab) => onOpenNote(node.path, newTab))}
             onContextMenu={(event) => { event.preventDefault(); onNoteMenu(node.path, event.clientX, event.clientY); }}
@@ -597,6 +607,7 @@ function TreeItems({ nodes, depth, selected, isOpen, toggle, onOpenNote, onNoteM
           data-open={open}
         >
           <span className={open ? 'chevron is-open' : 'chevron'} aria-hidden="true" />
+          <NavigatorGlyph name="folder" />
           <span className="tree-label">{node.name}</span>
         </button>
         {open && (
@@ -697,7 +708,7 @@ function VirtualTreeItems({ rows, window, selected, toggle, onOpenNote, onNoteMe
               <button
                 type="button"
                 className={current ? 'tree-row is-selected' : 'tree-row'}
-                style={{ paddingLeft: `${12 + row.depth * STEP + CHEVRON}px` }}
+                style={treeIndent(row.depth, 'note')}
                 title={row.node.name}
                 {...openClicks((newTab) => onOpenNote(row.path, newTab))}
                 onContextMenu={(event) => { event.preventDefault(); onNoteMenu(row.path, event.clientX, event.clientY); }}
@@ -717,7 +728,7 @@ function VirtualTreeItems({ rows, window, selected, toggle, onOpenNote, onNoteMe
             <button
               type="button"
               className={drag.over === row.path ? 'tree-row tree-folder is-drop-target' : 'tree-row tree-folder'}
-              style={{ paddingLeft: `${12 + row.depth * STEP}px` }}
+              style={treeIndent(row.depth, 'folder')}
               onClick={() => toggle(row.path)}
               aria-haspopup={onFolderMenu ? 'menu' : undefined}
               onContextMenu={onFolderMenu ? (event) => {
@@ -737,6 +748,7 @@ function VirtualTreeItems({ rows, window, selected, toggle, onOpenNote, onNoteMe
               data-open={row.open}
             >
               <span className={row.open ? 'chevron is-open' : 'chevron'} aria-hidden="true" />
+              <NavigatorGlyph name="folder" />
               <span className="tree-label">{row.node.name}</span>
             </button>
           </li>

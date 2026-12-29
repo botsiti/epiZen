@@ -320,15 +320,11 @@ function LanguageWorkspace(props: LanguageTabProps): JSX.Element {
     }
   }
 
+  const todaysLessons = useMemo(() => scan.lessons.filter((lesson) => lesson.date === date), [scan.lessons, date]);
   const existingTodayLesson = useMemo(
-    () =>
-      scan.lessons.find(
-        (l) => l.date === date && l.mode === selectedMode && l.status === 'draft',
-      ) ??
-      scan.lessons.find(
-        (l) => l.date === date && l.mode === selectedMode,
-      ),
-    [scan.lessons, date, selectedMode],
+    () => todaysLessons.find((lesson) => lesson.mode === selectedMode && lesson.status === 'draft') ??
+      todaysLessons.find((lesson) => lesson.mode === selectedMode),
+    [todaysLessons, selectedMode],
   );
 
   // Resolve the active lesson for the selected mode:
@@ -421,19 +417,17 @@ function LanguageWorkspace(props: LanguageTabProps): JSX.Element {
     actions,
   ]);
 
-  const activeLessonExistsOnDisk = useMemo(
-    () =>
-      effectivePaths.some((p) => p.toLowerCase() === activeLesson.path.toLowerCase()) ||
-      effectiveTexts.has(activeLesson.path),
-    [effectivePaths, effectiveTexts, activeLesson.path],
-  );
+  const activeLessonExistsOnDisk = useMemo(() => {
+    if (effectiveTexts.has(activeLesson.path)) return true;
+    const target = activeLesson.path.toLowerCase();
+    return effectivePaths.some((path) => path.toLowerCase() === target);
+  }, [effectivePaths, effectiveTexts, activeLesson.path]);
 
-  const hasCurriculumGuide = useMemo(
-    () =>
-      effectivePaths.some((p) => p.toLowerCase() === paths.curriculumGuide.toLowerCase()) ||
-      effectiveTexts.has(paths.curriculumGuide),
-    [effectivePaths, effectiveTexts, paths.curriculumGuide],
-  );
+  const hasCurriculumGuide = useMemo(() => {
+    if (effectiveTexts.has(paths.curriculumGuide)) return true;
+    const target = paths.curriculumGuide.toLowerCase();
+    return effectivePaths.some((path) => path.toLowerCase() === target);
+  }, [effectivePaths, effectiveTexts, paths.curriculumGuide]);
 
   const updateActiveLesson = (next: LanguageLesson) => {
     setDraftsByMode((prev) => ({
@@ -593,8 +587,6 @@ function LanguageWorkspace(props: LanguageTabProps): JSX.Element {
       </section>
     );
   }
-  const todaysLessons = scan.lessons.filter((l) => l.date === date);
-
   return (
     <div className="lang-tab" data-testid="language-tab">
       {!scan.profile ? (
@@ -636,7 +628,7 @@ function LanguageWorkspace(props: LanguageTabProps): JSX.Element {
 
           {manualOpen && (
             <div className="lang-manual-picker glass" data-testid="manual-level-picker">
-              <p className="kicker">Choose Your Starting CEFR Band</p>
+              <p className="kicker">Starting CEFR level</p>
               <div className="lang-band-pills" role="radiogroup" aria-label="Starting CEFR level">
                 {CEFR_BANDS.map((band) => (
                   <button
@@ -714,7 +706,7 @@ function LanguageWorkspace(props: LanguageTabProps): JSX.Element {
             </div>
 
             <form
-              className="composer-row lang-custom-form"
+              className="lang-custom-form"
               onSubmit={(event) => {
                 void handleStartCustomOrSlash(event);
               }}

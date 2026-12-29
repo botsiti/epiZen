@@ -8,7 +8,7 @@
   min-height: 0;
 }
 
-/* Tab bar — quiet Liquid Glass strip with grouped control capsules and floating pill tabs. */
+/* Tab bar controls share the canvas. Only the active tab is raised. */
 .tabbar {
   position: relative;
   z-index: 6;
@@ -17,14 +17,14 @@
   gap: 8px;
   height: 44px;
   padding: 0 10px;
-  background: var(--surface-rail);
+  background: var(--surface-canvas);
   border-bottom: 1px solid var(--hairline-subtle);
   transition: border-color var(--dur-state) var(--ease-settle), box-shadow var(--dur-state) var(--ease-settle);
 }
 
 .workspace[data-scrolled='true'] .tabbar {
   border-bottom-color: var(--hairline-strong);
-  box-shadow: 0 12px 26px -14px rgb(var(--scheme-shade) / 72%), 0 2px 6px -2px rgb(var(--scheme-shade) / 36%);
+  box-shadow: 0 4px 12px -6px rgb(var(--scheme-shade) / 32%);
 }
 
 .tabbar-cluster {
@@ -32,11 +32,7 @@
   flex: none;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--hairline-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-recessed);
-  box-shadow: var(--rim-inset);
+  padding: 2px 0;
 }
 
 .tabbar-sep {
@@ -88,7 +84,6 @@
 
 .tabbar-right.is-on,
 .tabbar-sidebar.is-on {
-  background: var(--accent-soft);
   color: var(--accent);
 }
 
@@ -122,7 +117,7 @@
   height: 30px;
   padding: 0 5px 0 11px;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: 8px;
   color: var(--text-muted);
   font-size: 13px;
   font-weight: 450;
@@ -158,9 +153,9 @@
 .tabbar-tab:active { transform: scale(0.985); }
 
 .tabbar-tab.is-active {
-  background: var(--glass-sheen-capsule), var(--surface-floating);
-  border-color: var(--hairline-strong);
-  box-shadow: var(--rim-specular), var(--shadow-control);
+  background: var(--surface-interactive-hover);
+  border-color: var(--hairline-subtle);
+  box-shadow: var(--rim-specular-soft), var(--shadow-control);
   color: var(--text);
   font-weight: 500;
 }
@@ -264,14 +259,32 @@
   flex: none;
   align-items: center;
   height: 44px;
-  padding: 0 var(--space-4);
+  padding: 0 10px 0 16px;
+  gap: 8px;
   border-bottom: 1px solid var(--hairline-subtle);
 }
+
+.right-sidebar-mode-btn {
+  flex: none;
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--text-muted);
+}
+.right-sidebar-mode-btn:hover { background: var(--surface-interactive-hover); }
+.right-sidebar-mode-btn.is-active { color: var(--accent); background: var(--accent-soft); }
 
 .right-sidebar-head .eyebrow {
   margin: 0;
   overflow: hidden;
-  letter-spacing: var(--track-ui);
+  font: 560 13.5px/1.3 var(--font-ui);
+  color: var(--text);
+  letter-spacing: -.01em;
+  text-transform: none;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -286,11 +299,9 @@
   min-height: 30px;
   padding: 0 var(--space-2) 0 var(--space-1);
   border-radius: var(--radius-sm);
-  color: var(--text-faint);
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: var(--track-ui);
-  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 590;
+  color: var(--text-muted);
   transition: background-color var(--dur-fast) var(--ease-press), color var(--dur-fast) var(--ease-press);
 }
 

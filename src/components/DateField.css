@@ -1,8 +1,4 @@
-/* A date field and the small month calendar it opens. DESIGN.md, "Library and media pages",
-   says why: the glass of the pages, the serif month, sage for the chosen day and a ring for today.
-   Ideas from Notion's and Calendars' date sheets (the field above the month, ‹ › by the month's
-   name, a Today chip), Timepage (today as a ring, the chosen day a lit disc) and Booking.com
-   (quick chips under the days), drawn in Epizen's own look. */
+/* A date field and its compact month chooser. */
 
 .date-field {
   position: relative;
@@ -49,18 +45,18 @@
 
 .date-picker.glass {
   position: fixed;
-  z-index: 70;
-  width: 292px;
+  /* The picker is portalled to the body, above its owning habit dialog (120). */
+  z-index: 130;
+  width: min(292px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   padding: 14px 14px 12px;
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-xl);
-  background:
-    radial-gradient(120% 70% at 50% -10%, rgb(var(--accent-rgb) / 10%), transparent 60%),
-    var(--glass-sheen),
-    var(--surface-floating);
+  background: var(--surface-floating);
   -webkit-backdrop-filter: var(--glass-blur-float);
   backdrop-filter: var(--glass-blur-float);
-  box-shadow: var(--rim-specular), var(--shadow-dialog);
+  box-shadow: var(--rim-specular-soft), var(--shadow-float);
   font-family: var(--font-ui);
   animation: date-picker-in var(--dur-enter) var(--ease-popover) both;
   user-select: none;
@@ -95,17 +91,15 @@
 .date-picker-label {
   margin: 0 0 3px;
   color: var(--text-faint);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: var(--track-kicker);
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .date-picker-month {
   margin: 0;
   color: var(--text);
-  font: 500 21px/1.1 var(--font-display);
-  letter-spacing: -0.01em;
+  font: 600 18px/1.25 var(--font-display);
+  letter-spacing: -.02em;
 }
 
 .date-picker-steps {
@@ -118,8 +112,8 @@
   place-items: center;
   width: 30px;
   height: 30px;
-  border: 1px solid var(--hairline-subtle);
-  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  border-radius: 8px;
   background: var(--surface-interactive);
   box-shadow: var(--rim-specular-soft);
   color: var(--text-muted);
@@ -155,7 +149,7 @@
 
 .date-picker-weekdays span {
   color: var(--text-faint);
-  font: 600 10.5px/24px var(--font-numbers);
+  font: 500 11.5px/24px var(--font-numbers);
   letter-spacing: var(--track-ui);
   text-align: center;
 }
@@ -168,7 +162,7 @@
   position: relative;
   display: grid;
   place-items: center;
-  height: 36px;
+  height: clamp(29px, 5vh, 36px);
   border-radius: var(--radius-pill);
   color: var(--text);
   font: 500 13.5px var(--font-numbers);
@@ -198,13 +192,13 @@
   box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 55%);
 }
 
-/* The chosen day: a lit accent disc. */
+/* The chosen day uses a solid accent disc. */
 .date-picker-day.is-chosen {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 82%, rgb(var(--scheme-tint))), var(--accent));
+  background: var(--accent);
   color: var(--on-accent);
   font-weight: 600;
   opacity: 1;
-  box-shadow: var(--rim-accent), 0 0 18px rgb(var(--accent-rgb) / 40%);
+  box-shadow: none;
   animation: date-picker-chosen var(--dur-enter) var(--ease-popover) both;
 }
 
@@ -223,7 +217,7 @@
 .date-picker-day.is-chosen:focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 2px;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 82%, rgb(var(--scheme-tint))), var(--accent));
+  background: var(--accent);
 }
 
 .date-picker-foot {
@@ -236,9 +230,9 @@
 }
 
 .date-picker-quick {
-  padding: 4px 11px;
+  padding: 5px 9px;
   border: 1px solid var(--hairline-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: 8px;
   background: var(--surface-interactive);
   color: var(--text-muted);
   font-size: 12px;
@@ -262,8 +256,16 @@
 .date-picker-chosen {
   margin-left: auto;
   color: var(--text-faint);
-  font: italic 13px var(--font-display);
+  font: 500 12px var(--font-ui);
   white-space: nowrap;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .date-picker.glass {
+    background: var(--surface-floating-opaque);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

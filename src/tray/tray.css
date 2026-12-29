@@ -50,7 +50,7 @@ body.tray-body {
 
 .tray-title {
   font-family: var(--font-numbers, var(--font-ui));
-  font-size: 18.5px;
+  font-size: 19px;
   font-weight: 600;
   line-height: 1.15;
   letter-spacing: -0.028em;
@@ -107,7 +107,7 @@ body.tray-body {
   background: color-mix(in srgb, var(--accent) 13%, var(--palette-surface));
   color: var(--tray-ink);
   font-family: var(--font-numbers, var(--font-ui));
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -0.01em;
@@ -119,7 +119,7 @@ body.tray-body {
   display: flex;
   justify-content: space-between;
   margin-top: 5px;
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--text-faint);
@@ -134,7 +134,7 @@ body.tray-body {
   margin-top: 10px;
   padding: 11px 13px;
   border: 1px solid var(--hairline-subtle);
-  border-radius: 13px;
+  border-radius: 12px;
   background: var(--glass-sheen), color-mix(in srgb, var(--palette-surface) var(--tray-card-alpha), transparent);
   box-shadow: var(--rim-specular-soft), var(--shadow-card);
   transition: border-color var(--dur-state) var(--ease-settle), background var(--dur-state) var(--ease-settle);
@@ -171,7 +171,7 @@ body.tray-body {
 .tray-now-figure, .tray-now-time {
   display: block;
   font-family: var(--font-numbers, var(--font-ui));
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 560;
   line-height: 1.04;
   letter-spacing: -0.04em;
@@ -202,7 +202,7 @@ body.tray-body {
   height: 5.5px;
   border-radius: 50%;
   background: var(--session-tone);
-  box-shadow: 0 0 7px color-mix(in srgb, var(--session-tone) 65%, transparent);
+  box-shadow: none;
   animation: tray-pulse 2.4s ease-in-out infinite;
 }
 
@@ -644,7 +644,7 @@ body.tray-body {
 .tray-scroll::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 28%, transparent); }
 
 .tray-tasks-head { margin-bottom: 7px; padding-inline: 2px; }
-.tray-tasks-head h2 { font-size: 10.5px; font-weight: 600; letter-spacing: var(--track-ui, 0.06em); text-transform: uppercase; color: var(--text-faint); }
+.tray-tasks-head h2 { font-size: 13px; font-weight: 590; letter-spacing: -.01em; color: var(--text); }
 
 .tray-count {
   padding: 1px 7px;
@@ -689,10 +689,10 @@ body.tray-body {
 .tray-list { margin: 0; padding: 0; list-style: none; }
 
 .tray-task {
-  padding: 9px 11px;
-  border: 1px solid var(--hairline-subtle);
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--palette-surface) var(--tray-row-alpha), transparent);
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--surface-interactive);
   transition: border-color var(--dur-fast) var(--ease-press), background-color var(--dur-fast) var(--ease-press);
 }
 
@@ -702,7 +702,7 @@ body.tray-body {
 }
 
 .tray-task.is-current {
-  border-color: color-mix(in srgb, var(--category-color) 28%, var(--hairline-subtle));
+  border-color: color-mix(in srgb, var(--category-color) 20%, var(--hairline-subtle));
   background:
     radial-gradient(ellipse 85% 110% at 6% 0%, color-mix(in srgb, var(--category-color) 11%, transparent), transparent 66%),
     color-mix(in srgb, var(--palette-surface) var(--tray-card-alpha), transparent);

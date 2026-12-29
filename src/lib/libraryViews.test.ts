@@ -13,4 +13,15 @@ describe('library views', () => {
     expect(sortLibrary(entries, [{ field: 'recent', direction: 'asc' }, { field: 'rating', direction: 'asc' }]).map((entry) => entry.title)).toEqual(['A', 'C', 'B', 'D']);
     expect(sortLibrary(entries, [{ field: 'recent', direction: 'desc' }, { field: 'rating', direction: 'desc' }]).map((entry) => entry.title)).toEqual(['B', 'C', 'A', 'D']);
   });
+  it('keeps natural order for multilingual titles, using the path for equivalent spellings', () => {
+    const notes = [
+      entry('Этюд 11'), entry('Этюд 2'),
+      { ...entry('Élan 3'), path: 'B.md' },
+      { ...entry('e\u0301lan 3'), path: 'A.md' },
+    ];
+    const order = sortLibrary(notes, [{ field: 'title', direction: 'asc' }]).map(({ path }) => path);
+    // The ordering between scripts depends on the system locale.
+    expect(order.indexOf('Этюд 2.md')).toBeLessThan(order.indexOf('Этюд 11.md'));
+    expect(order.indexOf('A.md')).toBeLessThan(order.indexOf('B.md'));
+  });
 });

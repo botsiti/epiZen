@@ -50,12 +50,15 @@ interface NoVaultProps {
 export function NoVault({ message, onOpenFolder, onCreateVault }: NoVaultProps) {
   return (
     <main className="screen screen-full" data-testid={message ? 'vault-error' : 'no-vault'}>
+      <img className="welcome-mark" src="/brand/epizen.png" alt="" width="68" height="68" />
       <h1>{message ? "Couldn't open the vault" : 'No vault open'}</h1>
       {message && <p className="muted">{message}</p>}
-      <button type="button" className="quiet-button" onClick={onOpenFolder} data-testid="open-folder">
-        Open a folder of notes…
-      </button>
-      {onCreateVault && <button type="button" className="quiet-button" onClick={onCreateVault} data-testid="create-vault">Start a new vault…</button>}
+      <div className="welcome-actions">
+        <button type="button" className="quiet-button" onClick={onOpenFolder} data-testid="open-folder">
+          Open a folder of notes…
+        </button>
+        {onCreateVault && <button type="button" className="quiet-button" onClick={onCreateVault} data-testid="create-vault">Start a new vault…</button>}
+      </div>
     </main>
   );
 }

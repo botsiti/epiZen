@@ -386,18 +386,15 @@ export const TriageInbox = memo(function TriageInbox({
     <section className="triage-inbox" aria-label="Knowledge Triage Inbox" data-testid="triage-inbox">
       <header className="triage-header">
         <div className="triage-title-row">
-          <div>
-            <p className="eyebrow">Knowledge Triage</p>
-            <div className="triage-heading-group">
+          <div className="triage-heading-group">
               <h1 className="triage-title">Triage Inbox</h1>
               <span className="triage-count-badge" data-testid="triage-total-count" aria-label={`${counts.all} unprocessed items`}>
                 {counts.all}
               </span>
-            </div>
           </div>
-          <p className="triage-shortcut-hint">
+          {counts.all > 0 && <p className="triage-shortcut-hint">
             <kbd>⌘E</kbd> mark organized &amp; advance · <kbd>↑</kbd><kbd>↓</kbd> move
-          </p>
+          </p>}
         </div>
 
         <div className="triage-filters" role="group" aria-label="Filter inbox items">

@@ -1,0 +1,64 @@
+/* The sidebar can show a running timer without loading Calendar or Settings. */
+.timer-pill {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+  margin: 0 0 var(--space-4);
+  padding: 7px 12px 7px 11px;
+  border: 1px solid color-mix(in srgb, var(--tone) 30%, var(--border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--tone) 8%, var(--bg-sidebar));
+  text-align: left;
+  transition:
+    background 160ms ease-out,
+    border-color 160ms ease-out;
+}
+
+.timer-pill:hover {
+  border-color: color-mix(in srgb, var(--tone) 50%, var(--border));
+  background: color-mix(in srgb, var(--tone) 13%, var(--bg-sidebar));
+}
+
+.timer-pill-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone);
+  animation: timer-pulse 2.4s ease-in-out infinite;
+}
+
+.timer-pill.is-paused .timer-pill-dot {
+  opacity: 0.5;
+  animation: none;
+}
+
+.timer-pill-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timer-pill-time {
+  color: var(--text);
+  font: 600 13px var(--font-numbers);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes timer-pulse {
+  50% {
+    opacity: 0.55;
+    transform: scale(0.82);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timer-pill-dot { animation: none; }
+}
+
+:root[data-motion='off'] .timer-pill-dot { animation: none; }

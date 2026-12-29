@@ -1,12 +1,12 @@
-.creation-screen { max-width: 560px; }
+.screen.creation-screen { max-width: 520px; }
 .creation-screen h1 { margin-bottom: 12px; }
-.creation-form { margin-top: 32px; }
+.form.creation-form { max-width: 100%; margin-top: 24px; }
 .creation-form fieldset { display: grid; gap: 24px; border: 0; margin: 0; padding: 0; min-width: 0; }
 .creation-form .field > span { text-transform: none; letter-spacing: 0; color: var(--text-muted); font-size: 13px; }
 .creation-template-hint { margin: 6px 0 0; font-size: 12px; line-height: 1.45; color: var(--text-faint); }
-.creation-preview { display: flex; align-items: flex-start; gap: 8px; padding: 12px; background: var(--surface); border-radius: 6px; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.creation-preview { display: flex; align-items: flex-start; gap: 8px; padding: 12px; background: var(--surface-card); border-radius: var(--radius-md); font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
 .creation-preview svg { flex: none; }
-.creation-submit { justify-self: start; padding: 10px 20px; align-self: flex-start; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
+.creation-form .creation-submit { justify-self: start; padding: 8px 18px; align-self: flex-start; color: var(--on-accent); background: var(--accent); font-weight: 570; border-radius: 8px; }
 .explorer-tools { display: flex; align-items: center; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--hairline-subtle); margin-top: 8px; }
 .explorer-tools > span { flex: 1; font-size: 11px; font-weight: 600; letter-spacing: var(--track-ui); text-transform: uppercase; color: var(--text-faint); }
 .explorer-tools .icon-button { display: grid; place-items: center; width: 28px; height: 28px; }

@@ -1,10 +1,35 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_PERIODIC, DEFAULT_PERIODIC_FEATURES } from '../../lib/periodic';
+import { DEFAULT_PERIODIC, DEFAULT_PERIODIC_FEATURES, DEFAULT_RECOGNITION } from '../../lib/periodic';
 import { ALL_PLUGINS, DEFAULT_LANGUAGE_SETTINGS, NO_PLUGINS } from '../../lib/plugins';
 import { flushAll } from '../../lib/saving';
 import { SettingsScreen, type SettingsDraft } from './SettingsScreen';
+
+it('waits for a request before reading the vault for imports or date review and keeps a pending link on collapse', async () => {
+  const user = userEvent.setup();
+  const path = 'Calendar/2026-07-14.md';
+  const texts = new Map([[path, '# A day']]);
+  const read = vi.spyOn(texts, 'get');
+  const onSave = vi.fn();
+  render(<SettingsScreen initialSection="periodic" periodic={{ ...DEFAULT_PERIODIC, day: { ...DEFAULT_PERIODIC.day, folder: 'Calendar' } }}
+    features={DEFAULT_PERIODIC_FEATURES} recognition={DEFAULT_RECOGNITION} folders={['Calendar']}
+    files={[{ path, kind: 'note' }]} texts={texts} birthDate="" podcasts={{ artwork: 'show' }} onSave={onSave} />);
+
+  await user.click(screen.getByText('Connect existing daily notes'));
+  expect(read).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Find daily notes' }));
+  expect(screen.getByText('1 daily note found')).toBeVisible();
+  expect(read).toHaveBeenCalledWith(path);
+  const review = screen.getByText('Review existing notes');
+  await user.click(review);
+  await user.click(await screen.findByText('Link an older note or correct its date'));
+  await user.type(screen.getByLabelText('Existing note'), 'Calendar/2026');
+  await user.click(review);
+  await user.click(review);
+  expect(screen.getByLabelText('Existing note')).toHaveValue('Calendar/2026');
+  expect(onSave).not.toHaveBeenCalled();
+});
 
 describe('Language plugin settings', () => {
   it('configures Language options inline, offers vault folders in the datalist, and saves normalized values', async () => {
