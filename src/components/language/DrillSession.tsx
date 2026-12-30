@@ -72,7 +72,7 @@ export function DrillSession({
   const [step, setStep] = useState(0);
   const [checkedById, setCheckedById] = useState<Record<string, boolean>>({});
   const [tileOrderById, setTileOrderById] = useState<Record<string, number[]>>({});
-  const [showSummary, setShowSummary] = useState(false);
+  const [showSummary, setShowSummary] = useState(() => drills.length > 0 && drills.every((d) => d.correct !== undefined));
 
   if (lessonPath !== seenPath) {
     setSeenPath(lessonPath);
@@ -157,7 +157,7 @@ export function DrillSession({
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
         return;
       }
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || target?.closest('[role="dialog"], dialog') || event.metaKey || event.ctrlKey || event.altKey) return;
 
       const checked = isDrillChecked(drill);
       if (interaction === 'choice' && !checked && drill.options) {
@@ -248,7 +248,7 @@ export function DrillSession({
           })}
         </div>
         <span className="lang-duo-counter count" data-testid="drill-progress-counter">
-          {showSummary ? `${correctCount}/${drills.length} right` : `${safeStep + 1} / ${drills.length}`}
+          {showSummary ? `${correctCount}/${checkedCount} right` : `${safeStep + 1} / ${drills.length}`}
         </span>
       </div>
 
@@ -256,17 +256,13 @@ export function DrillSession({
         <div className="lang-duo-summary" data-testid="drill-summary">
           <div className="lang-duo-summary-head">
             <div>
-              <p className="kicker">Set Complete</p>
+              <p className="kicker">{checkedCount === drills.length ? 'Set complete' : 'Partial set'}</p>
               <h4 className="lang-duo-summary-title">
-                {correctCount === drills.length
-                  ? 'Clean sweep — every pick landed.'
-                  : correctCount >= Math.ceil(drills.length * 0.6)
-                    ? `Nice rhythm — ${correctCount} of ${drills.length} spot on.`
-                    : `${correctCount} of ${drills.length} right — great reps to lock in.`}
+                {correctCount} of {checkedCount} checked answers correct
               </h4>
             </div>
             <span className="lang-duo-accuracy-pill count">
-              {Math.round((correctCount / Math.max(1, drills.length)) * 100)}%
+              {Math.round((correctCount / Math.max(1, checkedCount)) * 100)}%
             </span>
           </div>
 
@@ -278,10 +274,10 @@ export function DrillSession({
               return (
                 <li
                   key={item.id || idx}
-                  className={right ? 'lang-duo-summary-row is-right' : 'lang-duo-summary-row is-wrong'}
+                  className={!checked ? 'lang-duo-summary-row' : right ? 'lang-duo-summary-row is-right' : 'lang-duo-summary-row is-wrong'}
                 >
                   <span className="lang-duo-mark" aria-hidden="true">
-                    {right ? '✓' : '✗'}
+                    {checked ? right ? '✓' : '✗' : '·'}
                   </span>
                   <div className="lang-duo-summary-body">
                     <button
@@ -294,7 +290,7 @@ export function DrillSession({
                     >
                       {item.concept} <span className="faint">· {item.band}</span>
                     </button>
-                    {!right && (
+                    {checked && !right && (
                       <p className="lang-diff">
                         {item.answer.trim() && (
                           <>
@@ -306,10 +302,10 @@ export function DrillSession({
                       </p>
                     )}
                     <p className="lang-explanation">
-                      <InlineEmphasis text={item.explanation} />
+                      {checked ? <InlineEmphasis text={item.explanation} /> : item.answer.trim() ? 'Unchecked' : 'Unanswered'}
                     </p>
                   </div>
-                  {!right && showStudyNotes && (
+                  {checked && !right && showStudyNotes && (
                     <button
                       type="button"
                       className="quiet-chip"
@@ -331,7 +327,7 @@ export function DrillSession({
               onClick={onFinishSession}
               data-testid="drill-save-session"
             >
-              {isBusy ? 'Saving…' : 'Save & update level'}
+              {isBusy ? 'Saving…' : 'Save set'}
             </button>
             {onNewSet && (
               <button type="button" className="nav-chip" onClick={onNewSet}>

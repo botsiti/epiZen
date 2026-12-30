@@ -116,40 +116,41 @@ export function extractHeadings(text: string): NoteHeading[] {
     }
   }
 
-  let fenceChar: string | undefined;
-  let fenceLen = 0;
+  let fenceEnd: RegExp | undefined;
   let inHtmlComment = false;
   let inObsidianComment = false;
 
   for (; i < lines.length; i += 1) {
-    const rawLine = i === 0 ? firstLine : (lines[i] ?? '');
-    if (fenceChar) {
-      const close = new RegExp(`^[ \\t]{0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
-      if (close.test(rawLine)) {
-        fenceChar = undefined;
-        fenceLen = 0;
-      }
+    let line = i === 0 ? firstLine : (lines[i] ?? '');
+    if (fenceEnd) {
+      if (fenceEnd.test(line)) fenceEnd = undefined;
       continue;
     }
-    const stripped = stripHtmlCommentsOnLine(rawLine, inHtmlComment);
-    inHtmlComment = stripped.inComment;
-    let line = '';
-    let c = 0;
-    while (c < stripped.text.length) {
-      if (inObsidianComment) {
-        const end = stripped.text.indexOf('%%', c);
-        if (end < 0) break;
-        c = end + 2;
-        inObsidianComment = false;
-      } else if (stripped.text.startsWith('%%', c) && !escaped(stripped.text, c)) {
-        inObsidianComment = true;
-        c += 2;
-      } else {
-        line += stripped.text[c]!;
-        c += 1;
-      }
+    // Ordinary prose never needs to be reconstructed one character at a time.
+    // Still process comments before testing for headings or opening fences.
+    if (inHtmlComment || line.includes('<!--')) {
+      const stripped = stripHtmlCommentsOnLine(line, inHtmlComment);
+      inHtmlComment = stripped.inComment;
+      line = stripped.text;
     }
-    if (!line.trim()) continue;
+    if (inObsidianComment || line.includes('%%')) {
+      const source = line;
+      line = '';
+      let start = 0;
+      let marker = source.indexOf('%%');
+      while (marker >= 0) {
+        if (!inObsidianComment && escaped(source, marker)) {
+          marker = source.indexOf('%%', marker + 1);
+          continue;
+        }
+        if (!inObsidianComment) line += source.slice(start, marker);
+        inObsidianComment = !inObsidianComment;
+        start = marker + 2;
+        marker = source.indexOf('%%', start);
+      }
+      if (!inObsidianComment) line += source.slice(start);
+    }
+    if (!line) continue;
 
     const open = FENCE_OPEN.exec(line);
     if (open) {
@@ -157,8 +158,7 @@ export function extractHeadings(text: string): NoteHeading[] {
       const info = open[2] ?? '';
       // CommonMark: a backtick fence info string cannot contain backtick characters.
       if (!(marker[0] === '`' && info.includes('`'))) {
-        fenceChar = marker[0]!;
-        fenceLen = marker.length;
+        fenceEnd = new RegExp(`^[ \t]{0,3}${marker[0]}{${marker.length},}[ \t]*$`);
         continue;
       }
     }

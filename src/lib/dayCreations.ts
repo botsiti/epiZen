@@ -10,6 +10,7 @@ import {
 } from './dailyActivity';
 import { formatDate } from './dates';
 import { frontmatterHeader, parseNote } from './frontmatter';
+import { stripInlineFormatting } from './inlineFormatting';
 import {
   BULK_BURST_WINDOW_MS,
   DATE_ONLY_RE as DATE_ONLY,
@@ -228,7 +229,7 @@ export function extractNoteTags(noteText: string | undefined, maxTags = 4): stri
   if (tags.length < maxTags) {
     const rawBody = fm ? noteText.slice(fm.bodyStart) : noteText;
     if (rawBody.includes('#')) {
-      const cleanedBody = maskCodeAndComments(rawBody).replace(/https?:\/\/\S+/gi, ' ');
+      const cleanedBody = stripInlineFormatting(maskCodeAndComments(rawBody)).replace(/https?:\/\/\S+/gi, ' ');
       for (const match of cleanedBody.matchAll(/(?:^|\s)#([\p{L}_][\p{L}\p{N}_/-]*)/gu)) {
         push(match[1]!);
         if (tags.length >= maxTags) break;
@@ -458,6 +459,41 @@ interface CachedNoteRecord {
   bulkImported: boolean;
 }
 
+interface NotePreviewSource {
+  zone: string;
+  path: string;
+  fact: NoteCreationFact;
+  text: string | undefined;
+}
+
+// A synced row only needs its title and folder. Keep the same full metadata
+// available to other consumers without parsing thousands of hidden note bodies.
+function notePreview(source: NotePreviewSource, bulkImported: boolean, featuredImage?: string): DayCreationNoteItem {
+  const { path, fact, text, zone } = source;
+  const iso = fact.iso ?? (fact.timestamp !== undefined ? new Date(fact.timestamp).toISOString() : undefined);
+  const clock = fact.clock ?? (fact.timestamp !== undefined ? epochToCivil(fact.timestamp, zone).clock : undefined);
+  const folder = noteFolder(path) || undefined;
+  let excerpt: ReturnType<typeof noteExcerpt> | undefined;
+  let tags: string[] | undefined;
+  const content = () => excerpt ??= text !== undefined ? noteExcerpt(text, 220) : { words: 0 };
+  return {
+    id: `note:${path}`,
+    path,
+    title: noteTitle(path),
+    ...(folder ? { folder } : {}),
+    ...(fact.timestamp !== undefined ? { timestamp: fact.timestamp } : {}),
+    ...(iso !== undefined ? { isoTimestamp: iso } : {}),
+    ...(clock !== undefined ? { clock } : {}),
+    provenance: fact.provenance,
+    provenanceLabel: fact.provenanceLabel,
+    get excerpt() { return content().excerpt; },
+    get wordCount() { return content().words; },
+    get tags() { return tags ??= extractNoteTags(text, 4); },
+    ...(featuredImage ? { featuredImage } : {}),
+    bulkImported,
+  };
+}
+
 interface CachedDailyCaptureRecord {
   text: string | undefined;
   dayIso: string;
@@ -560,7 +596,6 @@ export function createDayCreationsIndex() {
   let prevResolveLink: ((target: string, fromPath: string) => VaultFile | undefined) | undefined;
 
   let activeFiles: readonly VaultFile[] = [];
-  let activeTexts: ReadonlyMap<string, string> = new Map();
   let activeResolveLink: (target: string, fromPath: string) => VaultFile | undefined = () => undefined;
   let activeIsExcluded: ((path: string) => boolean) | undefined;
   let activeZone = 'UTC';
@@ -592,6 +627,7 @@ export function createDayCreationsIndex() {
   let currentSnapshot: DayCreationsSnapshot | undefined;
 
   function bumpDay(dayIso: string, dirtyDays: Set<string>): void {
+    if (dirtyDays.has(dayIso)) return;
     dirtyDays.add(dayIso);
     dayGenerations.set(dayIso, (dayGenerations.get(dayIso) ?? 0) + 1);
     hydratedCache.delete(dayIso);
@@ -647,6 +683,22 @@ export function createDayCreationsIndex() {
    */
   function reconcileBurstBuckets(dirtyBurstBuckets: Set<number>, dirtyDays: Set<string>): void {
     if (dirtyBurstBuckets.size === 0) return;
+
+    // A window can cover at most two adjacent buckets. Sparse histories can
+    // span years without ever needing a sort or a per-note sliding window.
+    // Always reconcile removals while any existing burst might need to reopen.
+    if (!dayBulkCount.size) {
+      let possible = false;
+      for (const bucket of dirtyBurstBuckets) {
+        const size = burstBuckets.get(bucket)?.size ?? 0;
+        const neighbor = Math.max(burstBuckets.get(bucket - 1)?.size ?? 0, burstBuckets.get(bucket + 1)?.size ?? 0);
+        if (size + neighbor >= BULK_BURST_MIN_COUNT) {
+          possible = true;
+          break;
+        }
+      }
+      if (!possible) return;
+    }
 
     const visited = new Set<number>();
     for (const seed of dirtyBurstBuckets) {
@@ -801,39 +853,17 @@ export function createDayCreationsIndex() {
 
     // 1. Hydrate notes on this day (separating visible vs. auto-collapsed bulk-imported)
     const notes: DayCreationNoteItem[] = [];
-    const bulkImportedNotes: DayCreationNoteItem[] = [];
+    const synced: NotePreviewSource[] = [];
+    let syncedRows: DayCreationNoteItem[] | undefined;
     const notePaths = dayNotes.get(dayIso);
     if (notePaths) {
       for (const path of notePaths) {
         const rec = perNote.get(path);
-        if (!rec || !rec.fact) continue;
-        const text = activeTexts.get(path);
-        const { excerpt, words } = text !== undefined ? noteExcerpt(text, 220) : { excerpt: undefined, words: 0 };
-        const tags = extractNoteTags(text, 4);
-        const featuredImage = rec.bulkImported
-          ? undefined
-          : extractFeaturedImage(text, path, activeResolveLink, activeIsExcluded);
-        const folder = noteFolder(path) || undefined;
-
-        const item: DayCreationNoteItem = {
-          id: `note:${path}`,
-          path,
-          title: noteTitle(path),
-          ...(folder ? { folder } : {}),
-          ...(rec.fact.timestamp !== undefined ? { timestamp: rec.fact.timestamp } : {}),
-          ...(rec.fact.iso !== undefined ? { isoTimestamp: rec.fact.iso } : {}),
-          ...(rec.fact.clock !== undefined ? { clock: rec.fact.clock } : {}),
-          provenance: rec.fact.provenance,
-          provenanceLabel: rec.fact.provenanceLabel,
-          ...(excerpt ? { excerpt } : {}),
-          wordCount: words,
-          tags,
-          ...(featuredImage ? { featuredImage } : {}),
-          bulkImported: rec.bulkImported,
-        };
-
-        if (rec.bulkImported) bulkImportedNotes.push(item);
-        else notes.push(item);
+        if (!rec?.fact) continue;
+        // Capture the current values, not the mutable index record or vault map.
+        const source = { path, fact: rec.fact, text: rec.text, zone: activeZone };
+        if (rec.bulkImported) synced.push(source);
+        else notes.push(notePreview(source, false, extractFeaturedImage(rec.text, path, activeResolveLink, activeIsExcluded)));
       }
     }
 
@@ -846,7 +876,6 @@ export function createDayCreationsIndex() {
       return a.title.localeCompare(b.title) || a.path.localeCompare(b.path);
     };
     notes.sort(sortNotes);
-    bulkImportedNotes.sort((a, b) => a.title.localeCompare(b.title) || a.path.localeCompare(b.path));
 
     // 2. Hydrate Library entries on this day
     const libraryItems: DayCreationLibraryItem[] = [];
@@ -890,7 +919,10 @@ export function createDayCreationsIndex() {
       summary,
       ...(dailyNotePath ? { dailyNotePath } : {}),
       notes,
-      bulkImportedNotes,
+      get bulkImportedNotes() {
+        return syncedRows ??= synced.map((source) => notePreview(source, true))
+          .sort((a, b) => a.title.localeCompare(b.title) || a.path.localeCompare(b.path));
+      },
       library: libraryItems,
       captures,
       activityItems,
@@ -976,7 +1008,6 @@ export function createDayCreationsIndex() {
 
     activeZone = zone;
     activeFiles = files;
-    activeTexts = texts;
     activeIsExcluded = isExcluded;
 
     // Track image file set changes (for featured image & capture attachment invalidation).
@@ -1056,10 +1087,10 @@ export function createDayCreationsIndex() {
         excluded || isDaily || isLibrary
           ? undefined
           : text !== undefined
-            ? resolveCreationFromText(file, text, zone, { isPeriodic, isLibrary: isLibraryFolder })
+            ? resolveCreationFromText(file, text, zone, { isPeriodic, isLibrary: isLibraryFolder, summaryOnly: true })
             : meta !== undefined
-              ? resolveCreationFromNavMeta(file, meta, zone, { isPeriodic, isLibrary: isLibraryFolder })
-              : resolveCreationFromText(file, undefined, zone, { isPeriodic, isLibrary: isLibraryFolder });
+              ? resolveCreationFromNavMeta(file, meta, zone, { isPeriodic, isLibrary: isLibraryFolder, summaryOnly: true })
+              : resolveCreationFromText(file, undefined, zone, { isPeriodic, isLibrary: isLibraryFolder, summaryOnly: true });
 
       // Remove old bucket/burst contributions if day or burst eligibility changed
       const oldFact = cached?.fact;

@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import type { SidebarMode } from '../../lib/navigator/types';
+import { NavigatorGlyph } from './NavigatorGlyph';
 
 export interface ModeSwitcherProps {
   mode: SidebarMode;
@@ -7,10 +8,10 @@ export interface ModeSwitcherProps {
   onChange: (mode: SidebarMode) => void;
 }
 
-const MODES: { id: SidebarMode; label: string; title: string }[] = [
-  { id: 'classic', label: 'Classic Tree', title: 'Classic Tree' },
-  { id: 'single', label: 'Single-Pane Navigator', title: 'Single-Pane Navigator' },
-  { id: 'dual', label: 'Dual-Pane Navigator', title: 'Dual-Pane Navigator' },
+const MODES: { id: SidebarMode; label: string }[] = [
+  { id: 'classic', label: 'Classic Tree' },
+  { id: 'single', label: 'Single-Pane Navigator' },
+  { id: 'dual', label: 'Dual-Pane Navigator' },
 ];
 
 export const ModeSwitcher = memo(function ModeSwitcher({ mode, effectiveMode, onChange }: ModeSwitcherProps) {
@@ -24,25 +25,11 @@ export const ModeSwitcher = memo(function ModeSwitcher({ mode, effectiveMode, on
           className="sidebar-mode-btn"
           aria-label={item.label}
           aria-pressed={active === item.id}
-          title={item.id === 'dual' && mode === 'dual' && active === 'single' ? `${item.title} (folded on narrow window)` : item.title}
+          title={item.id === 'dual' && mode === 'dual' && active === 'single' ? `${item.label} (folded on narrow window)` : item.label}
           onClick={() => onChange(item.id)}
           data-testid={`sidebar-mode-${item.id}`}
         >
-          {item.id === 'classic' ? (
-            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-              <path d="M3 4h10M5.5 8h7.5M5.5 12h7.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-            </svg>
-          ) : item.id === 'single' ? (
-            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-              <rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.35" />
-              <path d="M5 6h6M5 9.5h4.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-            </svg>
-          ) : (
-            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-              <rect x="2" y="2.5" width="12" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.35" />
-              <path d="M6.5 2.5v11" fill="none" stroke="currentColor" strokeWidth="1.3" />
-            </svg>
-          )}
+          <NavigatorGlyph name={item.id} size={16} />
         </button>
       ))}
     </div>

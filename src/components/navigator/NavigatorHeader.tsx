@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type {
   NavigatorDensity,
   NavigatorGroupBy,
@@ -6,11 +6,12 @@ import type {
   NavigatorSort,
 } from '../../lib/navigator/types';
 import { Layer } from '../Layer';
-import { PreferenceIcon } from '../settings/icons';
+import { NavigatorGlyph } from './NavigatorGlyph';
 
 export interface NavigatorHeaderProps {
   scope: NavigatorScope;
   count: number;
+  filtered: boolean;
   singlePane: boolean;
   onBackToNav?: () => void;
   includeSubfolders: boolean;
@@ -21,14 +22,9 @@ export interface NavigatorHeaderProps {
   onChangeGroupBy: (groupBy: NavigatorGroupBy) => void;
   density: NavigatorDensity;
   onChangeDensity: (density: NavigatorDensity) => void;
-  filterOpen: boolean;
-  onToggleFilter: () => void;
-  filterQuery: string;
-  onChangeFilterQuery: (next: string) => void;
-  filterInputRef?: RefObject<HTMLInputElement | null>;
-  onFilterKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+  onResetScope: () => void;
+  onFullSearch?: () => void;
   onNewNote: (folder?: string) => void;
-  onSaveQueryShortcut?: (query: string) => void;
 }
 
 function scopeLabel(scope: NavigatorScope): string {
@@ -59,6 +55,7 @@ const GROUP_OPTIONS: { value: NavigatorGroupBy; label: string }[] = [
 export function NavigatorHeader({
   scope,
   count,
+  filtered,
   singlePane,
   onBackToNav,
   includeSubfolders,
@@ -69,31 +66,33 @@ export function NavigatorHeader({
   onChangeGroupBy,
   density,
   onChangeDensity,
-  filterOpen,
-  onToggleFilter,
-  filterQuery,
-  onChangeFilterQuery,
-  filterInputRef,
-  onFilterKeyDown,
+  onResetScope,
+  onFullSearch,
   onNewNote,
-  onSaveQueryShortcut,
 }: NavigatorHeaderProps) {
-  const [menuPos, setMenuPos] = useState<{ x: number; y: number }>();
+  const [menuOpen, setMenuOpen] = useState(false);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!menuPos) return;
-    const close = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setMenuPos(undefined);
-        menuBtnRef.current?.focus();
-      }
+  const menuRef = useRef<HTMLDivElement>(null);
+  const dismiss = () => {
+    setMenuOpen(false);
+    menuBtnRef.current?.focus({ preventScroll: true });
+  };
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const button = menuBtnRef.current;
+    if (!menuOpen || !menu || !button) return;
+    const place = () => {
+      const rect = button.getBoundingClientRect();
+      menu.style.left = Math.max(8, Math.min(rect.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+      menu.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - menu.offsetHeight - 8)) + 'px';
     };
-    window.addEventListener('keydown', close);
-    return () => window.removeEventListener('keydown', close);
-  }, [menuPos]);
+    place();
+    menu.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [menuOpen]);
 
-  const title = scopeLabel(scope);
+  const title = filtered && scope.kind === 'all' ? 'Matches' : scopeLabel(scope);
   const createFolder = scope.kind === 'folder' ? scope.path : undefined;
 
   return (
@@ -108,57 +107,43 @@ export function NavigatorHeader({
             onClick={onBackToNav}
             data-testid="nav-back-to-tree"
           >
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-              <path d="M10 3.5 5.5 8 10 12.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+            <NavigatorGlyph name="back" />
           </button>
         )}
 
         <div className="nav-list-scope">
           <span className="nav-list-title" title={title} data-testid="nav-scope-title">{title}</span>
-          <span className="nav-list-count" data-testid="nav-scope-count">{count}</span>
+          <span className="nav-list-count" data-testid="nav-scope-count" aria-live="polite">{count}</span>
+          {scope.kind !== 'all' && (
+            <button type="button" className="nav-filter-clear" aria-label="Search all notes" title="Remove scope" onClick={onResetScope}>
+              <NavigatorGlyph name="close" size={14} />
+            </button>
+          )}
         </div>
 
         <div className="nav-list-actions" role="toolbar" aria-label="Note list controls">
-          <button
-            type="button"
-            className="nav-icon-btn"
-            aria-label="Filter notes"
-            aria-pressed={filterOpen || Boolean(filterQuery)}
-            title="Filter notes (#tag, .prop, @date)"
-            onClick={onToggleFilter}
-            data-testid="nav-toggle-filter"
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-              <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-              <path d="m10.5 10.5 3 3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-            </svg>
-          </button>
-
+          {onFullSearch && (
+            <button type="button" className="nav-icon-btn" title="Search full text (⇧⌘F)" aria-label="Search vault"
+              data-testid="open-search" onClick={onFullSearch}><NavigatorGlyph name="searchFiles" size={18} /></button>
+          )}
           <button
             ref={menuBtnRef}
             type="button"
             className="nav-icon-btn"
             aria-label="Sort and view options"
             aria-haspopup="menu"
-            aria-expanded={Boolean(menuPos)}
+            aria-expanded={menuOpen}
             title="Sort, group, and density"
-            onClick={(event) => {
-              if (menuPos) {
-                setMenuPos(undefined);
-                return;
+            onClick={() => setMenuOpen(!menuOpen)}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                setMenuOpen(true);
               }
-              const rect = event.currentTarget.getBoundingClientRect();
-              setMenuPos({
-                x: Math.max(8, Math.min(rect.right - 210, window.innerWidth - 218)),
-                y: Math.min(rect.bottom + 4, window.innerHeight - 320),
-              });
             }}
             data-testid="nav-view-options"
           >
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-              <path d="M3 4.5h10M3 8h7M3 11.5h4.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-            </svg>
+            <NavigatorGlyph name="sort" size={18} />
           </button>
 
           <button
@@ -169,64 +154,39 @@ export function NavigatorHeader({
             onClick={() => onNewNote(createFolder)}
             data-testid="nav-new-note"
           >
-            <PreferenceIcon name="note" />
+            <NavigatorGlyph name="compose" size={18} />
           </button>
         </div>
       </div>
 
-      {(filterOpen || Boolean(filterQuery)) && (
-        <div className="nav-filter-bar" data-testid="nav-filter-bar">
-          <div className="nav-filter-input-wrap">
-            <input
-              ref={filterInputRef}
-              type="search"
-              className="nav-filter-input"
-              aria-label="Filter notes in navigator"
-              placeholder="Filter #tag, .prop, @date…"
-              value={filterQuery}
-              onChange={(event) => onChangeFilterQuery(event.target.value)}
-              onKeyDown={onFilterKeyDown}
-              data-testid="nav-filter-input"
-            />
-            {filterQuery && (
-              <>
-                {onSaveQueryShortcut && (
-                  <button
-                    type="button"
-                    className="nav-filter-clear"
-                    aria-label="Pin filter as shortcut"
-                    title="Save filter to Shortcuts"
-                    onClick={() => onSaveQueryShortcut(filterQuery)}
-                    data-testid="nav-save-filter-shortcut"
-                  >
-                    ★
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="nav-filter-clear"
-                  aria-label="Clear filter"
-                  title="Clear filter"
-                  onClick={() => onChangeFilterQuery('')}
-                  data-testid="nav-filter-clear"
-                >
-                  ×
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {menuPos && (
+      {menuOpen && (
         <Layer>
-          <div className="tab-menu-backdrop" onMouseDown={() => setMenuPos(undefined)}>
+          <div className="tab-menu-backdrop" onMouseDown={dismiss}>
             <div
+              ref={menuRef}
               className="nav-options-popover"
               role="menu"
               aria-label="List options"
-              style={{ left: `${menuPos.x}px`, top: `${menuPos.y}px` }}
-              onMouseDown={(event) => event.stopPropagation()}
+              onMouseDown={(event) => {
+                event.stopPropagation();
+                if (!(event.target as Element).closest('button')) event.preventDefault();
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' || event.key === 'Tab') {
+                  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); }
+                  dismiss();
+                  return;
+                }
+                const buttons = [...event.currentTarget.querySelectorAll('button')];
+                const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+                const positions: Record<string, number> = {
+                  ArrowDown: current + 1, ArrowUp: current - 1, Home: 0, End: buttons.length - 1,
+                };
+                const index = positions[event.key];
+                if (index === undefined) return;
+                event.preventDefault();
+                buttons[(index + buttons.length) % buttons.length]?.focus();
+              }}
               data-testid="nav-options-menu"
             >
               <div className="nav-popover-label">Sort</div>
@@ -237,10 +197,10 @@ export function NavigatorHeader({
                   role="menuitemradio"
                   aria-checked={sort === opt.value}
                   className="nav-popover-item"
-                  onClick={() => { onChangeSort(opt.value); setMenuPos(undefined); }}
+                  onClick={() => { dismiss(); onChangeSort(opt.value); }}
                 >
                   <span>{opt.label}</span>
-                  {sort === opt.value && <span aria-hidden="true">✓</span>}
+                  {sort === opt.value && <NavigatorGlyph name="check" size={15} />}
                 </button>
               ))}
 
@@ -253,10 +213,10 @@ export function NavigatorHeader({
                   role="menuitemradio"
                   aria-checked={groupBy === opt.value}
                   className="nav-popover-item"
-                  onClick={() => { onChangeGroupBy(opt.value); setMenuPos(undefined); }}
+                  onClick={() => { dismiss(); onChangeGroupBy(opt.value); }}
                 >
                   <span>{opt.label}</span>
-                  {groupBy === opt.value && <span aria-hidden="true">✓</span>}
+                  {groupBy === opt.value && <NavigatorGlyph name="check" size={15} />}
                 </button>
               ))}
 
@@ -266,10 +226,10 @@ export function NavigatorHeader({
                 role="menuitemcheckbox"
                 aria-checked={density === 'compact'}
                 className="nav-popover-item"
-                onClick={() => { onChangeDensity(density === 'compact' ? 'comfortable' : 'compact'); setMenuPos(undefined); }}
+                onClick={() => { dismiss(); onChangeDensity(density === 'compact' ? 'comfortable' : 'compact'); }}
               >
                 <span>Compact rows</span>
-                {density === 'compact' && <span aria-hidden="true">✓</span>}
+                {density === 'compact' && <NavigatorGlyph name="check" size={15} />}
               </button>
               {scope.kind === 'folder' && (
                 <button
@@ -277,10 +237,10 @@ export function NavigatorHeader({
                   role="menuitemcheckbox"
                   aria-checked={includeSubfolders}
                   className="nav-popover-item"
-                  onClick={() => { onToggleSubfolders(); setMenuPos(undefined); }}
+                  onClick={() => { dismiss(); onToggleSubfolders(); }}
                 >
                   <span>Include subfolders</span>
-                  {includeSubfolders && <span aria-hidden="true">✓</span>}
+                  {includeSubfolders && <NavigatorGlyph name="check" size={15} />}
                 </button>
               )}
             </div>

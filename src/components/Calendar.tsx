@@ -1,9 +1,10 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DayCreationsSnapshot } from '../lib/dayCreations';
-import { addMonths, formatDate, isoWeek, monthGrid, sameDay, startOfMonth, today } from '../lib/dates';
+import { addDays, addMonths, formatDate, isoWeek, monthGrid, sameDay, startOfMonth, today } from '../lib/dates';
 import type { Period } from '../lib/periodic';
 import { opensInNewTab } from '../lib/tabs';
 import { CalendarDayPopover } from './calendar/CalendarDayPopover';
+import { CalendarGlyph } from './calendar/CalendarGlyph';
 import { opensDayCreations, useCalendarDayHover } from './calendar/useCalendarDayHover';
 import { openClicks } from './workspace/clicks';
 
@@ -22,6 +23,7 @@ interface Props {
   onOpenCalendar: (newTab: boolean) => void;
   /** Shared incremental day creations index for density cues and hover preview cards. */
   dayCreations?: DayCreationsSnapshot;
+  onBrowseNotes?: (dateIso: string) => void;
   /** Opens a specific vault note from the hover preview card. */
   onOpenNote?: (path: string, newTab?: boolean) => void;
   /** Opens the Day Creations visual showcase for a civil date (`⌘⇧Click`, `⌥Click`, or popover action). */
@@ -42,6 +44,7 @@ export const Calendar = memo(function Calendar({
   dayCreations,
   onOpenNote,
   onOpenCreations,
+  onBrowseNotes,
 }: Props) {
   const [localMonth, setLocalMonth] = useState(() => startOfMonth(today()));
   const month = controlledMonth ?? localMonth;
@@ -54,6 +57,11 @@ export const Calendar = memo(function Calendar({
   );
   const containerRef = useRef<HTMLDivElement>(null);
   const now = today();
+  const [unfolded, setUnfolded] = useState(false);
+  const unfoldButton = useRef<HTMLButtonElement>(null);
+  const inMonth = (date: Date) => month.getFullYear() === date.getFullYear() && month.getMonth() === date.getMonth();
+  const weekAnchor = selected && selected.period !== 'month' && inMonth(selected.date)
+    ? selected.date : inMonth(now) ? now : startOfMonth(month);
   const isSelected = (period: Period, date: Date) => selected?.period === period && sameDay(selected.date, date);
   const classes = (...names: (string | false)[]) => names.filter(Boolean).join(' ');
 
@@ -68,13 +76,62 @@ export const Calendar = memo(function Calendar({
 
   const hover = useCalendarDayHover({ hasContent: hasHoverContent, containerRef });
 
+  // In a short workspace the month unfolds over the list. Keep the results
+  // viewport intact and the chosen month mounted across layout switches.
+  useEffect(() => {
+    if (!unfolded) return;
+    const closeOutside = (event: Event) => {
+      if (event.target instanceof Element && (containerRef.current?.contains(event.target)
+        || event.target.closest('.calendar-day-popover, [data-hover-popover-depth]'))) return;
+      setUnfolded(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || hover.active) return;
+      event.preventDefault();
+      setUnfolded(false);
+      unfoldButton.current?.focus();
+    };
+    window.addEventListener('pointerdown', closeOutside, true);
+    window.addEventListener('focusin', closeOutside);
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      window.removeEventListener('pointerdown', closeOutside, true);
+      window.removeEventListener('focusin', closeOutside);
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [hover.active, unfolded]);
+
+  const moveMonth = (next: Date) => {
+    hover.dismiss();
+    if (unfoldButton.current?.offsetWidth) setUnfolded(true);
+    setMonth(next);
+  };
+  const focusDay = (date: Date) => {
+    const selector = '[data-date="' + formatDate(date, 'YYYY-MM-DD') + '"]';
+    const findCell = () => containerRef.current?.querySelector<HTMLButtonElement>(selector);
+    if (!findCell()) moveMonth(startOfMonth(date));
+    else if (!findCell()?.offsetWidth && unfoldButton.current?.offsetWidth) setUnfolded(true);
+    requestAnimationFrame(() => findCell()?.focus({ preventScroll: true }));
+  };
+
   const activeHydrated = useMemo(
     () => (dayCreations && hover.active ? dayCreations.hydrateDayCreations(hover.active.dateIso) : undefined),
     [dayCreations, hover.active],
   );
 
   return (
-    <div ref={containerRef} className="calendar" data-testid="calendar">
+    <div ref={containerRef} className={classes('calendar', unfolded && 'is-unfolded')} data-testid="calendar"
+      onClickCapture={(event) => {
+        if (unfolded && !event.shiftKey && (event.target as Element).closest('.calendar-cell, .calendar-month, .cal-pop-row, .cal-pop-footer, .cal-pop-expand:not([aria-pressed])')) {
+          setUnfolded(false);
+        }
+      }}>
+      <button ref={unfoldButton} type="button" className="calendar-unfold"
+        aria-expanded={unfolded} aria-label={unfolded ? 'Show one week' : 'Show full month'}
+        title={unfolded ? 'Show one week' : 'Show full month'}
+        onClick={() => { hover.dismiss(); setUnfolded(!unfolded); }}>
+        <span className={unfolded ? 'chevron is-open' : 'chevron'} aria-hidden="true" />
+      </button>
       <div className="calendar-head">
         <button
           type="button"
@@ -92,14 +149,14 @@ export const Calendar = memo(function Calendar({
             <rect x="5" y="8.5" width="3" height="2.5" rx="0.6" fill="currentColor" />
           </svg>
         </button>}
-        <button type="button" className="icon-button" onClick={() => setMonth(addMonths(month, -1))} aria-label="Previous month" data-testid="calendar-prev">
-          ‹
+        <button type="button" className="icon-button" onClick={() => moveMonth(addMonths(month, -1))} aria-label="Previous month" data-testid="calendar-prev">
+          <CalendarGlyph name="previous" />
         </button>
-        <button type="button" className="icon-button" onClick={() => setMonth(addMonths(now, 0))} aria-label="This month" title="This month">
-          •
+        <button type="button" className="icon-button" onClick={() => moveMonth(addMonths(now, 0))} aria-label="This month" title="This month">
+          <span className="calendar-today-number">{now.getDate()}</span>
         </button>
-        <button type="button" className="icon-button" onClick={() => setMonth(addMonths(month, 1))} aria-label="Next month" data-testid="calendar-next">
-          ›
+        <button type="button" className="icon-button" onClick={() => moveMonth(addMonths(month, 1))} aria-label="Next month" data-testid="calendar-next">
+          <CalendarGlyph name="next" />
         </button>
       </div>
       <table className="calendar-grid">
@@ -116,7 +173,7 @@ export const Calendar = memo(function Calendar({
             const monday = week[0] ?? month;
             const number = isoWeek(monday).week;
             return (
-              <tr key={monday.getTime()}>
+              <tr key={monday.getTime()} className={week.some((date) => sameDay(date, weekAnchor)) ? 'calendar-focus-week' : undefined}>
                 <td>
                   <button
                     type="button"
@@ -145,6 +202,7 @@ export const Calendar = memo(function Calendar({
                           date.getMonth() !== month.getMonth() && 'is-outside',
                           sameDay(date, now) && 'is-today',
                           hasNote && 'has-note',
+                          hover.active?.dateIso === dateIso && 'is-previewed',
                           creationCount > 0 && 'has-creations',
                           creationCount >= 4 && 'has-rich-creations',
                           bulkOnlyCount > 0 && 'has-bulk-creations',
@@ -153,6 +211,10 @@ export const Calendar = memo(function Calendar({
                         data-bulk-count={bulkOnlyCount > 0 ? bulkOnlyCount : undefined}
                         onClick={(event) => {
                           event.preventDefault();
+                          if (event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && suppressTooltip) {
+                            hover.pin(dateIso, event.currentTarget, event.detail === 0);
+                            return;
+                          }
                           hover.dismiss();
                           if (onOpenCreations && opensDayCreations(event)) {
                             onOpenCreations(dateIso, false);
@@ -167,7 +229,25 @@ export const Calendar = memo(function Calendar({
                           onOpen('day', date, true);
                         }}
                         onPointerDown={hover.dismiss}
-                        onMouseEnter={(event) => hover.onDayEnter(dateIso, event.currentTarget)}
+                        onMouseEnter={(event) => hover.onDayEnter(dateIso, event.currentTarget, event)}
+                        onKeyDown={(event) => {
+                          if (event.ctrlKey || event.metaKey || event.altKey) return;
+                          if (event.key === ' ' && suppressTooltip) {
+                            event.preventDefault();
+                            hover.pin(dateIso, event.currentTarget, true);
+                            return;
+                          }
+                          const offsets: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: 7, ArrowUp: -7 };
+                          const delta = offsets[event.key];
+                          if (delta !== undefined) {
+                            event.preventDefault();
+                            hover.dismiss();
+                            focusDay(addDays(date, delta));
+                          }
+                        }}
+                        aria-keyshortcuts={suppressTooltip ? 'Space Shift+Enter' : undefined}
+                        aria-description={suppressTooltip ? 'Hold Shift to keep the preview open, or press Space to browse the notes.' : undefined}
+                        aria-current={sameDay(date, now) ? 'date' : undefined}
                         onMouseLeave={hover.onDayLeave}
                         aria-label={formatDate(date, 'dddd, D MMMM YYYY')}
                         title={suppressTooltip ? undefined : formatDate(date, 'dddd, D MMMM YYYY')}
@@ -192,9 +272,11 @@ export const Calendar = memo(function Calendar({
           onMouseEnter={hover.onPopoverEnter}
           onMouseLeave={hover.onPopoverLeave}
           onClose={hover.dismiss}
+          onTogglePin={hover.togglePin}
           onOpenNote={onOpenNote}
           onOpenDay={(date, newTab) => onOpen('day', date, Boolean(newTab))}
           onOpenCreations={onOpenCreations}
+          onBrowseNotes={onBrowseNotes}
         />
       )}
     </div>

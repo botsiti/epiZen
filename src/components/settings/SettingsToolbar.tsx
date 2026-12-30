@@ -82,7 +82,7 @@ export function SettingsToolbar({ section, query, onQuery, onNavigate, error, on
             aria-label="Clear search"
             onClick={() => { onQuery(''); finder.current?.focus(); }}
           >
-            ×
+            <PreferenceIcon name="remove" />
           </button>
         )}
       </div>

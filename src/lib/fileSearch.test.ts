@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { VaultFile } from './api';
+import { fullSearchQuery } from './navigator/tagFilter';
 import { indexSearchFiles, searchFiles, type SearchSort } from './fileSearch';
 
 const texts = new Map([
@@ -57,4 +58,50 @@ it('searches filenames by default in the sidebar, keeping quoted case in every s
     expect(sidebar(query).map((m) => m.path), query).toEqual(['Lampa.md']);
   }
   expect(sidebar('content:"Lampa show"')[0]?.snippets.map((s) => s.location.line)).toEqual([5, 6]);
+});
+
+describe('paged search parity', () => {
+  it.each([
+    'file:Meeting', 'content:lunch', 'line:(Maya OR Nina)', 'task-todo:arrange OR content:lunch',
+    'tag:work OR [duration:>10]', '-tag:hidden', 'path:/meeting/ OR content:/lunch/',
+  ])('preserves ordered paths and exact snippets for %s', (query) => {
+    const options = { query, matchCase: false, sort: 'modified-asc' as const };
+    const full = searchFiles(index, options, []);
+    expect(full.error).toBeUndefined();
+    expect(full.matches.length).toBeGreaterThan(0);
+    for (const detailLimit of [0, 1, 50]) {
+      const page = searchFiles(index, { ...options, detailLimit }, []);
+      expect(page.allPaths).toEqual(full.matches.map((match) => match.path));
+      expect(page.matches).toEqual(full.matches.slice(0, detailLimit));
+      expect(page.description).toEqual(full.description);
+    }
+  });
+
+  it('filters before paging and keeps literal folder boundaries, exclusions and exact jump offsets', () => {
+    const options = { query: 'line:(Arrange lunch) OR content:lunch', matchCase: false, sort: 'name-asc' as const, detailLimit: 1 };
+    const scoped = searchFiles(index, { ...options, folder: 'Projects' }, []);
+    expect(scoped.allPaths).toEqual(['Projects/Meeting.md']);
+    expect(scoped.matches[0]?.snippets[0]).toMatchObject({
+      text: '- [ ] Arrange lunch',
+      location: { line: 10, column: 6, length: 7 },
+      marks: [[6, 13], [14, 19]],
+    });
+    expect(searchFiles(index, options, ['Archive']).allPaths).toEqual(['Board.canvas', 'Projects/Meeting.md']);
+  });
+});
+
+it('keeps intersected tags, exclusions and highlighted prose separate on Navigator handoff', () => {
+  const texts = new Map([
+    ['Both.md', '---\ntags: [anxiety]\n---\n<span style="background: #ADCCFFA6">Tags:</span> #psychology/clinical'],
+    ['First.md', 'Includes #anxiety.'],
+    ['Second.md', 'Includes #psychology.'],
+    ['Excluded.md', 'Includes #anxiety #psychology #draft.'],
+    ['Style.md', '<mark style="background: #ADCCFFA6">Other words</mark> #psychology'],
+  ]);
+  const files = [...texts.keys()].map((path): VaultFile => ({ path, kind: 'note' }));
+  const search = (query: string) => searchFiles(indexSearchFiles(files, texts, new Map()), {
+    query, matchCase: false, filenameOnly: true, sort: 'name-asc', detailLimit: 50,
+  }, []).allPaths;
+  expect(search(fullSearchQuery({ tags: ['Anxiety', 'psychology'], text: '-#draft' }))).toEqual(['Both.md']);
+  expect(search('tag:#ADCCFFA6')).toEqual([]);
 });

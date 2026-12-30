@@ -363,6 +363,9 @@ export function createNavigatorListPipeline() {
 
   let cachedQuery: ParsedNavigatorQuery | undefined;
   let cachedOrdered: NavigatorNoteItem[] = [];
+  // Keep the most recent unfiltered order, not a copy for every query.
+  // Filtering preserves that order, including title/filename tie breakers.
+  let fullOrder: NavigatorNoteItem[] | undefined;
   let cachedRows: NavigatorListRow[] = [];
   let currentResult: NavigatorListPipelineResult | undefined;
 
@@ -392,6 +395,7 @@ export function createNavigatorListPipeline() {
       return currentResult;
     }
 
+    if (items !== prevItems || options.sort !== prevSort) fullOrder = undefined;
     const itemsDelta = getProjectionItemsDelta(prevItems, items);
     const filterAndSortStable =
       currentResult !== undefined
@@ -474,6 +478,7 @@ export function createNavigatorListPipeline() {
       if (!nextOrdered) return currentResult;
 
       cachedOrdered = nextOrdered;
+      if (scope.kind === 'all' && cachedQuery!.empty) fullOrder = cachedOrdered;
 
       // Ultra-fast O(1) row patch when the 1 edited item stayed in the exact same sorted slot & group bucket.
       let patchedRows: NavigatorListRow[] | undefined;
@@ -518,12 +523,14 @@ export function createNavigatorListPipeline() {
         ? (rawQuery.trim() ? `${scope.query} ${rawQuery}` : scope.query)
         : rawQuery;
       cachedQuery = parseNavigatorQuery(combinedRaw, options.todayIso);
-      const filtered = filterNavigatorItems(items, scope, rawQuery, {
+      const ordered = preserveOrder ? undefined : fullOrder;
+      const filtered = filterNavigatorItems(ordered ?? items, scope, rawQuery, {
         includeSubfolders: options.includeSubfolders,
         todayIso: options.todayIso,
         recentFiles: options.recentFiles,
       });
-      cachedOrdered = preserveOrder ? filtered : sortNavigatorItems(filtered, options.sort);
+      cachedOrdered = preserveOrder || ordered ? filtered : sortNavigatorItems(filtered, options.sort);
+      if (scope.kind === 'all' && cachedQuery.empty) fullOrder = cachedOrdered;
     }
 
     cachedRows = buildRowsFromOrdered(cachedOrdered, {

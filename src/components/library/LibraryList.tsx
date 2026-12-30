@@ -148,7 +148,11 @@ export function LibraryList({ entries, spec, sort, direction = sortDirection(sor
     ];
     return all.filter((column) => column.column === 'title' || (!hidden.includes(column.column) && width >= (column.from ?? 0)));
   }, [spec, slim, hidden, width]);
-  const template = useMemo(() => ({ '--list-columns': columns.map((column) => column.track).join(' ') }) as CSSProperties, [columns]);
+  // Use the same height in layout and spacer math so the visible window can't drift.
+  const template = useMemo(() => ({
+    '--list-columns': columns.map((column) => column.track).join(' '),
+    '--library-row-height': `${ROW_HEIGHT}px`,
+  }) as CSSProperties, [columns]);
 
   // ↑ and ↓ go from row to row, Home and End to the first and the last, Page Up and Down by ten.
   const move = (event: KeyboardEvent<HTMLButtonElement>, at: number) => {

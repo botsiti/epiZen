@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { BaseCell } from './BaseRows';
 import { MUSIC_BASE, MUSIC_DATAVIEW } from '../../../test/fixtures/music-base';
 import { BasesProvider } from './context';
 import { NoteMarkdown } from '../NoteMarkdown';
@@ -84,4 +85,10 @@ describe('embedded tables', () => {
     expect(save.mock.calls[1]![0]).toContain('note["rating"] >= 80');
     expect(save.mock.calls[1]![0]).toContain('type: table');
   });
+});
+
+it('renders large and fractional numbers without grouping and with at most four decimals', () => {
+  const { container } = render(<BaseCell value={[12845.555555, -11.2, 0, 0.00006]} from="Ledger.md" onOpen={vi.fn()} />);
+  expect([...container.querySelectorAll('.base-values > span')].map(cell => cell.textContent))
+    .toEqual(['12845.5556', '-11.2', '0', '0.0001']);
 });

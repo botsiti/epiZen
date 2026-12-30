@@ -105,20 +105,38 @@ function habitLookup(habits: readonly Habit[]): HabitLookup {
 export const habitMatches = (habit: Habit, record: Pick<DayTask, 'habitId' | 'label'>) =>
   record.habitId ? record.habitId === habit.id : habitKeys(habit).has(habitNameKey(record.label));
 
+/** A legacy checklist repeats the same handful of labels across many days.
+ * Normalize each spelling once per pass without retaining vault text. */
+function historyNames() {
+  const keys = new Map<string, string>();
+  return (label: string) => {
+    let key = keys.get(label);
+    if (key === undefined) {
+      key = habitNameKey(label);
+      keys.set(label, key);
+    }
+    return key;
+  };
+}
+
 /** Read legacy checkboxes as history without changing a single daily note. */
 export function discoveredHabits(days: DayEntry[], managed: Habit[]): Habit[] {
   const { byKey } = habitLookup(managed);
-  const found = new Map<string, { name: string; dates: string[] }>();
+  const nameKey = historyNames();
+  const found = new Map<string, { name: string; first: string; last: string }>();
   for (const entry of days) for (const record of entry.day?.habits ?? []) {
     if (record.habitId) continue;
-    const key = habitNameKey(record.label);
+    const key = nameKey(record.label);
     if (byKey.has(key)) continue;
-    const value = found.get(key) ?? { name: record.label, dates: [] };
-    value.dates.push(iso(entry.date)); found.set(key, value);
+    const date = iso(entry.date);
+    const value = found.get(key);
+    if (!value) found.set(key, { name: record.label, first: date, last: date });
+    else if (date < value.first) value.first = date;
+    else if (date > value.last) value.last = date;
   }
-  return [...found].map(([key, { name, dates }]) => {
-    dates.sort(); const end = addDays(parseDate(dates.at(-1)!, 'YYYY-MM-DD')!, 1);
-    return { id: `legacy:${key}`, name, aliases: [], periods: [{ from: dates[0]!, until: iso(end) }] };
+  return [...found].map(([key, { name, first, last }]) => {
+    const end = addDays(parseDate(last, 'YYYY-MM-DD')!, 1);
+    return { id: `legacy:${key}`, name, aliases: [], periods: [{ from: first, until: iso(end) }] };
   });
 }
 
@@ -288,38 +306,50 @@ function appendHabitRecord(text: string, line: string): string {
 export interface HabitMark { date: Date; done: boolean; due: boolean; reset: boolean; value?: number }
 export function habitHistory(habit: Habit, days: DayEntry[], today: Date): HabitMark[] {
   const keys = habitKeys(habit);
-  const records = new Map<string, DayTask[]>();
+  const nameKey = historyNames();
+  const records = new Map<string, { done: boolean; value?: number }>();
+  let first = habit.periods[0]?.from;
+  for (const period of habit.periods) if (!first || period.from < first) first = period.from;
   for (const entry of days) {
     const habits = entry.day?.habits;
     if (!habits?.length) continue;
-    let matched: DayTask[] | undefined;
+    let matched = 0;
+    let done = false;
+    let value: number | undefined;
     for (const r of habits) {
-      if (r.habitId ? r.habitId === habit.id : keys.has(habitNameKey(r.label))) {
-        if (!matched) matched = [];
-        matched.push(r);
-      }
+      if (r.habitId ? r.habitId !== habit.id : !keys.has(nameKey(r.label))) continue;
+      matched++;
+      done ||= r.done;
+      value = r.habitValue;
     }
-    if (matched) records.set(iso(entry.date), matched);
+    if (matched) {
+      const date = iso(entry.date);
+      if (!first || date < first) first = date;
+      // Duplicates still count as completed if any box is ticked, but don't
+      // guess which of two measurements to show.
+      records.set(date, { done, value: habit.tracking && matched === 1 ? value : undefined });
+    }
   }
-  const starts = [...habit.periods.map((p) => p.from), ...[...records].filter(([, r]) => r.length).map(([key]) => key)].sort();
-  const first = parseDate(starts[0]!, 'YYYY-MM-DD');
-  if (!first || iso(first) > iso(today)) return [];
+  const start = first && parseDate(first, 'YYYY-MM-DD');
+  if (!start || start > today) return [];
   const marks: HabitMark[] = [];
-  for (let cursor = first; cursor <= today; cursor = addDays(cursor, 1)) {
-    const key = iso(cursor); const recorded = records.get(key) ?? [];
-    const value = habit.tracking && recorded.length === 1 ? recorded[0]!.habitValue : undefined;
-    marks.push({ date: cursor, value, done: recorded.some((r) => r.done), due: habitActive(habit, key) || recorded.some((r) => r.done), reset: habit.periods.some((p) => p.from === key && Boolean(p.reset)) });
+  for (let cursor = start; cursor <= today; cursor = addDays(cursor, 1)) {
+    const key = iso(cursor);
+    const recorded = records.get(key);
+    const done = recorded?.done ?? false;
+    marks.push({ date: cursor, value: recorded?.value, done, due: done || habitActive(habit, key), reset: habit.periods.some((p) => p.from === key && Boolean(p.reset)) });
   }
   return marks;
 }
 export function habitStats(marks: HabitMark[], today: Date, onCompletion?: (mark: HabitMark, streak: number) => void) {
+  const todayKey = iso(today);
   let run = 0; let best = 0; let completed = 0; let due = 0;
   for (const mark of marks) {
     if (mark.date > today) break;
     if (mark.reset) run = 0;
     if (!mark.due) continue;
     if (mark.done) { run++; completed++; best = Math.max(best, run); due++; onCompletion?.(mark, run); }
-    else if (iso(mark.date) !== iso(today)) { run = 0; due++; }
+    else if (iso(mark.date) !== todayKey) { run = 0; due++; }
   }
   return { current: run, best, completed, due, rate: due ? Math.round(completed * 100 / due) : undefined };
 }

@@ -60,6 +60,19 @@ describe('habit lifecycle and identity', () => {
     const catalog = collectHabits(new Map([[h.path!, h.source!], [duplicate.path, duplicate.text]]));
     expect(catalog.habits).toEqual([]);expect(catalog.problems).toHaveLength(2);
   });
+
+  it('keeps the first spelling and full date span of an unordered legacy routine', () => {
+    const entry = (iso: string, label: string) => ({
+      date: date(iso), day: parseDay(`> [!habits]\n> - [x] ${label}\n> - [x] No sweets\n`),
+    });
+    const days = [
+      entry('2026-11-18', 'Café'), entry('2026-11-02', 'CAFE\u0301'),
+      entry('2026-11-25', 'Café'), entry('2026-11-30', 'café'),
+    ];
+    const history = discoveredHabits(days, [make()]);
+    expect(history).toEqual([{ name: 'Café', id: 'legacy:café', aliases: [], periods: [{ from: '2026-11-02', until: '2026-12-01' }] }]);
+    expect(habitStats(habitHistory(history[0]!, days, date('2026-12-01')), date('2026-12-01'))).toMatchObject({ completed: 4, due: 29, current: 1 });
+  });
 });
 
 describe('daily habit projection and writes', () => {
@@ -133,6 +146,24 @@ describe('measured habits', () => {
     expect(habitHistory(measure, days, date('2026-11-02'))).toMatchObject([{ value: 0, done: true }, { value: undefined, done: false }]);
     expect(parseDay(setHabitValue('Daily note.\n', goal, undefined, 0)).habits[0]).toMatchObject({ done: false, habitValue: 0 });
     expect(parseDay(setHabitValue(text, measure, 0, -1.2)).habits[0]?.habitValue).toBe(-1.2);
+  });
+  it('resolves repeated aliases, gives IDs priority and refuses to choose a duplicate measurement', () => {
+    const habit = { ...goal, aliases: ['Drink'] };
+    const entry = (iso: string, ...rows: string[]) => ({
+      date: date(iso), day: parseDay(['> [!habits]', ...rows.map((row) => '> - ' + row)].join('\n')),
+    });
+    const days = [
+      entry('2026-11-02', '[ ] Drink [habit_value::2]', '[x] Water [habit_value::9]'),
+      entry('2026-11-01', '[x] Drink [habit::different-id] [habit_value::8]', '[ ] Drink [habit_value::0]'),
+      entry('2026-10-31', '[x] DRINK [habit_value::10]'),
+      entry('2026-11-03', '[x] Renamed [habit::water-00001] [habit_value::11]'),
+    ];
+    expect(habitHistory(habit, days, date('2026-11-03'))).toMatchObject([
+      { done: true, due: true, value: 10 },
+      { done: false, due: true, value: 0 },
+      { done: true, due: true, value: undefined },
+      { done: true, due: true, value: 11 },
+    ]);
   });
   it('refuses ambiguous fields, invalid targets and non-finite values', () => {
     const row = '> [!habits]\n> - [ ] Water [habit::water-00001] ';

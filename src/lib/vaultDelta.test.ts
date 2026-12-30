@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { VaultFile } from './api';
 import {
   ancestorFolders,
+  getFilesDelta,
+  getTextMapDelta,
+  recordFilesMetaDelta,
   removeFileList,
   removeTextMap,
   renameCandidateNeedles,
@@ -58,6 +61,35 @@ describe('vaultDelta helpers', () => {
     const afterRemove = removeTextMap(nextTexts, 'Notes/New.md');
     expect(afterRemove.has('Notes/New.md')).toBe(false);
     expect(removeTextMap(afterRemove, 'Missing.md')).toBe(afterRemove);
+  });
+
+  it('combines only changes on the requested branch and drops hints beyond the bounded window', () => {
+    const start = new Map([['A.md', 'original'], ['B.md', 'old']]);
+    const edit = upsertTextMap(start, 'A.md', 'draft');
+    const alternate = upsertTextMap(start, 'A.md', 'other');
+    let next = removeTextMap(edit, 'A.md');
+    next = removeTextMap(next, 'B.md');
+    next = upsertTextMap(next, 'A.md', 'restored');
+    for (let i = 0; i < 4; i++) next = upsertTextMap(next, 'C.md', String(i));
+
+    expect(getTextMapDelta(start, next)).toMatchObject({ changedPaths: ['A.md', 'C.md'], removedPaths: ['B.md'] });
+    expect(getTextMapDelta(alternate, next)).toBeNull();
+    expect(getTextMapDelta(next, next)).toMatchObject({ changedPaths: [], removedPaths: [] });
+    expect(getTextMapDelta(next, start)).toBeNull();
+
+    const ninth = upsertTextMap(next, 'D.md', 'new');
+    expect(getTextMapDelta(start, ninth)).toBeNull();
+    expect(getTextMapDelta(edit, ninth)).toMatchObject({ changedPaths: ['A.md', 'C.md', 'D.md'], removedPaths: ['B.md'] });
+  });
+
+  it('merges metadata-only steps without crossing an unrelated file list', () => {
+    const initial: VaultFile[] = [{ path: 'One.md', kind: 'note' }, { path: 'Two.md', kind: 'note' }];
+    const next = initial.map((file, i) => ({ ...file, modified: i }));
+    const last = next.map((file) => ({ ...file, modified: 10 }));
+    recordFilesMetaDelta(initial, next, ['Two.md', 'One.md']);
+    recordFilesMetaDelta(next, last, ['One.md', 'Two.md']);
+    expect(getFilesDelta(initial, last)?.metaChangedPaths.toSorted()).toEqual(['One.md', 'Two.md']);
+    expect(getFilesDelta(initial.slice(), last)).toBeNull();
   });
 
   it('computes safe candidate needles for plain and special-character renames', () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   calendarAccess,
   calendarEvents,
@@ -41,7 +41,13 @@ const same = (at: Occurrence) => (event: CalendarEvent) => event.id === at.id &&
  * Apple Calendar's events between `from` and `to`, read again when the range changes, when the
  * window comes back to the front, every minute, and after each change made here.
  */
-export function usePlans(from: number, to: number): PlansApi {
+export function usePlans(visibleFrom: number, visibleTo: number): PlansApi {
+  // Drilling into a day of an already loaded week should not clear the events
+  // and make another native round trip. Keep just one source interval. Day-only
+  // visits still request a single day, and sync, focus and writes refresh as usual.
+  const [range, setRange] = useState({ from: visibleFrom, to: visibleTo });
+  const { from, to } = range;
+  if (visibleFrom < from || visibleTo > to) setRange({ from: visibleFrom, to: visibleTo });
   const [access, setAccess] = useState<CalendarAccess>();
   const [calendars, setCalendars] = useState<CalendarInfo[]>([]);
   const [snapshot, setSnapshot] = useState<{ from: number; to: number; events: CalendarEvent[] }>();
@@ -115,10 +121,16 @@ export function usePlans(from: number, to: number): PlansApi {
     },
     [publish, reload],
   );
+  const events = useMemo(() => {
+    if (!snapshot || snapshot.from !== from || snapshot.to !== to) return EMPTY_EVENTS;
+    if (visibleFrom === from && visibleTo === to) return snapshot.events;
+    return snapshot.events.filter((event) => event.start < visibleTo && event.end > visibleFrom);
+  }, [from, to, visibleFrom, visibleTo, snapshot]);
+
   return {
     access,
     calendars,
-    events: snapshot?.from === from && snapshot.to === to ? snapshot.events : EMPTY_EVENTS,
+    events,
     loading: settled?.from !== from || settled.to !== to,
     error: [writeError, error].filter(Boolean).join(' ') || undefined,
     refresh: reload,

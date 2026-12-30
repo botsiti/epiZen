@@ -6,12 +6,13 @@ export function WorkspaceCommands({ commands, onClose }: { commands: ReadonlyArr
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const shown = commands.filter(({ name }) => textIdentity(name).includes(textIdentity(query)));
+  const filter = textIdentity(query);
+  const shown = commands.filter(({ name }) => textIdentity(name).includes(filter));
   const open = (run: () => void) => { onClose(); run(); };
-  return <LibraryDialog title="Commands" onClose={onClose}><div className="add-body workspace-commands">
-    <input ref={input} autoFocus aria-label="Find a command" placeholder="Find a command…" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => {
+  return <LibraryDialog className="workspace-command-sheet" title="Commands" onClose={onClose}><div className="add-body workspace-commands">
+    <input ref={input} data-initial-focus="" aria-label="Find a command" placeholder="Find a command…" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => {
       if (e.key === 'ArrowDown') { e.preventDefault(); list.current?.querySelector('button')?.focus(); }
-      if (e.key === 'Enter' && shown[0]) { e.preventDefault(); open(shown[0].run); }
+      if (e.key === 'Enter' && !e.nativeEvent.isComposing && shown[0]) { e.preventDefault(); open(shown[0].run); }
     }} />
     <div className="workspace-command-list" ref={list} onKeyDown={(e) => {
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;

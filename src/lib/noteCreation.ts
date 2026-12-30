@@ -304,63 +304,33 @@ export function parseCreationDateValue(value: unknown, zone: string): ParsedCrea
 export function resolveFilesystemCreation(
   file: Pick<VaultFile, 'created' | 'modified'>,
   zone: string,
+  summaryOnly = false,
 ): NoteCreationFact | undefined {
-  const hasCreated = file.created !== undefined && Number.isFinite(file.created);
-  const hasModified = file.modified !== undefined && Number.isFinite(file.modified);
+  const birth = Number.isFinite(file.created) ? file.created : undefined;
+  const modified = Number.isFinite(file.modified) ? file.modified : undefined;
+  const older = birth !== undefined && modified !== undefined && modified < birth - OLDER_MTIME_TOLERANCE_MS;
+  const ms = older ? modified : birth ?? modified;
+  if (ms === undefined) return undefined;
 
-  // Priority 3: Older-mtime rescue (cp -p / rsync -t / archive extraction)
-  if (hasCreated && hasModified && file.modified! < file.created! - OLDER_MTIME_TOLERANCE_MS) {
-    const ms = file.modified!;
-    const civil = epochToCivilInZone(ms, zone);
-    return {
-      dayIso: civil.dayIso,
-      timestamp: ms,
-      iso: new Date(ms).toISOString(),
-      clock: civil.clock,
-      provenance: 'file-mtime-older',
-      provenanceLabel: 'File modified (preserved older timestamp)',
-      burstCandidate: false,
-    };
-  }
-
-  // Priority 4: APFS / filesystem birth time
-  if (hasCreated) {
-    const ms = file.created!;
-    const civil = epochToCivilInZone(ms, zone);
-    const burstCandidate = hasModified && Math.abs(file.modified! - ms) < BULK_BURST_WINDOW_MS;
-    return {
-      dayIso: civil.dayIso,
-      timestamp: ms,
-      iso: new Date(ms).toISOString(),
-      clock: civil.clock,
-      provenance: 'file-birth',
-      provenanceLabel: 'File created',
-      burstCandidate,
-      ...(burstCandidate ? { burstTimestamp: ms, burstBucket: Math.floor(ms / BULK_BURST_WINDOW_MS) } : {}),
-    };
-  }
-
-  // Priority 5: Filesystem mtime fallback when birth time is unavailable
-  if (hasModified) {
-    const ms = file.modified!;
-    const civil = epochToCivilInZone(ms, zone);
-    return {
-      dayIso: civil.dayIso,
-      timestamp: ms,
-      iso: new Date(ms).toISOString(),
-      clock: civil.clock,
-      provenance: 'file-mtime-fallback',
-      provenanceLabel: 'File modified',
-      burstCandidate: false,
-    };
-  }
-
-  return undefined;
+  const burstCandidate = birth !== undefined && !older && modified !== undefined
+    && Math.abs(modified - birth) < BULK_BURST_WINDOW_MS;
+  const fact: NoteCreationFact = {
+    dayIso: isoDayInZone(ms, zone),
+    timestamp: ms,
+    provenance: older ? 'file-mtime-older' : birth !== undefined ? 'file-birth' : 'file-mtime-fallback',
+    provenanceLabel: older ? 'File modified (preserved older timestamp)' : birth !== undefined ? 'File created' : 'File modified',
+    burstCandidate,
+    ...(burstCandidate ? { burstTimestamp: ms, burstBucket: Math.floor(ms / BULK_BURST_WINDOW_MS) } : {}),
+  };
+  if (summaryOnly) return fact;
+  return { ...fact, clock: epochToCivilInZone(ms, zone).clock, iso: new Date(ms).toISOString() };
 }
 
 export interface ResolveCreationOptions {
   readonly isPeriodic?: boolean;
   readonly isLibrary?: boolean;
+  /** Date indexes need the civil day and timestamp, not two formatted strings per file. */
+  readonly summaryOnly?: boolean;
 }
 
 /**
@@ -425,7 +395,7 @@ export function resolveCreationFromText(
     }
   }
 
-  return resolveFilesystemCreation(file, zone);
+  return resolveFilesystemCreation(file, zone, options.summaryOnly);
 }
 
 /**
@@ -547,5 +517,5 @@ export function resolveCreationFromNavMeta(
     }
   }
 
-  return resolveFilesystemCreation(file, zone);
+  return resolveFilesystemCreation(file, zone, options.summaryOnly);
 }

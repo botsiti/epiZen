@@ -8,11 +8,13 @@
 }
 .graph-settings-trigger {
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   padding: 0;
-  border: 1px solid var(--border);
-  background: var(--palette-surface);
+  border: 1px solid var(--hairline-subtle);
+  background: var(--surface-floating-opaque);
+  border-radius: 10px;
+  box-shadow: var(--rim-specular-soft), var(--shadow-control);
 }
 .graph-settings-trigger:hover, .graph-inspector button:not(:disabled):hover {
   color: var(--text);
@@ -33,7 +35,8 @@
   max-height: calc(100vh - 16px);
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--text) 18%, var(--palette-surface));
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--rim-specular-soft), var(--shadow-float);
   color: var(--text);
   background: var(--palette-surface);
   font: 13px/1.4 var(--font-ui);
@@ -44,9 +47,9 @@
 .graph-inspector-icon:disabled { opacity: .3; cursor: default; }
 .graph-inspector-tabs { flex: none; display: flex; gap: 2px; margin: 0 12px 6px; border-radius: 7px; padding: 3px; background: var(--palette-bg); }
 .graph-inspector-tabs button { flex: 1; padding: 5px 2px; font: 500 12px/1.35 var(--font-ui); }
-.graph-inspector-tabs button[aria-selected=true] { background: var(--accent-soft); color: var(--accent); }
+.graph-inspector-tabs button[aria-selected=true] { background: var(--surface-elevated); color: var(--text); box-shadow: var(--shadow-control); }
 .graph-inspector-content { min-height: 0; padding: 8px 16px 14px; overflow: auto; overscroll-behavior: contain; }
-.graph-inspector-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; cursor: pointer; }
+.graph-inspector-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 35px; cursor: pointer; }
 .graph-inspector-switch {
   appearance: none;
   position: relative;

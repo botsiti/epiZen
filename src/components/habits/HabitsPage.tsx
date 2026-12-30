@@ -15,6 +15,7 @@ import { HabitRhythm } from './HabitRhythm';
 import { HabitExport } from './HabitExport';
 import { HabitPersonalize } from './HabitPersonalize';
 import { HabitValueControl } from './HabitValueControl';
+import { CalendarGlyph } from '../calendar/CalendarGlyph';
 import './habits.css';
 
 export interface HabitsPageProps extends HabitScheduleActions, HabitRewardActions, HabitDeleteActions {
@@ -77,20 +78,25 @@ export function HabitsPage({ habits, problems, days, today, onCreate, onLifecycl
     });
   };
   const recent = useMemo(() => {
-    const last = [...days].filter((d) => d.day?.habits.length).sort((a, b) => b.date.getTime() - a.date.getTime())[0];
+    if (!history.length || active.length) return [];
+    let last: DayEntry | undefined;
+    for (const entry of days) if (entry.day?.habits.length && (!last || entry.date > last.date)) last = entry;
     return history.filter((h) => last?.day?.habits.some((r) => habitMatches(h, r)));
-  }, [days, history]);
+  }, [days, history, active.length]);
   const due = catalog.filter(({ habit }) => habitActive(habit, selectedKey));
   const week = useMemo(() => Array.from({ length: 7 }, (_, i) => {
     const date = addDays(today, i - 6);
-    const scheduled = catalog.filter((entry) => entry.byDate.get(dayKey(date))?.due);
-    return { date, due: scheduled.length, completed: scheduled.filter((entry) => entry.byDate.get(dayKey(date))?.done).length };
+    const key = dayKey(date);
+    const scheduled = catalog.filter((entry) => entry.byDate.get(key)?.due);
+    return { date, due: scheduled.length, completed: scheduled.filter((entry) => entry.byDate.get(key)?.done).length };
   }), [catalog, today]);
   const chosenMark = chosen?.byDate.get(selectedKey);
   const canLog = chosen?.habit.path && habitActive(chosen.habit, selectedKey);
   const reward = chosen?.habit.reward;
   const area = habitAreas(areas).find((area) => area.id === reward?.area);
-  const entryStreak = chosen && reward?.base && (canLog || chosenMark?.done) ? habitStats(chosen.marks, selectedDate).current : undefined;
+  const entryStreak = chosen && reward?.base && (canLog || chosenMark?.done)
+    ? (selectedDate === today ? chosen.stats : habitStats(chosen.marks, selectedDate)).current
+    : undefined;
   const entryXp = reward && entryStreak !== undefined ? xpNumber(habitRewardXp(reward, entryStreak + (chosenMark?.done ? 0 : 1))) : undefined;
   async function run(work: () => Promise<void>) {
     if (busy) return;
@@ -113,7 +119,10 @@ export function HabitsPage({ habits, problems, days, today, onCreate, onLifecycl
   return <div className="periodic-frame habits-page" data-testid="habits-page">
     <header className="habits-head"><h1>Habits</h1>
       <div className="habit-head-actions"><button type="button" className="quiet-chip" disabled={busy} onClick={() => setExporting(true)}>Export journal</button>
-        <button type="button" className="primary-button" disabled={busy} onClick={() => startForm('new')}>＋ New habit</button></div>
+        <button type="button" className="primary-button" disabled={busy} onClick={() => startForm('new')}>
+          <CalendarGlyph name="plus" />
+          New habit
+        </button></div>
     </header>
     {display.sections.today && <HabitRhythm today={today} selected={selectedDate} due={due.length} completed={due.filter((h) => h.byDate.get(selectedKey)?.done).length} week={week} onSelect={selectDate} />}
     {!enabled && <p className="habits-warning">Habits are hidden on daily and monthly pages. <button type="button" onClick={onOpenSettings}>Enable them in Settings</button></p>}
@@ -144,9 +153,9 @@ export function HabitsPage({ habits, problems, days, today, onCreate, onLifecycl
               </span>
             </button>
             {isDue && habit.tracking && <button type="button" className="habit-quick-check" disabled={busy} aria-label={'Open check-in for ' + habit.name}
-              onClick={() => select(habit.id, true)}>＋</button>}
+              onClick={() => select(habit.id, true)}><span aria-hidden="true">+</span></button>}
             {isDue && !habit.tracking && <button type="button" className="habit-quick-check" disabled={busy} aria-label={`${mark?.done ? 'Undo' : 'Complete'} ${selectedLabel} for ${habit.name}`} aria-pressed={!!mark?.done}
-              onClick={() => void run(() => onComplete(selectedDate, habit, !!mark?.done, !mark?.done))}>{mark?.done ? '✓' : '+'}</button>}
+              onClick={() => void run(() => onComplete(selectedDate, habit, !!mark?.done, !mark?.done))}><span aria-hidden="true" /></button>}
           </article>;
         })}</div>
         {chosen && <section ref={detail} style={tone(chosen.habit)} className="habits-detail" data-testid="habit-detail">
@@ -172,7 +181,7 @@ export function HabitsPage({ habits, problems, days, today, onCreate, onLifecycl
                 onClick={() => void run(() => onComplete(selectedDate, chosen.habit, !!chosenMark?.done, !chosenMark?.done))}><span aria-hidden="true">{chosenMark?.done ? '✓' : '+'}</span>{chosenMark?.done ? `Completed ${selectedLabel}` : `Mark ${selectedLabel} complete`}</button>)
               : <p>{chosenMark?.done ? 'Completed' : 'No check-in'} · {chosen.habit.path ? 'Off schedule' : 'From daily notes'}</p>}
           </div>
-          <HabitHistory key={chosen.habit.id} habit={chosen.habit} marks={chosen.marks} today={today} selected={selectedDate} onSelect={selectDate} />
+          <HabitHistory key={chosen.habit.id} habit={chosen.habit} marks={chosen.byDate} today={today} selected={selectedDate} onSelect={selectDate} />
           <details className="habits-periods"><summary>Tracking periods · {chosen.habit.periods.length}</summary>{chosen.habit.periods.map((p) => <p key={p.from + (p.until ?? '')}>
             {formatDate(parseDate(p.from, 'YYYY-MM-DD')!, 'D MMM YYYY')}{p.from === p.until ? ' · archived before tracking began' : p.until ? ` — ${formatDate(addDays(parseDate(p.until, 'YYYY-MM-DD')!, -1), 'D MMM YYYY')}` : ' — ongoing'}{p.reset && ' · new streak'}</p>)}</details>
           <HabitDelete key={`delete-${chosen.habit.id}`} habit={chosen.habit} today={today} onDelete={onDelete} />

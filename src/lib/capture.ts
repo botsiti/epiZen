@@ -3,6 +3,7 @@ import { calendarMoment, systemCalendarZone } from './calendarZone';
 import { validateExternalUrl, vaultImagePath } from './dailyActivity';
 import { dailySections } from './dailySections';
 import type { FilePreferences } from './filePreferences';
+import { stripInlineFormatting } from './inlineFormatting';
 import { encodeLinkPath, noteFolder, noteTitle, relativeLinkPath } from './links';
 
 export interface CaptureAttachmentInput {
@@ -383,8 +384,8 @@ export function appendCaptureToNote(
 export function collectVaultTags(texts: ReadonlyMap<string, string>, isExcluded?: (path: string) => boolean): string[] {
   const counts = new Map<string, number>();
   for (const [path, text] of texts) {
-    if (isExcluded?.(path)) continue;
-    const clean = text
+    if (isExcluded?.(path) || !text.includes('#')) continue;
+    const clean = stripInlineFormatting(text)
       .replace(/^\uFEFF?---[\s\S]*?\n---\s*\n?/, '')
       .replace(/^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\s*\1\s*$/gm, '')
       .replace(/`[^`\n]+`/g, '');

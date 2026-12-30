@@ -1,5 +1,5 @@
 import { $, browser, expect } from '@wdio/globals';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { snapshotVault, diffSnapshots } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
@@ -113,5 +113,28 @@ describe('vault setup and notes from other apps', () => {
     await expect($('[data-testid="note"]')).toHaveAttribute('data-path', undated);
     await expect($('[data-testid="note"]')).toHaveText(expect.stringContaining('My original words.'));
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
+  });
+
+  it('creates only today when automatic daily notes are enabled and leaves Settings in front', async () => {
+    await $('[data-testid="open-settings"]').click();
+    await $('[data-testid="settings-nav-periodic"]').click();
+    const toggle = $('[data-testid="settings-auto-daily"]');
+    await expect(toggle).not.toBeSelected();
+    const before = snapshotVault(root);
+    const date = await browser.execute(() => {
+      const now = new Date();
+      return [now.getDate(), now.getMonth() + 1, now.getFullYear()].map(n => String(n).padStart(2, '0')).join('.');
+    });
+    const path = `Calendar/2025/days/Day ${date}.md`;
+    await toggle.click();
+    await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved');
+    await browser.waitUntil(() => existsSync(join(root, path)), { timeoutMsg: 'Today was not created in the configured folder' });
+    await expect(toggle).toBeSelected();
+    await expect($('[data-testid="settings"]')).toBeDisplayed();
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([`added: ${path}`]);
+    await screenshot('117-auto-daily');
+    await reloadWindow();
+    await expect($('[data-testid="settings"]')).toBeDisplayed();
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([`added: ${path}`]);
   });
 });

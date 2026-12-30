@@ -46,7 +46,7 @@ export function SleepField({ value, onCommit }: Props) {
           <span aria-hidden="true">{part === 'hours' ? 'h' : 'm'}</span>
         </label>)}
       </div>
-      <span id={hint} className="sleep-hint">{saving ? 'Saving…' : 'hours + minutes'}</span>
+      <span id={hint} className="sleep-hint" role="status">{saving && 'Saving…'}</span>
       {problem && <span className="sleep-problem" role="alert">{problem} Your entry is kept; correct it or press Enter to retry.</span>}
     </div>
   );

@@ -1,3 +1,4 @@
+import { loadScreen } from './components/workspace/loadScreen';
 import { projectDailyActivity } from './lib/dailyActivity';
 import { appendCaptureToNote, collectVaultTags, formatOffsetIso } from './lib/capture';
 import { capturePreferences } from './lib/capturePreferences';
@@ -48,7 +49,7 @@ import type { NavigatorPreferences, SidebarMode } from './lib/navigator/types';
 import { calendarAccessActionLabel } from './lib/calendarPermission';
 import { useCalendarChanges } from './components/calendar/useCalendarChanges';
 import { withHabits, habitActive, habitHistory, habitStats, discoveredHabits, habitNameKey, scoreHabitHistory } from './lib/habits';
-const HabitsPage = lazy(() => import('./components/habits/HabitsPage').then((m) => ({ default: m.HabitsPage })));
+const HabitsPage = loadScreen(async () => (await import('./components/habits/HabitsPage')).HabitsPage);
 import { useHabitActions } from './components/habits/useHabitActions';
 import { Fragment, lazy, startTransition, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type UIEvent } from 'react';
 import { Calendar } from './components/Calendar';
@@ -65,11 +66,11 @@ import { useTaskPlans } from './components/calendar/useTaskPlans';
 import { reason, useNoteWriter } from './components/calendar/useNoteWriter';
 import { TimerProvider, useTimerController, useTimerFocusSession, type TimerDeps } from './components/calendar/useTimer';
 import { CalendarTimerBridge, FocusTimerSettingsBridge, SidebarTimerPill, TimerBreakToast, TimerTraySync } from './components/calendar/TimerHosts';
-const GraphView = lazy(() => import('./components/GraphView').then((m) => ({ default: m.GraphView })));
+const GraphView = loadScreen(async () => (await import('./components/GraphView')).GraphView);
 import { NewNote } from './components/NewNote';
 import { NoteView, type PendingEditorHandoff } from './components/NoteView';
 import { HoverNoteHost, type HoverNoteHostHandle } from './components/hover/HoverNoteHost';
-const BaseDocument = lazy(() => import('./components/bases/BaseDocument').then((m) => ({ default: m.BaseDocument })));
+const BaseDocument = loadScreen(async () => (await import('./components/bases/BaseDocument')).BaseDocument);
 import { AttachmentView } from './components/bases/AttachmentView';
 import { NewBase } from './components/bases/NewBase';
 import { BasesProvider } from './components/bases/context';
@@ -83,17 +84,17 @@ import type { LanguageTabFocus } from './components/language/LanguageTab';
 import { SECTIONS, type Section } from './components/settings/settingsSections';
 import { PluginRoute } from './components/workspace/PluginRoute';
 import { MarkdownHome } from './components/workspace/MarkdownHome';
-const Home = lazy(() => import('./components/home/Home').then((m) => ({ default: m.Home })));
+const Home = loadScreen(async () => (await import('./components/home/Home')).Home);
 import { CategoryColors } from './components/CategoryColors';
 import { rewardCategory } from './lib/rewardRules';
 import { questActivity, taskTags } from './lib/questActivity';
 import { collectPomodoroSessions } from './lib/pomodoroStats';
 import { useQuestRules } from './components/settings/useQuestRules';
-const QuestPage = lazy(() => import('./components/insights/Insights').then((m) => ({ default: m.QuestPage })));
-const StatisticsPage = lazy(() => import('./components/insights/Insights').then((m) => ({ default: m.StatisticsPage })));
-const Summaries = lazy(() => import('./components/home/Summaries').then((m) => ({ default: m.Summaries })));
+const QuestPage = loadScreen(async () => (await import('./components/insights/Insights')).QuestPage);
+const StatisticsPage = loadScreen(async () => (await import('./components/insights/Insights')).StatisticsPage);
+const Summaries = loadScreen(async () => (await import('./components/home/Summaries')).Summaries);
 import { ErrorBoundary } from './components/ErrorBoundary';
-const LibraryView = lazy(() => import('./components/library/LibraryView').then((m) => ({ default: m.LibraryView })));
+const LibraryView = loadScreen(async () => (await import('./components/library/LibraryView')).LibraryView);
 import { useLibraryFilters } from './components/library/useLibraryFilters';
 import type { PeriodicSpec } from './components/periodic/types';
 import { MissingNote, NoVault, Problem, Unsaved } from './components/Screens';
@@ -112,13 +113,17 @@ import { attachmentLocation, creationFolder } from './lib/filePreferences';
 import { noteLinkTargets } from './lib/fileLinks';
 import { relocatedNoteSettings, taskPathResolver } from './lib/noteRelocation';
 import type { SettingsDraft } from './components/SettingsScreen';
-const SettingsScreen = lazy(() => import('./components/SettingsScreen').then((m) => ({ default: m.SettingsScreen })));
+const SettingsScreen = loadScreen(async () => (await import('./components/SettingsScreen')).SettingsScreen);
+const BusinessHost = loadScreen(async () => (await import('./components/projects/BusinessWorkspace')).default, props =>
+  <div className="business-fallback" role="status">Opening Business…
+    <button type="button" onClick={props.onLife}>Back to Life</button>
+  </div>);
 import { Sidebar } from './components/Sidebar';
 import { NoteActionDialog, NoteMenu, type NoteAction } from './components/workspace/NoteActions';
 import { useTrayTaskColors } from './components/tray/useTrayTaskColors';
 const NeighborhoodPanel = lazy(() => import('./components/neighborhood/NeighborhoodPanel').then((m) => ({ default: m.NeighborhoodPanel })));
-const TriageInbox = lazy(() => import('./components/triage/TriageInbox').then((m) => ({ default: m.TriageInbox })));
-const DayCreationsView = lazy(() => import('./components/periodic/DayCreationsView').then((m) => ({ default: m.DayCreationsView })));
+const TriageInbox = loadScreen(async () => (await import('./components/triage/TriageInbox')).TriageInbox);
+const DayCreationsView = loadScreen(async () => (await import('./components/periodic/DayCreationsView')).DayCreationsView);
 const InlineSynthesisBar = lazy(() => import('./components/editor/InlineSynthesisBar').then((m) => ({ default: m.InlineSynthesisBar })));
 import type { EditorHandle } from './components/Editor';
 import {
@@ -149,7 +154,7 @@ import { useScrollMemory } from './components/workspace/useScrollMemory';
 import { flushSync } from 'react-dom';
 import { SearchVaultContext } from './components/workspace/searchContext';
 import type { SearchLocation } from './lib/fileSearch';
-const FileFinder = lazy(() => import('./components/workspace/FileFinder').then((m) => ({ default: m.FileFinder })));
+const FileFinder = loadScreen(async () => (await import('./components/workspace/FileFinder')).FileFinder);
 import { readFileKeys } from './components/workspace/fileShortcuts';
 import type { SidebarCommands } from './components/Sidebar';
 import { useShortcuts } from './components/workspace/useShortcuts';
@@ -234,7 +239,7 @@ import type { LibraryFilters } from './lib/library';
 import { applyFileMeta, createDayCreationsIndex, createHabitCatalogIndex, createLanguageTextsCache, createLibraryIndex, createMediaIndex, createPeriodicCatalog, createQuestIndex, type FileMeta } from './lib/vaultIndex';
 import { removeFileList, removeMetaMap, removeTextMap, renameCandidateNeedles, upsertFileList, upsertFolderList, upsertMetaMap, upsertTextMap, type VaultDelta } from './lib/vaultDelta';
 import { podcastSettings } from './lib/podcasts';
-import { linkResolver, noteFolder, noteTitle, vaultLinkPath } from './lib/links';
+import { sharedLinkResolver, noteFolder, noteTitle, vaultLinkPath } from './lib/links';
 import {
   assertPeriodicNote,
   periodicCatalog,
@@ -275,7 +280,7 @@ import {
   type RightSidebar as RightSidebarState,
   type View,
 } from './lib/tabs';
-import { checkToday, useToday, useTodayCheckTick } from './lib/useToday';
+import { checkToday, useToday, useTodayCheck } from './lib/useToday';
 import { autoDailyDecision } from './lib/autoDaily';
 import type { TrayDestination } from './lib/tray';
 import { buildTree, countFolders, countTreeFolders, type TreeNode } from './lib/tree';
@@ -294,6 +299,9 @@ export function App() {
   const [setup, setSetup] = useState<'existing' | 'create'>();
   const [status, setStatus] = useState<VaultStatus>();
   const vault = status?.state === 'open' ? status.root : undefined;
+  const [businessRoot, setBusinessRoot] = useState<string>();
+  const inBusiness = Boolean(vault && businessRoot === vault);
+  const returnToLife = useCallback(() => setBusinessRoot(undefined), []);
   const vaultRef = useRef(vault);
   useEffect(() => { vaultRef.current = vault; }, [vault]);
   useEffect(() => {
@@ -342,13 +350,14 @@ export function App() {
   const headingJumpToken = useRef(0);
   const [pendingEditorHandoff, setPendingEditorHandoff] = useState<PendingEditorHandoff>();
   const consumePendingEditorHandoff = useCallback(() => setPendingEditorHandoff(undefined), []);
-  const [finder, setFinder] = useState<{ mode: 'recent' | 'search'; initialQuery?: string; folder?: string }>();
+  const [finder, setFinder] = useState<{ mode: 'recent' | 'search'; initialQuery?: string; folder?: string; fullText?: boolean }>();
   const [revealedPath, setRevealedPath] = useState<string>();
   const [leftOpen, setLeftOpen] = useState(true);
   const [loads, setLoads] = useState(0);
   const [vaultManager, showVaultManager] = useState<{ create: boolean; recent?: string }>();
   const fileOperation = useRef(false);
   const [fileBusy, setFileBusy] = useState(false);
+  const [closeProblem, setCloseProblem] = useState<string>();
   const [settings, setSettings] = useState<Settings>({});
   const settingsRef = useRef<Settings>(settings);
   useEffect(() => {
@@ -390,10 +399,10 @@ export function App() {
   const view = currentView(tab);
   const main = useRef<HTMLElement>(null);
   const calendarTimeZone = useMemo(() => calendarZonePreference(settings.calendarTimeZone), [settings.calendarTimeZone]);
-  const effectiveTimeZone = useMemo(() => calendarTimeZone ?? systemCalendarZone(), [calendarTimeZone]);
+  const { tick: todayCheckTick, zone: macZone } = useTodayCheck();
+  const effectiveTimeZone = calendarTimeZone ?? macZone;
   const now = useToday(calendarTimeZone);
   const localToday = useToday();
-  const todayCheckTick = useTodayCheckTick();
   const focusToday = now;
 
   // One cleaned-up native macOS wake / clock / zone listener routing through `checkToday()`.
@@ -572,12 +581,15 @@ export function App() {
     const stop = guardClose(() => {
       if (flushing || fileOperation.current) return;
       flushing = true;
-      void flushAll().then((unsaved) => {
-        flushing = false;
+      setCloseProblem(undefined);
+      void flushAll().then(async (unsaved) => {
         const notes = unsaved.join('\n');
-        if (!unsaved.length || notes === warned) void closeNow();
+        if (!unsaved.length || notes === warned) await closeNow();
         else warned = notes;
-      });
+      }).catch(() => {
+        warned = undefined;
+        setCloseProblem('Epizen could not finish closing. Your workspace is still open. Check your drafts and try again.');
+      }).finally(() => { flushing = false; });
     });
     return () => void stop.then((unlisten) => unlisten());
   }, []);
@@ -603,9 +615,8 @@ export function App() {
 
   const revealedFile = view.kind === 'note' && view.path === revealedPath ? revealedPath : undefined;
   const navPrefs = useMemo(() => navigatorPreferences(settings, vault ?? ''), [settings, vault]);
-  // Responsive fold: Dual-Pane folds to Single-Pane when `.main` would shrink below 520px
-  // (<1040px without right sidebar, <1312px with right sidebar) without overwriting saved pref.
-  const minDualWindowWidth = right.open ? 1312 : 1040;
+  // Keep the editor usable at any saved split width, without changing the saved mode.
+  const minDualWindowWidth = navPrefs.leftWidthDual + 520 + (right.open ? 272 : 0);
   const effectiveSidebarMode: SidebarMode =
     navPrefs.mode === 'dual' && windowWidth < minDualWindowWidth ? 'single' : navPrefs.mode;
   const tree = useMemo(
@@ -642,7 +653,7 @@ export function App() {
   const sources = useMemo(() => librarySources(settings.librarySources), [settings.librarySources]);
   const storefront = useMemo(() => readAlbumStorefront(settings.albumStorefront), [settings.albumStorefront]);
   const podcasts = useMemo(() => podcastSettings(settings.podcasts), [settings.podcasts]);
-  const resolveVaultLink = useMemo(() => linkResolver(files), [files]);
+  const resolveVaultLink = useMemo(() => sharedLinkResolver(files), [files]);
   const readPeriodicCatalog = useMemo(() => createPeriodicCatalog(), []);
   const catalog = useMemo(() => readPeriodicCatalog(files, periodic, texts, recognition, plugins.periodic), [readPeriodicCatalog, files, periodic, texts, recognition, plugins.periodic]);
   const periodicNotes = catalog.index;
@@ -650,6 +661,7 @@ export function App() {
   const capturePrefs = useMemo(() => capturePreferences(settings.capture), [settings.capture]);
   const editorPrefs = useMemo(() => editorPreferences(settings.editor), [settings.editor]);
   const go = useCallback((next: View, newTab?: boolean) => {
+    setBusinessRoot(undefined);
     setRequestedSettingsSection(undefined);
     const destination = next.kind === 'note' && next.editing === undefined && editorPrefs.defaultView === 'reading'
       ? { ...next, editing: false } : next;
@@ -682,6 +694,12 @@ export function App() {
       hoverHostRef.current?.closeAll(options) ?? Promise.resolve(true),
     [],
   );
+  const openBusiness = useCallback(() => {
+    if (!vault || fileBusy) return;
+    void closeAllHoverPopovers({ restoreFocus: false }).then(closed => {
+      if (closed && vaultRef.current === vault) setBusinessRoot(vault);
+    }).catch(() => setCloseProblem('Finish saving the note preview before switching to Business.'));
+  }, [closeAllHoverPopovers, fileBusy, vault]);
   const recoveryTabIdForPath = useCallback(
     (targetPath: string): number | undefined => {
       const norm = targetPath.normalize('NFC').toLowerCase();
@@ -700,8 +718,7 @@ export function App() {
   const linksTexts = linksHydrateReady ? texts : EMPTY_TEXTS;
   const readLinks = useMemo(() => createLinkIndex(), []);
   const links = useMemo(() => readLinks(linksTexts, files, graphVisible, resolveVaultLink), [readLinks, linksTexts, files, graphVisible, resolveVaultLink]);
-  const readHeadings = useMemo(() => createHeadingIndex(), []);
-  const headings = useMemo(() => readHeadings(texts), [readHeadings, texts]);
+  const readHeadings = useMemo(() => vault ? createHeadingIndex() : undefined, [vault]);
   const readRelationships = useMemo(() => createRelationshipIndex(), []);
   const relationships = useMemo(() => readRelationships(linksTexts, files, resolveVaultLink), [readRelationships, linksTexts, files, resolveVaultLink]);
   const graph = useMemo(() => graphVisible ? buildVaultGraph(files, texts, links) : undefined, [files, texts, links, graphVisible]);
@@ -777,12 +794,24 @@ export function App() {
     () => readNavMetaIndex(filesWithMeta, texts, navMetaSeed),
     [readNavMetaIndex, filesWithMeta, texts, navMetaSeed],
   );
+  const navWrite = useRef<Promise<void>>(undefined);
+  const navRevision = useRef(0);
+  const [failedNavSave, setFailedNavSave] = useState<{ root: string; snapshot: unknown }>();
   const saveNavPrefs = useCallback(
     (next: NavigatorPreferences) => {
       if (!vault) return;
+      const revision = ++navRevision.current;
       const patch = navigatorPreferencesPatch(settingsRef.current, vault, next);
+      setFailedNavSave(undefined);
       setSettings((prev) => ({ ...prev, ...patch }));
-      void updateSettings(patch).catch(() => undefined);
+      // Keep disclosures immediate. An older save must never land after a newer
+      // collapse or offer to retry obsolete settings in another vault.
+      const current = () => revision === navRevision.current && vaultRef.current === vault;
+      navWrite.current = (navWrite.current ?? Promise.resolve()).then(async () => {
+        if (!current()) return;
+        try { await updateSettings(patch); }
+        catch { if (current()) setFailedNavSave({ root: vault, snapshot: patch.vaults }); }
+      });
     },
     [vault],
   );
@@ -1028,10 +1057,19 @@ export function App() {
     return { period: activePeriodic.period, date: activePeriodic.date, dayOf, weekOf, exists, scales: dailyFacts.scales, media: mediaByTitle, scoredDay, questPresets, questAreas, categories, calendarOnlyCategories: importRules.calendarOnlyCategories, quests, art, features, habits: habitCatalog.habits, habitStats: activeHabitSummaries, language: activeLanguageSpec, activity: activeDayActivity, vaultRoot: vault };
   }, [view, activePeriodic, dayOf, weekOf, exists, dailyFacts.scales, texts, categories, importRules, questPresets, questAreas, mediaByTitle, quests, art, features, habitCatalog.habits, activeHabitSummaries, activeLanguageSpec, activeDayActivity, vault]);
   const currentNote = notePath(view);
-  const linkTargets = useMemo(() => noteLinkTargets(notes, currentNote ?? '', preferences.fileDefaults, plugins.periodic
-    ? ([[0, 'today'], [-1, 'yesterday'], [1, 'tomorrow']] as const).map(([offset, detail]) => ({
-      path: periodicPath('day', addDays(now, offset), periodic).replace(/\.md$/i, ''), detail,
-    })) : []), [notes, currentNote, preferences.fileDefaults, periodic, now, plugins.periodic]);
+  // Defer vault-wide heading scans and autocomplete until a note needs them.
+  // An early hover or restored note can always read the current snapshot.
+  const readNoteLinks = useCallback(() => ({
+    headings: readHeadings?.(texts),
+    linkTargets: noteLinkTargets(notes, currentNote ?? '', preferences.fileDefaults, plugins.periodic
+      ? ([[0, 'today'], [-1, 'yesterday'], [1, 'tomorrow']] as const).map(([offset, detail]) => ({
+        path: periodicPath('day', addDays(now, offset), periodic).replace(/\.md$/i, ''), detail,
+      })) : []),
+  }), [readHeadings, texts, notes, currentNote, preferences.fileDefaults, periodic, now, plugins.periodic]);
+  // Use the existing idle phase to warm large vaults for the first note switch.
+  useEffect(() => {
+    if (backgroundHydrateStage === 2 && !currentNote) readNoteLinks();
+  }, [backgroundHydrateStage, currentNote, readNoteLinks]);
   // Reads the vault's files and texts again only for explicit full refreshes or conflict recovery.
   // `readVaultSnapshot` validates the active vault atomically in Rust; `vaultRef` guards stale renders.
   const refresh = useCallback(async (overrideRoot?: string) => {
@@ -1171,7 +1209,10 @@ export function App() {
   );
   // Text an editor couldn't save goes to its own tab, brought to the front, or to a new tab if that one was closed.
   const showUnsaved = useCallback(
-    (id: number, path: string, text: string, message: string) => update((prev) => showIn(prev, id, { kind: 'unsaved', path, text, message })),
+    (id: number, path: string, text: string, message: string) => {
+      setBusinessRoot(undefined);
+      update((prev) => showIn(prev, id, { kind: 'unsaved', path, text, message }));
+    },
     [update],
   );
   const changeRight = useCallback((next: RightSidebarState) => {
@@ -1191,6 +1232,11 @@ export function App() {
   );
   const newTab = useCallback(() => update((prev) => openTab(prev, HOME)), [update]);
   const explorer = useExplorer(tree, view.kind === 'note' ? view.path : undefined);
+  const collapseClassic = explorer.collapseAll;
+  const collapseFolders = useCallback(() => {
+    if (effectiveSidebarMode === 'classic') collapseClassic();
+    else if (navPrefs.expandedFolders.length) saveNavPrefs({ ...navPrefs, expandedFolders: [] });
+  }, [collapseClassic, effectiveSidebarMode, navPrefs, saveNavPrefs]);
   const resetExplorer = explorer.reset;
   const revealExplorerFolder = explorer.reveal;
   const toggleLeft = useCallback(() => {
@@ -1571,7 +1617,7 @@ export function App() {
       if (!leftOpen) void updateSettings({ leftSidebarOpen: true }).catch(() => undefined);
       requestAnimationFrame(() => sidebar.current?.focusNavigatorFilter?.());
     },
-    collapseFolders: explorer.collapseAll,
+    collapseFolders,
     newNote,
     settings: () => { if (view.kind !== 'settings') go({ kind: 'settings' }); },
     home: () => go(HOME),
@@ -1584,7 +1630,7 @@ export function App() {
       const target = prev.tabs[Math.min(at, prev.tabs.length - 1)];
       return target ? activate(prev, target.id) : prev;
     }),
-  }, status?.state === 'open' && !setup && !fileBusy && !mobileMode.isMobileShell, fileKeys);
+  }, status?.state === 'open' && !setup && !fileBusy && !inBusiness && !mobileMode.isMobileShell, fileKeys);
   // A link to a missing day, week or month creates that note, like the calendar; any other
   // missing note is only explained, never created.
   const openLink = useCallback(
@@ -1883,14 +1929,12 @@ export function App() {
     };
     if (!vault || fileOperation.current) throw new Error('Wait for the current file action to finish.');
     fileOperation.current = true;
-    const hoverClosed = await closeAllHoverPopovers({ restoreFocus: false });
-    if (!hoverClosed) {
-      fileOperation.current = false;
-      throw new Error('Save or recover the unsaved notes before changing files.');
-    }
-    setFileBusy(true);
-    const resumeTimerWrites = await timer.holdWrites();
+    let resumeTimerWrites: (() => void) | undefined;
     try {
+      const hoverClosed = await closeAllHoverPopovers({ restoreFocus: false });
+      if (!hoverClosed) throw new Error('Save or recover the unsaved notes before changing files.');
+      setFileBusy(true);
+      resumeTimerWrites = await timer.holdWrites();
       await runExclusiveVaultOperation(vault, async () => {
       const unsaved = await flushAll();
       if (unsaved.length) throw new Error('Save or recover the unsaved notes before changing files.');
@@ -1926,6 +1970,7 @@ export function App() {
         go({ kind: 'note', path: destination }, true);
         return;
       }
+      await navWrite.current;
       const [found, latest] = await Promise.all([listFiles(), getSettings()]);
       const scoped = vaultPreferences(latest, vault, dailyNaming, locations);
       const notePaths = scoped.fileDefaults.updateLinks
@@ -1942,7 +1987,12 @@ export function App() {
       if (!source) throw new Error('This note is no longer in the vault.');
       confirmSource(source.text);
       const linkEdits = renameLinkEdits(scoped.fileDefaults.updateLinks ? snapshot : [source], found, path, destination);
-      const patch = relocatedNoteSettings(latest, vault, path, destination, source.text, scoped.periodic, scoped.recognition);
+      // Settings replaces the entire vaults field. Compose the calendar and
+      // Navigator changes before writing so neither restores the former path.
+      const calendarPatch = relocatedNoteSettings(latest, vault, path, destination, source.text, scoped.periodic, scoped.recognition);
+      const relocatedNav = relocateNavigatorNotePath(navPrefs, path, destination);
+      const patch = relocatedNav === navPrefs ? calendarPatch
+        : navigatorPreferencesPatch({ ...latest, ...calendarPatch }, vault, relocatedNav);
       try {
         await renameNote(path, destination, source.text, linkEdits, vault);
       } catch (err) {
@@ -1958,7 +2008,8 @@ export function App() {
         try { setSettings(await updateSettings(patch)); }
         catch (err) {
           setSettings((previous) => ({ ...previous, ...patch }));
-          setFileActionError(`The file changed, but its calendar links could not be saved to settings. ${reason(err)}`);
+          if (relocatedNav !== navPrefs) setFailedNavSave({ root: vault, snapshot: patch.vaults });
+          setFileActionError(`The file moved, but its updated paths could not be saved to settings. ${reason(err)}`);
         }
       }
       update((previous) => renameNoteViews(previous, path, destination));
@@ -1975,8 +2026,6 @@ export function App() {
         next.set(destination, renamedText);
         return next;
       });
-      const relocatedNav = relocateNavigatorNotePath(navPrefs, path, destination);
-      if (relocatedNav !== navPrefs) saveNavPrefs(relocatedNav);
       const renamedFinalText = linkEdits.find((edit) => edit.path === path)?.text ?? source.text;
       queueNavCacheChange(
         vault,
@@ -1991,7 +2040,7 @@ export function App() {
       // Pending blocks, including midnight splits, must see the updated note and date indexes.
       fileOperation.current = false;
       try { flushSync(() => setFileBusy(false)); }
-      finally { resumeTimerWrites(); }
+      finally { resumeTimerWrites?.(); }
     }
   }, [vault, dailyNaming, locations, timer, catalog, update, go, refresh, removeVaultFile, upsertVaultFile, revealExplorerFolder, closeAllHoverPopovers, navPrefs, saveNavPrefs, queueNavCacheChange]);
   const moveFromExplorer = (path: string, folder: string) => {
@@ -2589,7 +2638,10 @@ export function App() {
   const onSidebarStatistics = useCallback((newTab?: boolean) => go({ kind: 'statistics' }, newTab), [go]);
   const onSidebarTriage = useCallback((newTab?: boolean) => go({ kind: 'triage' }, newTab), [go]);
   const onSidebarNoteMenu = useCallback((path: string, x: number, y: number) => { if (!/\.base$/i.test(path)) setNoteMenu({ path, x, y }); }, []);
-  const onSidebarSearchFiles = useCallback((folder?: string, initialQuery?: string) => setFinder({ mode: 'search', folder, ...(initialQuery ? { initialQuery } : {}) }), []);
+  const closeSidebarSearch = useCallback(() => setFinder(undefined), []);
+  const onSidebarSearchFiles = useCallback((folder?: string, initialQuery?: string, fullText = false) => {
+    setFinder({ mode: 'search', folder, initialQuery, fullText });
+  }, []);
   const filterNavigatorByDate = useCallback((dayIso: string) => {
     flushSync(() => {
       setLeftOpen(true);
@@ -2631,10 +2683,10 @@ export function App() {
     [mediaSpec, library],
   );
   const homeStats = useMemo(() => ({
-    notes: files.filter((file) => file.kind === 'note').length,
+    notes: notes.length,
     folders: effectiveSidebarMode === 'classic' ? countFolders(tree) : countTreeFolders(files, folders, revealedFile),
-    images: files.filter((file) => file.kind === 'image').length,
-  }), [effectiveSidebarMode, files, folders, revealedFile, tree]);
+    images: images.size,
+  }), [notes.length, images.size, effectiveSidebarMode, files, folders, revealedFile, tree]);
   const allLibrary = useMemo(() => [...library.values()].flat(), [library]);
   const activePeriodicWithFocus = useMemo((): PeriodicSpec | undefined => {
     if (!periodicPage || view.kind !== 'note') return undefined;
@@ -3065,7 +3117,6 @@ export function App() {
     (path: string, action: 'rename' | 'delete') => chooseNoteAction(path, action),
     [chooseNoteAction],
   );
-  const calendarMonthLabel = useMemo(() => formatDate(now, 'MMMM YYYY'), [now]);
   const sidebarTimerEl = useMemo(
     () => (plugins.timer ? <SidebarTimerPill onOpen={onOpenTimerScreen} /> : undefined),
     [plugins.timer, onOpenTimerScreen],
@@ -3082,9 +3133,10 @@ export function App() {
           dayCreations={dayCreations}
           onOpenNote={openNote}
           onOpenCreations={openDayCreations}
+          onBrowseNotes={filterNavigatorByDate}
         />
       ) : undefined,
-    [plugins.periodic, plugins.calendar, calendarHas, calendarSelected, openPeriodicOrSay, onSidebarCalendar, dayCreations, openNote, openDayCreations],
+    [plugins.periodic, plugins.calendar, calendarHas, calendarSelected, openPeriodicOrSay, onSidebarCalendar, dayCreations, openNote, openDayCreations, filterNavigatorByDate],
   );
   const sidebarNavigatorProps = useMemo(
     () => ({
@@ -3106,7 +3158,6 @@ export function App() {
       onResetSidebarWidth: handleResetSidebarWidth,
       onNudgeSidebarWidth: handleNudgeSidebarWidth,
       onOpenPeriodicDay: plugins.periodic ? openPeriodicDayIso : undefined,
-      calendarMonthLabel,
       onSelectNoteAction: onSidebarSelectNoteAction,
       onFocusEditor,
     }),
@@ -3130,7 +3181,6 @@ export function App() {
       handleNudgeSidebarWidth,
       plugins.periodic,
       openPeriodicDayIso,
-      calendarMonthLabel,
       onSidebarSelectNoteAction,
       onFocusEditor,
     ],
@@ -3262,6 +3312,7 @@ export function App() {
     ...(plugins.synthesis && frontNote && /\.md$/i.test(frontNote) ? [{ name: 'Inline Synthesis', run: () => openInlineSynthesis() }] : []),
     ...(frontNote || neighborhood ? [{ name: 'Open Neighborhood', run: () => openNeighborhoodMode() }] : []),
     { name: 'Vault Sync & Storage', run: () => setVaultSyncOpen(true) },
+    { name: 'Open Business projects', run: openBusiness },
     { name: 'Settings', run: () => go({ kind: 'settings' }) },
     { name: 'Agent access', run: () => go({ kind: 'settings', section: 'agents' }) },
     { name: 'Manage Core Plugins', run: () => go({ kind: 'settings', section: 'plugins' }) },
@@ -3289,6 +3340,8 @@ export function App() {
   };
   const workspaceMainContent = (
           <Fragment key={tab.id}>
+            {closeProblem && <p className="note-warning" role="alert">{closeProblem}</p>}
+            {fileActionError && <p className="note-warning" role="alert">{fileActionError}</p>}
             {plugins.quests && ['home', 'quests', 'statistics', 'summaries', 'note'].includes(view.kind) && (rewardError || scoringIssue) && <p className="note-warning" role="status">{rewardError ? 'Custom XP settings are unavailable. Check Settings → Quests.' : `XP excluded for ${scoringIssue?.[0]} · ${scoringIssue?.[1].rewardProblem}`}</p>}
             {graphPrefs.error && !graphVisible && <p className="note-warning" role="alert">{graphPrefs.error} <button type="button" onClick={graphPrefs.retry}>Retry</button></p>}
             {plugins.periodic && plugins.calendar && missedImport && (
@@ -3363,7 +3416,6 @@ export function App() {
                 </Suspense>
               </ErrorBoundary>
             )}
-            {fileActionError && <p className="note-warning" role="alert">{fileActionError}</p>}
             {editError && (
               <p className="note-warning" data-testid="edit-warning">
                 {editError}
@@ -3397,7 +3449,7 @@ export function App() {
                 basesEnabled={plugins.bases}
                 onImageAdded={noteViewOnImageAdded}
                 files={files}
-                headings={headings}
+                {...readNoteLinks()}
                 texts={texts}
                 onOpenLink={openLink}
                 onOpenConnections={noteViewOnOpenConnections}
@@ -3422,7 +3474,6 @@ export function App() {
                 onAddCapture={openQuickEntry}
                 onNoteAction={chooseNoteAction}
                 onUnsaved={onAutosaveRecover}
-                linkTargets={linkTargets}
                 periodic={activePeriodicWithFocus}
                 media={mediaPage}
                 genreSuggestions={genreSuggestions}
@@ -3453,6 +3504,7 @@ export function App() {
                 onOpenDay={(date, newTab) => openPeriodicOrSay('day', date, newTab)}
                 dayCreations={dayCreations}
                 onOpenCreations={openDayCreations}
+                onBrowseNotes={filterNavigatorByDate}
                 onWrite={writeDay}
                 onWriteTask={changeNote}
                 onTaskChanged={taskChanged}
@@ -3669,7 +3721,7 @@ export function App() {
             preferFrontmatterTitle={navPrefs.preferFrontmatterTitle}
             frontmatterTagsOnly={navPrefs.frontmatterTagsOnly}
             habits={mobileHabits}
-            linkTargets={linkTargets}
+            linkTargets={readNoteLinks().linkTargets}
             resolvePeriodicPath={resolveMobilePeriodicPath}
             onSavePeriodicNote={handleMobileSavePeriodic}
             onSaveNote={handleMobileSaveNote}
@@ -3691,7 +3743,7 @@ export function App() {
           />
         </Suspense>
       </ErrorBoundary>
-    ) : (<div ref={appShellRef} className={['app', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
+    ) : (<><div ref={appShellRef} inert={inBusiness} className={['app', inBusiness && 'is-suspended', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
       style={{ '--left-sidebar-width': `${activeLeftWidth}px` } as CSSProperties}
       onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
@@ -3761,10 +3813,11 @@ export function App() {
         </Suspense>
       )}
       {captureNotice && <CaptureToast notice={captureNotice} onDismiss={() => setCaptureNotice(undefined)} />}
-      {leftOpen && <Sidebar ref={sidebar} revealedFile={revealedFile}
-        searchPanel={finder?.mode === 'search' && plugins.search && <ErrorBoundary label="File search"><Suspense fallback={null}><FileFinder key={status.root + ':' + (finder.folder ?? '') + ':' + (finder.initialQuery ?? '')} {...finder} focus={finder} history={ws.recentSearches}
+      {leftOpen && <Sidebar key={status.root} ref={sidebar} revealedFile={revealedFile}
+        onBusiness={openBusiness}
+        searchPanel={finder?.mode === 'search' && plugins.search && <ErrorBoundary label="File search"><Suspense fallback={null}><FileFinder key={JSON.stringify([status.root, finder.folder, finder.initialQuery, !!finder.fullText])} {...finder} focus={finder} history={ws.recentSearches}
           onRemember={(query) => { if (query.length <= 2048) update((old) => ({ ...old, recentSearches: query ? [query, ...(old.recentSearches ?? []).filter((item) => item !== query)].slice(0, 10) : [] })); }}
-          exclusions={inheritedExclusions} root={status.root} files={files} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)}
+          exclusions={inheritedExclusions} root={status.root} files={filesWithMeta} texts={texts} recent={ws.recentFiles ?? []} onClose={() => setFinder(undefined)}
           onOpen={(path, location) => {
             if (location && /\.md$/i.test(path)) {
               setSearchJump({ root: status.root, path, location });
@@ -3783,8 +3836,11 @@ export function App() {
         selected={view.kind === 'note' ? view.path : undefined}
         isFolderOpen={explorer.isOpen}
         onToggleFolder={explorer.toggle}
-        onCollapseFolders={explorer.collapseAll}
+        onCollapseFolders={collapseFolders}
+        onRetrySidebarSave={failedNavSave?.root === status.root && failedNavSave.snapshot === settings.vaults
+          ? () => saveNavPrefs(navPrefs) : undefined}
         onSearchFiles={plugins.search ? onSidebarSearchFiles : undefined}
+        onCloseSearch={closeSidebarSearch}
         onOpenNote={openNote}
         onHome={onSidebarHome}
         onNewNote={onSidebarNewNote}
@@ -3811,6 +3867,7 @@ export function App() {
       />}
       <div className="workspace" ref={workspaceRef}>
         <TabBar
+          onBusiness={openBusiness}
           agentStatus={AGENT_STATUS_EL}
           ws={ws}
           onActivate={onTabActivate}
@@ -3863,14 +3920,13 @@ export function App() {
       {noteAction && <NoteActionDialog key={`${noteAction.action}:${noteAction.path}`} {...noteAction} folders={folders} updateLinks={preferences.fileDefaults.updateLinks} onClose={() => setNoteAction(undefined)} onRun={runNoteAction} />}
       <HoverNoteHost
         ref={hoverHostRef}
-        enabled={status.state === 'open' && !setup && !fileBusy && !mobileMode.isMobileShell}
+        enabled={status.state === 'open' && !setup && !fileBusy && !inBusiness && !mobileMode.isMobileShell}
         vaultRoot={status.root}
         files={files}
         frontNote={frontNote}
         resolveVaultLink={resolveVaultLink}
-        headings={headings}
+        readNoteLinks={readNoteLinks}
         texts={texts}
-        linkTargets={linkTargets}
         editingMode={editorPrefs.editingMode}
         recoveryTabIdForPath={recoveryTabIdForPath}
         onFocusRecoveryTab={hoverOnFocusRecoveryTab}
@@ -3919,7 +3975,13 @@ export function App() {
           }
         />
       )}
-    </div>)}</CategoryColors.Provider></PluginDisplayProvider>
+    </div>
+    {inBusiness && <ErrorBoundary label="Business" key={status.root}
+      frame={message => <div className="business-fallback">{message}<button type="button" onClick={returnToLife}>Back to Life</button></div>}>
+      <BusinessHost root={status.root} assistant={reviewSettings} onLife={returnToLife}
+        agentStatus={AGENT_STATUS_EL} onSettings={openSettingsSection} />
+    </ErrorBoundary>}
+    </>)}</CategoryColors.Provider></PluginDisplayProvider>
     </AgentAccessProvider>
     </TimerProvider>
   );

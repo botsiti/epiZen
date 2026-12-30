@@ -1,32 +1,27 @@
 .monthly-review { margin: 0; }
 .monthly-review.is-open { margin: var(--space-5) 0; }
-.periodic .tabs { overflow-x: auto; overflow-y: hidden; }
 .periodic .tabs > .tab { flex: none; white-space: nowrap; }
-.monthly-field, .monthly-areas { padding: var(--space-5); }
+.monthly-field, .monthly-areas { padding: clamp(16px, 2.4cqi, 24px); }
 .monthly-field.is-area { padding: 0; }
-.monthly-field h2, .monthly-areas h2 { margin: 0; font: 500 25px var(--display); color: var(--text); }
-.monthly-areas > div:first-child h2 { margin-top: var(--space-2); }
-.monthly-hint { margin: 8px 0 0; color: var(--text-muted); font-size: 13px; line-height: 1.55; }
+.monthly-field h2, .monthly-areas h2 { margin: 0; font: 600 20px/1.3 var(--display); color: var(--text); letter-spacing: -.02em; }
+.monthly-hint { margin: 4px 0 0; color: var(--text-muted); font-size: 13.5px; line-height: 1.5; }
 .monthly-field-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; margin-bottom: var(--space-4); }
-.monthly-field textarea { display: block; width: 100%; min-height: 160px; padding: 14px 16px; resize: vertical; border: 1px solid var(--glass-line); border-radius: 10px; outline: none; background: rgb(0 0 0 / 18%); color: var(--text); font: 14px/1.65 var(--font-ui); }
-.monthly-field textarea:focus { border-color: var(--accent); }
+.monthly-field textarea { display: block; width: 100%; min-height: 160px; padding: 12px 14px; resize: vertical; border: 1px solid var(--hairline-subtle); border-radius: var(--radius-md); outline: none; background: var(--surface-recessed); color: var(--text); font: 15px/1.6 var(--font-ui); }
+.monthly-field textarea:focus { border-color: var(--hairline-accent); box-shadow: var(--focus-field); }
 .monthly-field textarea::placeholder { color: var(--text-faint); }
-.monthly-actions { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: var(--space-3); }
-.monthly-actions > span, .monthly-status { color: var(--text-muted); font-size: 12px; }
+.monthly-status { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
 .monthly-status.is-error, .monthly-problem { color: var(--text); }
 .monthly-problem { font-size: 13px; }
-.monthly-area-layout { display: grid; grid-template-columns: minmax(180px, .8fr) minmax(0, 1.2fr); gap: 32px; margin-top: 24px; }
-.monthly-area-list { display: grid; gap: 4px; align-content: start; }
-.monthly-area { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; color: var(--text-muted); text-align: left; transition: background var(--motion-fast) ease-out, color var(--motion-fast) ease-out; }
-.monthly-area:hover, .monthly-area.is-selected { background: rgb(var(--accent-rgb) / 10%); color: var(--text); }
-.monthly-area-dot { width: 8px; height: 8px; border-radius: 50%; }
+.monthly-area-layout { display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr); align-items: center; gap: 24px 32px; margin-top: 16px; }
+.monthly-area-list { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding-top: 16px; border-top: 1px solid var(--hairline-subtle); }
+.monthly-area { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 8px; font-size: 13px; color: var(--text-muted); text-align: left; transition: background-color var(--ease), color var(--ease); overflow-wrap: anywhere; }
+.monthly-area:hover { background: var(--surface-interactive-hover); color: var(--text); }
+.monthly-area.is-selected { background: var(--accent-soft); color: var(--text); }
+.monthly-area-symbol { display: grid; place-items: center; }
 .monthly-area strong { color: var(--text); font-variant-numeric: tabular-nums; }
 .monthly-area small { color: var(--text-faint); font-weight: 400; }
-.monthly-rating { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; color: var(--text-muted); font-size: 13px; }
-.monthly-rating select { min-width: 120px; padding: 8px 12px; border: 1px solid var(--glass-line-strong); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
-.week-card-reflections li strong { display: block; margin-bottom: 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+.week-card-reflections li strong { display: block; margin-bottom: 4px; font-size: 12px; }
 .week-card-reflections li span { white-space: pre-wrap; }
-@container (max-width: 620px) { .monthly-area-layout { grid-template-columns: 1fr; gap: 24px; } }
 .money-field { display: grid; gap: var(--space-5); }
 .money-label { display: block; margin-bottom: 6px; color: var(--text-muted); font: 500 13px/1.5 var(--font-ui); }
 .money-field .money-writing textarea { min-height: 104px; }
@@ -34,7 +29,7 @@
 .money-actions .monthly-status { margin-left: auto; overflow-wrap: anywhere; }
 .money-actions .monthly-status:empty { display: none; }
 .money-actions .monthly-status:empty + button { margin-inline-start: auto; }
-.money-photo-add { position: relative; display: inline-flex; align-items: center; gap: 8px; flex: none; padding: 8px 13px; border: 1px solid var(--glass-line-strong); border-radius: 999px; color: var(--text); cursor: pointer; font-size: 13px; transition: border-color var(--motion-fast) ease-out, background var(--motion-fast) ease-out; }
+.money-photo-add { position: relative; display: inline-flex; align-items: center; gap: 8px; flex: none; padding: 6px 12px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface-interactive); color: var(--text); cursor: pointer; font-size: 13px; transition: border-color var(--ease), background-color var(--ease); }
 .money-photo-add:hover, .money-photo-add:focus-within { border-color: var(--accent); background: var(--accent-soft); }
 .money-photo-add:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .money-photo-add.is-disabled { opacity: .5; cursor: default; }
@@ -49,38 +44,34 @@
 .money-photo figcaption button:hover { color: var(--text); }
 .money-writing { display: block; }
 @container (max-width: 620px) { .money-photo-grid { grid-template-columns: 1fr; } }
-/* The wheel is the overview; the adjacent editor is one deliberate check-in. */
-.monthly-area-layout { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; gap: 32px; }
-.monthly-area-detail { padding-top: 32px; }
-.life-wheel svg { display: block; width: 100%; max-width: 520px; margin: auto; overflow: visible; }
+/* The wheel stays in view while the selected area changes beside it. */
+.life-wheel svg { display: block; width: 100%; max-width: 416px; margin: auto; overflow: visible; }
 .life-wheel-grid, .life-wheel-axis { fill: none; stroke: var(--glass-line-strong); stroke-width: 1; }
 .life-wheel-axis { opacity: .6; }
-.life-wheel-shape { fill: rgb(var(--accent-rgb) / 15%); stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
-.life-wheel-label { font: 12px var(--font-ui); }
-.life-wheel-score { fill: var(--text-muted); font: 11px var(--numbers); }
-.life-wheel-scale { fill: var(--text-faint); font-size: 8px; pointer-events: none; }
+.life-wheel-shape { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2.25; stroke-linejoin: round; }
+.life-wheel-label { font: 550 13.5px var(--font-ui); }
+.life-wheel-score { fill: var(--text); font: 600 13px var(--numbers); }
+.life-wheel-scale { fill: var(--text-muted); font-size: 10px; pointer-events: none; }
 .life-wheel-label-bg { fill: transparent; stroke: transparent; transition: fill var(--motion-fast) ease-out, stroke var(--motion-fast) ease-out; }
 .life-wheel-sector { cursor: pointer; outline: none; }
 .life-wheel-sector:hover .life-wheel-label-bg, .life-wheel-sector.is-selected .life-wheel-label-bg { fill: var(--accent-soft); }
 .life-wheel-sector:focus-visible .life-wheel-label-bg { stroke: var(--accent); }
 .life-wheel-point { stroke: var(--surface); stroke-width: 2; transition: r var(--motion-fast) ease-out; }
-.life-wheel-caption { margin: 0 0 20px; text-align: center; color: var(--text-muted); font-size: 12px; }
-.life-wheel-caption span { color: var(--text-faint); }
-.monthly-area-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-.monthly-area { font-size: 12px; padding: 8px; }
-.wheel-rating { margin: 24px 0; }
-.wheel-rating-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; color: var(--text-muted); font-size: 12px; }
-.wheel-rating-heading strong { font: 500 32px var(--display); color: var(--text); }
+.life-wheel-caption { margin: 4px 0 0; text-align: center; color: var(--text-muted); font-size: 12.5px; }
+.wheel-rating { margin: 16px 0 20px; }
+.wheel-rating-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; color: var(--text); font-size: 14px; }
+.wheel-rating-heading strong { font: 600 24px var(--numbers); color: var(--text); }
 .wheel-rating-heading small { font: 12px var(--font-ui); color: var(--text-faint); }
 .wheel-rating-steps { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 3px; }
-.wheel-rating-steps button { min-height: 40px; border-radius: 6px; border: 1px solid var(--glass-line); background: rgb(255 255 255 / 3%); color: var(--text-muted); font: 12px var(--numbers); transition: background var(--motion-fast) ease-out, color var(--motion-fast) ease-out; }
+.wheel-rating-steps button { min-height: 34px; padding: 0; border-radius: var(--radius-sm); border: 1px solid transparent; background: var(--surface-interactive-hover); color: var(--text); font: 500 13px var(--numbers); transition: background-color var(--ease), color var(--ease); }
 .wheel-rating-steps button:hover { border-color: var(--accent); color: var(--text); }
-.wheel-rating-steps button[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
-.wheel-rating-captions { display: flex; justify-content: space-between; gap: 8px; margin-top: 10px; color: var(--text-faint); font-size: 10px; }
+.wheel-rating-steps button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.wheel-rating-captions { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; color: var(--text-muted); font-size: 11.5px; }
 .wheel-rating-captions button { color: var(--text-muted); font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .money-total-inputs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(92px, 8em); gap: 24px; }
 .money-total-inputs input { width: 100%; min-width: 0; height: 52px; padding: 4px 0; border: 0; border-bottom: 1px solid var(--glass-line-strong); background: transparent; color: var(--text); font: 32px var(--numbers); outline: none; }
 .money-total-inputs input:focus { border-color: var(--accent); }
 .money-total-inputs label:last-child input { font-size: 24px; }
-@container (max-width: 760px) { .monthly-area-layout { grid-template-columns: 1fr; } .monthly-area-detail { padding-top: 0; } }
+@container (max-width: 950px) { .monthly-area-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-width: 760px) { .monthly-area-layout { grid-template-columns: minmax(0, 1fr); } .life-wheel svg { max-width: 380px; } }
 @container (max-width: 420px) { .money-total-inputs { grid-template-columns: minmax(0, 1fr) 68px; gap: 12px; } .monthly-area-list { grid-template-columns: 1fr; } }

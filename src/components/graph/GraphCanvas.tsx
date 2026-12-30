@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Graph, GraphNode } from '../../lib/graph';
 import type { GraphOptions } from '../../lib/graphOptions';
-import type { Point } from './graphDrawing';
+import type { GraphPlayback, Point } from './graphDrawing';
 import { GraphScene } from './graphScene';
 import './graphCanvas.css';
 
@@ -10,7 +10,7 @@ interface Props {
   options: GraphOptions;
   center?: string;
   focus?: string;
-  replay?: number;
+  replay?: GraphPlayback;
   fitToken: number;
   zoomRequest?: { by: number; token: number };
   onOpen: (node: GraphNode, newTab: boolean) => void;

@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type InputHTMLAttr
 import { addDays, day, formatDate, sameDay, startOfMonth, today as currentDay } from '../lib/dates';
 import { dayValue, moveDay, openingMonth, pickerWeeks, readDay, shiftMonths } from '../lib/datePicker';
 import { Layer } from './Layer';
+import { CalendarGlyph } from './calendar/CalendarGlyph';
 import './periodic/periodic.css';
 import './DateField.css';
 
@@ -154,7 +155,7 @@ interface CalendarProps {
   onLeave: () => void;
 }
 
-/** The popover: the month in the serif with ‹ ›, weekday initials from Monday, six weeks of days, Today and Yesterday. */
+/** The month chooser, Monday-first dates and shortcuts to Today and Yesterday. */
 function Calendar({ id, anchor, panelRef, value, today, label, keyboard, onPick, onLeave }: CalendarProps) {
   const now = today ? day(today.getFullYear(), today.getMonth(), today.getDate()) : currentDay();
   const chosen = readDay(value);
@@ -186,11 +187,18 @@ function Calendar({ id, anchor, panelRef, value, today, label, keyboard, onPick,
       const panel = panelRef.current;
       const box = anchor.current?.getBoundingClientRect();
       if (!panel || !box) return;
-      const size = panel.getBoundingClientRect();
+      // Layout dimensions stay stable through the entrance animation. On a
+      // short display neither side may fit, so keep the entire picker in view.
       const below = box.bottom + 8;
-      const above = below + size.height > window.innerHeight - 8 && box.top - size.height - 8 >= 8;
-      panel.style.top = `${above ? box.top - size.height - 8 : below}px`;
-      panel.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - size.width - 8))}px`;
+      const upper = box.top - panel.offsetHeight - 8;
+      const lastTop = window.innerHeight - panel.offsetHeight - 8;
+      const above = below > lastTop && upper >= 8;
+      // When clamping over a long field, leave the typed date visible on the left.
+      const alignRight = !above && below > lastTop && box.width >= panel.offsetWidth + 120;
+      const x = alignRight ? box.right - panel.offsetWidth : box.left;
+      const left = Math.max(8, Math.min(x, window.innerWidth - panel.offsetWidth - 8));
+      panel.style.top = `${above ? upper : Math.max(8, Math.min(below, lastTop))}px`;
+      panel.style.left = `${left}px`;
       panel.dataset.side = above ? 'above' : 'below';
     };
     place();
@@ -253,10 +261,10 @@ function Calendar({ id, anchor, panelRef, value, today, label, keyboard, onPick,
           </div>
           <div className="date-picker-steps">
             <button type="button" className="date-picker-step" tabIndex={-1} onClick={() => step(-1)} aria-label="Previous month" data-testid="date-picker-prev">
-              ‹
+              <CalendarGlyph name="previous" />
             </button>
             <button type="button" className="date-picker-step" tabIndex={-1} onClick={() => step(1)} aria-label="Next month" data-testid="date-picker-next">
-              ›
+              <CalendarGlyph name="next" />
             </button>
           </div>
         </div>

@@ -21,7 +21,8 @@ use crate::settings::Settings;
 use crate::vault::{self, FileKind, FileStamp, NoteText, Vault, VaultError, VaultFile};
 
 const CACHE_MAGIC: &[u8; 4] = b"EZN1";
-const CACHE_VERSION: u32 = 2;
+// v3 rebuilds old excerpts and tags containing highlight markup. Stamp layout is unchanged.
+const CACHE_VERSION: u32 = 3;
 const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_CACHE_ENTRIES: usize = 250_000;
 const MIN_ENCODED_ENTRY_BYTES: usize = 42;
@@ -615,9 +616,9 @@ pub(crate) fn hydrate_notes_and_nav_ezn1(
         return Ok((notes, None));
     }
 
-    // Cold path: walk once, read + extract in a single parallel disk pass.
-    let (mut walked, _) = vault.walk_with_paths(false)?;
-    walked.sort_by(|a, b| a.0.path.cmp(&b.0.path));
+    // Cold path: use the stamp from each opened note rather than statting
+    // every file (including attachments) again before the guarded read.
+    let walked = vault.note_read_targets(excluded)?;
     let (notes, mut extracted) =
         Vault::read_notes_and_extract_from_walked(&walked, excluded, |file, text, stamp| {
             let meta = extract_note_nav_meta(
@@ -1219,6 +1220,7 @@ pub fn extract_note_nav_meta(path: &str, text: &str, modified: u64, size: u64) -
         }
 
         let clean_line = strip_comments_line(line, &mut in_html_comment, &mut in_obs_comment);
+        let clean_line = strip_inline_formatting(&clean_line);
         if clean_line.trim().is_empty() {
             continue;
         }
@@ -2043,6 +2045,53 @@ fn is_tag_boundary(ch: Option<char>) -> bool {
     }
 }
 
+// Keep in sync with inlineFormatting.ts. Strip formatting wrappers, not the
+// text they enclose, without creating an allocation for ordinary Markdown.
+fn strip_inline_formatting(line: &str) -> Cow<'_, str> {
+    let mut out = String::new();
+    let mut from = 0;
+    let mut pos = 0;
+    while let Some(offset) = line[pos..].find('<') {
+        let start = pos + offset;
+        pos = start + 1;
+        let rest = line[pos..].strip_prefix('/').unwrap_or(&line[pos..]);
+        let len = rest.bytes().take_while(u8::is_ascii_alphabetic).count();
+        let name = &rest[..len];
+        if !rest[len..].starts_with([' ', '\t', '/', '>'])
+            || !["span", "mark", "font", "strong", "em", "b", "i", "u", "s", "del", "sub", "sup", "small", "br"]
+                .iter()
+                .any(|tag| name.eq_ignore_ascii_case(tag))
+        {
+            continue;
+        }
+        let mut quote = None;
+        for (i, b) in line.as_bytes()[pos..].iter().copied().enumerate() {
+            if let Some(q) = quote {
+                if b == q {
+                    quote = None;
+                }
+            } else if b == b'"' || b == b'\'' {
+                quote = Some(b);
+            } else if b == b'<' {
+                break;
+            } else if b == b'>' {
+                out.push_str(&line[from..start]);
+                if name.eq_ignore_ascii_case("br") {
+                    out.push(' ');
+                }
+                pos += i + 1;
+                from = pos;
+                break;
+            }
+        }
+    }
+    if from == 0 {
+        return Cow::Borrowed(line);
+    }
+    out.push_str(&line[from..]);
+    Cow::Owned(out)
+}
+
 fn extract_inline_tags(line: &str, tags: &mut Vec<String>, seen: &mut HashSet<String>) {
     let bytes = line.as_bytes();
     let mut i = 0;
@@ -2086,6 +2135,7 @@ fn extract_inline_tags(line: &str, tags: &mut Vec<String>, seen: &mut HashSet<St
         }
         // Skip URLs `scheme://...`
         if bytes[i].is_ascii_alphabetic()
+            && !prev_char.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
             && let Some(url_len) = match_url_prefix(&line[i..])
         {
             i += url_len;
@@ -2312,7 +2362,16 @@ fn strip_line_for_excerpt(line: &str) -> String {
         i += len;
     }
 
-    collapse_ws(&out)
+    let plain = collapse_ws(&out);
+    if let Some((prefix, rest)) = plain.split_once('#') {
+        let label = prefix.trim().trim_end_matches(':').trim();
+        if (label.is_empty() || label.eq_ignore_ascii_case("tags") || label.eq_ignore_ascii_case("tag"))
+            && rest.split('#').all(|tag| is_valid_tag(tag.trim_end().trim_end_matches([',', ';'])))
+        {
+            return String::new();
+        }
+    }
+    plain
 }
 
 fn collapse_ws(input: &str) -> String {
@@ -2575,7 +2634,7 @@ fn skip_opt_str(bytes: &[u8], cursor: &mut usize) -> Option<()> {
     }
 }
 
-/// Zero-allocation stamp validation of a raw `EZN1` v2 cache buffer against sorted `walked_notes`.
+/// Zero-allocation stamp validation of a raw `EZN1` v3 cache buffer against sorted `walked_notes`.
 /// Returns `true` only when every note path and full `(mtime_secs, mtime_nanos, ino, size)` stamp
 /// matches 1-to-1 and the buffer is structurally valid UTF-8 to its exact end.
 fn validate_ezn1_stamps_sorted(
@@ -2741,6 +2800,22 @@ fn write_cache_bytes(path: &Path, vault_root: &str, bytes: &[u8]) -> io::Result<
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn highlight_styles_are_not_tags_or_excerpt_text() {
+        let text = concat!(
+            "---\ntags: [frontmatter, cafe]\n---\n",
+            "<span style=\"background:#ADCCFFA6\">Tags:</span> #anxiety #psychology\n",
+            "<mark title='a > b' style='background: #affad1'>Keep this</mark> ",
+            "<span style=\"color:#ABF7F7A6\">word</span> #real/tag. Привет!\n",
+            "==Tags:== #ещё\n",
+        );
+        let meta = extract_note_nav_meta("Highlight.md", text, 1, 1);
+        assert_eq!(meta.tags, ["frontmatter", "cafe", "anxiety", "psychology", "real/tag", "ещё"]);
+        assert_eq!(meta.fm_tag_count, 2);
+        assert_eq!(meta.excerpt, "Keep this word #real/tag. Привет!");
+        assert_eq!(strip_inline_formatting("A < B and 3 > 2"), "A < B and 3 > 2");
+    }
 
     #[test]
     fn extracts_utf8_bom_crlf_frontmatter_excerpt_cover_tags_props_and_tasks() {
@@ -3237,7 +3312,7 @@ mod tests {
         let (remaining_notes, nav_ezn1) = hydrate_notes_and_nav_ezn1(&vault, &settings, &mem, &excluded).unwrap();
         assert_eq!(remaining_notes.len(), 79);
         let ezn1 = nav_ezn1.expect("Phase B must emit EZN1 bytes on cold open");
-        let decoded = decode_cache(&ezn1).expect("valid EZN1 v2 payload");
+        let decoded = decode_cache(&ezn1).expect("valid EZN1 v3 payload");
         assert_eq!(decoded.len(), 80);
         assert!(decoded.contains_key("Note-000.md"));
         assert!(decoded.contains_key("Note-079.md"));

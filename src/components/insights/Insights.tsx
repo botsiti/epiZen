@@ -31,7 +31,10 @@ export function QuestPage({ days, rewards, quests, art, today, onToggle, onProgr
   const display = usePluginDisplay('quests');
   const [month, setMonth] = useState(() => startOfMonth(today));
   const entries = useMemo(() => questsIn(quests, month, addMonths(month, 1)), [quests, month]);
-  const monthDays = days?.filter(({ date }) => date >= month && date < addMonths(month, 1));
+  const monthDays = useMemo(() => {
+    const next = addMonths(month, 1);
+    return days?.filter(({ date }) => date >= month && date < next);
+  }, [days, month]);
   const done = entries.filter(({ quest }) => quest.done).length;
   const xp = entries.reduce((sum, { quest }) => sum + earned(quest), 0);
   const iso = formatDate(today, 'YYYY-MM-DD');

@@ -351,3 +351,19 @@ describe('headingLinks hardening (BOM, CommonMark fences, comments, YAML quoting
     expect(detected2?.newHeading.text).toBe('Quick Start');
   });
 });
+
+it('tracks comment boundaries, escaped markers and long fences without losing source line positions', () => {
+  const text = [
+    '\uFEFF---', 'title: Sample', '---',
+    '# First <!-- hidden -->heading',
+    'Opening prose %%', '## Hidden', '%%## Resumed',
+    '#### Escaped \\%% marker',
+    '<!--', '# Still hidden', '-->### Visible',
+    '````ts', '```', '## Not a heading', '`````',
+    '## Final %%private%%title ^anchor',
+  ].join('\r\n');
+  expect(extractHeadings(text).map(({ line, text, level }) => [line, text, level])).toEqual([
+    [4, 'First heading', 1], [7, 'Resumed', 2], [8, 'Escaped \\%% marker', 4],
+    [11, 'Visible', 3], [16, 'Final title', 2],
+  ]);
+});

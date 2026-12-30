@@ -22,6 +22,6 @@ export function configureLayout<Node extends LayoutNode>(
 
 export type LayoutRequest =
   | { type: 'start'; nodes: LayoutNode[]; edges: {source: number; target: number}[]; options: LayoutOptions; local: boolean }
-  | { type: 'step'; revision: number }
+  | { type: 'step'; revision: number; settleOnly?: boolean }
   | { type: 'move'; index: number; x: number; y: number; release: boolean };
 export interface LayoutFrame { revision: number; positions: Float32Array; settled: boolean }

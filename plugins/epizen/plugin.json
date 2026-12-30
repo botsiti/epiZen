@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "epizen",
-  "version": "0.3.0",
-  "description": "Find notes, read sections, log media, capture to today, plan tasks and review a week in your connected Epizen vault.",
+  "version": "0.4.0",
+  "description": "Find notes, read shared project context, log media, capture to today, plan tasks and review a week in your connected Epizen vault.",
   "extensions": {
     "com.openai": {
       "interface": {

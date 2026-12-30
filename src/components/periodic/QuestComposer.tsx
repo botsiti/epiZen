@@ -1,6 +1,8 @@
 import { QuestTier } from './QuestTier';
 import { useState, type CSSProperties } from 'react';
 import { SPHERES } from '../../lib/categories';
+import { SphereSymbol } from '../SphereSymbol';
+import { CalendarGlyph } from '../calendar/CalendarGlyph';
 import { TIERS, questLine, sphereXp, stepWeight, tierOf, toggleSphere, type NewQuest, type Tier } from '../../lib/quests';
 
 // "+ New quest", after the vault's weekly and monthly dashboards (rpg-week.js renderQuestComposer,
@@ -59,7 +61,7 @@ export function QuestComposer({ scope, presets, areas = SPHERES, onAdd }: Props)
     return (
       <div className="quest-tools">
         <button type="button" className="nav-chip is-action" onClick={() => setOpen(true)} data-testid="quest-new">
-          + New quest
+          <CalendarGlyph name="plus" /> New quest
         </button>
       </div>
     );
@@ -77,9 +79,9 @@ export function QuestComposer({ scope, presets, areas = SPHERES, onAdd }: Props)
     >
       <fieldset className="quest-inputs" disabled={busy}>
       <div className="quest-composer-head">
-        <p className="kicker">{scope === 'weekly' ? 'A new quest for the week' : 'A new quest for the month'}</p>
+        <p className="kicker">{scope === 'weekly' ? 'New weekly quest' : 'New monthly quest'}</p>
         <button type="button" className="wizard-round is-small" onClick={() => setOpen(false)} aria-label="Close" title="Close">
-          ×
+          <CalendarGlyph name="close" />
         </button>
       </div>
       <label className="quest-field">
@@ -113,6 +115,7 @@ export function QuestComposer({ scope, presets, areas = SPHERES, onAdd }: Props)
                 data-testid="quest-sphere"
                 data-sphere={name}
               >
+                <SphereSymbol name={name} size={16} />
                 <span className="quest-sphere-name" title={name}>{name}</span>
                 {at === 0 && <span className="quest-sphere-tag">main</span>}
                 {at > 0 && <span className="quest-sphere-tag">+{spheres[at]?.weight}%</span>}

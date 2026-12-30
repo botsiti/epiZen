@@ -1505,9 +1505,11 @@ export function serializeLesson(
   return `${fmLines.join(eol)}${eol}${eol}${bodyLines.join(eol)}${eol}`;
 }
 
-export function parseLesson(text: string, path: string): LanguageLesson | undefined {
+export function parseLesson(text: string, path: string, onlyDate?: string): LanguageLesson | undefined {
   const { properties, body, error } = parseNote(text);
   if (error) return undefined;
+  const date = propString(properties, 'date') ?? '';
+  if (onlyDate !== undefined && date !== onlyDate) return undefined;
   const type = propString(properties, 'type');
   const rawMode = propString(properties, 'mode');
   if (type !== 'language-lesson' && !isPracticeMode(rawMode)) return undefined;
@@ -1599,7 +1601,7 @@ export function parseLesson(text: string, path: string): LanguageLesson | undefi
     title,
     cefrTarget,
     status,
-    date: propString(properties, 'date') ?? '',
+    date,
     ...(dailyNoteLink ? { dailyNoteLink } : {}),
     wordCount:
       propNumber(properties, 'word_count') ??

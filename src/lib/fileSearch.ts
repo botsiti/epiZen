@@ -5,14 +5,28 @@ import { compileVaultQuery, type SearchData, type SearchFile } from './vaultQuer
 import { excludedFromVault } from './vaultExclusions';
 
 export type SearchSort = 'name-asc' | 'name-desc' | 'modified-desc' | 'modified-asc' | 'created-desc' | 'created-asc';
-export interface SearchOptions { query: string; matchCase: boolean; sort: SearchSort; filenameOnly?: boolean; folder?: string }
+export interface SearchOptions {
+  query: string;
+  matchCase: boolean;
+  sort: SearchSort;
+  filenameOnly?: boolean;
+  folder?: string;
+  /** Return marks and snippets for the first N sorted files, retaining all paths for counts and copy. */
+  detailLimit?: number;
+}
 export interface SearchLocation { line: number; column: number; length: number }
 export interface SearchSnippet { text: string; marks: [number, number][]; location: SearchLocation }
 export interface SearchMatch {
   path: string; snippet: string; context: string;
   nameMarks: [number, number][]; snippets: SearchSnippet[];
 }
-export interface SearchResult { matches: SearchMatch[]; description?: string; error?: string }
+export interface SearchResult {
+  matches: SearchMatch[];
+  /** Present for paged results, including path-only embedded queries. */
+  allPaths?: string[];
+  description?: string;
+  error?: string;
+}
 export interface IndexedFile extends SearchFile { path: string; metadata: VaultFile }
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -186,16 +200,15 @@ export function searchFiles(files: IndexedFile[], options: SearchOptions, exclus
     const query = compileVaultQuery(options.query, options.matchCase, options.filenameOnly);
     const excluded = excludedFromVault(exclusions);
     const prefix = options.folder ? options.folder + '/' : '';
-    const results = new Map<string, SearchMatch>();
-    const matches = files.filter((file) => {
-      if (!file.path.startsWith(prefix) || excluded(file.path)) return false;
-      // Only plain terms use the path relative to this folder. Explicit path:
-      // filters, exclusions, navigation and result labels keep vault paths.
-      const candidate = prefix ? { ...file, relativePath: file.path.slice(prefix.length) } : file;
+    const eligible = (file: IndexedFile) => file.path.startsWith(prefix) && !excluded(file.path);
+    // Only plain terms use a path relative to the selected folder. Explicit
+    // path: filters, exclusions and navigation keep the full vault path.
+    const candidate = (file: IndexedFile) => prefix ? { ...file, relativePath: file.path.slice(prefix.length) } : file;
+    const details = (file: IndexedFile): SearchMatch | undefined => {
       const hit: SearchMatch = { path: file.path, snippet: '', context: '', nameMarks: [], snippets: [] };
       const text = file.search?.text;
       const excerpt = text && previewer(text);
-      const found = query.matches(candidate, (source, offset, length, target, base) => {
+      const found = query.matches(candidate(file), (source, offset, length, target, base) => {
         if (target) {
           const from = offset + (target === 'file' ? file.path.length - file.title.length : 0);
           hit.nameMarks.push([from, from + length]);
@@ -214,8 +227,29 @@ export function searchFiles(files: IndexedFile[], options: SearchOptions, exclus
           hit.context = excerpt(at, length, 160).text.trim();
         }
       });
-      if (found) results.set(file.path, hit);
-      return found;
+      return found ? hit : undefined;
+    };
+
+    if (options.detailLimit !== undefined) {
+      // A broad search can match thousands of files. Skip context collection
+      // while filtering, then only highlight rows the UI is about to display.
+      const all = sortFiles(files.filter((file) => eligible(file) && query.matches(candidate(file))), options.sort);
+      const matches: SearchMatch[] = [];
+      for (const file of all.slice(0, Math.max(0, options.detailLimit))) {
+        const hit = details(file);
+        if (hit) matches.push(hit);
+      }
+      return { matches, allPaths: all.map((file) => file.path), description: query.description };
+    }
+
+    // Consumers requesting every snippet still do just one pass.
+    const results = new Map<string, SearchMatch>();
+    const matches = files.filter((file) => {
+      if (!eligible(file)) return false;
+      const hit = details(file);
+      if (!hit) return false;
+      results.set(file.path, hit);
+      return true;
     });
     return { matches: sortFiles(matches, options.sort).map(({ path }) => results.get(path)!), description: query.description };
   } catch {

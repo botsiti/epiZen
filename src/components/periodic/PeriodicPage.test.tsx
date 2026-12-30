@@ -358,6 +358,21 @@ describe('the day page', () => {
     expect(card).not.toHaveTextContent('12:35');
   });
 
+  it('keeps focus and the full edit when renaming one of two identical draft steps', async () => {
+    const user = userEvent.setup();
+    const act = actions();
+    render(<PeriodicPage spec={spec('day')} path="d.md" text={DAY} actions={act} />);
+    await user.click(screen.getByRole('tab', { name: 'Tasks' }));
+    await user.type(screen.getByTestId('composer-text'), 'Prepare meeting');
+    await user.click(screen.getByTestId('composer-steps-toggle'));
+    await user.type(screen.getByTestId('composer-step-input'), 'Draft{Enter}Draft{Enter}');
+    const first = screen.getByLabelText('Step 1');
+    await user.type(first, ' agenda');
+    expect(first).toHaveFocus();
+    await user.click(screen.getByTestId('composer-add'));
+    expect(act.onAddTask).toHaveBeenCalledWith('code', 'Prepare meeting', undefined, ['Draft agenda', 'Draft']);
+  });
+
   it('edits and deletes a task from a right-click, on any day', async () => {
     const user = userEvent.setup();
     const act = actions();
@@ -445,6 +460,27 @@ describe('the thought-record wizard', () => {
 });
 
 describe('the week and month pages', () => {
+  it('lets the keyboard explore tabs without opening an editor or changing the note', async () => {
+    const user = userEvent.setup();
+    const act = actions();
+    render(<PeriodicPage spec={spec('month', new Date(2026, 7, 1))} path="m.md" text="" actions={act} />);
+    const overview = screen.getByRole('tab', { name: 'Overview' });
+    await user.click(overview);
+    await user.keyboard('{ArrowLeft}');
+    expect(screen.getByRole('tab', { name: 'Stats' })).toHaveFocus();
+    await user.keyboard('{Home}{ArrowRight}');
+    const reflection = screen.getByRole('tab', { name: 'Reflection' });
+    expect(reflection).toHaveFocus();
+    expect(overview).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByLabelText('The month in your own words')).toBeNull();
+    await user.keyboard('{Enter}');
+    expect(screen.getByLabelText('The month in your own words')).toBeVisible();
+    expect(reflection).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{End}{ArrowRight}{Enter}');
+    expect(overview).toHaveAttribute('aria-selected', 'true');
+    expect(act.onSetMonthlySection).not.toHaveBeenCalled();
+  });
+
   it('lay out the days of a week, and open a day from its card', async () => {
     const user = userEvent.setup();
     const act = actions();

@@ -1,4 +1,5 @@
 import { $, browser, expect } from '@wdio/globals';
+import { CORE_PLUGINS } from '../../src/lib/pluginCatalog';
 import type { StoredWorkspace } from '../../src/lib/tabs';
 import { dirname, join } from 'node:path';
 import { snapshotVault, diffSnapshots } from '../../scripts/vault-snapshot.mjs';
@@ -19,7 +20,10 @@ describe('a Markdown core with optional workflows', () => {
     await expect($('[data-testid="periodic"]')).not.toBeExisting();
     await $('[data-testid="open-settings"]').click();
     await expect($('.preferences-heading h2')).toHaveText('Core Plugins');
-    await expect($$('.plugin-item[data-plugin]')).toBeElementsArrayOfSize(16);
+    const entries = $$('.plugin-item[data-plugin]');
+    await expect(entries).toBeElementsArrayOfSize(CORE_PLUGINS.length);
+    const ids = await browser.execute(() => Array.from(document.querySelectorAll<HTMLElement>('.plugin-item[data-plugin]'), item => item.dataset.plugin));
+    expect(ids.sort()).toEqual(CORE_PLUGINS.map(plugin => plugin.id).sort());
     await screenshot('201-plugin-catalog');
     for (const name of ['Homepage', 'Periodic notes', 'Check-ins', 'Habits', 'CBT', 'Statistics']) await toggle(name);
     await $('[aria-label="Configure Check-ins"]').click();

@@ -91,9 +91,29 @@ export function findNodes(nodes: GraphNode[], query: string, limit = 6): GraphNo
     if (title.includes(wanted)) return 2;
     return n.path?.toLowerCase().includes(wanted) ? 3 : 4;
   };
-  return nodes.map(node => ({ node, rank: rank(node) })).filter(item => item.rank < 4)
-    .sort((a, b) => a.rank - b.rank || b.node.degree - a.node.degree || a.node.id.localeCompare(b.node.id))
-    .slice(0, limit).map(item => item.node);
+  // The graph finder displays six suggestions. Once the list fills, reject
+  // weaker hits without allocating or sorting a result for the entire vault.
+  type Hit = { node: GraphNode; rank: number };
+  const hits: Hit[] = [];
+  const order = (a: GraphNode, priority: number, b: Hit) =>
+    priority - b.rank || b.node.degree - a.degree || a.id.localeCompare(b.node.id);
+  if (limit === 0) return [];
+  // Bulk requests should not pay the quadratic cost of inserting into a
+  // long sorted array. The interactive finder requests one or six matches.
+  if (!Number.isInteger(limit) || limit < 0 || limit > 6) {
+    return nodes.map(node => ({ node, rank: rank(node) })).filter(hit => hit.rank < 4)
+      .sort((a, b) => order(a.node, a.rank, b)).slice(0, limit).map(hit => hit.node);
+  }
+  for (const node of nodes) {
+    const priority = rank(node);
+    if (priority === 4) continue;
+    if (hits.length === limit && order(node, priority, hits[limit - 1]!) >= 0) continue;
+    let index = hits.length;
+    while (index > 0 && order(node, priority, hits[index - 1]!) < 0) index--;
+    hits.splice(index, 0, { node, rank: priority });
+    if (hits.length > limit) hits.pop();
+  }
+  return hits.map(hit => hit.node);
 }
 
 export function findNode(nodes: GraphNode[], query: string): GraphNode | undefined { return findNodes(nodes, query, 1)[0]; }

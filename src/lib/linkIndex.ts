@@ -1,6 +1,7 @@
+import { stripInlineFormatting } from './inlineFormatting';
 import type { NoteText, VaultFile } from './api';
 import { resolveHeadingWikilink } from './headingLinks';
-import { findWikilinks, linkResolver, markdownLinkTarget, vaultLinkPath } from './links';
+import { findWikilinks, linkResolver, sharedLinkResolver, markdownLinkTarget, vaultLinkPath } from './links';
 import { escaped, frontmatterEnd, linkSpans, type Span } from './linkSpans';
 import { getTextMapDelta } from './vaultDelta';
 
@@ -97,7 +98,8 @@ function isAsciiTagChar(code: number): boolean {
 }
 
 /** Fast SIMD `indexOf('#')`-driven inline tag extractor matching `inlineTag` + `validTag`. */
-function extractInlineTags(tagText: string): string[] {
+function extractInlineTags(text: string): string[] {
+  const tagText = stripInlineFormatting(text);
   let at = tagText.indexOf('#');
   if (at < 0) return [];
   const len = tagText.length;
@@ -267,7 +269,7 @@ export function extractSearchFacts(text: string): { markdown: string; tags: stri
 
 /** A line as it reads: links by their label, without Markdown's marks. */
 export function plainLine(line: string): string {
-  let out = line;
+  let out = stripInlineFormatting(line);
   if (out.includes('[[')) {
     out = out.replace(/!?\[\[([^[\]|#]*)(?:#[^[\]|]*)?(?:\|([^[\]]*))?\]\]/g, (_, target: string, alias?: string) => (alias ?? target).trim());
   }
@@ -325,7 +327,7 @@ function extractNoteLinks(
 ): NoteLinkRecord {
   const hasMdLink = text.includes('](') || text.includes(']:');
   const rawBodyStart = frontmatterEnd(text);
-  const hasFrontmatterComment = rawBodyStart > 0 && text.indexOf('#', 0) >= 0 && text.indexOf('#', 0) < rawBodyStart;
+  const hasFrontmatterComment = rawBodyStart > 0 && spanHasHash(text, 0, rawBodyStart);
   const complex = hasMdLink || hasFrontmatterComment || hasComplexSyntax(text);
   const structural = complex ? linkSpans(text) : undefined;
   const source = structural && structural.blocked.length ? masked(text, structural.blocked) : text;
@@ -337,7 +339,10 @@ function extractNoteLinks(
   let bodyTargets: string[] = [];
   const noteBodyBacklinks: { to: string; context: string }[] = [];
   const wikiText = structural && structural.wikiBlocked.length ? masked(source, structural.wikiBlocked) : source;
-  const links = wikiText.includes('[[') ? findWikilinks(wikiText).filter((link) => !escaped(text, link.index)) : [];
+  const candidates = wikiText.includes('[[') ? findWikilinks(wikiText) : [];
+  const links = candidates.length && text.includes('\\')
+    ? candidates.filter((link) => !escaped(text, link.index))
+    : candidates;
   if (hasMdLink && structural && structural.urls.length > 0) {
     for (const { from, to } of structural.urls) {
       if (!source.slice(from, to).trim()) continue;
@@ -562,7 +567,7 @@ export function createLinkIndex() {
     if (fullReset) {
       prevIncludeGraph = includeGraph;
       prevFiles = files;
-      prevResolve = resolve ?? linkResolver(files);
+      prevResolve = resolve ?? sharedLinkResolver(files);
       prevFileKinds.clear();
       for (const file of files) prevFileKinds.set(file.path, file.kind);
       records.clear();
@@ -590,11 +595,11 @@ export function createLinkIndex() {
         else if (watchers) for (const path of watchers) affectedPaths.add(path);
       }
       prevFiles = files;
-      prevResolve = resolve ?? linkResolver(files);
+      prevResolve = resolve ?? sharedLinkResolver(files);
     } else if (resolve) {
       prevResolve = resolve;
     }
-    const activeResolve = prevResolve ?? linkResolver(files);
+    const activeResolve = prevResolve ?? sharedLinkResolver(files);
     const textDelta = !fullReset ? getTextMapDelta(prevTexts, texts) : null;
     prevTexts = texts;
 
@@ -628,7 +633,8 @@ export function createLinkIndex() {
         if (cached) removeKeys(path, cached.targetKeys);
         addKeys(path, next.targetKeys);
         records.set(path, next);
-        if (!cached || !sameRecord(cached, next)) {
+        // Large batches rebuild from records. Don't retain a second list of every change.
+        if (!fullReset && changedEntries.length <= 64 && (!cached || !sameRecord(cached, next))) {
           changedEntries.push({ path, prev: cached, next });
           indexDirty = true;
         }
@@ -649,7 +655,8 @@ export function createLinkIndex() {
         if (cached) removeKeys(path, cached.targetKeys);
         addKeys(path, next.targetKeys);
         records.set(path, next);
-        if (!cached || !sameRecord(cached, next)) {
+        // Large batches rebuild from records. Don't retain a second list of every change.
+        if (!fullReset && changedEntries.length <= 64 && (!cached || !sameRecord(cached, next))) {
           changedEntries.push({ path, prev: cached, next });
           indexDirty = true;
         }

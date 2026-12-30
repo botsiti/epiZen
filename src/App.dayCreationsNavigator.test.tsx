@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { Settings, VaultFile } from './lib/api';
+import * as zones from './lib/calendarZone';
+import { checkToday } from './lib/useToday';
 
 afterEach(async () => {
   await act(async () => {
@@ -10,14 +12,19 @@ afterEach(async () => {
     await Promise.resolve();
   });
   clearMocks();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe('DayCreationsView -> NotebookNavigator "Browse in Navigator" integration', () => {
-  it('switches left rail out of Classic mode and filters Navigator to @c:YYYY-MM-DD', async () => {
+  it.each(['UTC', undefined])('switches to a creation-date filter and respects the selected zone after a clock change (%s)', async (preference) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-08-03T08:00:00Z'));
+    const zone = vi.spyOn(zones, 'systemCalendarZone').mockReturnValue('UTC');
     const root = '/test/dc-nav';
     const settings: Settings = {
       leftSidebarOpen: true,
-      calendarTimeZone: 'UTC',
+      calendarTimeZone: preference,
       vaults: {
         [root]: {
           complete: true,
@@ -132,5 +139,14 @@ describe('DayCreationsView -> NotebookNavigator "Browse in Navigator" integratio
       expect(document.querySelector('[data-path="Notes/OtherDay.md"]')).toBeNull();
       expect(document.querySelector('[data-path="Calendar/2026-08-01.md"]')).toBeNull();
     });
+    // The local date is still August 3, but the creation time at noon UTC is now August 2.
+    zone.mockReturnValue('Pacific/Kiritimati');
+    act(() => checkToday());
+    await waitFor(() => {
+      expect(Boolean(document.querySelector('[data-path="Notes/CreatedOnTarget.md"]'))).toBe(Boolean(preference));
+    });
+    zone.mockReturnValue('UTC');
+    act(() => checkToday());
+    await waitFor(() => expect(document.querySelector('[data-path="Notes/CreatedOnTarget.md"]')).toBeTruthy());
   });
 });

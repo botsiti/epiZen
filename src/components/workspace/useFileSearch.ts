@@ -34,7 +34,10 @@ export function useFileSearch({ root, files, texts, exclusions = noExclusions }:
   }, [activeQuery, options.filenameOnly]);
   const extraFiles = useMemo(() => plan?.readsExtraText ? files.filter((f) => f.kind === 'base' || /\.canvas$/i.test(f.path)) : [], [files, plan?.readsExtraText]);
   const loadExtras = !!plan?.readsExtraText && extraFiles.length > 0;
-  const loaded = extras?.files === files && extras.root === root ? extras : undefined;
+  // An edit to a Markdown note changes the full file listing. Only reread
+  // canvas/base contents when their own files or the active vault change.
+  const loaded = extras?.root === root && extras.files.length === extraFiles.length
+    && extras.files.every((file, i) => file === extraFiles[i]) ? extras : undefined;
   useEffect(() => {
     if (!loadExtras || loaded) return;
     let live = true;
@@ -46,11 +49,11 @@ export function useFileSearch({ root, files, texts, exclusions = noExclusions }:
         try { loaded.set(file.path, await readExtra(root, file)); }
         catch { failed = true; }
       }
-      if (live) setExtras({ files, root, texts: loaded, failed });
+      if (live) setExtras({ files: extraFiles, root, texts: loaded, failed });
     };
     void load();
     return () => { live = false; };
-  }, [files, loaded, loadExtras, root, extraFiles]);
+  }, [loaded, loadExtras, root, extraFiles]);
   const extra = loaded?.texts ?? emptyMap;
   const optionsKey = useMemo(
     () => ({ query: activeQuery, matchCase: options.matchCase, sort: options.sort, filenameOnly: options.filenameOnly, folder: options.folder }),
@@ -62,7 +65,8 @@ export function useFileSearch({ root, files, texts, exclusions = noExclusions }:
   const localStore = useMemo(() => createLocalSearchReader(), []);
 
   const snapshot = useMemo<SearchSnapshot>(() => ({ files, texts, extra, exclusions }), [files, texts, extra, exclusions]);
-  const job = useMemo(() => ({ root, snapshot, optionsKey }), [root, snapshot, optionsKey]);
+  const scope = useMemo(() => ({ root, snapshot, optionsKey }), [root, snapshot, optionsKey]);
+  const job = useMemo(() => ({ scope, options: { ...optionsKey, detailLimit: options.detailLimit } }), [scope, optionsKey, options.detailLimit]);
   const [finished, setFinished] = useState<{ job: typeof job; result: SearchResult }>();
 
   useEffect(() => {
@@ -73,26 +77,28 @@ export function useFileSearch({ root, files, texts, exclusions = noExclusions }:
       cancelRun = runPersistentSearch({
         root,
         snapshot,
-        options: optionsKey,
+        options: job.options,
         timeoutMs: plan?.regex ? 5000 : 30000,
         foreground: !embedded,
         onResult: (result) => {
           if (!disposed) setFinished({ job, result });
         },
       });
-    }, 75);
+    }, embedded || plan?.regex ? 75 : 32);
     return () => {
       disposed = true;
       clearTimeout(start);
       cancelRun?.();
     };
-  }, [job, root, background, snapshot, optionsKey, plan?.regex, embedded]);
+  }, [job, root, background, snapshot, plan?.regex, embedded]);
 
   const result = useMemo(() => {
-    if (background) return finished?.job === job ? finished.result : empty;
+    // A larger page keeps the existing rows in place so scroll position and
+    // keyboard focus survive. A different vault, query or snapshot never does.
+    if (background) return finished?.job.scope === scope ? finished.result : empty;
     if (!needsLocalIndex) return empty;
-    return localStore(root, files, texts, extra, exclusions).search(optionsKey, exclusions);
-  }, [background, finished, job, needsLocalIndex, localStore, root, files, texts, extra, exclusions, optionsKey]);
+    return localStore(root, files, texts, extra, exclusions).search(job.options, exclusions);
+  }, [background, finished, job, scope, needsLocalIndex, localStore, root, files, texts, extra, exclusions]);
 
-  return { ...result, busy: active && ((!loaded && loadExtras) || (background && finished?.job !== job)), readErrors: loadExtras && loaded?.failed };
+  return { ...result, busy: active && (activeQuery !== options.query || (!loaded && loadExtras) || (background && finished?.job !== job)), readErrors: loadExtras && loaded?.failed };
 }

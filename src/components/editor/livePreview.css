@@ -2,11 +2,9 @@
 
 .cm-callout-card {
   margin: var(--space-4) 0;
-  padding: var(--space-4) var(--space-5);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--rim-specular-soft);
+  padding: 16px 20px;
+  background: var(--surface-card);
+  border-radius: var(--radius-md);
   font-size: 15px;
   line-height: 1.65;
   color: var(--text);
@@ -19,11 +17,9 @@
 
 .cm-callout-title {
   margin-bottom: var(--space-2);
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: var(--track-ui);
-  text-transform: uppercase;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 590;
   line-height: 1.4;
 }
 

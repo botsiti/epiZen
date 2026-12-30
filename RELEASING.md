@@ -26,6 +26,19 @@ The main application retains its existing deployment target.
 4. Open a PR using the repository template. Wait for the latest revision's required `check` status,
    fix failures and merge. Tag the merged revision, not an unreviewed local working tree.
 
+### Hosted desktop capacity
+
+The full workflow normally runs on Apple silicon. If GitHub reports that hosted arm64
+runners are unavailable, dispatch the full workflow on an Intel Mac with the same macOS
+version. The build and all four WebdriverIO jobs must use the same architecture.
+
+```sh
+gh workflow run full-check.yml --ref "$(git branch --show-current)" -f macos_runner=macos-26-intel
+```
+
+Check the branch SHA, watch the entire run and inspect all four screenshot artifacts.
+This choice has no effect on the required PR check or the universal release workflow.
+
 ## Publish
 
 ```sh

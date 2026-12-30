@@ -1,6 +1,6 @@
 import { forceLink, forceManyBody, forceSimulation, forceX, forceY } from 'd3-force';
 import { describe, expect, it } from 'vitest';
-import { buildGraph, findNode, graphKey, localGraph, nodeAt, type GraphLink, type GraphNode } from './graph';
+import { buildGraph, findNode, findNodes, graphKey, localGraph, nodeAt, type GraphLink, type GraphNode } from './graph';
 
 describe('buildGraph', () => {
   const graph = buildGraph(
@@ -28,6 +28,18 @@ describe('buildGraph', () => {
       { name: 'Rating', count: 1 },
     ]);
     expect(graph.nodes.map((node) => node.group)).toEqual([0, 0, 2, 1]);
+  });
+
+  it('keeps the best matches when later nodes outrank a full list', () => {
+    const nodes = [
+      ['Notes/Other', 'Other', 200], ['Project notes', 'Project notes', 120],
+      ['Notes Z', 'Notes Z', 3], ['Notes A', 'Notes A', 3],
+      ['Notes B', 'Notes B', 4], ['Notes', 'Notes', 1],
+    ].map(([id, title, degree]) => ({ id, title, degree, path: id, group: 0, radius: 5 })) as GraphNode[];
+    expect(findNodes(nodes, ' notes ', 3).map(n => n.id)).toEqual(['Notes', 'Notes B', 'Notes A']);
+    expect(findNodes(nodes, 'Notes').map(n => n.id)).toEqual(['Notes', 'Notes B', 'Notes A', 'Notes Z', 'Project notes', 'Notes/Other']);
+    expect(findNodes(nodes, 'Notes', 0)).toEqual([]);
+    expect(findNodes(nodes, 'Notes', 20)).toEqual(findNodes(nodes, 'Notes'));
   });
 
   it('finds a note under the pointer and by name', () => {

@@ -68,7 +68,7 @@ try {
   const { clearBlockCache, getCachedNoteBlocks, extractNoteBlocks } = await vite.ssrLoadModule('/src/lib/blockLinks.ts');
   const { buildBlockIdPatch, generateBlockId } = await vite.ssrLoadModule('/src/lib/blockIdInsert.ts');
   const { linkResolver } = await vite.ssrLoadModule('/src/lib/links.ts');
-  const { renameLinks } = await vite.ssrLoadModule('/src/lib/rename.ts');
+  const { renameLinkEdits } = await vite.ssrLoadModule('/src/lib/rename.ts');
 
   const results = [];
   for (const count of [2000, 5000]) {
@@ -142,17 +142,19 @@ try {
     const markerInsertMs = performance.now() - idStart;
     assert.ok(patch.text.includes(`^${newId}`));
 
-    // 6. Note rename rewrite across backlinking candidates
+    // 6. The app supplies one snapshot and builds both resolvers once per rename.
     const backlinkers = linkIdx.backlinks.get(adhdPath) ?? [];
+    const candidates = [...new Set([adhdPath, ...backlinkers.map(entry => entry.from)])]
+      .map(path => ({ path, text: texts.get(path) }));
     const renameStart = performance.now();
-    let rewrittenCount = 0;
-    for (const entry of backlinkers) {
-      const orig = texts.get(entry.from);
-      const next = renameLinks(orig, entry.from, adhdPath, 'Notes/ADHD Focus.md', files);
-      if (next !== orig) rewrittenCount += 1;
-    }
+    const edits = renameLinkEdits(candidates, files, adhdPath, 'Notes/ADHD Focus.md');
     const renameMs = performance.now() - renameStart;
-    assert.ok(rewrittenCount > 0);
+    const rewrittenCount = edits.length;
+    assert.equal(rewrittenCount, Math.floor((count - 1) / 17));
+    for (const edit of edits) {
+      assert.equal(edit.expected, texts.get(edit.path));
+      assert.equal(edit.text, edit.expected.replace('[[ADHD#', '[[ADHD Focus#'));
+    }
 
     results.push({
       notes: count,

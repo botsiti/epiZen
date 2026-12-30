@@ -255,11 +255,39 @@ export function offsetMsInZone(instant: number, zone: string): number {
   return resolveInterval(instant, zone).offsetMs;
 }
 
+interface CivilDate {
+  start: number;
+  year: number;
+  month: number;
+  day: number;
+  iso: string;
+}
+
+// Week grids and date grouping ask about many instants on the same few days.
+// The offset is resolved for each instant first, so different zones and the two
+// sides of a clock change can safely share a civil date. A fixed-size ring keeps
+// this independent of vault size. The full day key disambiguates reused slots.
+const CIVIL_DAY_SLOTS = 512; // Power of two for signed day numbers.
+const DATE_LIMIT = 100_000_000 * DAY_MS;
+const civilDays = new Array<CivilDate | undefined>(CIVIL_DAY_SLOTS);
+
+function civilDate(wallMs: number): CivilDate {
+  // Match Date's TimeClip for sub-millisecond and out-of-range timestamps.
+  const index = Math.abs(wallMs) <= DATE_LIMIT ? Math.floor(Math.trunc(wallMs) / DAY_MS) : NaN;
+  const slot = index & (CIVIL_DAY_SLOTS - 1);
+  const start = index * DAY_MS;
+  const cached = civilDays[slot];
+  if (cached?.start === start) return cached;
+  const date = new Date(wallMs);
+  const year = date.getUTCFullYear(), month = date.getUTCMonth() + 1, day = date.getUTCDate();
+  const result = { start, year, month, day, iso: `${pad4(year)}-${pad2(month)}-${pad2(day)}` };
+  civilDays[slot] = result;
+  return result;
+}
+
 /** Fast civil `YYYY-MM-DD` formatting for `instant` in IANA `zone` via cached DST offsets. */
 export function isoDayInZone(instant: number, zone: string): string {
-  const offsetMs = offsetMsInZone(instant, zone);
-  const shifted = new Date(instant + offsetMs);
-  return `${pad4(shifted.getUTCFullYear())}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}`;
+  return civilDate(instant + offsetMsInZone(instant, zone)).iso;
 }
 
 function partsAt(instant: number, zone: string): WallParts {
@@ -313,27 +341,26 @@ class ZonedMoment implements CalendarMoment {
   readonly offsetNanoseconds: number;
   private readonly zone: string;
   private readonly offsetMs: number;
-  private dateStr: string | undefined;
+  private readonly dateStr: string;
   private hmStr: string | undefined;
   private hmsStr: string | undefined;
 
   constructor(instant: number, zone: string, offsetMs: number) {
-    const shifted = new Date(instant + offsetMs);
-    this.year = shifted.getUTCFullYear();
-    this.month = shifted.getUTCMonth() + 1;
-    this.day = shifted.getUTCDate();
-    this.hour = shifted.getUTCHours();
-    this.minute = shifted.getUTCMinutes();
-    this.second = shifted.getUTCSeconds();
+    const wallMs = instant + offsetMs;
+    const date = civilDate(wallMs);
+    this.year = date.year;
+    this.month = date.month;
+    this.day = date.day;
+    this.dateStr = date.iso;
+    const seconds = Math.floor((Math.trunc(wallMs) - date.start) / 1000);
+    this.hour = Math.floor(seconds / 3600);
+    this.minute = Math.floor(seconds / 60) % 60;
+    this.second = seconds % 60;
     this.epochMilliseconds = instant;
     this.offset = formatOffset(offsetMs);
     this.offsetNanoseconds = offsetMs * 1_000_000;
     this.zone = zone;
     this.offsetMs = offsetMs;
-  }
-
-  private getDateStr(): string {
-    return (this.dateStr ??= `${pad4(this.year)}-${pad2(this.month)}-${pad2(this.day)}`);
   }
 
   private getHmStr(): string {
@@ -345,13 +372,13 @@ class ZonedMoment implements CalendarMoment {
   }
 
   toPlainDate(): { toString(): string } {
-    const value = this.getDateStr();
+    const value = this.dateStr;
     return { toString: () => value };
   }
 
   toPlainDateTime(): { toString(options?: { smallestUnit?: 'minute' | 'second' }): string } {
     return {
-      toString: (options) => (options?.smallestUnit === 'minute' ? `${this.getDateStr()}T${this.getHmStr()}` : `${this.getDateStr()}T${this.getHmsStr()}`),
+      toString: (options) => (options?.smallestUnit === 'minute' ? `${this.dateStr}T${this.getHmStr()}` : `${this.dateStr}T${this.getHmsStr()}`),
     };
   }
 
@@ -377,9 +404,8 @@ export function calendarMoment(instant: number, zone: string): CalendarMoment {
 
 /** Date-only key for the existing note and navigation APIs. Never use this key as an event instant. */
 export function calendarDay(instant: number, zone: string): Date {
-  const offsetMs = offsetMsInZone(instant, zone);
-  const shifted = new Date(instant + offsetMs);
-  return day(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate());
+  const date = civilDate(instant + offsetMsInZone(instant, zone));
+  return day(date.year, date.month - 1, date.day);
 }
 
 function matchingInstants(

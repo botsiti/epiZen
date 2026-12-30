@@ -275,6 +275,21 @@ describe('collectLibrary', () => {
     expect(calendarStart(albums, new Date(2026, 8, 1))).toEqual({ year: 2026, month: 7 });
     expect(calendarStart([], new Date(2026, 8, 1))).toEqual({ year: 2026, month: 8 });
   });
+
+  it('keeps only the chosen month in a cover fan and skips future activity when opening', () => {
+    const album = library.get('album')![0]!;
+    const sameDay = ['Part 10', 'Unrated', 'Part 2'].map((title, i) => ({
+      ...album, date: '2026-03-16', title, rating: i === 1 ? undefined : 88,
+    }));
+    const entries = [
+      { ...album, date: '2027-03-16' },
+      ...sameDay,
+      { ...album, date: undefined },
+      { ...album, date: '2025-03-16' },
+    ];
+    expect(calendarStart(entries, new Date(2026, 10, 4))).toEqual({ year: 2026, month: 2 });
+    expect(monthCovers(entries, 2026, 2).get(16)?.map((item) => item.title)).toEqual(['Part 2', 'Part 10', 'Unrated']);
+  });
 });
 
 describe('everything together', () => {

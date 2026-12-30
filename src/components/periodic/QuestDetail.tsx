@@ -6,6 +6,8 @@ import { createPortal } from 'react-dom';
 import { formatDate, parseDate } from '../../lib/dates';
 import { editQuest, parseQuests, dueDate, earned, MYTHIC, penalty, progress, sphereColor, sphereXp, TIERS, type LogEntry, type Quest, type QuestChange, type QuestEntry } from '../../lib/quests';
 import { VaultImage } from '../VaultImage';
+import { SphereSymbol } from '../SphereSymbol';
+import { CalendarGlyph } from '../calendar/CalendarGlyph';
 import { spark } from './effects';
 import { steps, timeChip } from './questTime';
 
@@ -137,18 +139,17 @@ export function QuestDetail({ entry, presets, art, today, onToggle, onProgress, 
   return createPortal(
     <div className="periodic-layer quest-dialog-backdrop" onMouseDown={(event) => event.target === event.currentTarget && requestClose()} data-testid="quest-detail">
       <div className={`quest-dialog${mythic ? ' is-mythic' : ''}${edit ? ' is-editing' : ''}`} role="dialog" aria-modal="true" aria-label={quest.title} style={{ '--tone': edit ? TIERS[edit.tier].color : tone, '--tier': mythic ? MYTHIC.color : tier.color } as CSSProperties}>
-        <div className="quest-dialog-art">
-          {art ? <VaultImage path={art} alt="" thumbWidth={256} className="quest-art-image" /> : <span className="quest-art-blank" aria-hidden="true"><TierGem tier={quest.tier} /></span>}
-          <span className="quest-veil" aria-hidden="true" />
+        <div className={art ? 'quest-dialog-art' : 'quest-dialog-art is-plain'}>
+          {art && <><VaultImage path={art} alt="" thumbWidth={768} className="quest-art-image" /><span className="quest-veil" aria-hidden="true" /></>}
           {sphere && (
             <span className="quest-dialog-chip is-sphere">
-              <span className="chip-dot" style={{ background: tone }} />
-              {sphere}
+              <SphereSymbol name={sphere} size={16} />
+              <span>{sphere}</span>
             </span>
           )}
-          <span className="quest-dialog-chip is-tier" title={mythic ? undefined : tierGuidance[quest.tier]}>{mythic ? `${MYTHIC.glyph} Mythic` : `${tier.glyph} ${quest.tier}`}</span>
+          <span className="quest-dialog-chip is-tier" title={mythic ? undefined : tierGuidance[quest.tier]}>{mythic ? `${MYTHIC.glyph} Mythic` : <><TierGem tier={quest.tier} /> {quest.tier}</>}</span>
           <button type="button" className="wizard-round is-small quest-dialog-close" onClick={requestClose} aria-label="Close" title="Close (Esc)" data-testid="quest-detail-close">
-            ×
+            <CalendarGlyph name="close" />
           </button>
           <span className="quest-dialog-scope">{SCOPES[quest.scope]}</span>
         </div>

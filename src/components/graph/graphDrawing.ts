@@ -5,6 +5,17 @@ export function graphTimeline(nodes: readonly GraphNode[]): GraphNode[] {
   return [...nodes].sort((a, b) => (a.created ?? Infinity) - (b.created ?? Infinity) || a.id.localeCompare(b.id));
 }
 
+/** One creation order shared by search and painting while time-lapse is open. */
+export interface GraphPlayback {
+  order: ReadonlyMap<string, number>;
+  visible: number;
+}
+
+export function playbackTimeline(nodes: readonly GraphNode[]) {
+  const ordered = graphTimeline(nodes);
+  return { ordered, position: new Map(ordered.map((node, i) => [node.id, i])) };
+}
+
 export function replayCount(length: number, progress?: number) {
   return progress === undefined ? length : Math.ceil(length * Math.max(0, Math.min(1, progress)));
 }

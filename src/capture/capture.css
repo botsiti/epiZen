@@ -9,7 +9,8 @@
 }
 
 .capture-shell {
-  min-height: 100vh;
+  height: 100vh;
+  overflow: auto;
   padding: var(--space-4);
   border: 1px solid var(--hairline-strong);
   border-radius: 14px;
@@ -32,9 +33,8 @@
   margin: 0;
   font-size: 13px;
   font-weight: 600;
-  letter-spacing: var(--track-ui);
-  text-transform: uppercase;
-  color: var(--text-muted);
+  letter-spacing: -.012em;
+  color: var(--text);
 }
 
 .capture-shell-badge {

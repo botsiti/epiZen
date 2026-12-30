@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { day } from './dates';
-import { checkToday, useToday, useTodayCheckTick } from './useToday';
+import { checkToday, useToday, useTodayCheck } from './useToday';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -91,7 +91,7 @@ describe('useToday', () => {
   it('looks again when asked and bumps retry tick on duplicate wake/focus/visibility signals', () => {
     vi.setSystemTime(new Date(2026, 9, 25, 9, 0));
     const { result: dateHook } = renderHook(() => useToday());
-    const { result: tickHook } = renderHook(() => useTodayCheckTick());
+    const { result: tickHook } = renderHook(() => useTodayCheck().tick);
     const first = dateHook.current;
     const initialTick = tickHook.current;
 

@@ -70,13 +70,15 @@ function Cover({ row, view }: { row: BaseRow; view: BaseView }) {
   const file = data?.resolveLink ? data.resolveLink(target, row.path) : resolveLink(target, data?.files ?? [], row.path);
   return <div className={`base-card-cover is-${view.imageFit}`} style={{ aspectRatio: view.imageAspectRatio, ...(/^#[0-9a-f]{6}$/i.test(raw) ? { backgroundColor: raw } : {}) }}>{file?.kind === 'image' ? <VaultImage lazy path={file.path} alt={`${noteTitle(row.path)} cover`} thumbWidth={384} className="base-cover-image" /> : /^https?:/.test(raw) ? <span title={raw}>External image</span> : <span className="base-cover-placeholder" aria-hidden="true">▤</span>}</div>;
 }
+const cellNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4, useGrouping: false });
+
 export function BaseCell({ value, from, onOpen }: { value: Value; from: string; onOpen: Open }): ReactNode {
   if (value === null || value === '' || Array.isArray(value) && !value.length) return <span className="base-empty">—</span>;
   if (Array.isArray(value)) return <span className="base-values">{value.map((item, index) => <span key={index}><BaseCell value={item} from={from} onOpen={onOpen} /></span>)}</span>;
   if (kind(value, 'link') || kind(value, 'file')) { const path = textValue(ownValue(value, 'path')); return <a href="#" className="wikilink" data-wikilink={path} data-from-path={from} {...openClicks((newTab) => onOpen(path, from, newTab))}>{textValue(ownValue(value, 'label')) || noteTitle(path)}</a>; }
   if (kind(value, 'date')) { const iso = textValue(ownValue(value, 'iso')); return <time className="base-date" dateTime={iso} title={iso}>{iso.slice(0, 10)}</time>; }
   if (typeof value === 'boolean') return <span aria-label={value ? 'Checked' : 'Unchecked'}>{value ? '☑' : '☐'}</span>;
-  if (typeof value === 'number') return Number(value.toFixed(4)).toLocaleString('en-US', { maximumFractionDigits: 4, useGrouping: false });
+  if (typeof value === 'number') return cellNumber.format(Number(value.toFixed(4)));
   if (kind(value, 'image')) return <span>{textValue(ownValue(value, 'path'))}</span>;
   if (kind(value, 'icon')) return <span title={textValue(ownValue(value, 'name'))}>◇</span>;
   const text = textValue(value);

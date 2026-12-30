@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Item, Tool } from './menus';
 import { kindSpec, LATEST, type KindSpec, type LibraryLayout, type ListColumn, type MediaKind, type SortOrder } from '../../lib/library';
 import { LIST_PAGE_SIZE, type LibrarySort, type SortDirection } from '../../lib/libraryViews';
 import { KindMark, ToolMark } from './marks';
@@ -38,123 +39,6 @@ interface Props {
   onSearch: (search: string) => void;
 }
 
-/** The menu items in a panel, in order, for the arrow keys. */
-const itemsIn = (panel: HTMLElement | null) => [...(panel?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled), select:not(:disabled)') ?? [])];
-
-/**
- * A word in the toolbar that opens a small glass menu under it. The menu takes the focus (the
- * chosen item, or the first); ↑ ↓ Home End move in it, Escape closes it and goes back to the word,
- * and a click outside it closes it.
- */
-function Tool({
-  label,
-  mark,
-  testId,
-  menuLabel,
-  className = '',
-  badge,
-  closes = false,
-  children,
-}: {
-  label: ReactNode;
-  mark: Parameters<typeof ToolMark>[0]['name'];
-  testId: string;
-  menuLabel: string;
-  className?: string;
-  badge?: number;
-  /** Picking one of its choices closes the menu (Covers or List, a sort); filters and columns stay open to pick more. */
-  closes?: boolean;
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const close = () => {
-    setOpen(false);
-    button.current?.focus();
-  };
-  useEffect(() => {
-    if (!open) return;
-    const items = itemsIn(panel.current);
-    (items.find((item) => item.getAttribute('aria-checked') === 'true') ?? items[0])?.focus();
-    const away = (event: Event) => {
-      if (!box.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', away);
-    return () => document.removeEventListener('pointerdown', away);
-  }, [open]);
-  // The focus stays in the menu while it is open: an item that takes itself away (a filter's Clear)
-  // hands it to the first item, so the menu's own keys (Escape, Tab) still reach it.
-  useEffect(() => {
-    if (open && panel.current && !panel.current.contains(document.activeElement)) itemsIn(panel.current)[0]?.focus();
-  });
-  const keys = (event: KeyboardEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).matches('select, input') && event.key !== 'Escape') return;
-    const items = itemsIn(panel.current);
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const to = { ArrowDown: (at + 1) % items.length, ArrowUp: (at - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[event.key];
-    if (to !== undefined) {
-      event.preventDefault();
-      items[to]?.focus();
-    } else if (event.key === 'Escape') {
-      // The menu's, not a sheet's or the window's behind it.
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    } else if (event.key === 'Tab') {
-      setOpen(false);
-    }
-  };
-  return (
-    <div className="tool" ref={box}>
-      <button ref={button} type="button" className={`tool-button ${className}${badge ? ' is-on' : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} data-testid={testId}>
-        <ToolMark name={mark} />
-        {label}
-        {Boolean(badge) && <span className="tool-badge">{badge}</span>}
-      </button>
-      {open && (
-        <div
-          ref={panel}
-          className="tool-menu"
-          role="menu"
-          aria-label={menuLabel}
-          onKeyDown={keys}
-          onClick={(event) => closes && (event.target as Element).closest('[role="menuitemradio"]') && close()}
-          data-testid={`${testId}-menu`}
-        >
-          {children}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Item({
-  role = 'menuitemradio',
-  checked,
-  onSelect,
-  disabled,
-  testId,
-  data,
-  children,
-}: {
-  role?: 'menuitemradio' | 'menuitemcheckbox';
-  checked: boolean;
-  onSelect: () => void;
-  disabled?: boolean;
-  testId: string;
-  data?: Record<string, string>;
-  children: ReactNode;
-}) {
-  return (
-    <button type="button" role={role} aria-checked={checked} className="tool-item" onClick={onSelect} disabled={disabled} tabIndex={-1} data-testid={testId} {...data}>
-      <span className="tool-check">{checked && <ToolMark name="check" />}</span>
-      {children}
-    </button>
-  );
-}
-
 const SORTS: { sort: SortOrder; name?: string; hint: string }[] = [
   { sort: 'recent', name: 'Recent', hint: 'latest first' },
   { sort: 'rating', name: 'Rating', hint: 'best first' },
@@ -166,7 +50,7 @@ const SORTS: { sort: SortOrder; name?: string; hint: string }[] = [
 /**
  * Above the covers or the list, after the toolbar of Obsidian's bases, in Epizen's look: Covers or
  * List and how many there are on the left; on the right Sort, Filter (the kinds on All, and the
- * genres), Properties (the list's columns) and Search. Covers show the latest, so they only filter.
+ * genres), Properties (the list's columns) and Search. Covers share the sort and filter choices.
  */
 export function LibraryToolbar(props: Props) {
   const { layout, onLayout, count, summary, spec, kinds, onKinds, onToggleKind, genres, selectedGenres, onGenres, onClear, sort, onSort, hidden, onHidden, search, onSearch } = props;
@@ -190,7 +74,7 @@ export function LibraryToolbar(props: Props) {
   return (
     <div className="library-toolbar" data-testid="library-toolbar">
       <div className="toolbar-start">
-        <Tool label={names[layout]} mark={layout} testId="library-view-menu" menuLabel="Show as" className="is-view" closes>
+        <Tool label={names[layout]} mark={layout} testId="library-view-menu" menuLabel="Show as" className="tool-button is-view" closes>
           {(['covers', 'list'] as const).map((name) => (
             <Item key={name} checked={layout === name} onSelect={() => onLayout(name)} testId="library-view" data={{ 'data-view': name }}>
               <ToolMark name={name} />

@@ -78,6 +78,7 @@ export function RatingRing({ value, onSet, size = 152, label = 'Rating' }: { val
       aria-valuetext={shown === undefined ? 'not rated' : `${shown} of 100`}
       data-testid="rating-ring"
       data-value={value ?? ''}
+      data-preview={pending !== undefined || undefined}
       onKeyDown={interactive ? step : undefined}
       onPointerDown={
         interactive
@@ -209,7 +210,8 @@ export function ValueField({
         {kind === 'date' ? (
           <DateField value={shown} onChange={setDraft} onPick={(picked) => commit(picked)} label={label} testId={testId} inputProps={input} />
         ) : (
-          <input type="text" inputMode="numeric" value={shown} placeholder="—" onChange={(event) => setDraft(event.target.value)} data-testid={testId} {...input} />
+          <input type="text" inputMode="numeric" value={shown} placeholder="—" aria-label={label}
+            onChange={(event) => setDraft(event.target.value)} data-testid={testId} {...input} title={problem ?? 'Type a rating from 0 to 100'} />
         )}
       </span>
       {problem && (

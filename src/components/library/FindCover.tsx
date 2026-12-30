@@ -6,7 +6,7 @@ import { foundOf, saveFound } from '../../lib/coverRun';
 import { findCover, rankResults, searchTitle, wantedOf, type Candidate } from '../../lib/covers';
 import { parseNote } from '../../lib/frontmatter';
 import { readEntry, type KindSpec } from '../../lib/library';
-import { linkResolver } from '../../lib/links';
+import { sharedLinkResolver } from '../../lib/links';
 import { parseSearch, readDetails, searchRequests, SOURCE_NAMES, type LookupResult, type Service, type Source } from '../../lib/lookup';
 import { useEscape } from '../calendar/useEscape';
 import { order } from '../periodic/effects';
@@ -42,7 +42,7 @@ const reason = (err: unknown) => (err instanceof Error ? err.message : String(er
  * a cover only points its embed at the new image, and the old one stays.
  */
 export function FindCover({ spec, path, vaultRoot, text, files, change, onClose, onSaved }: Props) {
-  const entry = useMemo(() => readEntry(path, text, linkResolver(files)), [path, text, files]);
+  const entry = useMemo(() => readEntry(path, text, sharedLinkResolver(files)), [path, text, files]);
   const wanted = useMemo(() => (entry ? wantedOf(entry) : undefined), [entry]);
   const first = entry ? [searchTitle(entry.title), entry.maker].filter(Boolean).join(' ') : '';
   const [ask] = useState(coverAsk);

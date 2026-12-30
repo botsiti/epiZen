@@ -932,7 +932,9 @@ function shiftOwnedBlockFast(block: OwnedBlock, charDelta: number, lineDelta: nu
       return { ...block, from, to, bodyStart: block.bodyStart + charDelta };
     case 'callout':
       return {
-        ...block,
+        kind: block.kind,
+        type: block.type,
+        fold: block.fold,
         from,
         to,
         markerFrom: block.markerFrom + charDelta,
@@ -950,7 +952,9 @@ function shiftOwnedBlockFast(block: OwnedBlock, charDelta: number, lineDelta: nu
         from,
         to,
         table: {
-          ...block.table,
+          alignments: block.table.alignments,
+          headers: block.table.headers,
+          rows: block.table.rows,
           from,
           to,
           startLine: block.table.startLine + lineDelta,

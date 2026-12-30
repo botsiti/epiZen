@@ -10,8 +10,8 @@ export function DailyImport({ folders, files, texts, periodic, value, onChange }
   const [scanned, setScanned] = useState(false);
   const [connected, setConnected] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const found = useMemo(() => discoverDailyNotes(files, texts, folder, periodic, value), [files, texts, folder, periodic, value]);
-  const duplicateCount = found.length - new Set(found.map((note) => note.date)).size;
+  const found = useMemo(() => scanned ? discoverDailyNotes(files, texts, folder, periodic, value) : [], [scanned, files, texts, folder, periodic, value]);
+  const duplicateCount = useMemo(() => found.length - new Set(found.map((note) => note.date)).size, [found]);
   return <details className="preferences-disclosure" data-testid="daily-import">
     <summary><span><strong>Connect existing daily notes</strong><small>Find daily notes in this vault and add them to your calendar.</small></span></summary>
     <div className="preferences-disclosure-body">

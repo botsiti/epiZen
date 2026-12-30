@@ -4,7 +4,7 @@ import { DEFAULT_GRAPH_OPTIONS, type GraphOptions } from '../lib/graphOptions';
 import { parseNote } from '../lib/frontmatter';
 import { plainLine } from '../lib/linkIndex';
 import { GraphCanvas } from './graph/GraphCanvas';
-import { graphTimeline, replayCount } from './graph/graphDrawing';
+import { playbackTimeline, replayCount } from './graph/graphDrawing';
 import { GraphControls } from './graph/GraphControls';
 import { useGraphReplay } from './graph/useGraphReplay';
 import './graph/graphView.css';
@@ -59,14 +59,21 @@ export function GraphView({ graph, center, compact = false, options, onChange, s
   const focused = match?.id ?? center;
   const replay = useGraphReplay(graph.nodes.length);
   const legend = useMemo(() => {
+    if (!options.groups.length) return [];
     const used = new Set(graph.nodes.map(node => node.color));
     return options.groups.filter(group => group.query.trim() && used.has(group.color));
   }, [graph, options.groups]);
-  const ordered = useMemo(() => graphTimeline(graph.nodes), [graph]);
-  const shown = replayCount(ordered.length, replay.progress);
-  const time = shown ? ordered[shown - 1]?.created : undefined;
-  const date = time === undefined ? (shown ? 'Undated' : 'Beginning') : new Date(time).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-  const visibleMatch = match && (replay.progress === undefined || ordered.indexOf(match) < shown) ? match : undefined;
+  // Ordinary graph browsing does not need a chronological sort. The
+  // timeline stays fixed when scrubbing and is shared with the canvas.
+  const playingHistory = replay.progress !== undefined;
+  const history = useMemo(() => playingHistory ? playbackTimeline(graph.nodes) : undefined, [graph.nodes, playingHistory]);
+  const shown = replayCount(graph.nodes.length, replay.progress);
+  const playback = useMemo(() => history && { order: history.position, visible: shown }, [history, shown]);
+  const time = history?.ordered[shown - 1]?.created;
+  const dates = useMemo(() => playingHistory ? new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : undefined, [playingHistory]);
+  const date = time === undefined || !Number.isFinite(time) ? (shown ? 'Undated' : 'Beginning') : dates?.format(time);
+  const hidden = (node: GraphNode) => !!history && (history.position.get(node.id) ?? Infinity) >= shown;
+  const visibleMatch = match && !hidden(match) ? match : undefined;
   // The canvas paints ordinary hover directly. Only an open note preview needs
   // a React update when the pointer changes nodes.
   const indicate = useCallback(() => {
@@ -98,7 +105,7 @@ export function GraphView({ graph, center, compact = false, options, onChange, s
     ref={host} data-center={center} data-settled={settled} data-nodes={graph.nodes.length} data-links={graph.links.length}
     onPointerMove={(event) => { if ((event.metaKey || event.ctrlKey) !== modifier) setModifier(event.metaKey || event.ctrlKey); }}>
     <GraphCanvas graph={graph} center={center} focus={visibleMatch?.id} options={options} onOpen={open}
-      onContextMenu={onContextMenu} onHover={pointAt} fitToken={fit} zoomRequest={zoom} replay={replay.progress} onSettled={setSettled}/>
+      onContextMenu={onContextMenu} onHover={pointAt} fitToken={fit} zoomRequest={zoom} replay={playback} onSettled={setSettled}/>
     <header className="graph-view-head">
       <div className="graph-view-title">
         {!compact && center && <button className="graph-breadcrumb" onClick={onVault}>‹ Vault graph</button>}
@@ -121,7 +128,7 @@ export function GraphView({ graph, center, compact = false, options, onChange, s
             }}/>
           {query.trim() && <div className="graph-find-result">{matches.length ? matches.map((node, i) =>
             <button type="button" key={node.id} data-current={node === match} data-testid={node === visibleMatch ? 'graph-open' : undefined}
-              title={node.path ?? node.title} disabled={replay.progress !== undefined && ordered.indexOf(node) >= shown}
+              title={node.path ?? node.title} disabled={hidden(node)}
               onFocus={() => setChoice(i)} onClick={(event) => open(node, event.metaKey)}>
               <span>{node.title}<small>{node.path ?? node.kind}</small></span>{node === match && <b aria-hidden="true">↵</b>}
             </button>) : <span>No matching node</span>}</div>}

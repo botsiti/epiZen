@@ -26,11 +26,13 @@ import {
 import type { LanguageAiConfig } from '../../lib/language/ai';
 import type { PluginDisplay } from '../../lib/pluginDisplay';
 import { textIdentity } from '../../lib/text';
-import { CountUp } from '../periodic/motion';
-import { Bar, Section, Tile } from '../periodic/parts';
+import { buildRecallRound, starterRound } from '../../lib/language/recall';
+import { Section } from '../periodic/parts';
 import { usePluginDisplay } from '../workspace/PluginDisplay';
 import { MistakesBoard } from './MistakesBoard';
 import { PlacementWizard } from './PlacementWizard';
+import { PracticeHeader } from './PracticeHeader';
+import { RecallRound, type OpenRound } from './RecallRound';
 import { PracticeStudio } from './PracticeStudio';
 import { buildProposalFromIssue, disambiguateNewNotePath } from './proseSegments';
 import { StudyNoteSheet } from './StudyNoteSheet';
@@ -75,6 +77,39 @@ function modeFromViewPreference(viewName: string | undefined): PracticeMode | un
 }
 
 export function LanguageTab(props: LanguageTabProps): JSX.Element {
+  const { settings, onOpenSettings } = props;
+  if (settings.languages.english === false) {
+    return (
+      <div className="lang-tab" data-testid="language-tab-disabled">
+        <div className="card glass lang-day1-card">
+          <p className="kicker">Language · English</p>
+          <h2 className="lang-day1-title">English practice is paused</h2>
+          <p className="lang-day1-copy">
+            Turn on English in Language settings for this vault to run CEFR placement checks,
+            daily Writing/Speaking/Grammar/Vocabulary sessions, and Study Notes.
+          </p>
+          {onOpenSettings && (
+            <div className="lang-day1-actions">
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => onOpenSettings('language')}
+                data-testid="enable-english-button"
+              >
+                Enable in Language Settings
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Keep the round, its profile and all drafts scoped to one day in one vault.
+  return <LanguageWorkspace key={JSON.stringify([props.vaultRoot, props.dailyNotePath, props.date, props.settings.folders.english])} {...props} />;
+}
+
+function LanguageWorkspace(props: LanguageTabProps): JSX.Element {
   const {
     date,
     dailyNotePath,
@@ -110,12 +145,6 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
   // Keep an optimistic overlay for notes written in this session so UI updates immediately
   // even before parent vault state refreshes (while always letting fresh parent `texts` win).
   const [optimisticNotes, setOptimisticNotes] = useState<Record<string, string>>({});
-  const [seenRoot, setSeenRoot] = useState(vaultRoot);
-  if (vaultRoot !== seenRoot) {
-    setSeenRoot(vaultRoot);
-    setOptimisticNotes({});
-  }
-
   const handleNoteSaved = useCallback(
     (savedPath: string, savedText: string) => {
       setOptimisticNotes((prev) => ({ ...prev, [savedPath]: savedText }));
@@ -124,21 +153,7 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
     [onNoteSaved],
   );
 
-  const mergedTexts = useMemo(() => {
-    const map = new Map<string, string>(texts);
-    for (const [optPath, optText] of Object.entries(optimisticNotes)) {
-      if (!texts.has(optPath)) {
-        map.set(optPath, optText);
-      } else {
-        // Use optimistic text when parent map still holds an older pre-save snapshot
-        // and we just wrote it, unless parent map already matches.
-        map.set(optPath, optText);
-      }
-    }
-    return map;
-  }, [texts, optimisticNotes]);
-
-  // Clear optimistic entries once parent `texts` catches up to another value or matches.
+  // Drop acknowledged optimistic entries when the parent snapshot catches up.
   const [seenParentTexts, setSeenParentTexts] = useState(texts);
   if (texts !== seenParentTexts) {
     setSeenParentTexts(texts);
@@ -157,9 +172,12 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
   }
 
   const effectiveTexts = useMemo(() => {
-    if (Object.keys(optimisticNotes).length === 0) return texts;
-    return mergedTexts;
-  }, [texts, optimisticNotes, mergedTexts]);
+    const overlay = Object.entries(optimisticNotes);
+    if (!overlay.length) return texts;
+    const merged = new Map(texts);
+    for (const [path, content] of overlay) merged.set(path, content);
+    return merged;
+  }, [texts, optimisticNotes]);
 
   const effectivePaths = useMemo(() => {
     const optKeys = Object.keys(optimisticNotes);
@@ -192,16 +210,24 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
 
   const curriculum = useMemo(() => {
     if (!scan.profile) return undefined;
-    return (
-      actions.aiPlanOverride ??
-      buildDailyCurriculum(scan.profile, scan.lessons, scan.studyNotes, date)
-    );
+    const current = buildDailyCurriculum(scan.profile, scan.lessons, scan.studyNotes, date);
+    // A suggested exercise may be reused. Progress and due dates always come from live notes.
+    return actions.aiPlanOverride
+      ? { ...current, modeOptions: actions.aiPlanOverride.modeOptions, recommended: actions.aiPlanOverride.recommended }
+      : current;
   }, [scan.profile, scan.lessons, scan.studyNotes, date, actions.aiPlanOverride]);
 
   const mistakes = useMemo(
     () => collectLearnerMistakes(scan.profile, scan.lessons, scan.studyNotes, date),
     [scan.profile, scan.lessons, scan.studyNotes, date],
   );
+
+  const [round, setRound] = useState<OpenRound>();
+  const patterns = useMemo(() => {
+    if (!showCurriculum || !scan.profile) return [];
+    const due = buildRecallRound(scan, mistakes, effectiveTexts, date);
+    return due.length ? due : starterRound(scan.profile.overall.level);
+  }, [showCurriculum, scan, mistakes, effectiveTexts, date]);
 
   const initialMode =
     modeFromViewPreference(preferredInitialView) ??
@@ -294,15 +320,11 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
     }
   }
 
+  const todaysLessons = useMemo(() => scan.lessons.filter((lesson) => lesson.date === date), [scan.lessons, date]);
   const existingTodayLesson = useMemo(
-    () =>
-      scan.lessons.find(
-        (l) => l.date === date && l.mode === selectedMode && l.status === 'draft',
-      ) ??
-      scan.lessons.find(
-        (l) => l.date === date && l.mode === selectedMode,
-      ),
-    [scan.lessons, date, selectedMode],
+    () => todaysLessons.find((lesson) => lesson.mode === selectedMode && lesson.status === 'draft') ??
+      todaysLessons.find((lesson) => lesson.mode === selectedMode),
+    [todaysLessons, selectedMode],
   );
 
   // Resolve the active lesson for the selected mode:
@@ -367,6 +389,14 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
     dailyNoteTitle,
   ]);
 
+  const corrections = useMemo(() => {
+    if (!showCurriculum || !activeLesson.feedback || !['writing', 'speaking'].includes(activeLesson.mode)) return [];
+    const examples = collectLearnerMistakes(undefined, [activeLesson], scan.studyNotes, date);
+    // This is an immediate retry after seeing feedback. It cannot advance a due date.
+    return buildRecallRound({ ...scan, profile: undefined, lessons: [activeLesson] }, examples, effectiveTexts, date)
+      .filter((pattern) => pattern.original);
+  }, [showCurriculum, activeLesson, scan, date, effectiveTexts]);
+
   const isAdoptedExistingLesson =
     adoptedLessonPaths.has(activeLesson.path) ||
     (draftsByMode[selectedMode] === undefined &&
@@ -387,19 +417,17 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
     actions,
   ]);
 
-  const activeLessonExistsOnDisk = useMemo(
-    () =>
-      effectivePaths.some((p) => p.toLowerCase() === activeLesson.path.toLowerCase()) ||
-      effectiveTexts.has(activeLesson.path),
-    [effectivePaths, effectiveTexts, activeLesson.path],
-  );
+  const activeLessonExistsOnDisk = useMemo(() => {
+    if (effectiveTexts.has(activeLesson.path)) return true;
+    const target = activeLesson.path.toLowerCase();
+    return effectivePaths.some((path) => path.toLowerCase() === target);
+  }, [effectivePaths, effectiveTexts, activeLesson.path]);
 
-  const hasCurriculumGuide = useMemo(
-    () =>
-      effectivePaths.some((p) => p.toLowerCase() === paths.curriculumGuide.toLowerCase()) ||
-      effectiveTexts.has(paths.curriculumGuide),
-    [effectivePaths, effectiveTexts, paths.curriculumGuide],
-  );
+  const hasCurriculumGuide = useMemo(() => {
+    if (effectiveTexts.has(paths.curriculumGuide)) return true;
+    const target = paths.curriculumGuide.toLowerCase();
+    return effectivePaths.some((path) => path.toLowerCase() === target);
+  }, [effectivePaths, effectiveTexts, paths.curriculumGuide]);
 
   const updateActiveLesson = (next: LanguageLesson) => {
     setDraftsByMode((prev) => ({
@@ -517,25 +545,14 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
     }
   };
 
-  const handlePracticeMistake = (mistake: LearnerMistakeSummary) => {
-    const targetMode: PracticeMode =
-      mistake.category === 'Collocation' || mistake.category === 'Lexis' || mistake.category === 'Register'
-        ? 'vocabulary'
-        : 'grammar';
-    const nextLesson = buildFreshDisambiguatedDraft({
-      folder,
-      date,
-      mode: targetMode,
-      ...(scan.profile ? { profile: scan.profile } : {}),
-      studyNotes: scan.studyNotes,
-      lessons: scan.lessons,
-      topic: mistake.concept,
-      cefrTarget: mistake.band,
-      targetConcepts: [mistake.concept],
-      dailyNoteTitle,
-    });
-    setSelectedMode(targetMode);
-    setDraftsByMode((prev) => ({ ...prev, [targetMode]: nextLesson }));
+  const handlePracticeMistake = (mistake: LearnerMistakeSummary, trigger: HTMLElement) => {
+    const focused = buildRecallRound(scan, mistakes, effectiveTexts, date, mistake.key);
+    if (focused.length) {
+      setRound({ patterns: focused, trigger, profilePath: scan.profile?.path ?? paths.profile });
+      return true;
+    }
+    // Keep an unrelated in-progress draft intact when no real cue is available.
+    return false;
   };
 
   const handleStartFreshModeExercise = (mode: PracticeMode = selectedMode) => {
@@ -553,36 +570,23 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
     setDraftsByMode((prev) => ({ ...prev, [mode]: fresh }));
   };
 
-  // Gentle notice when English is disabled in Language settings.
-  if (settings.languages.english === false) {
+  const profileKey = textIdentity(paths.profile);
+  const profilePath = !scan.profile && effectivePaths.find((path) => textIdentity(path) === profileKey);
+  if (profilePath) {
     return (
-      <div className="lang-tab" data-testid="language-tab-disabled">
-        <div className="card glass lang-day1-card">
-          <p className="kicker">Language · English</p>
-          <h2 className="lang-day1-title">English practice is paused</h2>
-          <p className="lang-day1-copy">
-            Turn on English in Language settings for this vault to run CEFR placement checks,
-            daily Writing/Speaking/Grammar/Vocabulary sessions, and Study Notes.
-          </p>
-          {onOpenSettings && (
-            <div className="lang-day1-actions">
-              <button
-                type="button"
-                className="primary-button"
-                onClick={() => onOpenSettings('language')}
-                data-testid="enable-english-button"
-              >
-                Enable in Language Settings
-              </button>
-            </div>
-          )}
+      <section className="card glass lang-day1-card" data-testid="language-profile-unavailable">
+        <p className="kicker">English</p>
+        <h2 className="lang-day1-title">Can’t read the practice profile</h2>
+        <p className="lang-day1-copy">
+          A note already exists at <code>{profilePath}</code>. Open it to check the file or choose another folder in Language settings.
+        </p>
+        <div className="lang-day1-actions">
+          <button type="button" className="primary-button" onClick={() => onOpenNote(profilePath)}>Open note</button>
+          {onOpenSettings && <button type="button" className="nav-chip" onClick={() => onOpenSettings('language')}>Language settings</button>}
         </div>
-      </div>
+      </section>
     );
   }
-
-  const todaysLessons = scan.lessons.filter((l) => l.date === date);
-
   return (
     <div className="lang-tab" data-testid="language-tab">
       {!scan.profile ? (
@@ -590,8 +594,8 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
           <p className="kicker">English · Day 1</p>
           <h2 className="lang-day1-title">Find your starting level</h2>
           <p className="lang-day1-copy">
-            A calm seven-minute check across grammar, vocabulary, reading, and a short writing
-            sample. Saves your baseline to <code>{paths.profile}</code>.
+            Choose a level or take a short placement check to save your starting point in <code>{paths.profile}</code>.
+            {showCurriculum && ' A sample lets you try a round without saving anything.'}
           </p>
 
           <div className="lang-day1-actions">
@@ -612,11 +616,19 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
             >
               Set level manually (A1–C2)
             </button>
+            {showCurriculum && (
+              <button type="button" className="quiet-chip" data-testid="sample-recall"
+                onClick={(event) => setRound({
+                  patterns: starterRound(manualBand), trigger: event.currentTarget, profilePath: paths.profile,
+                })}>
+                Try a sample · {manualBand}
+              </button>
+            )}
           </div>
 
           {manualOpen && (
             <div className="lang-manual-picker glass" data-testid="manual-level-picker">
-              <p className="kicker">Choose Your Starting CEFR Band</p>
+              <p className="kicker">Starting CEFR level</p>
               <div className="lang-band-pills" role="radiogroup" aria-label="Starting CEFR level">
                 {CEFR_BANDS.map((band) => (
                   <button
@@ -658,147 +670,24 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
         </div>
       ) : (
         <>
-          <div className="tiles lang-tiles" data-testid="language-skill-strip">
-            <Tile
-              label="Level"
-              i={0}
-              testId="lang-tile-level"
-              meta={
-                <span className="split-bar-wrap">
-                  <Bar share={scan.profile.overall.index / 100} />
-                  <span>{CEFR_BAND_NAMES[scan.profile.overall.level]}</span>
-                </span>
-              }
-            >
-              <span className="lang-tile-band">{scan.profile.overall.level}</span>{' '}
-              <span className="of">
-                <CountUp value={scan.profile.overall.index} /> / 100
-              </span>
-            </Tile>
-
-            <Tile label="Skill Balance" i={1} testId="lang-tile-skills">
-              <div className="lang-mini-skills">
-                {(
-                  [
-                    ['Grammar', scan.profile.grammar],
-                    ['Vocab', scan.profile.vocabulary],
-                    ['Reading', scan.profile.reading],
-                    ['Writing', scan.profile.writing],
-                  ] as const
-                ).map(([label, score]) => (
-                  <div key={label} className="lang-mini-skill-row">
-                    <span className="lang-mini-skill-name">{label}</span>
-                    <span className="lang-mini-skill-band">{score.level}</span>
-                    <Bar share={score.index / 100} />
-                    <span className="lang-mini-skill-val count">{score.index}</span>
-                  </div>
-                ))}
-              </div>
-            </Tile>
-
-            <Tile
-              label="Due to Notice"
-              i={2}
-              testId="lang-tile-due"
-              meta={
-                curriculum && curriculum.dueEntries.length > 0 ? (
-                  <span className="lang-due-chips">
-                    {showStudyNotes && curriculum.dueStudyNotes.length > 0
-                      ? curriculum.dueStudyNotes.slice(0, 2).map((note) => (
-                          <button
-                            key={note.path}
-                            type="button"
-                            className="lang-inline-link"
-                            onClick={() => onOpenNote(note.path)}
-                            data-testid="due-study-note-link"
-                          >
-                            [[{note.title}]]
-                          </button>
-                        ))
-                      : curriculum.dueEntries
-                          .slice(0, 2)
-                          .map((e) => e.concept)
-                          .join(' · ')}
-                  </span>
-                ) : (
-                  'Ledger caught up for today'
-                )
-              }
-            >
-              <CountUp value={curriculum?.dueEntries.length ?? 0} />
-              <span className="of"> due</span>
-            </Tile>
-
-            <Tile
-              label="Today"
-              i={3}
-              testId="lang-tile-today"
-              meta={
-                <span className="lang-today-links">
-                  <button
-                    type="button"
-                    className="lang-inline-link"
-                    onClick={() => onOpenNote(scan.profile?.path ?? paths.profile)}
-                    data-testid="open-profile-link"
-                  >
-                    Open Profile
-                  </button>
-                  <span aria-hidden="true"> · </span>
-                  <button
-                    type="button"
-                    className="lang-inline-link"
-                    onClick={() => setPlacementOpen(true)}
-                    data-testid="retake-checkin-button"
-                  >
-                    Retake Check-in
-                  </button>
-                  <span aria-hidden="true"> · </span>
-                  {hasCurriculumGuide ? (
-                    <button
-                      type="button"
-                      className="lang-inline-link"
-                      onClick={() => onOpenNote(paths.curriculumGuide)}
-                    >
-                      Guide
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="lang-inline-link"
-                      disabled={actions.busyAction === 'saving-guide'}
-                      onClick={() => {
-                        void actions.createCurriculumGuide();
-                      }}
-                      data-testid="create-curriculum-guide"
-                    >
-                      + Guide
-                    </button>
-                  )}
-                </span>
-              }
-            >
-              <CountUp value={curriculum?.completedToday.length ?? 0} />
-              <span className="of">
-                {' '}
-                / {settings.dailyExercisesGoal} · {curriculum?.minutesCompletedToday ?? 0}m
-              </span>
-            </Tile>
-          </div>
-
-          {showCurriculum && (
-            <MistakesBoard
-              mistakes={mistakes}
-              studyNotes={scan.studyNotes}
-              showStudyNotes={showStudyNotes}
-              appendedMistakeKeys={appendedMistakeKeys}
-              onCreateStudyNote={handleCreateNoteFromMistake}
-              onOpenNote={onOpenNote}
-              onAppendExample={(mistake) => {
-                void handleAppendMistakeExample(mistake);
-              }}
-              onPracticeMistake={handlePracticeMistake}
-            />
-          )}
+          <PracticeHeader
+            profile={scan.profile}
+            settings={settings}
+            curriculum={curriculum}
+            patterns={patterns}
+            showStudyNotes={showStudyNotes}
+            canReview={showCurriculum}
+            hasGuide={hasCurriculumGuide}
+            busy={Boolean(actions.busyAction)}
+            onStart={(trigger) => setRound({ patterns, trigger, profilePath: scan.profile?.path ?? paths.profile })}
+            onCheckIn={() => setPlacementOpen(true)}
+            onProfile={() => onOpenNote(scan.profile?.path ?? paths.profile)}
+            onGuide={() => {
+              if (hasCurriculumGuide) onOpenNote(paths.curriculumGuide);
+              else void actions.createCurriculumGuide();
+            }}
+            onOpenNote={onOpenNote}
+          />
 
           <div className="lang-controls-bar" data-testid="language-mode-bar">
             <div className="lang-mode-switcher" role="group" aria-label="Practice mode">
@@ -817,7 +706,7 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
             </div>
 
             <form
-              className="composer-row lang-custom-form"
+              className="lang-custom-form"
               onSubmit={(event) => {
                 void handleStartCustomOrSlash(event);
               }}
@@ -826,7 +715,7 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
                 type="text"
                 value={customRequest}
                 onChange={(event) => setCustomRequest(event.target.value)}
-                placeholder="Any topic or /english — e.g. write an essay about AI…"
+                placeholder="Topic or /english"
                 aria-label="Custom topic or /english command"
                 data-testid="custom-topic-input"
               />
@@ -849,7 +738,7 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
             voiceSettings={voiceSettings}
             showStudyNotes={showStudyNotes}
             busyAction={actions.busyAction}
-            aiNotice={actions.aiNotice}
+            aiNotice={actions.aiNotice?.lessonPath && actions.aiNotice.lessonPath !== activeLesson.path ? undefined : actions.aiNotice}
             conflict={actions.conflict}
             actionError={actions.actionError}
             appendedIssueIds={appendedIssueIds}
@@ -877,6 +766,9 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
             }}
             onDismissConflict={actions.dismissConflict}
             onNewExercise={() => handleStartFreshModeExercise(selectedMode)}
+            onPracticeCorrections={corrections.length
+              ? (trigger) => setRound({ patterns: corrections, trigger, profilePath: scan.profile?.path ?? paths.profile })
+              : undefined}
             onOpenNote={onOpenNote}
             onOpenSettings={onOpenSettings}
             onOpenStudyNoteSheet={handleOpenStudyNoteSheet}
@@ -884,6 +776,21 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
               void handleAppendToStudyNote(issue, issueId);
             }}
           />
+
+          {showCurriculum && (
+            <MistakesBoard
+              mistakes={mistakes}
+              studyNotes={scan.studyNotes}
+              showStudyNotes={showStudyNotes}
+              appendedMistakeKeys={appendedMistakeKeys}
+              onCreateStudyNote={handleCreateNoteFromMistake}
+              onOpenNote={onOpenNote}
+              onAppendExample={(mistake) => {
+                void handleAppendMistakeExample(mistake);
+              }}
+              onPracticeMistake={handlePracticeMistake}
+            />
+          )}
 
           {todaysLessons.length > 0 && (
             <Section
@@ -926,6 +833,11 @@ export function LanguageTab(props: LanguageTabProps): JSX.Element {
             </Section>
           )}
         </>
+      )}
+
+      {round && showCurriculum && (
+        <RecallRound {...round} date={date} onClose={() => setRound(undefined)}
+          onSave={(results) => actions.saveReviewDates(round.profilePath, results)} />
       )}
 
       {placementOpen && (

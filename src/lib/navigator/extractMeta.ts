@@ -1,3 +1,4 @@
+import { stripInlineFormatting } from '../inlineFormatting';
 import type { NoteNavMeta, VaultFile } from '../api';
 import { EXPLICIT_CREATION_KEYS_LOWER, parseFrontmatterDateRaw } from '../noteCreation';
 import { getFilesDelta, getTextMapDelta, recordNavMetaDelta } from '../vaultDelta';
@@ -567,7 +568,7 @@ function extractInlineTags(line: string, tags: string[], seen: Set<string>): voi
       }
     }
     const c0 = line.charCodeAt(i);
-    if ((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122)) {
+    if (((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122)) && (!prev || !/[a-z\d+.-]/i.test(prev))) {
       const urlLen = matchUrlLength(line, i);
       if (urlLen > 0) {
         i += urlLen;
@@ -729,7 +730,12 @@ function stripLineForExcerpt(line: string): string {
     out += ch;
     i += 1;
   }
-  return collapseWs(out);
+  const plain = collapseWs(out);
+  // A metadata-only line repeats the chips and can consume the whole preview.
+  const hash = plain.indexOf('#');
+  if (hash >= 0 && /^(?:tags?\s*:?)?$/i.test(plain.slice(0, hash).trim())
+    && plain.slice(hash + 1).split('#').every((tag) => isValidNavTag(tag.trimEnd().replace(/[,;]+$/, '')))) return '';
+  return plain;
 }
 
 function truncateExcerpt(raw: string): string {
@@ -882,7 +888,7 @@ export function extractNoteNavMeta(
       continue;
     }
 
-    const cleanLine = stripCommentsLine(line, commentState);
+    const cleanLine = stripInlineFormatting(stripCommentsLine(line, commentState));
     if (!cleanLine.trim()) continue;
 
     const taskState = parseTaskLine(cleanLine);
@@ -1052,40 +1058,41 @@ export function createNavMetaIndex() {
       return result;
     }
 
-    const next = new Map<string, NoteNavMeta>();
-    const activePaths = new Set<string>();
+    // A replacement snapshot can still have exactly the same inventory. Keep
+    // its path index and copy the old metadata map only if a note changed.
+    const previous = prevFiles;
+    const sameLayout = previous === files || (previous !== undefined && files.length === previous.length && files.every(
+      (file, i) => file.path === previous[i]!.path && file.kind === previous[i]!.kind,
+    ));
+    let next = sameLayout ? result : new Map<string, NoteNavMeta>();
     const changedPaths: string[] = [];
-    let changed = false;
-    fileIndexByPath.clear();
+    if (!sameLayout) fileIndexByPath.clear();
 
     for (let i = 0; i < files.length; i += 1) {
       const file = files[i]!;
-      fileIndexByPath.set(file.path, i);
+      if (!sameLayout) fileIndexByPath.set(file.path, i);
       if (file.kind !== 'note') continue;
-      activePaths.add(file.path);
       const meta = resolveSingleNoteMeta(file, texts, seed);
-      next.set(file.path, meta);
       if (result.get(file.path) !== meta) {
-        changed = true;
+        if (next === result) next = new Map(result);
         if (changedPaths.length <= 16) changedPaths.push(file.path);
+      } else if (sameLayout) {
+        continue;
       }
+      next.set(file.path, meta);
     }
 
-    const removedPaths: string[] = [];
-    for (const cachedPath of textCache.keys()) {
-      if (!activePaths.has(cachedPath)) {
-        textCache.delete(cachedPath);
-        changed = true;
-        if (removedPaths.length <= 16) removedPaths.push(cachedPath);
+    if (!sameLayout) {
+      for (const cachedPath of textCache.keys()) {
+        if (!next.has(cachedPath)) textCache.delete(cachedPath);
       }
     }
-    if (next.size !== result.size) changed = true;
 
     prevFiles = files;
     prevTexts = texts;
     prevSeed = seed;
-    if (changed) {
-      if (removedPaths.length === 0 && next.size === result.size && changedPaths.length > 0 && changedPaths.length <= 16) {
+    if (changedPaths.length > 0 || next.size !== result.size) {
+      if (sameLayout && changedPaths.length <= 16) {
         recordNavMetaDelta(result, next, changedPaths, []);
       }
       result = next;

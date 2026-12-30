@@ -1,0 +1,460 @@
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+pub(super) const GLOBAL: &str = "global";
+pub(super) const MAX_SOURCES: usize = 32;
+
+pub(super) fn key(value: &str) -> String {
+    format!("{:x}", Sha256::digest(value.as_bytes()))[..24].to_owned()
+}
+
+fn label(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string()
+}
+
+pub(super) fn private_name(s: &str) -> bool {
+    let name = s.to_ascii_lowercase();
+    name.starts_with(".env")
+        || name.ends_with(".pem")
+        || name.ends_with(".key")
+        || name.ends_with(".p12")
+        || name.ends_with(".pfx")
+        || name.ends_with(".keychain")
+        || matches!(
+            name.as_str(),
+            ".git"
+                | ".ssh"
+                | ".gnupg"
+                | ".aws"
+                | ".secrets"
+                | ".worktrees"
+                | "worktrees"
+                | "node_modules"
+                | "target"
+                | ".npmrc"
+                | ".netrc"
+                | "id_rsa"
+                | "id_ed25519"
+                | "auth.json"
+                | "credentials.json"
+                | "secrets.json"
+                | ".ds_store"
+        )
+}
+
+fn file_key(path: &Path, folder: bool) -> Result<String, String> {
+    // Editors often save individual files by replacing them. Pin the enclosing
+    // folder and the exact selected filename in that case.
+    let parent = if folder {
+        path
+    } else {
+        path.parent().ok_or("Missing parent folder.")?
+    };
+    let meta = fs::symlink_metadata(parent).map_err(|_| "Source is offline or was moved.")?;
+    if !meta.is_dir() {
+        return Err("The source folder changed. Relink it to continue.".into());
+    }
+    Ok(format!("{}:{}", meta.dev(), meta.ino()))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Source {
+    pub id: String,
+    pub path: PathBuf,
+    pub name: String,
+    pub folder: bool,
+    pub identity: String,
+    #[serde(skip)]
+    pub blocked: bool,
+}
+
+impl Source {
+    fn disallowed(path: &Path, root: &str, config: &Path) -> bool {
+        path.components().count() < 3
+            || path.file_name().is_none()
+            || path.to_string_lossy().chars().any(char::is_control)
+            || path
+                .components()
+                .any(|part| private_name(&part.as_os_str().to_string_lossy()))
+            || path.starts_with(root)
+            || Path::new(root).starts_with(path)
+            || path.starts_with(config)
+            || config.starts_with(path)
+            || (path.starts_with("/Volumes") && path.components().count() <= 3)
+            || std::env::var_os("HOME").is_some_and(|home| path == Path::new(&home))
+    }
+
+    pub(super) fn pick(path: &Path, root: &str, config: &Path) -> Result<Self, String> {
+        let path = path
+            .canonicalize()
+            .map_err(|_| "Select an available local file or folder.")?;
+        let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        if !meta.is_file() && !meta.is_dir() {
+            return Err("Choose a regular file or folder.".into());
+        }
+        let name = label(&path);
+        let path_text = path
+            .to_str()
+            .ok_or("This location must have a valid name.")?;
+        if Self::disallowed(&path, root, config) {
+            return Err("Choose a specific project outside your vault, worktrees, private settings and build folders.".into());
+        }
+        let folder = meta.is_dir();
+        let identity = file_key(&path, folder)?;
+        Ok(Self {
+            id: key(path_text),
+            name,
+            path,
+            folder,
+            identity,
+            blocked: false,
+        })
+    }
+
+    pub(super) fn checked(&self) -> Result<&Path, String> {
+        if self.blocked {
+            return Err("This location now overlaps a private folder or the active vault. Relink it to continue.".into());
+        }
+        let path = &self.path;
+        if path.canonicalize().ok().as_ref() != Some(path) {
+            return Err("Source is offline or was moved. Reconnect the drive or relink it.".into());
+        }
+        let meta = fs::symlink_metadata(path).map_err(|_| "Source is unavailable.")?;
+        if (self.folder && !meta.is_dir())
+            || (!self.folder && !meta.is_file())
+            || file_key(path, self.folder)? != self.identity
+        {
+            return Err("The source changed identity. Relink it to continue.".into());
+        }
+        Ok(path)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Phase {
+    #[default]
+    Active,
+    Planning,
+    Waiting,
+    Paused,
+    Done,
+    Archived,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Category {
+    Software,
+    Studio,
+    #[default]
+    General,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Details {
+    pub(super) name: String,
+    pub(super) category: Category,
+    pub(super) business: String,
+    pub(super) phase: Phase,
+    pub(super) brief: String,
+    pub(super) next: String,
+    pub(super) pinned: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Project {
+    pub id: String,
+    pub details: Details,
+    pub sources: Vec<Source>,
+    pub shared: bool,
+    pub documents: BTreeMap<String, String>,
+}
+
+impl Project {
+    pub(super) fn source(&self, id: &str) -> Result<&Source, String> {
+        self.sources
+            .iter()
+            .find(|source| source.id == id)
+            .ok_or("Source is no longer linked.".into())
+    }
+
+    fn from_source(source: Source) -> Self {
+        let path = &source.path;
+        let category = if source.folder
+            && [
+                ".git",
+                "Cargo.toml",
+                "package.json",
+                "pyproject.toml",
+                "Package.swift",
+            ]
+            .iter()
+            .any(|f| path.join(f).symlink_metadata().is_ok())
+        {
+            Category::Software
+        } else if source.name.to_lowercase().contains("video")
+            || path.extension().and_then(|e| e.to_str()).is_some_and(|s| {
+                matches!(
+                    s.to_ascii_lowercase().as_str(),
+                    "mov" | "mp4" | "m4v" | "fcpxml" | "prproj" | "drp"
+                )
+            })
+        {
+            Category::Studio
+        } else {
+            Category::General
+        };
+        Self {
+            id: source.id.clone(),
+            details: Details {
+                name: source.name.clone(),
+                category,
+                ..Details::default()
+            },
+            sources: vec![source],
+            shared: false,
+            documents: BTreeMap::new(),
+        }
+    }
+
+    fn reset_sharing(&mut self) {
+        self.shared = false;
+        self.documents.clear();
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Catalog {
+    version: u8,
+    pub(crate) revision: u64,
+    pub(super) projects: Vec<Project>,
+}
+
+impl Default for Catalog {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            revision: 0,
+            projects: vec![],
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "type", deny_unknown_fields)]
+pub(crate) enum Change {
+    Link {
+        folders: bool,
+        project: Option<String>,
+    },
+    Relink {
+        project: String,
+        source: String,
+        folders: bool,
+    },
+    Edit {
+        project: String,
+        details: Details,
+    },
+    Remove {
+        project: String,
+    },
+    Detach {
+        project: String,
+        source: String,
+    },
+    Share {
+        project: String,
+        enabled: bool,
+    },
+    Document {
+        project: String,
+        item: String,
+        fingerprint: Option<String>,
+    },
+}
+
+impl Catalog {
+    // A vault can be moved underneath an existing project. Keep other projects usable
+    // and let the user repair this record without granting access to the moved vault.
+    pub(crate) fn restrict_locations(&mut self, root: &str, config: &Path) {
+        for p in &mut self.projects {
+            for source in &mut p.sources {
+                source.blocked = Source::disallowed(&source.path, root, config);
+            }
+            if p.sources.iter().any(|s| s.blocked) {
+                p.reset_sharing();
+            }
+        }
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        if self.version != 1 || self.projects.len() > 512 || self.revision > 9_007_199_254_740_991 {
+            return Err("Unsupported project list or more than 512 projects.".into());
+        }
+        for project in &self.projects {
+            let d = &project.details;
+            let mut locations = HashSet::new();
+            if !ids.insert(&project.id)
+                || project.id.len() != 24
+                || !project.id.bytes().all(|v| v.is_ascii_hexdigit())
+                || d.name.trim().is_empty()
+                || d.name.chars().count() > 256
+                || d.business.chars().count() > 100
+                || d.brief.chars().count() > 3000
+                || d.brief
+                    .chars()
+                    .chain(d.next.chars())
+                    .any(|c| c.is_control() && !c.is_ascii_whitespace())
+                || d.next.chars().count() > 500
+                || d.name
+                    .chars()
+                    .chain(d.business.chars())
+                    .any(char::is_control)
+                || project.sources.is_empty()
+                || project.sources.len() > MAX_SOURCES
+                || project.documents.len() > 100
+                || (!project.shared && !project.documents.is_empty())
+                || project.sources.iter().any(|s| {
+                    !s.path.is_absolute()
+                        || s.path.as_os_str().len() > 4096
+                        || s.name != label(&s.path)
+                        || s.id != key(&s.path.to_string_lossy())
+                        || !locations.insert(&s.id)
+                })
+            {
+                return Err("Check the project name, fields and linked locations. Each project supports 32 sources and 100 shared documents.".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn project(&self, id: &str) -> Result<&Project, String> {
+        self.projects
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or("Project is no longer linked.".into())
+    }
+
+    fn find(&mut self, id: &str) -> Result<&mut Project, String> {
+        self.projects
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or("Project is no longer linked.".into())
+    }
+
+    pub(super) fn change(&mut self, change: Change, picks: Vec<Source>) -> Result<(), String> {
+        match change {
+            Change::Link { project, .. } => {
+                for source in picks {
+                    if let Some(id) = &project {
+                        let p = self.find(id)?;
+                        if p.source(&source.id).is_ok() {
+                            return Err("That location is already linked to this project.".into());
+                        }
+                        p.sources.push(source);
+                    } else {
+                        if self.projects.iter().any(|p| p.sources[0].id == source.id) {
+                            return Err("That project is already linked.".into());
+                        }
+                        let mut entry = Project::from_source(source);
+                        if self.projects.iter().any(|p| p.id == entry.id) {
+                            entry.id = key(&format!("{}-{}", entry.id, self.revision));
+                        }
+                        self.projects.push(entry);
+                    }
+                }
+            }
+            Change::Relink {
+                project, source, ..
+            } => {
+                let new_source = picks.into_iter().next().ok_or("Choose a location.")?;
+                if self.project(&project)?.sources[0].id == source
+                    && self
+                        .projects
+                        .iter()
+                        .any(|p| p.id != project && p.sources[0].id == new_source.id)
+                {
+                    return Err(
+                        "That folder is already the main location of another project.".into(),
+                    );
+                }
+                let p = self.find(&project)?;
+                let slot = p
+                    .sources
+                    .iter_mut()
+                    .find(|s| s.id == source)
+                    .ok_or("Source is no longer linked.")?;
+                if slot.folder != new_source.folder {
+                    return Err("Choose the same kind of source.".into());
+                }
+                *slot = new_source;
+                p.reset_sharing();
+            }
+            Change::Edit {
+                project,
+                mut details,
+            } => {
+                details.name = details.name.trim().to_owned();
+                details.business = details.business.trim().to_owned();
+                self.find(&project)?.details = details;
+            }
+            Change::Remove { project } => {
+                self.project(&project)?;
+                self.projects.retain(|p| p.id != project);
+            }
+            Change::Detach { project, source } => {
+                let p = self.find(&project)?;
+                p.source(&source)?;
+                if p.sources[0].id == source {
+                    return Err("Relink or remove this project to change its main source.".into());
+                }
+                p.sources.retain(|s| s.id != source);
+                p.documents.retain(|key, _| !key.starts_with(&source));
+            }
+            Change::Share { project, enabled } => {
+                let p = self.find(&project)?;
+                if enabled && p.sources.iter().any(|s| s.blocked) {
+                    return Err("Relink unavailable project locations before sharing.".into());
+                }
+                p.shared = enabled;
+                if !enabled {
+                    p.reset_sharing();
+                }
+            }
+            Change::Document {
+                project,
+                item,
+                fingerprint,
+            } => {
+                let p = self.find(&project)?;
+                if !p.shared {
+                    return Err("Share the project brief with the connector first.".into());
+                }
+                if let Some(value) = fingerprint {
+                    let preview = super::inventory::inventory(p).document(&item)?;
+                    if preview.fingerprint != value {
+                        return Err("This document changed. Review it again before sharing.".into());
+                    }
+                    p.documents.insert(item, value);
+                } else {
+                    p.documents.remove(&item);
+                }
+            }
+        }
+        Ok(())
+    }
+}

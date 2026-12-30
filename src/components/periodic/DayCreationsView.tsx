@@ -20,6 +20,7 @@ import './dayCreations.css';
 type FilterBucket = 'all' | 'notes' | 'library' | 'captures';
 
 const COVER_HEIGHT = 168;
+const SYNCED_PAGE = 100;
 
 export interface DayCreationsViewProps {
   dateIso: string;
@@ -220,19 +221,20 @@ export function DayCreationsView({
 }: DayCreationsViewProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [selectedFilter, setSelectedFilter] = useState<FilterBucket>('all');
-  const [expandedBulkDate, setExpandedBulkDate] = useState<string | undefined>(undefined);
+  const [syncedPage, setSyncedPage] = useState<{ date: string; limit: number }>();
   const [lightbox, setLightbox] = useState<{ dateIso: string; index: number; returnFocus?: HTMLElement } | undefined>(undefined);
 
   const parsedDate = useMemo(
     () => parseDate(dateIso, 'YYYY-MM-DD') ?? parseDate(todayIso, 'YYYY-MM-DD') ?? new Date(),
     [dateIso, todayIso],
   );
-  const hydrated = useMemo(() => dayCreations.hydrateDayCreations(dateIso), [dayCreations, dateIso]);
+  // Text-only changes invalidate this day's preview without replacing the calendar summary object.
+  const hydrated = dayCreations.hydrateDayCreations(dateIso);
   const prevActiveDay = useMemo(() => dayCreations.getAdjacentActiveDay(dateIso, -1), [dayCreations, dateIso]);
   const nextActiveDay = useMemo(() => dayCreations.getAdjacentActiveDay(dateIso, 1), [dayCreations, dateIso]);
   const narrative = useMemo(() => daySummary(hydrated.activityItems), [hydrated.activityItems]);
 
-  const { summary, notes, bulkImportedNotes, library, captures } = hydrated;
+  const { summary, notes, library, captures } = hydrated;
 
   const filterPills = useMemo(() => {
     const present: { key: FilterBucket; label: string; count: number; shortcut: string }[] = [];
@@ -255,7 +257,9 @@ export function DayCreationsView({
   const activeLightbox = lightbox && lightbox.dateIso === dateIso ? lightbox : undefined;
 
   const firstVisualNoteId = useMemo(() => notes.find((n) => Boolean(n.featuredImage))?.id, [notes]);
-  const bulkExpanded = expandedBulkDate === dateIso;
+  const syncedLimit = syncedPage?.date === dateIso ? syncedPage.limit : 0;
+  const bulkExpanded = syncedLimit > 0;
+  const nextCount = Math.min(SYNCED_PAGE, summary.bulkImportedNotes - syncedLimit);
 
   const stepDay = useCallback(
     (delta: -1 | 1) => {
@@ -660,23 +664,23 @@ export function DayCreationsView({
         </div>
       )}
 
-      {bulkImportedNotes.length > 0 && (
+      {summary.bulkImportedNotes > 0 && (
         <footer className="dc-bulk-footer" data-testid="dc-bulk-disclosure">
           <button
             type="button"
             className="dc-bulk-toggle"
             aria-expanded={bulkExpanded}
             data-testid="dc-bulk-toggle"
-            onClick={() => setExpandedBulkDate(bulkExpanded ? undefined : dateIso)}
+            onClick={() => setSyncedPage(bulkExpanded ? undefined : { date: dateIso, limit: SYNCED_PAGE })}
           >
             <span>
-              {bulkImportedNotes.length} {bulkImportedNotes.length === 1 ? 'note' : 'notes'} synced to disk on this date
+              {summary.bulkImportedNotes} {summary.bulkImportedNotes === 1 ? 'note' : 'notes'} synced to disk on this date
             </span>
             <span className="dc-bulk-action">{bulkExpanded ? 'Hide' : 'Show'}</span>
           </button>
           {bulkExpanded && (
             <ul className="dc-bulk-list" data-testid="dc-bulk-list">
-              {bulkImportedNotes.map((item) => (
+              {hydrated.bulkImportedNotes.slice(0, syncedLimit).map((item) => (
                 <li key={item.id}>
                   <button
                     type="button"
@@ -690,6 +694,12 @@ export function DayCreationsView({
                 </li>
               ))}
             </ul>
+          )}
+          {bulkExpanded && nextCount > 0 && (
+            <button type="button" className="dc-bulk-toggle"
+              onClick={() => setSyncedPage({ date: dateIso, limit: syncedLimit + SYNCED_PAGE })}>
+              Show {nextCount} more synced {nextCount === 1 ? 'note' : 'notes'}
+            </button>
           )}
         </footer>
       )}

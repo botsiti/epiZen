@@ -1,5 +1,6 @@
 import type { VaultFile } from '../api';
 import { parseNote } from '../frontmatter';
+import { stripInlineFormatting } from '../inlineFormatting';
 import { findWikilinks, noteFolder, noteTitle, linkResolver } from '../links';
 import { dateValue, ownValue, plainValue, type Value } from './values';
 
@@ -103,7 +104,15 @@ function buildRowDraft(file: VaultFile, text: string | undefined, resolve: Retur
   const links = findWikilinks(clean).map((link) => ({ ...link, path: resolve(link.target, file.path)?.path ?? link.target }));
   const properties = Object.fromEntries(Object.entries(parsed.properties).map(([key, value]) => [key, noteValue(value, resolve, file.path)]));
   const rawTags = parsed.properties.tags;
-  const tags = [...new Set([...(Array.isArray(rawTags) ? rawTags : typeof rawTags === 'string' ? rawTags.split(/[,\s]+/) : []).filter((tag): tag is string => typeof tag === 'string').map((tag) => tag.replace(/^#/, '')), ...[...parsed.body.replace(/^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\s*\1\s*$/gm, '').replace(/`[^`\n]+`/g, '').matchAll(/(?:^|\s)#([\p{L}_][\p{L}\p{N}_/-]*)/gu)].map((match) => match[1]!)])];
+  const propertyTags: readonly unknown[] = Array.isArray(rawTags) ? rawTags : typeof rawTags === 'string' ? rawTags.split(/[,\s]+/) : [];
+  const foundTags = new Set(propertyTags.filter((tag): tag is string => typeof tag === 'string').map((tag) => tag.replace(/^#/, '')));
+  if (parsed.body.includes('#')) {
+    const body = stripInlineFormatting(parsed.body)
+      .replace(/^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\s*\1\s*$/gm, '')
+      .replace(/`[^`\n]+`/g, '');
+    for (const match of body.matchAll(/(?:^|\s)#([\p{L}_][\p{L}\p{N}_/-]*)/gu)) foundTags.add(match[1]!);
+  }
+  const tags = [...foundTags];
   const linkTargets = [...new Set(links.map((link) => link.path))];
   const baseMeta: Record<string, Value> = {
     properties: plainValue(properties),

@@ -5,15 +5,17 @@ import type { DayEntry } from '../../lib/rollup';
 import type { PluginDisplays } from '../../lib/pluginDisplay';
 import { BreakToast } from './BreakToast';
 import type { CalendarView } from './CalendarView';
-const LazyCalendarView = lazy(() => import('./CalendarView').then((m) => ({ default: m.CalendarView })));
 import type { FocusHow } from './FocusMenu';
-import { FocusTimerSettings } from '../settings/FocusTimerSettings';
 import { isCurrentBreakAlert, testBreakAlert, type BreakAlert } from './notifications';
 import { useNotificationWarning } from './useNotificationWarning';
-import { TimerPill } from './Timer';
+import { TimerPill } from './TimerPill';
 import type { TaskChoice } from './types';
 import { useTimerStore } from './useTimer';
 import { useTrayBridge } from '../tray/useTrayBridge';
+import { loadScreen } from '../workspace/loadScreen';
+
+const LazyCalendarView = loadScreen(async () => (await import('./CalendarView')).CalendarView);
+const FocusTimerSettings = lazy(() => import('../settings/FocusTimerSettings').then((m) => ({ default: m.FocusTimerSettings })));
 
 export const SidebarTimerPill = memo(function SidebarTimerPill({ onOpen }: { onOpen: () => void }) {
   const timer = useTimerStore();
@@ -173,14 +175,16 @@ export function FocusTimerSettingsBridge({
   const hasFocusSession = timerEnabled && timer.state.session?.task.vault === vault;
   const notificationWarning = useNotificationWarning(timer.state, hasFocusSession);
   return (
-    <FocusTimerSettings
-      {...rest}
-      timer={timer}
-      startProblem={startProblem ?? notificationWarning}
-      onTestNotification={() => {
-        const alert = testBreakAlert(nextAlertId(), timer.state.prefs.rest);
-        onShowTestAlert(alert);
-      }}
-    />
+    <Suspense fallback={<p role="status" className="muted">Loading focus timer…</p>}>
+      <FocusTimerSettings
+        {...rest}
+        timer={timer}
+        startProblem={startProblem ?? notificationWarning}
+        onTestNotification={() => {
+          const alert = testBreakAlert(nextAlertId(), timer.state.prefs.rest);
+          onShowTestAlert(alert);
+        }}
+      />
+    </Suspense>
   );
 }

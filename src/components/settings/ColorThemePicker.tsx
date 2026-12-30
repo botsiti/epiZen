@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from 'react';
 import type { Appearance } from '../../lib/appearance';
 import { colorThemes, importTheme, selectedTheme, type ColorTheme } from '../../lib/colorThemes';
+import { PreferenceIcon } from './icons';
 import './colorThemes.css';
 
 function sampleStyle(theme: ColorTheme): CSSProperties {
@@ -31,13 +32,20 @@ export function ColorThemePicker({ value, change }: { value: Appearance; change:
   }
   return <section className="theme-picker preferences-section" aria-label="Color theme">
     <div className="theme-preview" style={sampleStyle(active)}>
-      <div><p>Color theme</p><strong>{active.name}</strong><Swatches /></div>
-      <aside aria-hidden="true"><span>Daily note</span><b>Morning routine</b><small>✓ &nbsp; Take a walk</small></aside>
+      <div className="theme-current"><p>Color theme</p><strong>{active.name}</strong><Swatches /></div>
+      <aside aria-hidden="true">
+        <span className="theme-preview-rail"><PreferenceIcon name="note" /><i /><i /><i /></span>
+        <span className="theme-preview-page">
+          <span>Daily note</span>
+          <b>Morning routine</b>
+          <small><PreferenceIcon name="check" />Take a walk</small>
+        </span>
+      </aside>
     </div>
     <fieldset className="theme-library"><legend>Color themes</legend><div className="theme-choices">
       {[...colorThemes, ...custom].map((theme) => <label key={theme.name} style={sampleStyle(theme)}>
         <input type="radio" name="color-theme" aria-label={theme.name} checked={active.name === theme.name} onChange={() => change({ theme: theme.name })} />
-        <Swatches /><span>{theme.name}</span><i className="theme-tick" aria-hidden="true">✓</i>
+        <Swatches /><span>{theme.name}</span><i className="theme-tick" aria-hidden="true"><PreferenceIcon name="check" /></i>
       </label>)}
     </div></fieldset>
     <div className="theme-tools">

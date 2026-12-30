@@ -62,8 +62,8 @@ export function WeekPage({ spec, path, text, actions }: Props) {
       <Hero
         name={noteTitle(path)}
         kicker={`Week ${isoWeek(monday).week} · ${isoWeek(monday).year}`}
-        title={`${formatDate(monday, 'D MMM')} — ${formatDate(sunday, 'D MMM')}`}
-        aside={<DoneRing value={done} label="plan done, average" />}
+        title={`${formatDate(monday, 'D MMM')} – ${formatDate(sunday, 'D MMM')}`}
+        aside={<DoneRing value={done} label="Avg. done" />}
         nav={
           <>
             <NavButton label="‹" title="The week before" onClick={() => actions.onOpenPeriod('week', addDays(monday, -7))} exists={spec.exists('week', addDays(monday, -7))} testId="nav-prev" />
@@ -85,7 +85,7 @@ export function WeekPage({ spec, path, text, actions }: Props) {
         {(tab === 'Overview' || (tab === 'Habits' && spec.features?.habits === false)) && (
           <>
             <Totals sum={sum} spec={spec} span={7} />
-            <Section title="The days" i={12}>
+            <Section title="Daily progress" i={12}>
               <div className="day-cards">
                 {days.map((entry, i) => (
                   <DayCard key={entry.date.getTime()} entry={entry} i={i} spec={spec} actions={actions} />
@@ -146,7 +146,7 @@ export function MonthPage({ spec, path, text, actions, files }: Props) {
         name={noteTitle(path)}
         kicker={`Month · ${days.length} days`}
         title={formatDate(first, 'MMMM YYYY')}
-        aside={<DoneRing value={done} label="plan done, average" />}
+        aside={<DoneRing value={done} label="Avg. done" />}
         nav={
           <>
             <NavButton label="‹" title="The month before" onClick={() => actions.onOpenPeriod('month', addMonths(first, -1))} exists={spec.exists('month', addMonths(first, -1))} testId="nav-prev" />
@@ -172,7 +172,7 @@ export function MonthPage({ spec, path, text, actions, files }: Props) {
         {(tab === 'Overview' || (tab === 'Habits' && spec.features?.habits === false)) && (
           <>
             <Totals sum={sum} spec={spec} span={days.length} />
-            <Section title="The month, day by day" note="each day by how much of its plan was done" i={12}>
+            <Section title="Daily progress" note="Plan completion and time logged" i={12}>
               <Heatmap first={first} days={days} actions={actions} />
             </Section>
             <Media days={days} spec={spec} actions={actions} title="Listened and watched this month" />
@@ -203,7 +203,7 @@ export function MonthPage({ spec, path, text, actions, files }: Props) {
 
 function DoneRing({ value, label }: { value?: number; label: string }) {
   return (
-    <Ring value={value ?? 0} max={100} size={132} width={9}>
+    <Ring value={value ?? 0} max={100} size={96} width={6}>
       <span className="ring-number">{value === undefined ? '—' : <CountUp value={value} format={(n) => `${Math.round(n)}%`} />}</span>
       <span className="ring-label">{label}</span>
     </Ring>
@@ -219,14 +219,14 @@ function Totals({ sum, spec, span }: { sum: Rollup; spec: PeriodicSpec; span: nu
   ];
   return (
     <>
-      <div className="tiles is-three" data-testid="totals">
+      <div className="tiles period-totals" data-testid="totals">
         <Tile label="XP" i={0} testId="tile-xp" meta={`${totals.claimed} claimed`}>
           <CountUp value={totals.xp} />
         </Tile>
-        <Tile label="Productive" i={1} testId="tile-productive" meta={`${formatMinutes(totals.logged)} logged in all`}>
+        <Tile label="Productive" i={1} testId="tile-productive" meta={totals.logged ? `${Math.round(100 * totals.main / totals.logged)}% of time` : undefined}>
           <CountUp value={totals.main} format={formatMinutes} />
         </Tile>
-        <Tile label="Recovery" i={2} meta="rest that counts">
+        <Tile label="Recovery" i={2} meta={totals.logged ? `${Math.round(100 * totals.recovery / totals.logged)}% of time` : undefined}>
           <CountUp value={totals.recovery} format={formatMinutes} />
         </Tile>
         <Tile label="Tasks" i={3} testId="tile-tasks" meta={<Bar share={totals.tasks ? totals.tasksDone / totals.tasks : 0} />}>
@@ -237,7 +237,7 @@ function Totals({ sum, spec, span }: { sum: Rollup; spec: PeriodicSpec; span: nu
           <CountUp value={totals.habitsDone} />
           <span className="of"> / {totals.habits}</span>
         </Tile>}
-        <Tile label="Perfect days" i={5} meta="every task of the plan done">
+        <Tile label="Perfect days" i={5} meta={<Bar share={span ? sum.perfect / span : 0} />}>
           <CountUp value={sum.perfect} />
           <span className="of"> / {span}</span>
         </Tile>
@@ -294,7 +294,7 @@ function DayCard({ entry, i, spec, actions }: { entry: DayEntry; i: number; spec
 /** The weekly note's Plus, Minus and Next, three cards to write in, as the Obsidian weekly dashboard has them. */
 function WeekReflections({ path, onRecover, text, i, onSave }: { path: string; onRecover: PeriodicActions['onRecoverWeek']; text: string; i: number; onSave: PeriodicActions['onSetSection'] }) {
   return (
-    <Section title="The week, looking back" i={i} testId="reflections">
+    <Section title="Weekly reflection" i={i} testId="reflections">
       <div className="reflections">
         {WEEK_HEADINGS.map((heading, n) => (
           <Reflection path={path} onRecover={onRecover} key={heading} heading={heading} value={readSection(text, heading)} n={n} onSave={onSave} />
@@ -536,7 +536,7 @@ function Heatmap({ first, days, actions }: { first: Date; days: DayEntry[]; acti
               title={`${formatDate(date, 'dddd, D MMMM')}: ${entry.day ? `${done ?? '—'}% done, ${formatMinutes(entry.day.totals.logged)} logged` : 'no note'}`}
               data-testid="heatmap-day"
             >
-              <span>{date.getDate()}</span>
+              <span className="heatmap-date">{date.getDate()}{done !== undefined && <span className="heatmap-done">{done}%</span>}</span>
               {entry.day && <span className="heatmap-time">{formatMinutes(entry.day.totals.logged)}</span>}
             </button>
           );

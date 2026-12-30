@@ -117,6 +117,18 @@ interface Props {
   onSave: (settings: SettingsDraft) => Promise<void>;
 }
 
+function ExistingNotes({ children }: { children: ReactNode }) {
+  // The matcher indexes every note and offers each filename in a datalist. Mount
+  // on first use, then keep the fields intact when the disclosure is closed.
+  const [visited, setVisited] = useState(false);
+  return <details className="preferences-disclosure" onToggle={(event) => {
+    if (event.currentTarget.open) setVisited(true);
+  }}>
+    <summary><span><strong>Review existing notes</strong><small>Resolve duplicate dates or link a note with an unusual name.</small></span></summary>
+    {visited && <div className="preferences-disclosure-body">{children}</div>}
+  </details>;
+}
+
 export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menuBarNotice, habitSettings, timerSettings, wallpaperLibrary, calendarTimeZone, calendarImport, categoryCalendars, planCalendars, taskCategories, rewardDocument, rewardError, retryRewards, rewardDate, observedTags = [], appearance, onSaveAppearance, appearanceError, languageReview, synthesisAssistant, periodic, autoCreateDaily = true, birthDate, lifetimeYears = DEFAULT_LIFETIME_YEARS, podcasts, features, folders, recognition, plugins, pluginDisplay, initialSection, homeSections = DEFAULT_HOME_SECTIONS, language, synthesis, sources = DEFAULT_SOURCES, albumStorefront = DEFAULT_STOREFRONT, fileDefaults = DEFAULT_FILE_PREFERENCES, navigatorPrefs, files = [], texts = new Map(), onSave }: Props) {
   const id = useId();
   const heading = useRef<HTMLElement>(null);
@@ -150,6 +162,9 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
   const [state, setState] = useState<{ saved?: boolean; error?: string }>({});
   const initialRules = useMemo(() => rewardDocument && rewardDate ? editQuestPreferences(rewardDocument.value, rewardDocument.revision, rewardDate, observedTags) : undefined, [rewardDocument, rewardDate, observedTags]);
   const [rulesDraft, setRulesDraft] = useState<QuestPreferences>();
+  // useQuestRules returns the exact value it wrote. Only that acknowledgement
+  // can advance a draft edited while its previous save was in flight.
+  const submittedRules = useRef<RewardSettings | undefined>(undefined);
   const rules = rulesDraft ?? initialRules;
   const isBlankNewCategory = (item: QuestPreferences['categories'][number], base: QuestPreferences['base']) =>
     !item.tag.trim() && !item.aliases.length && !base.categories.some((category) => category.id === item.id);
@@ -178,7 +193,12 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
     if (rulesDraft && !keepBlankCategory) {
       try {
         if (rewardDate && rulesDraft.effectiveFrom < rewardDate) throw new Error(`The next available date for XP changes is ${rewardDate}. Retry to apply the rules from that day.`);
-        rewards = { revision: rulesDraft.revision, value: saveQuestPreferences(rulesDraft, observedTags) };
+        const confirmed = rewardDocument?.value && rewardDocument.value === submittedRules.current
+          && rewardDocument.revision > rulesDraft.revision
+          ? { ...rulesDraft, base: rewardDocument.value, revision: rewardDocument.revision }
+          : rulesDraft;
+        rewards = { revision: confirmed.revision, value: saveQuestPreferences(confirmed, observedTags) };
+        submittedRules.current = rewards.value;
       } catch (error) {
         if (rewardDate && rulesDraft.effectiveFrom < rewardDate) setRulesDraft({ ...rulesDraft, effectiveFrom: rewardDate });
         if (error instanceof CategoryNameError) { setSection('periodic'); setSelectedPeriod('day'); }
@@ -196,7 +216,8 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
       await onSave({ ...(captureDraft ? { capture: captureDraft } : {}), ...(editorDraft ? { editor: editorDraft } : {}), ...(importsDraft ? { calendarImport: importsDraft } : {}), ...(categoryCalendarsDraft !== undefined ? { categoryCalendars: categoryCalendarsDraft } : {}), ...(zoneDraft !== undefined ? { calendarTimeZone: zoneDraft } : {}), ...(rewards ? { rewards } : {}), ...(plugins ? { plugins: pluginDraft.enabled, homeSections: pluginDraft.home, pluginDisplay: pluginDraft.display, language: nextLanguage, synthesis: nextSynthesis } : { ...(language ? { language: nextLanguage } : {}), ...(synthesis ? { synthesis: nextSynthesis } : {}) }), ...(recognition ? { recognition: recognitionDraft } : {}), periodic: draft, autoCreateDaily: autoDailyDraft, birthDate: birth.trim(), lifetimeYears: Number(years), podcasts: podcastDraft, features: nextFeatures, sources: sourceDraft, fileDefaults: fileDraft, ...(navDraft ? { navigator: navDraft } : {}) });
       if (rewards) deferredRewardsRef.current = false;
       if (revisionRef.current === startedRevision) {
-        if (!keepBlankCategory) setRulesDraft(undefined);
+        // Adding a blank category defers persistence but is still a new draft.
+        if (!keepBlankCategory) setRulesDraft(current => current === rulesDraft ? undefined : current);
         setCaptureDraft(undefined); setEditorDraft(undefined); setZoneDraft(undefined); setImportsDraft(undefined); setCategoryCalendarsDraft(undefined); setNavDraft(undefined); setState({ saved: true });
       }
     } catch (error) { setState({ error: String(error) }); return 'Settings'; }
@@ -363,7 +384,9 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
               </section>
             )}
             {period === 'day' && recognition && <DailyImport folders={folders} files={files} texts={texts} periodic={draft} value={recognitionDraft} onChange={setReading} />}
-            {recognition && <details className="preferences-disclosure"><summary><span><strong>Review existing notes</strong><small>Resolve duplicate dates or link a note with an unusual name.</small></span></summary><div className="preferences-disclosure-body"><PeriodicRecognitionFields periodFilter={period} periodic={draft} value={recognitionDraft} files={files} texts={texts} onChange={setReading} key={period} /></div></details>}
+            {recognition && <ExistingNotes>
+              <PeriodicRecognitionFields periodFilter={period} periodic={draft} value={recognitionDraft} files={files} texts={texts} onChange={setReading} key={period} />
+            </ExistingNotes>}
             {period === 'day' && !plugins && <section className="preferences-section" data-testid="settings-features"><h3>On your daily dashboard</h3><div className="preferences-card">{([
               ['habits', 'Habits', 'Your daily routine, with progress across weeks and months.'],
               ['thoughtRecords', 'Thought records', 'A quiet space to work through a thought.'],

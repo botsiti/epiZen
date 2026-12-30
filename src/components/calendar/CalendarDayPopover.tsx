@@ -17,7 +17,7 @@ import type { CalendarHoverAnchor } from './useCalendarDayHover';
 import './calendarDayPopover.css';
 
 const MAX_PREVIEW_ROWS = 6;
-const CARD_WIDTH = 320;
+const CARD_WIDTH = 340;
 const EDGE_MARGIN = 12;
 const GAP = 10;
 
@@ -28,6 +28,8 @@ interface Props {
   onMouseEnter: () => void;
   onMouseLeave: (event?: ReactMouseEvent<HTMLDivElement>) => void;
   onClose: () => void;
+  onTogglePin?: () => void;
+  onBrowseNotes?: (dateIso: string) => void;
   onOpenNote?: (path: string, newTab?: boolean) => void;
   onOpenDay?: (date: Date, newTab?: boolean) => void;
   onOpenCreations?: (dateIso: string, newTab?: boolean) => void;
@@ -112,6 +114,8 @@ export function CalendarDayPopover({
   onMouseEnter,
   onMouseLeave,
   onClose,
+  onTogglePin,
+  onBrowseNotes,
   onOpenNote,
   onOpenDay,
   onOpenCreations,
@@ -138,34 +142,36 @@ export function CalendarDayPopover({
     if (!node) return;
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
-    const width = Math.min(CARD_WIDTH, vw - EDGE_MARGIN * 2);
+    const bounds = anchor.containerRect ?? anchor.anchorRect;
+    const availableRight = vw - bounds.right - GAP - EDGE_MARGIN;
+    const width = Math.min(CARD_WIDTH, vw - EDGE_MARGIN * 2,
+      placement === 'right' && availableRight >= 270 ? availableRight : CARD_WIDTH);
+    // Size before measuring. A wide sidebar on a small display can leave
+    // less than 340px on the right, but the preview must not cover other dates.
+    node.style.width = width + 'px';
+    const below = vh - EDGE_MARGIN - anchor.anchorRect.bottom - 6;
+    const above = anchor.anchorRect.top - EDGE_MARGIN - 6;
+    node.style.maxHeight = placement === 'below' ? Math.max(168, below, above) + 'px' : '';
     const height = node.offsetHeight || 220;
 
     let left: number;
     let top: number;
     if (placement === 'right') {
-      const containerRight = anchor.containerRect ? anchor.containerRect.right : anchor.anchorRect.right;
-      const containerLeft = anchor.containerRect ? anchor.containerRect.left : anchor.anchorRect.left;
-      const preferredRight = containerRight + GAP;
-      if (preferredRight + width <= vw - EDGE_MARGIN) {
-        left = preferredRight;
-      } else {
-        left = Math.max(EDGE_MARGIN, containerLeft - width - GAP);
-      }
+      left = availableRight >= width ? bounds.right + GAP : Math.max(EDGE_MARGIN, bounds.left - width - GAP);
       top = Math.min(Math.max(EDGE_MARGIN, anchor.anchorRect.top - 8), Math.max(EDGE_MARGIN, vh - height - EDGE_MARGIN));
     } else {
       const centered = anchor.anchorRect.left + anchor.anchorRect.width / 2 - width / 2;
       left = Math.min(Math.max(EDGE_MARGIN, centered), Math.max(EDGE_MARGIN, vw - width - EDGE_MARGIN));
-      const belowTop = anchor.anchorRect.bottom + 6;
-      if (belowTop + height <= vh - EDGE_MARGIN) {
-        top = belowTop;
-      } else {
-        top = Math.max(EDGE_MARGIN, anchor.anchorRect.top - height - 6);
-      }
+      top = below >= height || below >= above
+        ? anchor.anchorRect.bottom + 6
+        : Math.max(EDGE_MARGIN, anchor.anchorRect.top - height - 6);
     }
 
     node.style.left = `${Math.round(left)}px`;
-    node.style.top = `${Math.round(top)}px`;
+    node.style.top = Math.round(top) + 'px';
+    if (anchor.focusPreview) {
+      node.querySelector<HTMLElement>('.cal-pop-row, .cal-pop-footer')?.focus({ preventScroll: true });
+    }
   }, [anchor, placement, rows.length, summary.total]);
 
   const openNoteAndClose = (path: string, newTab: boolean) => {
@@ -204,6 +210,14 @@ export function CalendarDayPopover({
         aria-label={`Creations on ${dateLong}`}
         data-testid="calendar-day-popover"
         data-date={hydrated.dateIso}
+        data-pinned={Boolean(anchor.pinned)}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')];
+          const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+          event.preventDefault();
+          buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+        }}
         onMouseEnter={onMouseEnter}
         onMouseLeave={onMouseLeave}
       >
@@ -213,7 +227,21 @@ export function CalendarDayPopover({
             {weekday && <span className="cal-pop-weekday">{weekday}</span>}
           </div>
           <div className="cal-pop-head-right">
-            {summaryLabel && <span className="cal-pop-count">{summaryLabel}</span>}
+            {summaryLabel && (summary.total > 0 || !summary.hasDailyNote) && <span className="cal-pop-count">{summaryLabel}</span>}
+            {onTogglePin && (
+              <button
+                type="button"
+                className="cal-pop-expand"
+                aria-label={anchor.pinned ? 'Unpin day preview' : 'Pin day preview'}
+                aria-pressed={Boolean(anchor.pinned)}
+                title={anchor.pinned ? 'Unpin preview (Esc closes)' : 'Pin preview (Shift)'}
+                onClick={onTogglePin}
+              >
+                <svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.25" aria-hidden="true">
+                  <path d="m9 2 5 5m-6-4 5 5-3 1-2 3-4-4 3-2zM6 10l-4 4" />
+                </svg>
+              </button>
+            )}
             {onOpenCreations && (
               <button
                 type="button"
@@ -361,6 +389,14 @@ export function CalendarDayPopover({
           <p className="cal-pop-bulk-note" data-testid="calendar-popover-bulk-note">
             {summary.bulkImportedNotes} synced notes hidden
           </p>
+        )}
+
+        {onBrowseNotes && summary.notes > 0 && (
+          <button type="button" className="cal-pop-footer" data-testid="calendar-filter-day"
+            onClick={() => { onClose(); onBrowseNotes(hydrated.dateIso); }}>
+            Find notes created on {parsedDate ? formatDate(parsedDate, 'D MMM') : hydrated.dateIso}
+            <NoteIcon />
+          </button>
         )}
 
         {(summary.total > 0 || summary.bulkImportedNotes > 0) && onOpenCreations && (

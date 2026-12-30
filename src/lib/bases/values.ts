@@ -1,3 +1,5 @@
+import { MONTHS, WEEKDAYS } from '../dates';
+
 /** Values interpreted from Bases expressions. Tagged values never contain executable code. */
 export type Value = string | number | boolean | null | Value[] | { [key: string]: Value };
 export type Lookup = (property: string) => Value;
@@ -36,13 +38,16 @@ export function equalValues(a: Value, b: Value): boolean {
   if (kind(a, 'date') || kind(b, 'date')) return dateTime(a) !== undefined && dateTime(a) === dateTime(b);
   return typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b);
 }
+// Natural ordering is shared by table sorting, grouping and formulas.
+const naturalOrder = new Intl.Collator(undefined, { numeric: true });
+
 export function compareValues(a: Value, b: Value): number {
   if (equalValues(a, b)) return 0;
   if (a === null) return 1; if (b === null) return -1;
   const left = dateTime(a), right = dateTime(b);
   if (left !== undefined && right !== undefined) return left - right;
   if (typeof a === 'number' && typeof b === 'number') return a - b;
-  return textValue(a).localeCompare(textValue(b), undefined, { numeric: true });
+  return naturalOrder.compare(textValue(a), textValue(b));
 }
 export function containsValue(value: Value, part: Value): boolean {
   return Array.isArray(value) ? value.some((item) => equalValues(item, part)) : typeof value === 'string' && typeof part === 'string' && value.includes(part);
@@ -92,6 +97,15 @@ export function formatDateValue(value: Value, format: string): string | null {
   const utc = typeof raw === 'string' && raw.length === 10;
   const year = utc ? date.getUTCFullYear() : date.getFullYear(), month = (utc ? date.getUTCMonth() : date.getMonth()) + 1, day = utc ? date.getUTCDate() : date.getDate();
   const pad = (n: number) => String(n).padStart(2, '0');
-  const values: Record<string, string> = { YYYY: String(year), yyyy: String(year), YY: String(year).slice(-2), MM: pad(month), M: String(month), DD: pad(day), dd: pad(day), D: String(day), HH: pad(date.getHours()), mm: pad(date.getMinutes()), ss: pad(date.getSeconds()), MMMM: date.toLocaleDateString('en-US', { month: 'long', ...(utc ? { timeZone: 'UTC' } : {}) }), MMM: date.toLocaleDateString('en-US', { month: 'short', ...(utc ? { timeZone: 'UTC' } : {}) }), dddd: date.toLocaleDateString('en-US', { weekday: 'long', ...(utc ? { timeZone: 'UTC' } : {}) }), ddd: date.toLocaleDateString('en-US', { weekday: 'short', ...(utc ? { timeZone: 'UTC' } : {}) }) };
+  // English month and weekday names are the same as the calendar's.
+  // Avoid constructing four locale formatters per cell, even for YYYY-MM-DD.
+  const weekday = utc ? date.getUTCDay() : date.getDay();
+  const values: Record<string, string> = {
+    YYYY: String(year), yyyy: String(year), YY: String(year).slice(-2),
+    MM: pad(month), M: String(month), DD: pad(day), dd: pad(day), D: String(day),
+    HH: pad(date.getHours()), mm: pad(date.getMinutes()), ss: pad(date.getSeconds()),
+    MMMM: MONTHS[month - 1]!, MMM: MONTHS[month - 1]!.slice(0, 3),
+    dddd: WEEKDAYS[weekday]!, ddd: WEEKDAYS[weekday]!.slice(0, 3),
+  };
   return format.replace(/\[([^\]]*)\]|YYYY|yyyy|MMMM|dddd|MMM|ddd|YY|MM|DD|dd|HH|mm|ss|M|D/g, (token, literal: string | undefined) => literal ?? values[token] ?? token);
 }

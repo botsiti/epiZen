@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { NoteNavMeta, VaultFile } from '../api';
 import { extractNoteNavMeta } from './extractMeta';
 import {
+  createNavigatorProjection,
   filterNavigatorItems,
   parseNavigatorQuery,
   projectNavigatorItems,
@@ -10,6 +11,24 @@ import {
 } from './filter';
 
 describe('navigator inline filter grammar, creation provenance, and 10k scale performance', () => {
+  it('updates pins after folder preference saves and ignores pinned paths absent from the current view', () => {
+    const files: VaultFile[] = ['A.md', 'B.md', 'Other/C.md'].map((path) => ({ path, kind: 'note' }));
+    const meta = new Map<string, NoteNavMeta>();
+    const folders = ['Other'];
+    const options = { timeZone: 'UTC', hiddenRoots: new Set(['Other']) };
+    const read = createNavigatorProjection();
+    const withPins = (...paths: string[]) => read(files, meta, folders, { ...options, pinnedNotes: new Set(paths) });
+    const a = withPins('A.md');
+    expect(withPins('A.md', 'Gone.md', 'Other/C.md')).toBe(a);
+    const b = withPins('B.md');
+    expect(b.items.map(({ path, pinned }) => ({ path, pinned }))).toEqual([
+      { path: 'A.md', pinned: false },
+      { path: 'B.md', pinned: true },
+    ]);
+    expect(a.items[0]?.pinned).toBe(true);
+    expect(read(files, meta, folders, options).items.some((item) => item.pinned)).toBe(false);
+  });
+
   it('resolves canonical creation date provenance including older-mtime rescue', () => {
     // 1. Frontmatter ISO ms wins over file timestamps
     const fmIso = resolveNoteCreation(

@@ -28,6 +28,8 @@ mod appearance;
 mod wallpapers;
 mod rewards;
 mod settings;
+#[cfg(target_os = "macos")]
+mod projects;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod quick_entry;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1465,6 +1467,11 @@ pub fn run() {
             mobile::stubs::begin_hotkey_capture,
             mobile::stubs::end_hotkey_capture
             ];
+            #[cfg(target_os = "macos")]
+            let project_dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+                projects::project_catalog, projects::project_change, projects::project_inventory,
+                projects::project_document, projects::project_reveal, projects::project_context, projects::project_transfer,
+            ];
             #[cfg(feature = "e2e")]
             let test_dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![tray::tray_test_show];
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
@@ -1481,6 +1488,10 @@ pub fn run() {
                 #[cfg(feature = "e2e")]
                 if invoke.message.command() == "tray_test_show" {
                     return test_dispatch(invoke);
+                }
+                #[cfg(target_os = "macos")]
+                if invoke.message.command().starts_with("project_") {
+                    return project_dispatch(invoke);
                 }
                 if matches!(
                     invoke.message.command(),

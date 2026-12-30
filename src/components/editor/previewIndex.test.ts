@@ -41,6 +41,31 @@ describe('previewIndexField ownership, YAML/Thoughts guards, and safe LinkMark h
     host = undefined;
   });
 
+  it('keeps callout markers, table content and offsets equivalent to fresh parsing after a mid-note insertion', () => {
+    const doc = '# Notes\n\n' + Array.from({ length: 18 }, (_, i) => [
+      'Observation ' + i,
+      '',
+      '> [!example]+ Trial ' + i,
+      '> Recheck **details**',
+      '',
+      '| Sample | Score |',
+      '| :--- | ---: |',
+      '| x | ' + i + ' |',
+      '',
+    ].join('\n')).join('\n');
+    const v = mount(doc);
+    const pos = doc.indexOf('Observation 8') + 'Observation 8'.length;
+    const insert = '\nOne more line.';
+    v.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length } });
+    const updated = v.state.field(previewIndexField);
+    expect(updated.incrementalUpdates).toBe(1);
+    const freshState = EditorState.create({ doc: v.state.doc, extensions: [noteMarkdown, createLivePreview()] });
+    const fresh = freshState.field(previewIndexField);
+    expect(updated.tables).toHaveLength(18);
+    expect(updated.tables).toEqual(fresh.tables);
+    expect(updated.blocks).toEqual(fresh.blocks);
+  });
+
   it('maintains strictly disjoint owned block ranges across YAML, callouts, Mermaid, code, tables, and rules', () => {
     const doc = [
       '---',

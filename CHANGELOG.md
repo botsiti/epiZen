@@ -3,6 +3,22 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.40.0
+
+Life and Business share one workspace switch. Link local projects and files, organize work
+by business and status, review agent instructions and transfer skills or plugin bundles
+without overwriting existing files. The connector can read shared briefs and individually
+approved documents. Navigator creation-date filters now follow Mac time zone changes.
+The main screens and daily dashboards open as soon as their local code loads.
+
+## 0.39.0
+
+Control-3 collapses folders in all three sidebar layouts. Life spheres adds a Progress view
+beside Balance on Home and Quests. The desktop refresh also improves keyboard navigation,
+date selection, Calendar controls, Library scrolling, English practice and large-vault indexing.
+New categories survive an earlier XP save and pinned daily notes keep their calendar links
+when moved. The Markdown format is unchanged.
+
 ## 0.38.0 — 2026-12-26
 
 Introduces the `⌘ + Hover` interactive floating Note Editor popover (and `⌥⌘P` keyboard peek)

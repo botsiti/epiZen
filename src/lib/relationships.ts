@@ -222,10 +222,12 @@ export function createRelationshipIndex() {
   // targetPath -> (sourcePath -> edges from sourcePath targeting targetPath)
   const incomingBySource = new Map<string, Map<string, RelationshipEdge[]>>();
   const incoming = new Map<string, readonly RelationshipEdge[]>();
-  let current: RelationshipIndex = { outgoing, incoming };
+  let current: RelationshipIndex = { outgoing: new Map(), incoming: new Map() };
+  const noBasenames: ReadonlySet<string> = new Set();
+  const dirtyTargets = new Set<string>();
 
   const basenamesFor = (edges: readonly RelationshipEdge[]): ReadonlySet<string> => {
-    if (!edges.length) return new Set();
+    if (!edges.length) return noBasenames;
     const set = new Set<string>();
     for (const edge of edges) {
       const rawName = normalizedBasename(edge.rawTarget);
@@ -261,7 +263,7 @@ export function createRelationshipIndex() {
       const bySource = incomingBySource.get(targetPath);
       if (bySource) {
         bySource.delete(sourcePath);
-        rebuildIncomingForTarget(targetPath);
+        dirtyTargets.add(targetPath);
       }
     }
   };
@@ -287,7 +289,7 @@ export function createRelationshipIndex() {
         incomingBySource.set(targetPath, bySource);
       }
       bySource.set(sourcePath, list);
-      rebuildIncomingForTarget(targetPath);
+      dirtyTargets.add(targetPath);
     }
   };
 
@@ -377,6 +379,10 @@ export function createRelationshipIndex() {
     }
 
     if (dirty) {
+      // Many notes can reference one project. Flatten each affected incoming
+      // list once after the batch, rather than copying all prior links per note.
+      for (const target of dirtyTargets) rebuildIncomingForTarget(target);
+      dirtyTargets.clear();
       current = {
         outgoing: new Map(outgoing),
         incoming: new Map(incoming),

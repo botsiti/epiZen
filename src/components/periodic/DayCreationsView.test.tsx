@@ -363,3 +363,21 @@ describe('DayCreationsView editorial showcase', () => {
     expect(onNavigateDate).not.toHaveBeenCalled();
   });
 });
+
+it('keeps a large sync collapsed, pages the list and opens the exact file in a new tab', () => {
+  const base = Date.UTC(2026, 11, 31, 12);
+  const files = Array.from({ length: 103 }, (_, i) => note('Batch/Item ' + String(i).padStart(3, '0') + '.md', base + i));
+  const texts = new Map(files.map(({ path }) => [path, 'Sample note']));
+  const dayCreations = createDayCreationsIndex()({ files, texts, timeZone: 'UTC' });
+  const open = vi.fn();
+  render(<DayCreationsView dateIso="2026-12-31" todayIso="2026-12-31" dayCreations={dayCreations}
+    onNavigateDate={vi.fn()} onOpenNote={open} onOpenDay={vi.fn()} />);
+  expect(screen.getByTestId('dc-bulk-toggle')).toHaveTextContent('103 notes');
+  expect(screen.queryByTestId('dc-bulk-list')).toBeNull();
+  fireEvent.click(screen.getByTestId('dc-bulk-toggle'));
+  expect(within(screen.getByTestId('dc-bulk-list')).getAllByRole('button')).toHaveLength(100);
+  fireEvent.click(screen.getByRole('button', { name: 'Show 3 more synced notes' }));
+  fireEvent.click(screen.getByText('Item 102'), { metaKey: true });
+  expect(open).toHaveBeenCalledWith('Batch/Item 102.md', true);
+  expect(screen.queryByText('Show 3 more synced notes')).toBeNull();
+});

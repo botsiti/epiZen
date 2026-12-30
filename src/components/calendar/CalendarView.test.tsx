@@ -7,6 +7,7 @@ import type { CalendarAccess, CalendarEvent, CalendarInfo, NewCalendarEvent, Occ
 import { addDays, sameDay, startOfWeek, today } from '../../lib/dates';
 import { calendarDay, calendarInstant } from '../../lib/calendarZone';
 import { parseDay } from '../../lib/day';
+import { createDayCreationsIndex } from '../../lib/dayCreations';
 import { at, taskUrl } from '../../lib/plans';
 import type { DayEntry } from '../../lib/rollup';
 import { DEFAULT_HOURS, type Hours } from '../../lib/schedule';
@@ -23,6 +24,7 @@ const disconnected = new Set<string>();
 const calendar = vi.hoisted(() => {
   const state: {
     offline: boolean;
+    reads: number;
     access: CalendarAccess;
     calendars: CalendarInfo[];
     events: CalendarEvent[];
@@ -32,6 +34,7 @@ const calendar = vi.hoisted(() => {
     crossSourceNewId?: boolean;
   } = {
     offline: false,
+    reads: 0,
     access: 'allowed',
     calendars: [
       { id: 'home', title: 'Home', color: '#5b8def', writable: true, default: true },
@@ -62,9 +65,12 @@ vi.mock(import('../../lib/api'), async (original) => ({
   openCalendarSettings: (accounts?: boolean) => calendar.openSettings(accounts),
   listCalendars: (localOnly = false) => Promise.resolve(localOnly ? [{ id: 'epizen:personal', title: 'Personal', source: 'Epizen', color: '#8fbcaa', writable: true, default: false }] : calendar.calendars.filter((c) => !disconnected.has(c.id))),
   calendarCatalog: () => Promise.resolve(calendar.calendars),
-  calendarEvents: (from: number, to: number, localOnly = false) => calendar.offline && !localOnly
-    ? Promise.reject(new Error('Account unavailable'))
-    : Promise.resolve(calendar.events.filter((event) => event.start < to && event.end > from && !disconnected.has(event.calendar) && (!localOnly || event.calendar === 'epizen:personal'))),
+  calendarEvents: (from: number, to: number, localOnly = false) => {
+    calendar.reads += 1;
+    return calendar.offline && !localOnly
+      ? Promise.reject(new Error('Account unavailable'))
+      : Promise.resolve(calendar.events.filter((event) => event.start < to && event.end > from && !disconnected.has(event.calendar) && (!localOnly || event.calendar === 'epizen:personal')));
+  },
   createEvent: (event: NewCalendarEvent) => {
     const made = { ...event, id: `e${calendar.events.length + 1}`, allDay: false, writable: true };
     calendar.events.push(made);
@@ -95,6 +101,7 @@ beforeEach(() => {
   disconnected.clear();
   calendar.access = 'allowed';
   calendar.offline = false;
+  calendar.reads = 0;
   calendar.failUpdate = undefined;
   calendar.crossSourceNewId = false;
   calendar.events = [];
@@ -137,7 +144,7 @@ const timer = (): TimerApi => ({
 });
 
 // jsdom lays nothing out: the grid's top is at 0, so a time's place is its minutes past 07:00.
-const HOUR = 44;
+const HOUR = 64;
 const y = (h: number, m = 0) => ((h * 60 + m - 7 * 60) / 60) * HOUR;
 /** The day column's header button, found by its date rather than its text, which other buttons can share. */
 const dayHead = (date: Date) => {
@@ -244,6 +251,110 @@ describe('the calendar', () => {
     expect(review?.style.getPropertyValue('--lane')).not.toBe(call?.style.getPropertyValue('--lane'));
     await userEvent.dblClick(within(column).getByRole('button', { name: 'Call' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('21:55');
+  });
+
+  it('switches scale without losing a draft, changing the date or saving anything', async () => {
+    calendar.events = [{ id: 'check', calendar: 'home', title: 'Review', start: at(DAY, 600), end: at(DAY, 660), allDay: false, writable: true }];
+    const { column, onWrite } = setup();
+    const block = await within(column).findByTestId('cal-plan');
+    const largeHeight = Number.parseFloat(block.style.height);
+    expect(largeHeight).toBeGreaterThanOrEqual(60);
+    draw(column, 12 * 60, 13 * 60);
+    const draft = screen.getByTestId('block-popover');
+    fireEvent.change(within(draft).getByRole('textbox'), { target: { value: 'Meet the team' } });
+    const zoom = screen.getByRole('button', { name: 'Fit week' });
+    fireEvent.click(zoom);
+    expect(zoom).toHaveAttribute('aria-pressed', 'true');
+    expect(Number.parseFloat(block.style.height)).toBeLessThan(largeHeight);
+    expect(screen.getByTestId('block-popover')).toBe(draft);
+    expect(draft).toHaveTextContent('12:00–13:00');
+    expect(within(draft).getByRole('textbox')).toHaveValue('Meet the team');
+    fireEvent.click(zoom);
+    expect(Number.parseFloat(block.style.height)).toBe(largeHeight);
+    expect(onWrite).not.toHaveBeenCalled();
+    expect(calendar.events).toHaveLength(1);
+  });
+
+  it('switches between a week and its days immediately, with one native read and normal sync refresh', async () => {
+    const eventOn = (date: Date, title: string) => ({
+      id: title, calendar: 'home', title, start: at(date, 600), end: at(date, 660), allDay: false, writable: true,
+    });
+    calendar.events = [eventOn(DAY, 'Review'), eventOn(addDays(DAY, 1), 'Workshop'), eventOn(addDays(DAY, 7), 'Next review')];
+    const { column } = setup();
+    await within(column).findByText('Review');
+    const initialReads = calendar.reads;
+    const week = screen.getByTestId('cal-mode-week');
+    const day = screen.getByTestId('cal-mode-day');
+    fireEvent.click(dayHead(DAY));
+    expect(screen.getByTestId('cal-plan')).toHaveTextContent('Review');
+    fireEvent.keyDown(day, { key: 'ArrowLeft' });
+    expect(week).toHaveFocus();
+    expect(screen.getAllByTestId('cal-plan')).toHaveLength(2);
+    fireEvent.keyDown(week, { key: 'ArrowRight' });
+    expect(day).toHaveFocus();
+    expect(screen.getByTestId('cal-view')).toHaveAttribute('data-start', dayKey(DAY));
+    fireEvent.keyDown(screen.getByTestId('cal-next'), { key: 'ArrowRight' });
+    expect(screen.getByTestId('cal-plan')).toHaveTextContent('Workshop');
+    expect(calendar.reads).toBe(initialReads);
+
+    calendar.events[1] = eventOn(addDays(DAY, 1), 'Moved workshop');
+    fireEvent(window, new Event('test:calendar-sync'));
+    await screen.findByText('Moved workshop');
+    expect(calendar.reads).toBe(initialReads + 1);
+    fireEvent.click(screen.getByTestId('cal-prev'));
+    fireEvent.click(week);
+    fireEvent.click(screen.getByTestId('cal-next'));
+    expect(screen.queryByText('Moved workshop')).not.toBeInTheDocument();
+    await screen.findByText('Next review');
+    expect(calendar.reads).toBe(initialReads + 2);
+    fireEvent.click(day);
+    expect(screen.getByTestId('cal-view')).toHaveAttribute('data-start', dayKey(addDays(DAY, 7)));
+    fireEvent.click(week);
+    fireEvent.keyDown(screen.getByTestId('cal-prev'), { key: 'Home' });
+    expect(screen.getByTestId('cal-today')).toHaveAttribute('aria-current', 'date');
+  });
+
+  it('pins a preview from a day heading with Shift-click or Space without navigating', async () => {
+    const files = [{ path: 'Notes/Field notes.md', kind: 'note' as const, created: at(DAY, 720) }];
+    const creations = createDayCreationsIndex()({ files, texts: new Map([[files[0]!.path, 'Field notes']]) });
+    const open = vi.fn();
+    const browse = vi.fn();
+    render(<CalendarView dayCreations={creations} onOpenLinkedNote={open} onBrowseNotes={browse} dayOf={dayOf} textOf={textOf}
+      categories={['code']} timer={timer()} onStartTimer={vi.fn()} onOpenDay={vi.fn()} onWrite={vi.fn()}
+      onWriteTask={vi.fn()} onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} vault="demo-vault"
+      planCalendars={{}} onChooseCalendar={vi.fn()} />);
+    fireEvent.click(screen.getByTestId('cal-mode-week'));
+    fireEvent.click(screen.getByTestId('cal-today'));
+    fireEvent.click(screen.getByTestId('cal-prev'));
+    const heading = dayHead(DAY);
+    fireEvent.click(heading, { shiftKey: true });
+    expect(screen.getByTestId('calendar-day-popover')).toHaveAttribute('data-pinned', 'true');
+    expect(screen.getByTestId('cal-view')).toHaveAttribute('data-mode', 'week');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('calendar-day-popover')).toBeNull();
+    fireEvent.keyDown(heading, { key: ' ' });
+    expect(screen.getByTestId('calendar-day-popover')).toHaveAttribute('data-pinned', 'true');
+    fireEvent.click(screen.getByTestId('calendar-popover-row'));
+    expect(open).toHaveBeenCalledWith(files[0]!.path, false);
+    fireEvent.click(heading, { shiftKey: true });
+    fireEvent.click(screen.getByTestId('calendar-filter-day'));
+    expect(browse).toHaveBeenCalledWith(dayKey(DAY));
+    expect(screen.queryByTestId('calendar-day-popover')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('cal-grid')).toHaveAttribute('aria-busy', 'false'));
+  });
+
+  it('cancels a drag on window blur and never moves the event on a later release', async () => {
+    const event = { id: 'review', calendar: 'home', title: 'Review', start: at(DAY, 600), end: at(DAY, 660), allDay: false, writable: true };
+    calendar.events = [{ ...event }];
+    const { column } = setup();
+    const plan = await within(column).findByTestId('cal-plan');
+    fireEvent.pointerDown(plan, { button: 0, clientY: y(10, 15) });
+    fireEvent.pointerMove(window, { clientY: y(11, 15) });
+    expect(plan).toHaveAttribute('data-start', '660');
+    fireEvent.blur(window);
+    fireEvent.pointerUp(window, { clientY: y(11, 15) });
+    expect(plan).toHaveAttribute('data-start', '600');
+    expect(calendar.events).toEqual([event]);
   });
 
   it('plans a task of the day in Calendar: its line gets a focus-id and no minutes, Calendar gets the event', async () => {
@@ -871,7 +982,7 @@ it('changes the calendar zone, places an event in its new day, and saves a newly
   expect(screen.queryByTestId('cal-plan')).toBeNull();
   await user.click(screen.getByTestId('cal-next'));
   expect(await screen.findByTestId('cal-plan')).toHaveTextContent('11:00–12:00');
-  draw(screen.getByTestId('cal-col'), 13 * 60, 14 * 60, 52);
+  draw(screen.getByTestId('cal-col'), 13 * 60, 14 * 60);
   await user.type(screen.getByTestId('pick-new'), 'Schedule in Tokyo');
   await user.click(screen.getByTestId('block-save'));
   await waitFor(() => expect(calendar.events).toHaveLength(2));
@@ -923,8 +1034,8 @@ it('rejects a plan in a skipped hour before creating its task or event', async (
   expect(await screen.findByTestId('cal-planned')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Close daily activity' }));
   fireEvent.click(screen.getByTestId('cal-fold-early'));
-  fireEvent.pointerDown(screen.getByTestId('cal-col'), { button: 0, clientY: 2.5 * 52 });
-  fireEvent.pointerUp(window, { clientY: 2.5 * 52 });
+  fireEvent.pointerDown(screen.getByTestId('cal-col'), { button: 0, clientY: 2.5 * HOUR });
+  fireEvent.pointerUp(window, { clientY: 2.5 * HOUR });
   const user = userEvent.setup();
   await user.type(screen.getByTestId('pick-new'), 'Skipped time');
   await user.click(screen.getByTestId('block-save'));
@@ -1041,7 +1152,7 @@ it('creates and edits calendar events with Periodic notes off, leaving even exis
   const editor = screen.getByRole('dialog', { name: 'Edit event' });
   expect(editor).toBeVisible();
   await user.keyboard('{Escape}');
-  draw(screen.getByTestId('cal-col'), 13 * 60, 14 * 60, 52);
+  draw(screen.getByTestId('cal-col'), 13 * 60, 14 * 60);
   await user.type(screen.getByRole('textbox', { name: 'Event name' }), 'Library visit');
   await user.click(screen.getByTestId('block-save'));
   await waitFor(() => expect(calendar.events).toHaveLength(2));

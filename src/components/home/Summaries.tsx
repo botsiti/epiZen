@@ -6,6 +6,7 @@ import { readMonthlySection, spendingLabel } from '../../lib/monthlyReview';
 import { DEFAULT_LIFETIME_YEARS, memento } from '../../lib/home';
 import { rollup, type DayEntry } from '../../lib/rollup';
 import type { Period } from '../../lib/periodic';
+import '../periodic/periodic.css';
 import './summaries.css';
 
 export interface SummariesProps {

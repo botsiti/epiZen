@@ -14,6 +14,7 @@ import {
   openTool,
   prepareWindow,
   pressCommand,
+  replaceEditorText,
   screenshot,
   scrollIntoView,
   selectOption,
@@ -332,11 +333,7 @@ describe('the demo vault (library, calendar and tray)', () => {
     const typed = 'Better on headphones. The second side is the one, see [[Quiet Machinery]].';
     await $('[data-testid="thoughts-write"]').click();
     await $('[data-testid="media-text"] [data-testid="editor"] .cm-content').waitForDisplayed();
-    await browser.execute((value) => {
-      document.querySelector<HTMLElement>('[data-testid="media-text"] .cm-content')?.focus();
-      document.execCommand('selectAll');
-      document.execCommand('insertText', false, value);
-    }, typed);
+    await replaceEditorText(typed, '[data-testid="media-text"] .cm-content');
     await browser.waitUntil(() => readFileSync(file, 'utf8') === head + typed, { timeout: 5000, timeoutMsg: 'what was written never reached the note' });
     await expect($('[data-testid="thoughts-state"]')).toHaveText('Saved');
     await screenshot('95-media-thoughts-writing');
@@ -463,7 +460,13 @@ describe('the demo vault (library, calendar and tray)', () => {
     await expect($('[data-testid="media-date-summary"]')).toHaveText('2026-09-21');
     await $('[data-testid="media-relog-trigger"]').click();
     await $('[data-testid="media-relog-popover"]').waitForDisplayed();
-    await $('[data-testid="media-log-past-date"]').setValue('2026-09-22');
+    await $('[data-testid="media-log-past-date"]').click();
+    await $('[data-testid="media-log-past-date"]').setValue('2026-09-21');
+    await $('[data-testid="date-picker-day"][data-date="2026-09-22"]').click();
+    await expect(picker()).not.toBeExisting();
+    await expect($('[data-testid="media-relog-popover"]')).toBeDisplayed();
+    await expect($('[data-testid="media-log-past-date"]')).toHaveValue('2026-09-22');
+    expect(readFileSync(file, 'utf8')).toBe(expectedLibraryNote(EPISODE, EPISODE_NOTE));
     await screenshot('84-podcast-episode');
     await $('[data-testid="media-log-past-submit"]').click();
     await browser.waitUntil(() => readFileSync(file, 'utf8').includes('Listened: 2026-09-22'), { timeout: 5000, timeoutMsg: 'the logged day never reached the note' });
@@ -663,20 +666,40 @@ describe('the demo vault (library, calendar and tray)', () => {
     await expectCalendarEventCount(2);
     await browser.waitUntil(() => browser.execute(() => {
       const pane = document.querySelector('.main');
+      const frame = document.querySelector('[data-testid="cal-view"]');
+      const title = document.querySelector('[data-testid="cal-title"]');
+      const timer = document.querySelector('[data-testid="timer"]');
+      const today = document.querySelector('[data-testid="cal-today"]');
       const late = document.querySelector('[data-testid="cal-fold-late"]');
-      if (!pane || !late) return false;
-      const gap = pane.getBoundingClientRect().bottom - late.getBoundingClientRect().bottom;
-      return Math.abs(gap) <= 2 && pane.scrollHeight <= pane.clientHeight + 1;
-    }), { timeoutMsg: 'the time grid must fill the calendar pane through the late-hours control' });
+      if (!pane || !frame || !late || !timer || !today || !title) return false;
+      const bounds = pane.getBoundingClientRect();
+      const gap = bounds.bottom - late.getBoundingClientRect().bottom;
+      return Math.abs(frame.getBoundingClientRect().width - bounds.width) <= 2
+        && [title, timer, today].every((control) => control.getBoundingClientRect().top >= bounds.top)
+        && Math.abs(gap) <= 2 && pane.scrollHeight <= pane.clientHeight + 1;
+    }), { timeoutMsg: 'Calendar must fill its pane with the title, navigation, timer and late-hours control visible' });
     await screenshot('44-calendar-week');
+    const fit = $('[data-testid="cal-zoom"]');
+    await fit.click();
+    await expect(fit).toHaveAttribute('aria-pressed', 'true');
+    await browser.waitUntil(() => browser.execute(() => {
+      const grid = document.querySelector('[data-testid="cal-grid"]');
+      const columns = [...document.querySelectorAll('[data-testid="cal-col"]')];
+      return grid && columns.length === 7 && grid.scrollWidth <= grid.clientWidth + 1
+        && grid.scrollHeight <= grid.clientHeight + 1;
+    }), { timeoutMsg: 'Fit week should show all seven days and the configured hours together' });
+    await screenshot('44-calendar-fit-week');
+    await fit.click();
+    await expect(fit).toHaveAttribute('aria-pressed', 'false');
+    await expect(calendar).toHaveAttribute('data-start', '2026-08-10');
     await $('[data-testid="cal-activity"]').click();
     await expect($('dialog[aria-modal="true"]')).toHaveText(expect.stringContaining('Weekly activity'));
     await screenshot('44-calendar-weekly-activity');
     await $('button[aria-label="Close weekly activity"]').click();
     const clock = $('[data-testid="cal-day-hours"]');
     await clock.click();
-    await selectOption('.cal-hours-form label:first-child select', String(8 * 60));
-    await selectOption('.cal-hours-form label:last-child select', String(23 * 60));
+    await selectOption('.cal-hours-form [role="combobox"][aria-label="Day starts"]', String(8 * 60));
+    await selectOption('.cal-hours-form [role="combobox"][aria-label="Day ends"]', String(23 * 60));
     await screenshot('44-calendar-day-hours');
     await $('[aria-label="Close day hours"]').click();
     await expect(clock).toHaveAttribute('aria-label', 'Day hours, 08:00 to 23:00');
@@ -684,8 +707,8 @@ describe('the demo vault (library, calendar and tray)', () => {
     await $('[data-testid="open-calendar"]').click();
     await expect(clock).toHaveAttribute('aria-label', 'Day hours, 08:00 to 23:00');
     await clock.click();
-    await selectOption('.cal-hours-form label:first-child select', String(7 * 60));
-    await selectOption('.cal-hours-form label:last-child select', String(22 * 60));
+    await selectOption('.cal-hours-form [role="combobox"][aria-label="Day starts"]', String(7 * 60));
+    await selectOption('.cal-hours-form [role="combobox"][aria-label="Day ends"]', String(22 * 60));
     await $('[aria-label="Close day hours"]').click();
     await expect(clock).toHaveAttribute('aria-label', 'Day hours, 07:00 to 22:00');
     // Noon UTC on Friday becomes 02:00 Saturday across the date line.
@@ -726,6 +749,10 @@ describe('the demo vault (library, calendar and tray)', () => {
     await screenshot('45-calendar-day');
     await $('[data-testid="cal-mode-week"]').click();
     await expect(calendar).toHaveAttribute('data-mode', 'week');
+    await $('[data-testid="cal-mode-day"]').click();
+    await expect(calendar).toHaveAttribute('data-start', '2026-08-14');
+    await $('[data-testid="cal-mode-week"]').click();
+    await expect(calendar).toHaveAttribute('data-start', '2026-08-10');
   });
 
   it('plans and edits a daily task, and deletes it from both places using either view', async () => {
@@ -734,6 +761,23 @@ describe('the demo vault (library, calendar and tray)', () => {
     const before = readFileSync(file, 'utf8');
     const beforePlanning = snapshotVault(root);
     const planSelector = '[data-testid="cal-col"][data-date="2026-08-12"] [data-testid="cal-plan"]';
+    const editPlan = async () => {
+      // The embedded Actions driver emits two independent clicks with detail 0,
+      // each hit-tested again. The first is a keyboard activation and the second
+      // can hit a category in the newly opened editor. Send the browser sequence
+      // to the original title and exercise the real double-click handler.
+      await browser.execute((selector) => {
+        const title = document.querySelector<HTMLElement>(selector + ' .cal-block-title');
+        if (!title) throw new Error('Missing calendar block title');
+        title.focus({ preventScroll: true });
+        for (const detail of [1, 2]) {
+          title.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+          if (document.querySelector('[data-testid="edit-task"]')) throw new Error('A single mouse click opened the editor');
+        }
+        title.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, detail: 2 }));
+      }, planSelector);
+      await expect($('[data-testid="edit-task-close"]')).toBeDisplayedInViewport();
+    };
     // Press at 19:02 and drag to 20:00 on Wednesday, as a person would with the mouse.
     const draw = () => browser.execute((date) => {
       const column = document.querySelector(`[data-testid="cal-col"][data-date="${date}"]`);
@@ -772,7 +816,8 @@ describe('the demo vault (library, calendar and tray)', () => {
     await browser.execute(() => document.querySelector('[data-testid="cal-col"][data-date="2026-08-12"] [data-testid="cal-plan"]')?.scrollIntoView({ block: 'center' }));
     await screenshot('56-calendar-plans');
     const beforeEdit = snapshotVault(root);
-    await plan.$('.cal-block-title').doubleClick();
+    await editPlan();
+    await expect($('[data-testid="edit-task-category"][data-category="sport"]')).toHaveAttribute('aria-checked', 'true');
     await expect($('[data-testid="edit-task-text"]')).toHaveValue('evening run');
     await expect($('[data-testid="edit-task"]')).toHaveText(expect.stringContaining('12 Aug'));
     await screenshot('56-calendar-edit-task');
@@ -781,7 +826,7 @@ describe('the demo vault (library, calendar and tray)', () => {
     await expect($('[data-testid="edit-task"]')).not.toBeExisting();
     await expect(plan).toHaveText(expect.stringContaining('routine'));
     expect(readFileSync(file, 'utf8')).toBe(added.replace('#daily/sport — evening run', '#daily/routine — evening run'));
-    await plan.$('.cal-block-title').doubleClick();
+    await editPlan();
     await expect($('[data-testid="edit-task-category"][data-category="routine"]')).toHaveAttribute('aria-checked', 'true');
     await $('[data-testid="edit-task-category"][data-category="sport"]').click();
     await $('[data-testid="edit-task-text"]').setValue('evening intervals');
@@ -792,7 +837,7 @@ describe('the demo vault (library, calendar and tray)', () => {
     expect(readFileSync(file, 'utf8')).toBe(added.replace('evening run', 'evening intervals'));
     expect(diffSnapshots(beforeEdit, snapshotVault(root))).toEqual([`changed: ${DAYS}/12.08.2026.md`]);
     const renamed = readFileSync(file, 'utf8');
-    await plan.$('.cal-block-title').doubleClick();
+    await editPlan();
     const completed = $('[data-testid="edit-task"] input[type="checkbox"]');
     await expect(completed).not.toBeSelected();
     await completed.click();
@@ -800,7 +845,7 @@ describe('the demo vault (library, calendar and tray)', () => {
     await expect($('[data-testid="edit-task"]')).not.toBeExisting();
     await expect(plan.$('[aria-label="Completed"]')).toExist();
     expect(readFileSync(file, 'utf8')).toContain('- [x] #daily/sport — evening intervals');
-    await plan.$('.cal-block-title').doubleClick();
+    await editPlan();
     await expect(completed).toBeSelected();
     await screenshot('56-calendar-completed-task');
     await completed.click();
@@ -857,29 +902,17 @@ describe('the demo vault (library, calendar and tray)', () => {
     const kept = () => (JSON.parse(readFileSync(settings, 'utf8')) as { podcasts?: { artwork?: string } }).podcasts?.artwork;
     await $('[data-testid="open-settings"]').click();
     await $('[data-testid="settings-nav-library"]').click();
-    const artwork = () => $('[data-testid="settings-podcast-artwork"]');
-    // The WebDriver's native option click does nothing in a non-focused macOS window.
-    // Dispatch the select's normal events; the assertions below still verify the UI and persisted setting.
-    const selectArtwork = async (value: 'show' | 'episode') => {
-      await browser.execute((next) => {
-        const select = document.querySelector<HTMLSelectElement>('[data-testid="settings-podcast-artwork"]');
-        if (!select) throw new Error('The podcast artwork control is missing');
-        select.value = next;
-        select.dispatchEvent(new Event('input', { bubbles: true }));
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-      }, value);
-      await expect(artwork()).toHaveValue(value);
-    };
+    const artwork = '[data-testid="settings-podcast-artwork"]';
     await scrollIntoView('[data-testid="settings-podcasts"]');
-    await expect(artwork()).toHaveValue('show');
-    await selectArtwork('episode');
+    await expect($(artwork)).toHaveAttribute('data-value', 'show');
+    await selectOption(artwork, 'episode');
     await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved');
     await browser.waitUntil(() => kept() === 'episode', { timeoutMsg: 'the podcast preference was not saved' });
     await $('[data-testid="sidebar-vault"]').click();
     await $('[data-testid="open-settings"]').click();
     await $('[data-testid="settings-nav-library"]').click();
-    await expect(artwork()).toHaveValue('episode');
-    await selectArtwork('show');
+    await expect($(artwork)).toHaveAttribute('data-value', 'episode');
+    await selectOption(artwork, 'show');
     await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved');
     await browser.waitUntil(() => kept() === 'show', { timeoutMsg: 'show thumbnails were not saved as the preference' });
     await scrollIntoView('[data-testid="settings-podcasts"]');
@@ -914,7 +947,10 @@ describe('the demo vault (library, calendar and tray)', () => {
   it('opens Calendar and today’s daily note from the menu bar without changing the vault', async () => {
     const before = snapshotVault(root);
     await openTray();
-    await $('button=Sound').click();
+    const toggle = $('[data-testid="tray-sound-toggle"]');
+    await expect(toggle).toHaveAttribute('aria-label', 'Focus sound');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     const volume = $('[aria-label="Sound volume"]');
     // The embedded driver synthesizes key events and cannot apply a range input's Home key.
     await browser.execute(() => {

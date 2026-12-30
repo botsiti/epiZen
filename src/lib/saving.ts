@@ -9,7 +9,10 @@ const flushes = new Map<() => Promise<string | undefined>, SaveKind>();
 const inflight = new Map<Promise<string | undefined>, SaveKind>();
 const pathQueues = new Map<string, Promise<unknown>>();
 const inflightPaths = new Map<Promise<string | undefined>, string>();
-const activeDrafts = new Map<symbol, { path: string; state: DraftState }>();
+// The file API and the live editor registry treat case and canonical
+// Unicode variants as the same note. Only normalize keys, never disk paths.
+const pathIdentity = (path: string) => path.normalize('NFC').toLowerCase();
+const activeDrafts = new Map<symbol, { path: string; key: string; state: DraftState }>();
 
 /** Registers a flush; returns a function that removes it. */
 export function flushBeforeClose(flush: () => Promise<string | undefined>, kind: SaveKind = 'note'): () => void {
@@ -21,20 +24,23 @@ export function flushBeforeClose(flush: () => Promise<string | undefined>, kind:
 export function trackSave(save: Promise<string | undefined>, kind: SaveKind = 'note', path?: string): Promise<string | undefined> {
   inflight.set(save, kind);
   if (path) inflightPaths.set(save, path);
-  void save.finally(() => {
+  const settle = () => {
     inflight.delete(save);
     inflightPaths.delete(save);
-  });
+  };
+  // Do not create a second, unobserved rejection from finally().
+  void save.then(settle, settle);
   return save;
 }
 
 /** Registers an open note editor or inline draft for a vault-relative path. */
 export function registerNoteDraft(path: string, initial: DraftState = 'editing') {
   const token = Symbol(path);
-  activeDrafts.set(token, { path, state: initial });
+  const key = pathIdentity(path);
+  activeDrafts.set(token, { path, key, state: initial });
   return {
     update(state: DraftState) {
-      if (activeDrafts.has(token)) activeDrafts.set(token, { path, state });
+      if (activeDrafts.has(token)) activeDrafts.set(token, { path, key, state });
     },
     release() {
       activeDrafts.delete(token);
@@ -52,15 +58,17 @@ export function busyNotePaths(): Set<string> {
 
 /** Whether any open editor or inline draft (excluding serialized path queues) currently owns `path`. */
 export function hasActiveNoteDraft(path: string): boolean {
-  for (const entry of activeDrafts.values()) if (entry.path === path) return true;
+  const identity = pathIdentity(path);
+  for (const entry of activeDrafts.values()) if (entry.key === identity) return true;
   return false;
 }
 
 /** Whether any editor, inline control, or in-flight save currently owns `path`. */
 export function isNotePathBusy(path: string): boolean {
-  for (const entry of activeDrafts.values()) if (entry.path === path) return true;
-  for (const busy of inflightPaths.values()) if (busy === path) return true;
-  for (const key of pathQueues.keys()) if (key.endsWith(`\0${path}`)) return true;
+  const identity = pathIdentity(path);
+  for (const entry of activeDrafts.values()) if (entry.key === identity) return true;
+  for (const busy of inflightPaths.values()) if (pathIdentity(busy) === identity) return true;
+  for (const key of pathQueues.keys()) if (key.endsWith(`\0${identity}`)) return true;
   return false;
 }
 
@@ -68,12 +76,13 @@ const PRIORITY: Record<DraftState, number> = { editing: 1, saving: 2, dirty: 3, 
 
 /** Highest-priority active draft state for `path`, if any. */
 export function noteDraftState(path: string): DraftState | undefined {
+  const identity = pathIdentity(path);
   let state: DraftState | undefined;
   for (const entry of activeDrafts.values()) {
-    if (entry.path === path && (!state || PRIORITY[entry.state] > PRIORITY[state])) state = entry.state;
+    if (entry.key === identity && (!state || PRIORITY[entry.state] > PRIORITY[state])) state = entry.state;
   }
   if (!state) {
-    for (const busy of inflightPaths.values()) if (busy === path) return 'saving';
+    for (const busy of inflightPaths.values()) if (pathIdentity(busy) === identity) return 'saving';
   }
   return state;
 }
@@ -81,10 +90,21 @@ export function noteDraftState(path: string): DraftState | undefined {
 /** Runs every registered save and waits for those under way. Resolves to the notes that couldn't be saved, sorted. */
 export async function flushAll(kind?: SaveKind): Promise<string[]> {
   const work: Promise<string | undefined>[] = [];
-  for (const [flush, owner] of flushes) if (!kind || owner === kind) work.push(flush());
+  // A faulty handler must not prevent other drafts from flushing. A writer
+  // that throws instead of returning its path still blocks the operation.
+  for (const [flush, owner] of flushes) {
+    if (kind && owner !== kind) continue;
+    try { work.push(flush()); }
+    catch (error) { work.push(Promise.reject(error instanceof Error ? error : new Error(String(error)))); }
+  }
   for (const [save, owner] of inflight) if (!kind || owner === kind) work.push(save);
-  const results = await Promise.all(work);
-  return [...new Set(results.filter((path): path is string => path !== undefined))].sort();
+  const results = await Promise.allSettled(work);
+  const failures = new Set<string>();
+  for (const result of results) {
+    if (result.status === 'rejected') throw new Error('A save failed before it could finish.', { cause: result.reason });
+    if (result.value !== undefined) failures.add(result.value);
+  }
+  return [...failures].sort();
 }
 
 /**
@@ -100,7 +120,7 @@ export async function whenSaved(): Promise<void> {
  * on unrelated files. When `root` is omitted, matches any vault root for `path`.
  */
 export async function whenPathSaved(root: string | undefined, path: string): Promise<void> {
-  const norm = path.normalize('NFC').toLowerCase();
+  const norm = pathIdentity(path);
   const seen = new Set<Promise<unknown>>();
   for (;;) {
     const pending: Promise<unknown>[] = [];
@@ -111,14 +131,14 @@ export async function whenPathSaved(root: string | undefined, path: string): Pro
       const keyRoot = key.slice(0, sep);
       const keyPath = key.slice(sep + 1);
       if (root !== undefined && keyRoot !== root) continue;
-      if (keyPath.normalize('NFC').toLowerCase() === norm) {
+      if (keyPath === norm) {
         seen.add(promise);
         pending.push(promise);
       }
     }
     for (const [save, inflightPath] of inflightPaths) {
       if (seen.has(save)) continue;
-      if (inflightPath.normalize('NFC').toLowerCase() === norm) {
+      if (pathIdentity(inflightPath) === norm) {
         seen.add(save);
         pending.push(save);
       }
@@ -148,7 +168,7 @@ export async function whenPathQueuesIdle(root?: string): Promise<void> {
  * independent surfaces editing the same Daily Note never race on disk.
  */
 export function serializeByPath<T>(root: string | undefined, path: string, work: () => Promise<T>): Promise<T> {
-  const key = `${root ?? ''}\0${path}`;
+  const key = `${root ?? ''}\0${pathIdentity(path)}`;
   const previous = pathQueues.get(key) ?? Promise.resolve();
   const run = previous.catch(() => undefined).then(work);
   const tail = run.then(() => undefined, () => undefined);

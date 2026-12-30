@@ -25,12 +25,13 @@ import {
 } from '../../lib/library';
 import { parseIsoTimestamp } from '../../lib/dailyActivity';
 import { systemCalendarZone } from '../../lib/calendarZone';
-import { linkResolver } from '../../lib/links';
+import { sharedLinkResolver } from '../../lib/links';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { order } from '../periodic/effects';
 import { useVaultImage } from '../useVaultImage';
 import { FindCover } from './FindCover';
 import { RatingRing, ValueField } from './parts';
+import { ToolMark } from './marks';
 import { MediaLabels } from './MediaLabels';
 import { readableTrackTitle } from '../../lib/albumTracks';
 import { AlbumTracks } from './AlbumTracks';
@@ -93,18 +94,21 @@ const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.par
 
 /**
  * A rated album, film, book or podcast as a page, after Letterboxd's film page and Bookmory's
- * book page: the cover large over a soft backdrop blurred from it, the title in the serif, who
+ * book page: the cover large over a soft backdrop blurred from it, the title, who
  * made it, its genres, its rating as a ring, and when it was listened to, watched or finished.
  * Setting the rating or a date writes that one property; the note's own text follows below, and
  * is written right there.
  */
 export function MediaPage(props: Props) {
   const { spec, path, vaultRoot, text, files, headings, texts, scrollToHeading, onHeadingSettled, onOpenConnections, onExternalNoteUpdated, onOpenLink, onSetProperty, onSetMetadata, onRenameInline, onLogActivity, onRemoveActivity, onSaveThoughts, onUnsavedThoughts, linkTargets, onEdit, onOpenSynthesis, synthesisActive, onOpenLibrary, warning, onCoverSaved, onSaveLists } = props;
-  const resolve = useMemo(() => linkResolver(files), [files]);
+  const resolve = useMemo(() => sharedLinkResolver(files), [files]);
   const { properties, body } = useMemo(() => parseNote(text), [text]);
   const entry = useMemo(() => readEntry(path, text, resolve), [path, text, resolve]);
   const cover = useMemo(() => coverEmbed(body, path, resolve), [body, path, resolve]);
-  const image = useVaultImage(cover?.file.path);
+  // The hero and its tint share a single Retina-sized decode.
+  const image = useVaultImage(cover?.file.path, true, 640, cover?.file.modified);
+  const [unavailable, setUnavailable] = useState<string>();
+  const artwork = image.url !== unavailable ? image.url : undefined;
   // The text open for writing saves what is left before the whole note opens in the editor.
   const flushThoughts = useRef<() => Promise<boolean>>(undefined);
   const holdFlush = useCallback((flush: (() => Promise<boolean>) | undefined) => {
@@ -196,24 +200,34 @@ export function MediaPage(props: Props) {
       data-testid="media-page"
       data-path={path}
       data-kind={spec.kind}
-
     >
       {warning && (
         <p className="note-warning" data-testid="media-warning">
           {warning}
         </p>
       )}
+      <nav className="media-nav" aria-label="Media note">
+        <button type="button" className="media-library-link" onClick={onOpenLibrary} data-testid="media-library">
+          <ToolMark name="back" />{spec.tab}
+        </button>
+        <span className="nav-space" />
+        <span className="media-path" title={path}>
+          {path}
+        </span>
+        {onOpenSynthesis && <SynthesisTrigger onClick={onOpenSynthesis} active={synthesisActive} />}
+        <NoteViewToggle editing={false} onClick={edit} />
+      </nav>
       <header className={`media-hero glass rise is-${spec.kind}`} style={order(0)} data-testid="hero">
-        {image.url && (
+        {artwork && (
           <div className="media-backdrop" aria-hidden="true">
-            <img src={image.url} alt="" />
+            <img src={artwork} decoding="async" alt="" />
           </div>
         )}
         <div className="media-veil" aria-hidden="true" />
 
-        <div className={cover ? 'media-cover-slot has-cover' : 'media-cover-slot'} style={{ '--aspect': spec.aspect } as CSSProperties}>
-          {image.url ? (
-            <img className="media-cover" src={image.url} alt={entry.title} data-testid="vault-image" />
+        <div className={artwork ? 'media-cover-slot has-cover' : 'media-cover-slot'} style={{ '--aspect': spec.aspect } as CSSProperties}>
+          {artwork ? (
+            <img className="media-cover" src={artwork} decoding="async" alt={entry.title} onError={() => setUnavailable(artwork)} data-testid="vault-image" />
           ) : (
             <span className="media-cover is-blank">{entry.title}</span>
           )}
@@ -316,21 +330,9 @@ export function MediaPage(props: Props) {
           <RatingRing value={entry.rating} onSet={(value) => onSetProperty(key(keys.rating), String(value))} />
           <ValueField label="Rating" value={entry.rating === undefined ? undefined : String(entry.rating)} kind="rating" onCommit={(value) => onSetProperty(key(keys.rating), value)} testId="rating-field" />
         </div>
-
-        <nav className="hero-nav media-nav">
-          <button type="button" className="nav-chip" onClick={onOpenLibrary} data-testid="media-library">
-            ← {spec.tab}
-          </button>
-          <span className="nav-space" />
-          <span className="media-path" title="The note">
-            {path}
-          </span>
-          {onOpenSynthesis && <SynthesisTrigger onClick={onOpenSynthesis} active={synthesisActive} />}
-          <NoteViewToggle editing={false} onClick={edit} />
-        </nav>
       </header>
 
-      {spec.kind === 'album' && onSaveLists ? <AlbumTracks title={entry.title} maker={entry.maker} tracks={propertyList(field(properties, 'tracks'))} favorites={entry.tracks} favoriteKey={key(keys.tracks ?? 'favorite tracks')} onSave={onSaveLists} /> : entry.tracks.length > 0 && <section className="card glass media-tracks" data-testid="media-tracks"><p className="tile-label">Favorite tracks</p><ol>{entry.tracks.map((track) => <li key={track}><span>{/^\d+$/.test(track) ? `Track ${track}` : readableTrackTitle(track)}</span><span className="track-star">★</span></li>)}</ol></section>}
+      {spec.kind === 'album' && onSaveLists ? <AlbumTracks title={entry.title} maker={entry.maker} tracks={propertyList(field(properties, 'tracks'))} favorites={entry.tracks} favoriteKey={key(keys.tracks ?? 'favorite tracks')} onSave={onSaveLists} /> : entry.tracks.length > 0 && <section className="card glass media-tracks" data-testid="media-tracks"><p className="tile-label">Favorite tracks</p><ol>{entry.tracks.map((track) => <li key={track}><span>{/^\d+$/.test(track) ? `Track ${track}` : readableTrackTitle(track)}</span><span className="track-star"><ToolMark name="star" /></span></li>)}</ol></section>}
 
       <Thoughts
         spec={spec}

@@ -1,83 +1,81 @@
-import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
 import type { Category } from '../../lib/categories';
 import { formatMinutes } from '../../lib/day';
 import type { MediaItem } from '../../lib/media';
 import { VaultImage } from '../VaultImage';
+import { CalendarGlyph } from '../calendar/CalendarGlyph';
 import { order } from './effects';
 
-/** The top of a page: a small kicker, the period's name in the display face, a line under it, and its way around. */
+/** Keep the period and summary aligned with the contents below. */
 export function Hero({ name, kicker, title, children, aside, nav }: { name: string; kicker: string; title: string; children?: ReactNode; aside?: ReactNode; nav: ReactNode }) {
   return (
-    <header className="hero glass" data-testid="hero">
+    <header className="period-heading" data-testid="hero">
       <div className="hero-main">
         <p className="kicker">
-          {kicker}
-          <span className="hero-name" data-testid="note-title" title="The note's name">
+          <span>{kicker}</span>
+          {name !== title && <span className="hero-name" data-testid="note-title" title={name}>
             {name}
-          </span>
+          </span>}
         </p>
         <h1 className="hero-title" data-testid="hero-title">
-          {title}
+          {name === title ? <span data-testid="note-title">{title}</span> : title}
         </h1>
         {children}
       </div>
       {aside && <div className="hero-aside">{aside}</div>}
-      <nav className="hero-nav">{nav}</nav>
+      <nav className="hero-nav" aria-label="Period navigation">{nav}</nav>
     </header>
   );
 }
 
 /** A way to the next or previous period, or up to the week or month. Faint when that note doesn't exist yet. */
 export function NavButton({ label, onClick, exists, testId, title }: { label: string; onClick: () => void; exists: boolean; testId: string; title: string }) {
+  const arrow = label === '‹' || label === '›';
+  const help = exists ? title : `${title}: no note yet; opening it creates it with built-in starting text`;
   return (
     <button
       type="button"
-      className={exists ? 'nav-chip' : 'nav-chip is-missing'}
+      className={`nav-chip${arrow ? ' period-arrow' : ''}${exists ? '' : ' is-missing'}`}
       onClick={onClick}
-      title={exists ? title : `${title}: no note yet; opening it creates it with built-in starting text`}
+      title={help}
+      aria-label={arrow ? title : undefined}
       data-testid={testId}
     >
-      {label}
+      {arrow ? <CalendarGlyph name={label === '‹' ? 'previous' : 'next'} /> : label}
     </button>
   );
 }
 
-/** Word tabs with a line that slides under the chosen one. */
+/** Arrows move between labels. Activating a tab is deliberate because some
+ * panels move focus into a composer as soon as they open. */
 export function Tabs<T extends string>({ tabs, active, onChange }: { tabs: readonly T[]; active: T; onChange: (tab: T) => void }) {
-  const strip = useRef<HTMLDivElement>(null);
-  const line = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    const container = strip.current;
-    const indicator = line.current;
-    if (!container || !indicator) return;
-    const sync = () => {
-      const button = container.querySelector<HTMLElement>('[aria-selected="true"]');
-      if (!button) return;
-      indicator.style.transform = `translateX(${button.offsetLeft}px)`;
-      indicator.style.width = `${button.offsetWidth}px`;
-    };
-    sync();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(sync);
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, [active, tabs]);
+  function navigate(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    let target: number;
+    if (event.key === 'ArrowRight') target = (index + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') target = (index + tabs.length - 1) % tabs.length;
+    else if (event.key === 'Home') target = 0;
+    else if (event.key === 'End') target = tabs.length - 1;
+    else return;
+    event.preventDefault();
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[target]?.focus();
+  }
   return (
-    <div className="tabs" role="tablist" ref={strip}>
-      {tabs.map((tab) => (
-        <button key={tab} type="button" role="tab" aria-selected={tab === active} className="tab" onClick={() => onChange(tab)} data-testid="tab" data-tab={tab}>
+    <div className="tabs" role="tablist">
+      {tabs.map((tab, index) => (
+        <button key={tab} type="button" role="tab" aria-selected={tab === active} tabIndex={tab === active ? 0 : -1}
+          className="tab" onKeyDown={(event) => navigate(event, index)} onClick={() => onChange(tab)} data-testid="tab" data-tab={tab}>
           {tab}
         </button>
       ))}
-      <span className="tab-line" ref={line} aria-hidden="true" />
     </div>
   );
 }
 
-/** A glass card with a label, rising into place in its turn. */
+/** One entry in a period's totals or averages. */
 export function Tile({ label, children, meta, i = 0, className, testId, tone }: { label: string; children: ReactNode; meta?: ReactNode; i?: number; className?: string; testId?: string; tone?: string }) {
   return (
-    <div className={`tile glass rise${className ? ` ${className}` : ''}`} style={{ ...order(i), ...(tone ? ({ '--tone': tone } as CSSProperties) : {}) }} data-testid={testId}>
+    <div className={`tile${className ? ` ${className}` : ''}`} style={{ ...order(i), ...(tone ? ({ '--tone': tone } as CSSProperties) : {}) }} data-testid={testId}>
       <p className="tile-label">{label}</p>
       <div className="tile-value">{children}</div>
       {meta !== undefined && <div className="tile-meta">{meta}</div>}

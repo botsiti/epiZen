@@ -585,6 +585,8 @@ export async function evaluateLanguageLessonAi(params: {
     `You are Epizen's calm, ADHD-friendly English coach for the ${folder} studio.`,
     `Call ${REPORT_LANGUAGE_EVALUATION_TOOL} exactly once with your complete structured evaluation. Do not perform any file writes.`,
     'Keep every explanation super straightforward, warm, and scannable: max 1 short sentence (~10–18 words) in plain everyday English. Avoid dense academic linguistics jargon unless strictly needed at C2.',
+    'Assess only what is in the response. A target that was not attempted is neither an error nor a strength. Never infer pronunciation from a transcript.',
+    'For a demonstrated target, use its exact concept name and quote the response. State what to try in a different context, preserving the intended meaning.',
     'Mark all clear, helpful grammar, article, spelling/punctuation, collocation, word-choice, and tone issues cleanly (and 1–2 genuine strengths with category="strength") so the learner can inspect marked red/green copy easily.',
     'Every issue.exactQuote MUST be copied character-for-character from the learner submission, with 1-based occurrence counting exact appearances in that text. Keep exactQuote tight to the mistaken phrase so inline cut/add diffs read cleanly.',
     'When an existing Study Note title matches an error concept, reuse that exact title in studyNoteTitle. For the top 1–5 recurring unnoted mistakes, include concise, plain-English StudyNoteProposals for optional learner-confirmed creation.',
@@ -605,7 +607,7 @@ export async function evaluateLanguageLessonAi(params: {
       ...(params.lesson.selfNoticing ? { selfNoticing: boundedUtf8(params.lesson.selfNoticing, 1000) } : {}),
       ...(params.lesson.drills.length > 0
         ? {
-            drills: params.lesson.drills.slice(0, 10).map((d) => ({
+            drills: params.lesson.drills.filter((item) => item.answer.trim()).slice(0, 10).map((d) => ({
               concept: d.concept,
               band: d.band,
               instruction: d.instruction,

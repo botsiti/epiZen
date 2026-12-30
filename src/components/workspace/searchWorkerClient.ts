@@ -1,27 +1,16 @@
 import type { VaultFile } from '../../lib/api';
 import type { SearchOptions, SearchResult, SearchStoreEntry } from '../../lib/fileSearch';
+import { getFilesDelta, getTextMapDelta } from '../../lib/vaultDelta';
 import type { SearchSnapshot, SearchWorkerResponse } from './fileSearch.worker';
 import { scheduleSearch } from './searchWorkers';
 
 interface PersistentWorkerState {
   root: string;
   worker: Worker;
-  filesByPath: Map<string, VaultFile>;
-  textSigByPath: Map<string, string | undefined>;
-  exclusions: readonly string[];
-}
-
-/** Compact content fingerprint so main thread does not retain a duplicate copy of every note string. */
-function textSignature(text: string | undefined): string | undefined {
-  if (text === undefined) return undefined;
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    h1 = Math.imul(h1 ^ code, 0x01000193);
-    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b);
-  }
-  return `${text.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+  // These are the app's immutable inputs, shared by reference. Keep one snapshot
+  // so unchanged queries do no vault work and text comparisons are exact.
+  snapshot: SearchSnapshot;
+  positions: Map<string, number>;
 }
 
 let active: PersistentWorkerState | undefined;
@@ -48,52 +37,62 @@ export function resetSearchWorker() {
   }
 }
 
+function indexPaths(files: VaultFile[]) {
+  const positions = new Map<string, number>();
+  for (let i = 0; i < files.length; i++) positions.set(files[i]!.path, i);
+  return positions;
+}
+
+function syncEntries(state: PersistentWorkerState, next: SearchSnapshot) {
+  const prev = state.snapshot;
+  const files = getFilesDelta(prev.files, next.files);
+  const texts = getTextMapDelta(prev.texts, next.texts);
+  const sameExtra = prev.extra === next.extra || (!prev.extra.size && !next.extra.size);
+  const upserts: SearchStoreEntry[] = [];
+
+  const reconcile = (file: VaultFile, oldIndex?: number) => {
+    const text = next.texts.get(file.path) ?? next.extra.get(file.path);
+    if (oldIndex !== undefined && sameFileMeta(prev.files[oldIndex]!, file)
+        && (prev.texts.get(file.path) ?? prev.extra.get(file.path)) === text) return;
+    upserts.push({ file, text });
+  };
+
+  if (files && texts && sameExtra) {
+    // Metadata overlays keep the same file order. Even several rapid saves
+    // require looking at only the affected paths.
+    const touched = new Set([...files.metaChangedPaths, ...texts.changedPaths, ...texts.removedPaths]);
+    for (const path of touched) {
+      const index = state.positions.get(path);
+      if (index !== undefined) reconcile(next.files[index]!, index);
+    }
+  } else {
+    // Structural updates, hydration and folder changes may have unrelated
+    // snapshots. Compare exact values once instead of hashing all note bodies.
+    for (const file of next.files) reconcile(file, state.positions.get(file.path));
+    if (prev.files !== next.files) {
+      const positions = indexPaths(next.files);
+      const removed = Array.from(state.positions.keys()).filter((path) => !positions.has(path));
+      if (removed.length) state.worker.postMessage({ type: 'remove', paths: removed });
+      state.positions = positions;
+    }
+  }
+  if (upserts.length) state.worker.postMessage({ type: 'upsert', entries: upserts });
+}
+
 function ensureSyncedWorker(root: string, snapshot: SearchSnapshot): Worker {
   const { files, texts, extra, exclusions } = snapshot;
   if (!active || active.root !== root) {
     resetSearchWorker();
     const worker = new Worker(new URL('./fileSearch.worker.ts', import.meta.url), { type: 'module' });
-    const filesByPath = new Map<string, VaultFile>();
-    const textSigByPath = new Map<string, string | undefined>();
-    for (const file of files) {
-      filesByPath.set(file.path, file);
-      textSigByPath.set(file.path, textSignature(texts.get(file.path) ?? extra.get(file.path)));
-    }
-    active = { root, worker, filesByPath, textSigByPath, exclusions };
+    active = { root, worker, snapshot, positions: indexPaths(files) };
     worker.postMessage({ type: 'init', files, texts, extra, exclusions });
     return worker;
   }
 
-  // Delta sync against the live worker: transfer only changed/removed paths!
-  const seen = new Set<string>();
-  const upserts: SearchStoreEntry[] = [];
-  for (const file of files) {
-    seen.add(file.path);
-    const text = texts.get(file.path) ?? extra.get(file.path);
-    const sig = textSignature(text);
-    const prevFile = active.filesByPath.get(file.path);
-    const prevSig = active.textSigByPath.get(file.path);
-    if (!prevFile || !sameFileMeta(prevFile, file) || prevSig !== sig) {
-      active.filesByPath.set(file.path, file);
-      active.textSigByPath.set(file.path, sig);
-      upserts.push({ file, text });
-    }
-  }
-  const removed: string[] = [];
-  for (const path of active.filesByPath.keys()) {
-    if (!seen.has(path)) {
-      active.filesByPath.delete(path);
-      active.textSigByPath.delete(path);
-      removed.push(path);
-    }
-  }
-
-  if (removed.length) active.worker.postMessage({ type: 'remove', paths: removed });
-  if (upserts.length) active.worker.postMessage({ type: 'upsert', entries: upserts });
-  if (!sameExclusions(active.exclusions, exclusions)) {
-    active.exclusions = exclusions;
-    active.worker.postMessage({ type: 'exclusions', exclusions });
-  }
+  const prev = active.snapshot;
+  if (prev.files !== files || prev.texts !== texts || prev.extra !== extra) syncEntries(active, snapshot);
+  if (!sameExclusions(prev.exclusions, exclusions)) active.worker.postMessage({ type: 'exclusions', exclusions });
+  active.snapshot = snapshot;
   return active.worker;
 }
 
@@ -130,7 +129,9 @@ export function runPersistentSearch({ root, snapshot, options, timeoutMs, foregr
       releaseSlot();
     };
     const nextQueue = new Promise<void>((resolve) => { settleQueue = resolve; });
-    workerQueue = nextQueue;
+    // Cancelling a waiting query must not allow the next query to steal
+    // the still-running predecessor's message handler.
+    workerQueue = previous.then(() => nextQueue);
 
     void previous.then(() => {
       if (cancelled) {
@@ -142,6 +143,7 @@ export function runPersistentSearch({ root, snapshot, options, timeoutMs, foregr
       try {
         worker = ensureSyncedWorker(root, snapshot);
       } catch {
+        resetSearchWorker();
         release();
         if (!cancelled) onResult({ matches: [], error: 'The search worker could not start.' });
         return;
@@ -174,7 +176,13 @@ export function runPersistentSearch({ root, snapshot, options, timeoutMs, foregr
         release();
         if (!cancelled) onResult({ matches: [], error: 'The search worker could not finish this query.' });
       };
-      worker.postMessage({ type: 'query', id, options });
+      try {
+        worker.postMessage({ type: 'query', id, options });
+      } catch {
+        if (active?.worker === worker) resetSearchWorker();
+        release();
+        if (!cancelled) onResult({ matches: [], error: 'The search worker could not finish this query.' });
+      }
     });
   }, foreground);
 

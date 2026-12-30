@@ -66,6 +66,7 @@ interface Props {
   onOpenLinkedNote?: (path: string, newTab?: boolean) => void;
   /** Shared incremental day creations index for day header cues and hover preview card. */
   dayCreations?: DayCreationsSnapshot;
+  onBrowseNotes?: (dateIso: string) => void;
   /** Opens the Day Creations visual showcase for a civil date (`⌘⇧Click`, `⌥Click`, or popover action). */
   onOpenCreations?: (dateIso: string, newTab?: boolean) => void;
   /** Changes a day's note, creating it with built-in starting text first. The note's path once the change is in it. */
@@ -117,11 +118,12 @@ function occurrenceDay(event: CalendarEvent, zone: string) {
  * Calendar, never minutes in the note. The note's time blocks aren't drawn: they are the timer's
  * record, and the minutes are what counts.
  */
-export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled: configuredTimer = true, periodicEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, dayCreations, onOpenCreations, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, categoryCalendars, planCalendars, onChooseCalendar, warning, permissionDismissed, hidePermissionBanner = false, onDismissPermission, onClearPermissionDismissed }: Props) {
+export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled: configuredTimer = true, periodicEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, dayCreations, onBrowseNotes, onOpenCreations, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, categoryCalendars, planCalendars, onChooseCalendar, warning, permissionDismissed, hidePermissionBanner = false, onDismissPermission, onClearPermissionDismissed }: Props) {
   const timerEnabled = periodicEnabled && configuredTimer;
   const toneOf = useTaskColor();
   const display = usePluginDisplay('calendar');
   const [mode, setMode] = useState<Mode>(display.defaultView === 'Week' ? 'week' : display.defaultView === 'Day' ? 'day' : remembered.mode);
+  const [fitHours, setFitHours] = useState(display.density === 'compact');
   const clock = useNow(true, 30_000);
   const { local, zone, now } = useMemo(() => {
     const local = systemCalendarZone(), zone = timeZone ?? local;
@@ -157,6 +159,7 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
   >();
   const closeDialog = () => { activeTaskRef.current = undefined; setDialog(undefined); };
   const show = (nextMode: Mode, nextDate: Date) => {
+    if (mode !== nextMode && sameDay(nextDate, now)) setScrollNowToken((token) => token + 1);
     setMode(nextMode);
     setDate(sameDay(nextDate, now) ? undefined : dayKey(nextDate));
     setHighlight(undefined);
@@ -204,7 +207,7 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
   const summary = useMemo(() => rollup(entries), [entries]);
   const total = summary.totals.logged;
   // Each event once, though one that spans days is on each of them.
-  const events = new Set(columns.flatMap((col) => [...col.plans, ...col.allDay].map(plan => plan.key))).size;
+  const events = useMemo(() => new Set(columns.flatMap((col) => [...col.plans, ...col.allDay].map(plan => plan.key))).size, [columns]);
   const hours = shownHours(early, late, dayHours);
   const shown = columns.some((col) => sameDay(col.date, now));
 
@@ -217,7 +220,8 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
         ? `${monday.getDate()} – ${end.getDate()} ${formatDate(end, 'MMMM')}`
         : `${formatDate(monday, 'D MMM')} – ${formatDate(end, 'D MMM')}`;
   const weekPath = periodicEnabled && mode === 'week' ? weekNote?.(monday) : undefined;
-  const step = (by: number) => show(mode, addDays(mode === 'week' ? monday : date, by * (mode === 'week' ? 7 : 1)));
+  // Keep the selected weekday when changing scale or paging by a week.
+  const step = (by: number) => show(mode, addDays(date, by * (mode === 'week' ? 7 : 1)));
 
   const dailyCategories = categories.filter((category) => !calendarImport.calendarOnlyCategories?.includes(textIdentity(category)));
   const canAddDailyTask = periodicEnabled && (dailyCategories.length > 0 || !calendarImport.calendarOnlyCategories?.length);
@@ -439,7 +443,13 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
       <div className="cal-top">
         <header className="cal-hero" data-testid="hero">
           <div className="cal-heading-row">
-            <div className="cal-date-nav" role="group" aria-label="Date navigation">
+            <div className="cal-date-nav" role="group" aria-label="Date navigation" onKeyDown={(event) => {
+              if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+              if (event.key === 'Home') jumpToday();
+              else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') step(event.key === 'ArrowLeft' ? -1 : 1);
+              else return;
+              event.preventDefault();
+            }}>
               <button type="button" className="cal-nav-btn cal-step" aria-label={`Previous ${mode}`} onClick={() => step(-1)} title={mode === 'week' ? 'The week before' : 'The day before'} data-testid="cal-prev">
                 <CalendarGlyph name="previous" />
               </button>
@@ -450,33 +460,49 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
                 <CalendarGlyph name="next" />
               </button>
             </div>
-            <h1 className="cal-title" data-testid="cal-title">{title}</h1>
+            <div className="switch" role="radiogroup" aria-label="Show" onKeyDown={(event) => {
+              if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+              if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+              event.preventDefault();
+              const next = event.key === 'Home' ? 'week' : event.key === 'End' ? 'day' : mode === 'week' ? 'day' : 'week';
+              show(next, date);
+              event.currentTarget.querySelectorAll('button')[next === 'week' ? 0 : 1]?.focus({ preventScroll: true });
+            }}>
+              {(['week', 'day'] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === option}
+                  tabIndex={mode === option ? 0 : -1}
+                  className={mode === option ? 'switch-option is-chosen' : 'switch-option'}
+                  onClick={() => show(option, date)}
+                  data-testid={`cal-mode-${option}`}
+                >
+                  {option === 'week' ? 'Week' : 'Day'}
+                </button>
+              ))}
+            </div>
+            <div className="cal-date-heading" aria-live="polite" aria-atomic="true">
+              <h1 className="cal-title" data-testid="cal-title">{title}</h1>
+              <span className="cal-period-label">{kicker}</span>
+            </div>
           </div>
           <div className="cal-controls-row">
             <nav className="cal-toolbar" aria-label="Calendar controls">
-              <button type="button" className="nav-chip cal-sources-trigger" aria-haspopup="dialog" data-testid="cal-sources"
-                onClick={(event) => setSources(event.currentTarget)}><CalendarGlyph name="calendars" />Calendars</button>
-              <div className="switch" role="radiogroup" aria-label="Show">
-                {(['week', 'day'] as const).map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    role="radio"
-                    aria-checked={mode === option}
-                    className={mode === option ? 'switch-option is-chosen' : 'switch-option'}
-                    onClick={() => show(option, option === 'day' && mode === 'week' ? (shown ? now : monday) : date)}
-                    data-testid={`cal-mode-${option}`}
-                  >
-                    {option === 'week' ? 'Week' : 'Day'}
-                  </button>
-                ))}
-              </div>
+              <button type="button" className="nav-chip cal-sources-trigger" aria-label="Calendars" title="Calendars" aria-haspopup="dialog" data-testid="cal-sources"
+                onClick={(event) => setSources(event.currentTarget)}><CalendarGlyph name="calendars" /><span>Calendars</span></button>
+              <button type="button" className="nav-chip cal-zoom" aria-label={`Fit ${mode}`} aria-pressed={fitHours}
+                title={fitHours ? 'Return to larger time blocks' : `Fit the ${mode} in the window`}
+                onClick={() => setFitHours(!fitHours)} data-testid="cal-zoom">
+                <CalendarGlyph name="fit" /><span>Fit {mode}</span>
+              </button>
               {canAddDailyTask && <button type="button" className="nav-chip cal-add-task" onClick={() => setAdding(true)} data-testid="cal-new-task">
                 <CalendarGlyph name="plus" /> New task
               </button>}
               {periodicEnabled && single && (
-                <button type="button" className="nav-chip is-action" onClick={() => onOpenDay(single.date)} data-testid="cal-open-day">
-                  Open daily note
+                <button type="button" className="nav-chip cal-open-day is-action" aria-label="Open daily note" title="Open daily note" onClick={() => onOpenDay(single.date)} data-testid="cal-open-day">
+                  <CalendarGlyph name="note" /><span>Open daily note</span>
                 </button>
               )}
             </nav>
@@ -486,7 +512,6 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
                 <span>{total ? <><strong>{formatMinutes(total)}</strong> logged</> : 'No time logged'}</span>
                 <span className="cal-activity-chevron" aria-hidden="true">›</span>
               </button>}
-              <span className="cal-period-label">{kicker}</span>
               {onSaveTimeZone && <CalendarZonePicker value={timeZone} instant={shown ? clock : calendarDayStart(first, zone)} onSave={async (next) => {
                 await onSaveTimeZone(next); setTimeError(undefined); setHighlight(undefined);
               }} />}
@@ -545,6 +570,8 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
 
       <div className={periodicEnabled && single ? 'cal-main is-day' : 'cal-main'}>
         <TimeGrid
+          fitHours={fitHours}
+          selectedDay={dayKey(date)}
           periodicEnabled={periodicEnabled}
           focusEnabled={timerEnabled}
           rangeKey={`${mode}-${columns[0]?.key ?? ''}-${zone}`}
@@ -589,6 +616,7 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
           onOpenDay={onOpenDay}
           onOpenLinkedNote={onOpenLinkedNote}
           dayCreations={dayCreations}
+          onBrowseNotes={onBrowseNotes}
           onOpenCreations={onOpenCreations}
           onHead={(day) => {
             if (!single) show('day', day);

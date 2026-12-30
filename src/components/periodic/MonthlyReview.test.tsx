@@ -35,6 +35,31 @@ function Page({ store, tab }: { store: ReturnType<typeof fixture>; tab: string }
   }} />;
 }
 
+it('opens editors on demand, keeps a pending area draft and reads the latest note for an unvisited area', async () => {
+  const user = userEvent.setup({ delay: null });
+  const store = fixture();
+  const page = (tab: string, text = NOTE) =>
+    <MonthlyReview path="month.md" text={text} tab={tab} onRecover={store.recover} onSave={store.save} />;
+  const view = render(page('Overview'));
+  expect(screen.queryAllByRole('textbox', { hidden: true })).toHaveLength(0);
+  view.rerender(page('Wheel of Life'));
+  expect(screen.getAllByRole('textbox', { hidden: true })).toHaveLength(1);
+  await user.click(screen.getByRole('button', { name: 'Rate Career/Work 7 out of 10' }));
+  await user.type(screen.getByLabelText('Career/Work reflection'), 'First draft');
+  await user.click(screen.getByRole('button', { name: 'Select Finance, not rated' }));
+  view.rerender(page('Overview'));
+  const outside = NOTE + '\n### Spheres of Life\n- Social: 5 — Dinner with friends.\n';
+  store.external(outside);
+  view.rerender(page('Wheel of Life', outside));
+  await user.click(screen.getByRole('button', { name: 'Select Social, 5 out of 10' }));
+  expect(screen.getByLabelText('Social reflection')).toHaveValue('Dinner with friends.');
+  await user.click(screen.getByRole('button', { name: 'Select Career/Work, 7 out of 10' }));
+  expect(screen.getByLabelText('Career/Work reflection')).toHaveValue('First draft');
+  await flushDebounce();
+  expect(await screen.findByText(/changed outside Epizen/)).toBeVisible();
+  expect(store.read()).toBe(outside);
+});
+
 it('preserves drafts across tabs and saves each area without replacing other sections', async () => {
   const user = userEvent.setup({ delay: null });
   const store = fixture();

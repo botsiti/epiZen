@@ -215,6 +215,26 @@ export async function typeInEditor(text: string) {
   }, text);
 }
 
+/** WebKit's document-level selectAll can select the page around a live preview
+ * or skip decorated Markdown. Let CodeMirror handle the real Mac shortcut. */
+export async function replaceEditorText(text: string, selector = '[data-testid="editor"] .cm-content') {
+  await $(selector).waitForDisplayed();
+  await browser.execute((target) => {
+    const field = document.querySelector<HTMLElement>(target);
+    if (!field) throw new Error('Editor unavailable');
+    field.focus();
+    const selectAll = new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', metaKey: true, bubbles: true, cancelable: true });
+    if (field.dispatchEvent(selectAll)) throw new Error('Editor did not handle Command-A');
+  }, selector);
+  await browser.execute((target, value) => {
+    const field = document.querySelector(target), selection = document.getSelection();
+    if (!field || !selection || selection.isCollapsed || !field.contains(selection.anchorNode) || !field.contains(selection.focusNode)) {
+      throw new Error('Expected the editor to own the selection');
+    }
+    if (!document.execCommand('insertText', false, value)) throw new Error('Editor rejected the replacement');
+  }, selector, text);
+}
+
 /** Steps the sidebar calendar to a month, such as "August 2026". */
 export async function showMonth(label: string) {
   // The folder tree can leave the sidebar scrolled below the calendar even when the month already matches.

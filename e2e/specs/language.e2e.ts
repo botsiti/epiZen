@@ -55,6 +55,15 @@ describe('Language built-in plugin: CEFR placement, writing review, conscious st
     await showTab('Language');
     await expect($('[data-testid="language-day1-card"]')).toBeDisplayed();
     await screenshot('241-language-day1-welcome');
+
+    const beforeSample = snapshotVault(root);
+    await $('[data-testid="sample-recall"]').click();
+    await expect($('[data-testid="recall-answer"]')).toBeDisplayed();
+    await expect($('[data-testid="recall-feedback"]')).not.toBeExisting();
+    await screenshot('241b-language-sample');
+    await $('[aria-label="Close review"]').click();
+    await $('[data-testid="recall-round"]').waitForExist({ reverse: true });
+    expect(diffSnapshots(beforeSample, snapshotVault(root))).toEqual([]);
   });
 
   it('completes the Day-1 CEFR placement wizard and writes English/Profile.md and English/Assessments/', async () => {
@@ -92,6 +101,32 @@ describe('Language built-in plugin: CEFR placement, writing review, conscious st
     expect(assessments.some((name) => name.endsWith('Placement.md'))).toBe(true);
     // Conscious Study Note invariant: placement must never auto-create Study Notes.
     expect(existsSync(join(root, 'English/Study Notes'))).toBe(false);
+  });
+
+  it('practices a placement gap, waits for confirmation and updates only the scheduled profile rows', async () => {
+    const before = snapshotVault(root);
+    await $('[data-testid="start-recall"]').click();
+    await $('[data-testid="recall-answer"]').waitForDisplayed();
+    await $('button=Show answer').click();
+    await $('[data-testid="recall-feedback"]').waitForDisplayed();
+    await screenshot('242b-language-recall-feedback');
+    await $('button=Continue').click();
+    // Complete just one pattern. The rest of the round must stay due.
+    for (let guard = 0; guard < 2 && !(await $('button=I said it aloud').isExisting()); guard++) {
+      await $('[data-testid="recall-round"]').$('button=Skip').click();
+    }
+    await $('button=I said it aloud').waitForDisplayed();
+    await screenshot('242c-language-new-context');
+    await $('button=I said it aloud').click();
+    await $('button=Needs practice').click();
+    await $('[data-testid="recall-results"]').waitForDisplayed();
+    await screenshot('242d-language-review-dates');
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
+    await $('[data-testid="save-recall"]').click();
+    await expect($('[data-testid="recall-round"]')).toHaveText(expect.stringContaining('Review dates saved'));
+    expect(diffSnapshots(before, snapshotVault(root))).toEqual(['changed: English/Profile.md']);
+    await $('[data-testid="recall-round"]').$('button=Done').click();
+    await $('[data-testid="recall-round"]').waitForExist({ reverse: true });
   });
 
   it('checks an essay with inline error highlights and creates a Study Note only on explicit learner confirmation', async () => {

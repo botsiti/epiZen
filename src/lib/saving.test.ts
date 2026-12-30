@@ -218,3 +218,44 @@ describe('whenPathSaved', () => {
     void otherRootQueue;
   });
 });
+
+it('runs all close handlers and blocks close on a thrown or rejected save', async () => {
+  const closeFirst = flushBeforeClose(() => { throw new Error('writer unavailable'); }, 'preferences');
+  const saveOther = vi.fn(() => Promise.resolve(undefined));
+  const closeSecond = flushBeforeClose(saveOther);
+  let reject!: (reason: Error) => void;
+  const write = trackSave(new Promise<string | undefined>((_, fail) => { reject = fail; }), 'note', 'Journal.md');
+  try {
+    const closing = expect(flushAll()).rejects.toThrow('A save failed');
+    expect(saveOther).toHaveBeenCalledOnce();
+    reject(new Error('disk full'));
+    await expect(write).rejects.toThrow('disk full');
+    await closing;
+    expect(isNotePathBusy('Journal.md')).toBe(false);
+  } finally { closeFirst(); closeSecond(); }
+  expect(await flushAll()).toEqual([]);
+});
+
+it('serializes case and Unicode aliases in one vault without blocking another vault', async () => {
+  const file = 'Notes/Café.md';
+  const alias = 'NOTES/Cafe\u0301.md';
+  const draft = registerNoteDraft(file, 'dirty');
+  try {
+    expect(noteDraftState(alias)).toBe('dirty');
+    expect(isNotePathBusy(alias)).toBe(true);
+    expect(busyNotePaths()).toContain(file);
+  } finally { draft.release(); }
+  const events: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const first = serializeByPath('/one', file, () => gate);
+  const same = serializeByPath('/one', alias, () => { events.push('same'); return Promise.resolve(); });
+  const other = serializeByPath('/two', file, () => { events.push('other'); return Promise.resolve(); });
+  try {
+    await other;
+    expect(events).toEqual(['other']);
+    expect(isNotePathBusy('notes/café.md')).toBe(true);
+  } finally { release(); await Promise.all([first, same]); }
+  expect(events).toEqual(['other', 'same']);
+  expect(isNotePathBusy(alias)).toBe(false);
+});

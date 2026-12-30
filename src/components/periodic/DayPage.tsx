@@ -132,9 +132,9 @@ export function DayPage({ spec, path, text, actions }: Props) {
         kicker={`${formatDate(date, 'dddd')} · Week ${isoWeek(date).week} · ${formatDate(date, 'YYYY')}`}
         title={formatDate(date, 'D MMMM')}
         aside={
-          <Ring value={done ?? 0} max={100} size={132} width={9}>
+          <Ring value={done ?? 0} max={100} size={96} width={6}>
             <span className="ring-number">{done === undefined ? '—' : <CountUp value={done} format={(n) => `${Math.round(n)}%`} />}</span>
-            <span className="ring-label">plan done</span>
+            <span className="ring-label">Plan done</span>
           </Ring>
         }
         nav={
@@ -145,11 +145,13 @@ export function DayPage({ spec, path, text, actions }: Props) {
             <NavButton label={formatDate(date, 'MMMM')} title="This month's note" onClick={() => actions.onOpenPeriod('month', month)} exists={spec.exists('month', month)} testId="nav-month" />
             {!isToday && <NavButton label="Today" title="Today's note" onClick={() => actions.onOpenPeriod('day', today())} exists={spec.exists('day', today())} testId="nav-today" />}
             <span className="nav-space" />
-            {thoughtRecords && <button type="button" className="nav-chip" onClick={() => setWizard({})} data-testid="hero-record">
-              Thought record
-            </button>}
-            {actions.onOpenSynthesis && <SynthesisTrigger onClick={actions.onOpenSynthesis} active={actions.synthesisActive} />}
-            <NoteViewToggle editing={false} onClick={actions.onEdit} />
+            <span className="period-tools">
+              {thoughtRecords && <button type="button" className="nav-chip" onClick={() => setWizard({})} data-testid="hero-record">
+                Thought record
+              </button>}
+              {actions.onOpenSynthesis && <SynthesisTrigger onClick={actions.onOpenSynthesis} active={actions.synthesisActive} />}
+              <NoteViewToggle editing={false} onClick={actions.onEdit} />
+            </span>
           </>
         }
       >
@@ -380,7 +382,7 @@ const Overview = memo(function Overview({
   const dateIso = formatDate(spec.date, 'YYYY-MM-DD');
   return (
     <>
-      <div className="tiles">
+      <div className="tiles period-totals" role="group" aria-label="Daily totals">
         <Tile label="XP" i={0} testId="tile-xp" meta={`${totals.claimed} claimed · ${totals.xp - totals.claimed} open`}>
           <CountUp value={totals.xp} />
         </Tile>
@@ -407,7 +409,7 @@ const Overview = memo(function Overview({
           <span className="of"> / {totals.habits}</span>
         </Tile>}
       </div>
-      <div className={checks.enabled && checks.metrics.length ? 'split' : 'split without-checkins'}>
+      <div className={checks.enabled && checks.metrics.length ? 'split day-breakdown' : 'split day-breakdown without-checkins'}>
         <CheckIn day={day} spec={spec} onSet={actions.onSetProperty} />
         <TimeCard day={day} />
       </div>
@@ -574,17 +576,17 @@ const TimeCard = memo(function TimeCard({ day }: { day: Day }) {
   );
   return (
     <div className="card glass rise" style={order(5)} data-testid="time-card">
-      <p className="tile-label">Where the time went</p>
+      <p className="tile-label">Time by category</p>
       {total ? (
         <div className="time-card">
           <Donut
-            size={168}
-            width={14}
+            size={148}
+            width={12}
             parts={donutParts}
             center={
               <>
                 <span className="ring-number">{formatMinutes(total)}</span>
-                <span className="ring-label">logged</span>
+                <span className="ring-label">Logged</span>
               </>
             }
           />
@@ -599,7 +601,7 @@ const TimeCard = memo(function TimeCard({ day }: { day: Day }) {
           </ul>
         </div>
       ) : (
-        <p className="empty-line">No minutes logged yet. A task with [minutes::N] counts here.</p>
+        <p className="empty-line">Enter minutes on a task to see its category here.</p>
       )}
     </div>
   );

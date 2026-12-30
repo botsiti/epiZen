@@ -9,6 +9,38 @@ import {
 } from './tagTree';
 
 describe('navigator tagTree and folderCountTree', () => {
+  it('counts parent and leaf tags once per note across variants, repeats and multiple sibling paths', () => {
+    const [root] = buildTagTree([
+      { tags: ['Work/Meetings', 'work', 'Work/Projects', 'Work/Meetings', 'WORK'] },
+      { tags: ['Work/Meetings', 'Work/Meetings/Review', 'Work/Meetings/review', 'work/Projects'] },
+      { tags: ['work', 'Work/Projects', 'Work/Meetings'] },
+    ]);
+    expect(root).toMatchObject({
+      tag: 'Work', directCount: 2, totalCount: 3,
+      children: [
+        { segment: 'Meetings', directCount: 3, totalCount: 3, children: [{ segment: 'Review', directCount: 1, totalCount: 1 }] },
+        { segment: 'Projects', directCount: 3, totalCount: 3 },
+      ],
+    });
+  });
+
+  it('rolls up implicit folders and excludes hidden paths even when their siblings were indexed first', () => {
+    const paths = ['Work/Today.md', 'Work/Notes/Plan.md', 'Work/Notes/Archive/Draft.md', 'Work/Notes/Archive/Review.md',
+      'Work/Notes/Archive/Excluded.md', 'Work/_attachments/Source.md', 'Work/Notes/.hidden/Temp.md', 'Home.md'];
+    const tree = buildFolderCountTree(paths.map((path) => ({ path, kind: 'note' })), ['Work/Notes/Empty'], undefined,
+      (path) => path.endsWith('Excluded.md'));
+    expect(tree).toMatchObject({
+      allCount: 5, rootDirectCount: 1, nodes: [{
+        name: 'Work', directCount: 1, totalCount: 4, children: [{
+          name: 'Notes', directCount: 1, totalCount: 3, children: [
+            { name: 'Archive', directCount: 2, totalCount: 2 },
+            { name: 'Empty', directCount: 0, totalCount: 0 },
+          ],
+        }],
+      }],
+    });
+  });
+
   it('builds hierarchical #a/b/c tag trees with deduplicated direct and descendant counts', () => {
     const items = [
       { tags: ['design', 'design/macos', 'design/macos/glass'] },

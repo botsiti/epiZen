@@ -66,14 +66,13 @@ const thousands = (n: number) => Math.round(n).toLocaleString('en-US');
 export function Home(props: HomeProps) {
   const { days, today, dayOf } = props;
   const sections = props.sections ?? DEFAULT_HOME_SECTIONS;
-  const xp = useMemo(() => lifeXp(days, questXp(props.quests, formatDate(today, 'YYYY-MM-DD'))), [days, props.quests, today]);
-  const run = useMemo(() => streak(days, today), [days, today]);
-  const spheres = useMemo(() => sphereXp(days, questSphereXp(props.quests), props.rewards), [days, props.quests, props.rewards]);
+  const spheres = useMemo(() => sections.spheres ? sphereXp(days, questSphereXp(props.quests), props.rewards) : [],
+    [sections.spheres, days, props.quests, props.rewards]);
   const monthYear = today.getFullYear();
   const monthIndex = today.getMonth();
   const month = useMemo(() => startOfMonth(new Date(monthYear, monthIndex, 1)), [monthYear, monthIndex]);
-  const thisMonth = useMemo(() => questsIn(props.quests, month, addMonths(month, 1)), [props.quests, month]);
-  const todayEntry = dayOf(today);
+  const thisMonth = useMemo(() => sections.quests ? questsIn(props.quests, month, addMonths(month, 1)) : [], [sections.quests, props.quests, month]);
+  const todayEntry = useMemo(() => sections.profile || sections.today ? dayOf(today) : { date: today }, [sections.profile, sections.today, dayOf, today]);
   const shortcuts = props.statisticsEnabled !== false && (
     <nav className="home-shortcuts" aria-label="Insights">
       <button type="button" className="shelf-all" onClick={props.onSeeSummaries} data-testid="open-summaries">Summaries →</button>
@@ -83,7 +82,7 @@ export function Home(props: HomeProps) {
   return (
     <div className="periodic-frame home-frame" data-testid="home">
       {sections.profile ? (
-        <Hero {...props} xp={xp} streak={run} todayEntry={todayEntry} shortcuts={shortcuts} />
+        <Hero {...props} todayEntry={todayEntry} shortcuts={shortcuts} />
       ) : (
         <header className="insights-header home-fallback-head">
           <div>
@@ -94,11 +93,11 @@ export function Home(props: HomeProps) {
         </header>
       )}
       {sections.memento && <Memento today={today} birth={props.birthDate} years={props.lifetimeYears} i={1} />}
-      <div className="home-row">
+      {(sections.averages || sections.focus || sections.today) && <div className="home-row">
         {sections.averages && <Averages dayOf={dayOf} today={today} scales={props.scales} i={2} />}
         {sections.focus && <Focus dayOf={dayOf} today={today} onOpenNote={props.onOpenNote} i={3} />}
         {sections.today && <Today entry={todayEntry} today={today} todayNote={props.todayNote} exists={props.exists} onOpenPeriod={props.onOpenPeriod} i={4} />}
-      </div>
+      </div>}
       {sections.spheres && <Spheres spheres={spheres} i={5} onEdit={props.onEditSpheres} />}
       {sections.quests && <Section
         title={`Quests · ${formatDate(month, 'MMMM')}`}
@@ -114,11 +113,13 @@ export function Home(props: HomeProps) {
   );
 }
 
-function Hero({ vaultName, stats, xp, streak: run, todayEntry, shortcuts }: HomeProps & { xp: number; streak: { current: number; best: number }; todayEntry: DayEntry; shortcuts?: ReactNode }) {
+function Hero({ vaultName, stats, days, today, quests, todayEntry, shortcuts }: HomeProps & { todayEntry: DayEntry; shortcuts?: ReactNode }) {
+  const xp = useMemo(() => lifeXp(days, questXp(quests, formatDate(today, 'YYYY-MM-DD'))), [days, quests, today]);
+  const run = useMemo(() => streak(days, today), [days, today]);
   const level = progress(xp);
   const totals = todayEntry.day?.totals;
   return (
-    <header className="hero glass home-hero rise" style={order(0)} data-testid="home-hero">
+    <header className="home-hero" style={order(0)} data-testid="home-hero">
       <div className="hero-main">
         <p className="kicker" data-testid="rank">
           {rankOf(level.level)}
@@ -137,7 +138,7 @@ function Hero({ vaultName, stats, xp, streak: run, todayEntry, shortcuts }: Home
         <Stat label="Life XP" accent>
           <CountUp value={xp} format={thousands} />
         </Stat>
-        <Stat label="Today" meta={totals ? `tasks done · ${formatMinutes(totals.logged)} logged` : 'no note yet'}>
+        <Stat label="Today" meta={totals ? `tasks · ${formatMinutes(totals.logged)} logged` : 'no note yet'}>
           {totals ? (
             <>
               <CountUp value={totals.tasksDone} />
