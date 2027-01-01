@@ -92,6 +92,7 @@ import { collectPomodoroSessions } from './lib/pomodoroStats';
 import { useQuestRules } from './components/settings/useQuestRules';
 const QuestPage = loadScreen(async () => (await import('./components/insights/Insights')).QuestPage);
 const StatisticsPage = loadScreen(async () => (await import('./components/insights/Insights')).StatisticsPage);
+const YearDashboard = loadScreen(async () => (await import('./components/home/YearDashboard')).YearDashboard);
 const Summaries = loadScreen(async () => (await import('./components/home/Summaries')).Summaries);
 import { ErrorBoundary } from './components/ErrorBoundary';
 const LibraryView = loadScreen(async () => (await import('./components/library/LibraryView')).LibraryView);
@@ -119,6 +120,7 @@ const BusinessHost = loadScreen(async () => (await import('./components/projects
     <button type="button" onClick={props.onLife}>Back to Life</button>
   </div>);
 import { Sidebar } from './components/Sidebar';
+import { SidebarRename, useInlineRename } from './components/workspace/useInlineRename';
 import { NoteActionDialog, NoteMenu, type NoteAction } from './components/workspace/NoteActions';
 import { useTrayTaskColors } from './components/tray/useTrayTaskColors';
 const NeighborhoodPanel = lazy(() => import('./components/neighborhood/NeighborhoodPanel').then((m) => ({ default: m.NeighborhoodPanel })));
@@ -155,7 +157,8 @@ import { flushSync } from 'react-dom';
 import { SearchVaultContext } from './components/workspace/searchContext';
 import type { SearchLocation } from './lib/fileSearch';
 const FileFinder = loadScreen(async () => (await import('./components/workspace/FileFinder')).FileFinder);
-import { readFileKeys } from './components/workspace/fileShortcuts';
+import { HighlightBindings } from './components/editor/HighlightBindings';
+import { readUserKeys, shortcutPatch } from './components/workspace/fileShortcuts';
 import type { SidebarCommands } from './components/Sidebar';
 import { useShortcuts } from './components/workspace/useShortcuts';
 import { useExplorer } from './components/workspace/useExplorer';
@@ -623,7 +626,7 @@ export function App() {
     () => (effectiveSidebarMode === 'classic' ? buildTree(files, folders, revealedFile) : EMPTY_TREE),
     [effectiveSidebarMode, files, folders, revealedFile],
   );
-  const fileKeys = useMemo(() => readFileKeys(settings.fileKeys), [settings.fileKeys]);
+  const fileKeys = useMemo(() => readUserKeys(settings.fileKeys, settings.highlightKeys), [settings.fileKeys, settings.highlightKeys]);
   const notes = useMemo(() => files.filter((file) => file.kind === 'note').map((file) => file.path.replace(/\.md$/i, '')), [files]);
   const dailyNaming = status?.state === 'open' ? status.dailyNaming : undefined;
   const locations = useMemo(() => calendarLocations(files), [files]);
@@ -667,6 +670,7 @@ export function App() {
       ? { ...next, editing: false } : next;
     update((prev) => open(prev, destination, { newTab }));
   }, [editorPrefs.defaultView, update]);
+  const openYear = useCallback((year: number, newTab: boolean) => go({ kind: 'year', year, expandedMonths: [] }, newTab), [go]);
   const openSettingsSection = useCallback((rawSection?: string) => {
     const valid = SECTIONS.find((item) => item.id === rawSection)?.id;
     const viewSection: Extract<View, { kind: 'settings' }>['section'] =
@@ -880,6 +884,7 @@ export function App() {
     texts.size <= 250
     || backgroundHydrateStage >= 2
     || view.kind === 'library'
+    || view.kind === 'year'
     || view.kind === 'home'
     || view.kind === 'day-creations'
     || view.kind === 'calendar'
@@ -919,6 +924,7 @@ export function App() {
     || view.kind === 'home'
     || view.kind === 'statistics'
     || view.kind === 'summaries'
+    || view.kind === 'year'
     || view.kind === 'calendar'
     || (view.kind === 'note' && catalog.byPath.has(view.path));
   const secondaryTexts = secondaryHydrateReady ? texts : EMPTY_TEXTS;
@@ -2043,6 +2049,13 @@ export function App() {
       finally { resumeTimerWrites?.(); }
     }
   }, [vault, dailyNaming, locations, timer, catalog, update, go, refresh, removeVaultFile, upsertVaultFile, revealExplorerFolder, closeAllHoverPopovers, navPrefs, saveNavPrefs, queueNavCacheChange]);
+  const [sidebarEdit, setSidebarEdit] = useState<{ vault: string; path: string }>();
+  const finishRename = useCallback(() => setSidebarEdit(undefined), []);
+  const renamePath = sidebarEdit?.vault === vault && leftOpen ? sidebarEdit?.path : undefined;
+  const titleRename = useInlineRename(vault, frontNote, runNoteAction);
+  const rowRename = useInlineRename(vault, renamePath, runNoteAction, finishRename);
+  const sidebarRename = useMemo(() => renamePath && rowRename ? { path: renamePath, edit: rowRename } : undefined,
+    [renamePath, rowRename]);
   const moveFromExplorer = (path: string, folder: string) => {
     if (fileOperation.current) return;
     setFileActionError(undefined);
@@ -3113,10 +3126,15 @@ export function App() {
   );
 
   const onFocusEditor = useCallback(() => { main.current?.focus(); }, []);
-  const onSidebarSelectNoteAction = useCallback(
-    (path: string, action: 'rename' | 'delete') => chooseNoteAction(path, action),
-    [chooseNoteAction],
-  );
+  const onSidebarSelectNoteAction = useCallback((path: string, action: NoteAction) => {
+    // Search results, graph nodes and offscreen virtual rows can still use the filename dialog.
+    if (action === 'rename' && vault && /\.md$/i.test(path) &&
+        Array.from(document.querySelectorAll<HTMLElement>('.sidebar :is(.tree-row,.nav-card)[data-path]')).some(row => row.dataset.path === path)) {
+      setNoteMenu(undefined);
+      setFileActionError(undefined);
+      setSidebarEdit({ vault, path });
+    } else chooseNoteAction(path, action);
+  }, [chooseNoteAction, vault]);
   const sidebarTimerEl = useMemo(
     () => (plugins.timer ? <SidebarTimerPill onOpen={onOpenTimerScreen} /> : undefined),
     [plugins.timer, onOpenTimerScreen],
@@ -3342,7 +3360,7 @@ export function App() {
           <Fragment key={tab.id}>
             {closeProblem && <p className="note-warning" role="alert">{closeProblem}</p>}
             {fileActionError && <p className="note-warning" role="alert">{fileActionError}</p>}
-            {plugins.quests && ['home', 'quests', 'statistics', 'summaries', 'note'].includes(view.kind) && (rewardError || scoringIssue) && <p className="note-warning" role="status">{rewardError ? 'Custom XP settings are unavailable. Check Settings → Quests.' : `XP excluded for ${scoringIssue?.[0]} · ${scoringIssue?.[1].rewardProblem}`}</p>}
+            {plugins.quests && ['home', 'quests', 'statistics', 'summaries', 'year', 'note'].includes(view.kind) && (rewardError || scoringIssue) && <p className="note-warning" role="status">{rewardError ? 'Custom XP settings are unavailable. Check Settings → Quests.' : `XP excluded for ${scoringIssue?.[0]} · ${scoringIssue?.[1].rewardProblem}`}</p>}
             {graphPrefs.error && !graphVisible && <p className="note-warning" role="alert">{graphPrefs.error} <button type="button" onClick={graphPrefs.retry}>Retry</button></p>}
             {plugins.periodic && plugins.calendar && missedImport && (
               missedImport.kind === 'permission' ? (
@@ -3391,13 +3409,27 @@ export function App() {
                 onSeeQuests={() => go({ kind: 'quests' })}
                 onSeeStatistics={() => go({ kind: 'statistics' })}
                 onEditSpheres={() => go({ kind: 'settings', section: 'quests' })}
-                onSeeSummaries={() => go({ kind: 'summaries' })}
+                onSeeSummaries={newTab => go({ kind: 'summaries' }, newTab)}
+                onSeeYear={openYear}
               />
             )}
             {view.kind === 'quests' && <QuestPage days={dailyNotes} rewards={rewards} quests={quests} art={art} today={todayNote.date} onToggle={onQuestToggle} onProgress={onQuestProgress} onChange={onQuestChange} />}
             {view.kind === 'habits' && <HabitsPage enabled={features.habits} onOpenSettings={() => go({ kind: 'settings' })} habits={habitCatalog.habits} problems={habitCatalog.problems} days={recordedDays} today={todayNote.date} areas={rewards?.areas} {...habitActions} onOpenDay={(date) => openPeriodicOrSay('day', date)} onOpenNote={openNote} />}
-            {view.kind === 'statistics' && <StatisticsPage showQuestXp={plugins.quests} rewards={rewards} days={dailyNotes} dayOf={dayOf} today={todayNote.date} showHabits={features.habits} />}
-            {view.kind === 'summaries' && <Summaries scales={dailyFacts.scales} today={todayNote.date} days={dailyNotes} lifetimeYears={lifetimeYears} birthDate={birthDate} monthOf={monthOf} onOpenPeriod={openPeriodicOrSay} />}
+            {view.kind === 'statistics' && <StatisticsPage onSeeYear={openYear} showQuestXp={plugins.quests} rewards={rewards} days={dailyNotes} dayOf={dayOf} today={todayNote.date} showHabits={features.habits} />}
+            {view.kind === 'year' && <YearDashboard
+              selection={view} today={todayNote.date} days={dailyNotes} monthOf={monthOf} scales={dailyFacts.scales}
+              library={plugins.library ? library : undefined} quests={plugins.quests ? quests : undefined}
+              rewards={rewards} showHabits={features.habits} onOpenPeriod={openPeriodicOrSay} onOpenNote={openNote}
+              onSeeYear={openYear}
+              onSelectionChange={(selection) => update((prev) => replaceView(prev, (v) => v.kind === 'year' ? { ...selection, kind: 'year' } : v, tab.id))}
+            />}
+            {view.kind === 'summaries' && <Summaries
+              onSeeYear={openYear}
+              scales={dailyFacts.scales} today={todayNote.date} days={dailyNotes} lifetimeYears={lifetimeYears}
+              birthDate={birthDate} monthOf={monthOf} onOpenPeriod={openPeriodicOrSay}
+              selection={view.selection}
+              onSelectionChange={(selection) => update((prev) => replaceView(prev, (v) => v.kind === 'summaries' ? { ...v, selection } : v, tab.id))}
+            />}
             {view.kind === 'triage' && (
               <ErrorBoundary label="Triage Inbox" key={status.root}>
                 <Suspense fallback={null}>
@@ -3462,6 +3494,7 @@ export function App() {
                 searchLocation={searchJump?.root === status.root && searchJump.path === view.path ? searchJump.location : undefined}
                 scrollToHeading={noteViewScrollToHeading}
                 onEditingChange={noteViewOnEditingChange}
+                rename={titleRename}
                 onRename={noteViewOnRename}
                 onRenameInline={noteViewOnRenameInline}
                 onSaved={noteSaved}
@@ -3571,8 +3604,9 @@ export function App() {
             {view.kind === 'graph' && shownGraph && <GraphView key={JSON.stringify([vault, center])} graph={shownGraph} center={center} {...graphActions}
               options={graphPrefs.views[graphMode]} onChange={(next) => graphPrefs.change(graphMode, next)} />}
             {view.kind === 'settings' && <SettingsScreen editor={editorPrefs} key={status.root} fileKeys={fileKeys} onSaveFileKeys={async (keys) => {
-                await updateSettings({ fileKeys: keys });
-                setSettings((current) => ({ ...current, fileKeys: keys }));
+                const patch = shortcutPatch(keys);
+                await updateSettings(patch);
+                setSettings((current) => ({ ...current, ...patch }));
               }}
               menuBarNotice={menuBar.problem && <p className="preferences-error" role="alert">{menuBar.problem} <button type="button" className="quiet-button" onClick={menuBar.retry}>Retry menu bar</button></p>}
               habitSettings={<Suspense fallback={null}><HabitPreferences habits={habitCatalog.habits} problems={habitCatalog.problems} days={recordedDays} today={todayNote.date} areas={rewards?.areas} onOpenNote={openNote} {...habitActions} /></Suspense>}
@@ -3707,7 +3741,7 @@ export function App() {
         setCaptureOpen(true);
       },
     }}>
-    <PluginDisplayProvider value={pluginDisplay}><CategoryColors.Provider value={taskColor}>{mobileMode.isMobileShell ? (
+    <PluginDisplayProvider value={pluginDisplay}><HighlightBindings value={fileKeys}><CategoryColors.Provider value={taskColor}>{mobileMode.isMobileShell ? (
       <ErrorBoundary label="Mobile workspace">
         <Suspense fallback={null}>
           <MobileShell
@@ -3813,7 +3847,7 @@ export function App() {
         </Suspense>
       )}
       {captureNotice && <CaptureToast notice={captureNotice} onDismiss={() => setCaptureNotice(undefined)} />}
-      {leftOpen && <Sidebar key={status.root} ref={sidebar} revealedFile={revealedFile}
+      {leftOpen && <SidebarRename value={sidebarRename}><Sidebar key={status.root} ref={sidebar} revealedFile={revealedFile}
         onBusiness={openBusiness}
         searchPanel={finder?.mode === 'search' && plugins.search && <ErrorBoundary label="File search"><Suspense fallback={null}><FileFinder key={JSON.stringify([status.root, finder.folder, finder.initialQuery, !!finder.fullText])} {...finder} focus={finder} history={ws.recentSearches}
           onRemember={(query) => { if (query.length <= 2048) update((old) => ({ ...old, recentSearches: query ? [query, ...(old.recentSearches ?? []).filter((item) => item !== query)].slice(0, 10) : [] })); }}
@@ -3864,7 +3898,7 @@ export function App() {
         timer={sidebarTimerEl}
         calendar={sidebarCalendarEl}
         navigator={sidebarNavigatorProps}
-      />}
+      /></SidebarRename>}
       <div className="workspace" ref={workspaceRef}>
         <TabBar
           onBusiness={openBusiness}
@@ -3916,7 +3950,7 @@ export function App() {
             },
           ] : []),
           ...(plugins.graph && (!noteMenu.node || noteMenu.node.kind === 'note') ? [{ label: 'Open local graph', run: () => openLocal(noteMenu.path) }] : []),
-        ]} onClose={() => setNoteMenu(undefined)} onPick={(action) => chooseNoteAction(noteMenu.path, action)} />}
+        ]} onClose={() => setNoteMenu(undefined)} onPick={(action) => (noteMenu.node ? chooseNoteAction : onSidebarSelectNoteAction)(noteMenu.path, action)} />}
       {noteAction && <NoteActionDialog key={`${noteAction.action}:${noteAction.path}`} {...noteAction} folders={folders} updateLinks={preferences.fileDefaults.updateLinks} onClose={() => setNoteAction(undefined)} onRun={runNoteAction} />}
       <HoverNoteHost
         ref={hoverHostRef}
@@ -3981,7 +4015,7 @@ export function App() {
       <BusinessHost root={status.root} assistant={reviewSettings} onLife={returnToLife}
         agentStatus={AGENT_STATUS_EL} onSettings={openSettingsSection} />
     </ErrorBoundary>}
-    </>)}</CategoryColors.Provider></PluginDisplayProvider>
+    </>)}</CategoryColors.Provider></HighlightBindings></PluginDisplayProvider>
     </AgentAccessProvider>
     </TimerProvider>
   );

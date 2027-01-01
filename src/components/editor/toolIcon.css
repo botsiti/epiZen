@@ -1,0 +1,23 @@
+.note-format-tools > button, .tool-preview > button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  font: 550 13px var(--font-ui);
+  min-width: 30px;
+  height: 28px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+}
+.tool-preview[data-density=compact] > button { min-width: 25px; height: 24px; }
+:is(.note-format-tools, .tool-preview) > [data-tool=highlight]::after {
+  content: '';
+  position: absolute;
+  bottom: 1px;
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--swatch);
+}
+[data-tool=highlight] + [data-tool=highlights] { min-width: 20px; padding: 0; }
+.tool-down, [data-tool=highlight] + [data-tool=highlights] .tool-palette-icon { display: none; }
+[data-tool=highlight] + [data-tool=highlights] .tool-down { display: block; }

@@ -1804,63 +1804,6 @@
 /* ---------------------------------------------------------------- adding one */
 
 /* Drawn over the whole window, outside the page (a portal), so it brings the page's tokens with it. */
-.add-backdrop {
-  --settle: var(--ease-settle);
-  --snap: var(--ease-press);
-
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: grid;
-  place-items: center;
-  padding: var(--space-6);
-  /* A tint, not a blur: WebKit draws a backdrop blur as big as the window black (DESIGN.md). */
-  background: rgb(var(--scheme-shade) / 76%);
-  animation: soft-in var(--dur-fast) var(--ease-settle) both;
-}
-
-.add-sheet {
-  display: flex;
-  flex-direction: column;
-  width: min(780px, 100%);
-  max-height: calc(100vh - 64px);
-  overflow: hidden;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-hero);
-  background: radial-gradient(
-    130% 90% at 50% -8%,
-    color-mix(in srgb, var(--accent) 9%, var(--palette-surface)),
-    var(--palette-bg) 52%,
-    var(--palette-sidebar)
-  );
-  box-shadow: var(--rim-specular), var(--shadow-dialog);
-  animation: popover-in var(--dur-enter) var(--ease-popover) both;
-}
-
-.add-top {
-  display: flex;
-  gap: var(--space-4);
-  align-items: flex-start;
-  justify-content: space-between;
-  padding: 24px 24px 12px;
-}
-
-.add-title {
-  margin: 0;
-  font: 620 25px/1.2 var(--font-display);
-  letter-spacing: -.025em;
-}
-
-.add-top .kicker + .add-title {
-  margin-top: 5px;
-}
-
-.add-body {
-  min-width: 0;
-  overflow-y: auto;
-  padding: 8px 24px 24px;
-}
-
 .add-search {
   width: 100%;
   padding: 12px 14px;
@@ -2139,110 +2082,6 @@
   -webkit-line-clamp: 2;
 }
 
-.add-form {
-  display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: var(--space-6);
-  align-items: start;
-}
-
-.add-form-cover {
-  display: grid;
-  justify-items: center;
-  gap: var(--space-5);
-}
-
-.add-cover {
-  display: block;
-  width: 200px;
-  aspect-ratio: 1;
-  border-radius: 14px;
-  object-fit: cover;
-  box-shadow:
-    0 0 0 1px rgb(255 255 255 / 10%),
-    0 26px 50px -24px rgb(0 0 0 / 95%);
-}
-
-.add-cover.is-film,
-.add-cover.is-book {
-  width: 170px;
-  aspect-ratio: 2 / 3;
-}
-
-.add-cover.is-blank {
-  font-size: 15px;
-}
-
-.add-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-width: 0;
-  gap: var(--space-4);
-}
-
-.add-sheet .field > span:first-child:not(.date-field) {
-  font: 500 13px/1.4 var(--font-ui);
-  text-transform: none;
-  letter-spacing: normal;
-  color: var(--text-muted);
-}
-
-.add-fields .field input {
-  border-color: var(--glass-line);
-  border-radius: 10px;
-  background: rgb(255 255 255 / 4%);
-}
-
-.add-fields .field input:focus {
-  border-color: var(--accent);
-}
-
-.add-pair {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-}
-
-.add-pair > .field {
-  flex: 1;
-  min-width: 0;
-}
-
-.add-pair > .field.is-short {
-  flex: 0 0 96px;
-}
-
-.add-genres {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  padding: 6px;
-  border: 1px solid var(--glass-line);
-  border-radius: 10px;
-  background: rgb(255 255 255 / 4%);
-}
-
-.add-fields .add-genres input {
-  flex: 1;
-  min-width: 120px;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-}
-
-.add-fields .add-genres input:focus {
-  outline: none;
-}
-
-.add-genres:focus-within {
-  border-color: var(--accent);
-}
-
 .media-genre.is-removable {
   cursor: pointer;
   transition:
@@ -2272,15 +2111,6 @@
   color: var(--text);
   text-decoration: underline dotted;
 }
-
-.add-actions {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  justify-content: space-between;
-  margin-top: var(--space-2);
-}
-
 
 /* ---------------------------------------------------------------- finding covers */
 
@@ -2649,7 +2479,7 @@
   /* The virtual spacers own scroll position. Browser anchoring must not
      compensate again when rows above the first visible item are recycled. */
   overflow-anchor: none;
-  margin: 0 calc(var(--space-3) * -1);
+  margin: 0;
   font-size: 13.5px;
 }
 
@@ -3077,19 +2907,6 @@
 
 /* Motion off: the end state, at once. The dialog lives outside the page, so it is named here. */
 
-@media (prefers-reduced-motion: reduce) {
-  .add-backdrop,
-  .add-backdrop * {
-    animation: none !important;
-  }
-}
-
-:root[data-motion='off'] .add-backdrop,
-:root[data-motion='off'] .add-backdrop * {
-  animation: none !important;
-}
-/* Library dialogs and compact property controls share the pages' calm glass. */
-.library-dialog { max-height: 86vh; overflow: auto; }
 .library-calendar-dialog { width: min(1080px, calc(100vw - 64px)); }
 .library-calendar-dialog .cover-calendar { padding: 8px 24px 24px; }
 
@@ -3128,11 +2945,6 @@ button.track-star:is(:hover, :focus-visible) { color: var(--accent); background:
 .track-choices li { display: flex; align-items: center; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .track-search { display: flex; align-items: end; gap: 12px; }
 .track-search .field { flex: 1; }
-.library-dialog { overflow: hidden; }
-.library-dialog > .add-top, .library-dialog-foot { flex-shrink: 0; }
-.library-dialog > .add-body { min-height: 0; }
-.library-dialog-foot { padding: 16px 32px 24px; border-top: 1px solid var(--border); }
-.library-dialog-foot .add-actions { margin: 0; }
 .library-calendar-dialog > section { overflow: auto; min-height: 0; }
 .library-calendar-dialog .cover-day { min-height: clamp(58px, calc((86vh - 260px) / 6), 82px); padding: 4px; }
 .library-calendar-dialog .cover-day-cover { height: clamp(32px, calc((86vh - 260px) / 6 - 24px), 54px); }
@@ -3142,39 +2954,7 @@ button.track-star:is(:hover, :focus-visible) { color: var(--accent); background:
 .genre-suggestions button { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text-muted); padding: 6px 10px; cursor: pointer; }
 .genre-suggestions button:hover, .genre-suggestions button:focus-visible { color: var(--text); border-color: var(--accent); }
 
-.media-cover-picker { display: grid; align-content: start; justify-items: center; gap: 8px; min-width: 0; }
-.media-cover-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
-.add-fields .field textarea { resize: vertical; min-height: 64px; background: var(--surface); border: 1px solid var(--glass-line); border-radius: 8px; padding: 8px 12px; color: var(--text); font: inherit; }
-
-@media (max-width: 690px) {
-  .add-backdrop { padding: 16px; }
-  .add-sheet { min-width: 0; max-width: 100%; }
-  .add-top { padding: 16px; }
-  .add-body { padding-inline: 16px; }
-  .add-form { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
-  .add-form-cover { display: flex; justify-content: center; flex-wrap: wrap; align-items: center; }
-  .add-form-cover .add-cover { width: 100px; }
-  .add-form-cover .rating-ring { max-width: 108px; max-height: 108px; }
-  .add-form-cover .rating-number { font-size: 26px; }
-  .add-pair { flex-wrap: wrap; }
-  .add-pair > .field:not(.is-short) { flex-basis: 160px; }
-}
-
-@media (max-height: 720px) {
-  .add-sheet { max-height: calc(100dvh - 32px); }
-  .add-top { padding: 14px 24px 4px; }
-  .add-title { margin-top: 4px; font-size: 25px; }
-  .add-form .add-fields { gap: 8px; }
-}
-
-
-/* Separate Add only / Log now and MediaPage activity history */
-.add-log-mode {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-}
+/* MediaPage activity history */
 
 .media-date-block {
   position: relative;

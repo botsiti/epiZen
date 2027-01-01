@@ -29,9 +29,13 @@ import {
   type TableAction,
   type TableContextTarget,
 } from './editor/liveTables';
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useCallback, useContext, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { wikilinkSource, type HeadingTargetLookup, type LinkTarget } from '../lib/completion';
 import { MARKDOWN_KEYS } from './workspace/markdownKeys';
+import { HighlightBindings } from './editor/HighlightBindings';
+import { highlightSelection } from './editor/highlighter';
+import { primaryHighlight } from './editor/formatCommands';
+import { HIGHLIGHT_COMMANDS, highlightChord } from './workspace/fileShortcuts';
 import { NoteFormatting } from './NoteFormatting';
 
 export interface EditorHandle {
@@ -246,7 +250,8 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const menu = useRef<ReturnType<typeof selectionMenu> | undefined>(undefined);
   const mode = useRef(new Compartment());
-  const density = usePluginDisplay('editingToolbar').density;
+  const preferences = usePluginDisplay('editingToolbar');
+  const shortcuts = useContext(HighlightBindings);
   const openWiki = useRef(onOpenWikiLink);
   const fromPathRef = useRef(path);
   useEffect(() => { openWiki.current = onOpenWikiLink; }, [onOpenWikiLink]);
@@ -405,8 +410,7 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
     editor.current = view;
     readyRef.current?.(view);
     setWorkspace(view.dom.closest('.workspace'));
-    menu.current = selectionMenu();
-    return () => { clearTimeout(jumpTimerRef.current); readyRef.current?.(null); menu.current?.close(); menu.current = undefined; editor.current = null; view.destroy(); };
+    return () => { clearTimeout(jumpTimerRef.current); readyRef.current?.(null); editor.current = null; view.destroy(); };
   }, []);
 
   useEffect(() => {
@@ -488,8 +492,13 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
     }),
     [],
   );
+  useEffect(() => {
+    const instance = selectionMenu(preferences);
+    menu.current = instance;
+    return () => { instance.close(); };
+  }, [preferences]);
   const focusEditor = useCallback(() => editor.current?.focus(), []);
-  const controls = toolbar && <NoteFormatting density={density} returnFocus={focusEditor} apply={(command) => {
+  const controls = toolbar && <NoteFormatting returnFocus={focusEditor} apply={(command) => {
     if (editor.current) { command(editor.current); editor.current.focus(); }
   }} />;
   const openMenu = (x: number, y: number) => {
@@ -674,10 +683,23 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
       }).catch(() => undefined);
     }
   }, [contextMenu]);
-  return <div className="note-writing-surface">
+  return <div className="note-writing-surface" data-highlighter={preferences.style}>
     {workspace && controls ? createPortal(controls, workspace) : controls}
     {menuError && <p className="note-warning" role="status">{menuError}</p>}
-    <div className="editor" ref={host} data-testid="editor" onContextMenu={(event) => {
+    <div className="editor" ref={host} data-testid="editor" onKeyDownCapture={event => {
+      const view = editor.current;
+      if (!toolbar || passive || !view || getTableTargetFromElement(event.target) !== null || event.defaultPrevented || event.nativeEvent.isComposing || !view.contentDOM.contains(event.target as Node)) return;
+      const chord = highlightChord(event.nativeEvent);
+      if (!chord) return;
+      const primary = chord === '⌥⇧⌘H';
+      const action = HIGHLIGHT_COMMANDS.find(({ id }) => shortcuts[id].includes(chord));
+      if (!primary && (!action || view.state.selection.main.empty)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      if (primary) primaryHighlight(preferences)(view);
+      else if (action) highlightSelection(action.id === 'clearHighlight' ? null : preferences.colors[action.id])(view);
+    }} onContextMenu={(event) => {
       const view = editor.current;
       if (!view || !view.dom.contains(event.target as Node)) return;
       const insideTable = getTableTargetFromElement(event.target) !== null;

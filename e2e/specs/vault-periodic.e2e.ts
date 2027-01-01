@@ -5,7 +5,7 @@ import { addDays, formatDate, today as localToday } from '../../src/lib/dates';
 import { diffSnapshots, snapshotVault } from '../../scripts/vault-snapshot.mjs';
 import { DEMO_VAULT, FIXTURES, vaultCopy } from '../paths';
 import {
-  clickInPage,
+  clickInPage, clickAs, frontTab, tabTitles, waitForNote,
   foldersOf,
   nextFrame,
   openFolders,
@@ -419,6 +419,17 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     await expect($('[data-testid="periodic"][data-period="month"]')).toBeDisplayed();
     expect(await $$('[data-testid="heatmap-day"]').length).toBe(31);
     await screenshot('24-monthly-dashboard');
+    await showTab('Habits');
+    const habit = '[data-testid="habit-grid"] .habit-row';
+    await scrollIntoView(habit);
+    await browser.execute((css) => {
+      const row = document.querySelector<HTMLElement>(css)!;
+      row.focus({ preventScroll: true });
+    }, habit);
+    const streak = $(habit).$('[role="tooltip"]');
+    await expect(streak).toBeDisplayed();
+    await expect(streak).toHaveText(expect.stringMatching(/Longest streak · \d+ days? · Aug/));
+    await screenshot('24-month-habit-streak');
     await showTab('Weeks');
     expect(await $$('[data-testid="week-card"]').length).toBe(6);
     await screenshot('32-month-weeks');
@@ -609,7 +620,10 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     await screenshot('122-month-narrow');
     await browser.setWindowSize(1280, 820);
     await showTab('Weeks');
-    await expect($('[data-testid="week-card"]')).toHaveText(expect.stringContaining('sleep'));
+    const week = $('[data-testid="week-card"]');
+    await expect(week.$('dl')).toHaveText(expect.stringContaining('Avg. sleep'));
+    expect(await week.$$('dd').length).toBe(4);
+    expect(await week.getText()).not.toMatch(/\d+ days ·/);
     await screenshot('123-month-weeks');
 
     await $('[data-testid="sidebar-vault"]').click();
@@ -617,12 +631,36 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     await $('[data-testid="summaries-page"]').waitForDisplayed();
     const currentYear = new Date().getFullYear();
     for (let year = currentYear; year !== 2026; year += year > 2026 ? -1 : 1) await $(`[aria-label="${year > 2026 ? 'Previous' : 'Next'} summary year"]`).click();
-    await expect($('[data-month="2026-09"]')).toHaveText(expect.stringContaining('A month of useful work.'));
+    const september = '[data-month="2026-09"]';
+    const disclosure = `${september} [aria-expanded]`;
+    const heights = () => browser.execute(() => [...document.querySelectorAll('[data-testid="summary-month"]')].map((row) => row.getBoundingClientRect().height));
+    await expect($(disclosure)).toHaveAttribute('aria-expanded', 'false');
+    await expect($(september)).not.toHaveText(expect.stringContaining('A month of useful work.'));
+    const folded = await heights();
+    expect(folded).toHaveLength(12);
+    expect(new Set(folded).size).toBe(1);
     await screenshot('124-summaries-overview');
-    await scrollIntoView('[data-month="2026-09"]');
+    await scrollIntoView(september);
+    await $(disclosure).click();
+    await expect($(september)).toHaveText(expect.stringContaining('A month of useful work.'));
+    const unfolded = await heights();
+    expect(unfolded[8]).toBeGreaterThan(folded[8]!);
+    expect(unfolded.filter((_, i) => i !== 8)).toEqual(folded.filter((_, i) => i !== 8));
     await expect($('[data-month="2026-09"] h3')).toBeDisplayedInViewport();
     await nextFrame();
     await screenshot('121-summaries');
+    const summariesId = await frontTab().getAttribute('data-tab-id');
+    const tabsBefore = await tabTitles();
+    await clickAs(`${september} .summaries-open`, 'meta');
+    await waitForNote(path);
+    expect(await tabTitles()).toHaveLength(tabsBefore.length + 1);
+    const monthId = await frontTab().getAttribute('data-tab-id');
+    await $(`[data-testid="workspace-tab"][data-tab-id="${summariesId}"]`).click();
+    await expect($(disclosure)).toHaveAttribute('aria-expanded', 'true');
+    await $(disclosure).click();
+    expect(await heights()).toEqual(folded);
+    await clickAs(`[data-testid="workspace-tab"][data-tab-id="${monthId}"]`, 'middle');
+    expect(await tabTitles()).toEqual(tabsBefore);
     await $('[data-testid="open-quests"]').click();
     await $('[data-testid="quest-xp-summary"]').waitForDisplayed();
     await scrollIntoView('[data-testid="quest-xp-summary"]');
@@ -631,7 +669,7 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     await $('[data-testid="sidebar-vault"]').click();
     await $('[data-testid="open-summaries"]').click();
     for (let year = currentYear; year !== 2026; year += year > 2026 ? -1 : 1) await $(`[aria-label="${year > 2026 ? 'Previous' : 'Next'} summary year"]`).click();
-    await $('[data-month="2026-09"] button').click();
+    await $('[data-month="2026-09"] .summaries-open').click();
     await showTab('Reflection');
     await $('[data-field="summary"] textarea').setValue('A draft to recover.');
     writeFileSync(full, read().replace('A month of useful work.', 'An outside change.'));
@@ -771,7 +809,27 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     await expect($('[aria-label="Select Health/Fitness, 7 out of 10"]')).toHaveAttribute('aria-pressed', 'true');
     await scrollIntoView('.monthly-areas');
     await screenshot('132-wheel-of-life');
+    const showComments = $('.wheel-comments-toggle');
+    const beforeComments = readFileSync(full, 'utf8');
+    await showComments.click();
+    await expect(showComments).toHaveAttribute('aria-expanded', 'true');
+    const visibleComments = () => browser.execute(() => [...document.querySelectorAll('.monthly-area-detail textarea')]
+      .filter(field => field.getClientRects().length > 0).length);
+    expect(await visibleComments()).toBe(8);
+    expect(readFileSync(full, 'utf8')).toBe(beforeComments);
+    const social = $('[data-field="sphere:Social"]');
+    await social.$('textarea').setValue('Dinner with friends after the opening.');
+    await expect(social.$('[role="status"]')).toHaveText('Saved');
+    expect(readFileSync(full, 'utf8')).toBe(beforeComments.replace('- Social: 8', '- Social: 8 — Dinner with friends after the opening.'));
+    await scrollIntoView('.monthly-area-detail');
+    await screenshot('132-wheel-comments');
     await browser.setWindowSize(900, 820);
+    await scrollIntoView('[data-field="sphere:Health/Fitness"]');
+    await screenshot('133-wheel-comments-narrow');
+    await showComments.click();
+    expect(await visibleComments()).toBe(1);
+    await expect(social.$('textarea')).toHaveValue('Dinner with friends after the opening.');
+    await scrollIntoView('.monthly-areas');
     await screenshot('133-wheel-narrow');
     await browser.setWindowSize(1280, 820);
     await showTab('Quests');
@@ -808,11 +866,24 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     const year = new Date().getFullYear();
     for (let y = year; y !== 2026; y += y > 2026 ? -1 : 1) await $(`[aria-label="${y > 2026 ? 'Previous' : 'Next'} summary year"]`).click();
     await expect($('[data-month="2026-09"]')).toHaveText(expect.stringContaining('150,000 RUB'));
+    await $('[data-month="2026-09"] [aria-expanded]').click();
     await expect($('[data-month="2026-09"]')).toHaveText(expect.stringContaining('Choose a quieter place.'));
     await scrollIntoView('[data-month="2026-09"]');
-    await expect($('[data-month="2026-09"] .summaries-decisions')).toBeDisplayedInViewport();
+    await expect($('[data-month="2026-09"] .summaries-review')).toBeDisplayedInViewport();
     await nextFrame();
     await screenshot('136-summaries-decisions');
+    const beforeWheel = snapshotVault(root);
+    await $('[data-testid="summary-year-review"]').click();
+    await $('#year-wheel').waitForDisplayed();
+    await scrollIntoView('#year-wheel');
+    await $('[aria-label="Show September comments"]').click();
+    await expect($('#year-wheel-comments')).toHaveText(expect.stringContaining('Dinner with friends after the opening.'));
+    await expect($('#year-wheel-comments')).toHaveText(expect.stringContaining('Making room for recovery and a steadier routine.'));
+    await screenshot('136-year-wheel');
+    await $('[aria-label="Show Social through the year"]').click();
+    await expect($('#year-wheel-comments')).toHaveText(expect.stringContaining('Dinner with friends after the opening.'));
+    await expect($('#year-wheel-comments')).not.toHaveText(expect.stringContaining('Making room for recovery and a steadier routine.'));
+    expect(diffSnapshots(beforeWheel, snapshotVault(root))).toEqual([]);
   });
 
   it('manages a habit without losing daily history and colours check-ins consistently', async () => {

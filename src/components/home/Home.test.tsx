@@ -75,6 +75,7 @@ const props = (overrides: Partial<HomeProps> = {}): HomeProps => ({
   onSeeQuests: vi.fn(),
   onSeeStatistics: vi.fn(),
   onSeeSummaries: vi.fn(),
+  onSeeYear: vi.fn(),
   onOpenNote: vi.fn(),
   onOpenPeriod: vi.fn(),
   ...overrides,
@@ -120,10 +121,14 @@ describe('the homepage', () => {
     await user.click(screen.getByTestId('today-open'));
     await user.click(screen.getByTestId('today-week'));
     await user.click(screen.getByTestId('today-month'));
+    await user.keyboard('{Meta>}');
+    await user.click(screen.getByTestId('today-month'));
+    await user.keyboard('{/Meta}');
     expect(onOpenPeriod.mock.calls).toEqual([
-      ['day', TODAY],
-      ['week', day(2026, 8, 28)],
-      ['month', day(2026, 8, 1)],
+      ['day', TODAY, false],
+      ['week', day(2026, 8, 28), false],
+      ['month', day(2026, 8, 1), false],
+      ['month', day(2026, 8, 1), true],
     ]);
   });
 
@@ -187,16 +192,23 @@ describe('the homepage', () => {
     const user = userEvent.setup();
     const onSeeSummaries = vi.fn();
     const onSeeStatistics = vi.fn();
-    const { rerender } = render(<Home {...props({ onSeeSummaries, onSeeStatistics })} />);
+    const onSeeYear = vi.fn();
+    const { rerender } = render(<Home {...props({ onSeeSummaries, onSeeStatistics, onSeeYear })} />);
     const hero = screen.getByTestId('home-hero');
+    await user.click(within(hero).getByTestId('open-year'));
+    expect(onSeeYear).toHaveBeenCalledWith(2026, false);
     await user.click(within(hero).getByTestId('open-summaries'));
     await user.click(within(hero).getByRole('button', { name: 'Statistics →' }));
-    expect(onSeeSummaries).toHaveBeenCalledOnce();
+    expect(onSeeSummaries).toHaveBeenCalledWith(false);
     expect(onSeeStatistics).toHaveBeenCalledOnce();
 
     rerender(<Home {...props({ sections: { ...DEFAULT_HOME_SECTIONS, profile: false }, onSeeSummaries, onSeeStatistics })} />);
     expect(screen.queryByTestId('home-hero')).toBeNull();
     expect(screen.getByTestId('open-summaries')).toBeVisible();
+    await user.keyboard('{Meta>}');
+    await user.click(screen.getByTestId('open-summaries'));
+    await user.keyboard('{/Meta}');
+    expect(onSeeSummaries).toHaveBeenLastCalledWith(true);
     expect(screen.getByRole('button', { name: 'Statistics →' })).toBeVisible();
   });
 

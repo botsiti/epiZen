@@ -19,3 +19,13 @@ it('preserves display choices and other module preferences while disabling a dep
   expect(savedPluginDisplays(patch, 'two').graph.placement).toBe('left');
   expect(patch.vaults).toMatchObject({ one: { languageReview: { enabled: true }, anotherModule: { retained: true } }, two: settings.vaults.two });
 });
+
+it('accepts known toolbar tools once, validates hex colors and safely defaults old layouts', () => {
+  const { editingToolbar } = pluginDisplays({ editingToolbar: {
+    tools: ['bold', 'constructor', 'bold', 2, 'link'], style: 'toString', pinned: 'false',
+    colors: { Blue: '#9250bd', Orange: 'var(--danger)' }, primary: 'Blue',
+  } });
+  expect(editingToolbar).toMatchObject({ tools: ['bold', 'link'], style: 'rounded', pinned: false, primary: 'Blue',
+    colors: { Blue: '#9250bd', Orange: '#ffc58d' } });
+  expect(pluginDisplays({ editingToolbar: { density: 'compact' } }).editingToolbar.tools).toContain('highlight');
+});

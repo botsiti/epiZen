@@ -1,3 +1,4 @@
+import type { InlineRename } from '../workspace/useInlineRename';
 import type { Habit } from '../../lib/habits';
 import type { RecordInput, ThoughtRecord } from '../../lib/cbt';
 import type { DaySubtask, DayTask, TimeBlock } from '../../lib/day';
@@ -73,6 +74,7 @@ export interface PeriodicActions {
   /** Opens the note of that day, week or month, or creates it with built-in starting text. */
   onOpenPeriod: (period: Period, date: Date) => void;
   onOpenNote: (path: string) => void;
+  rename?: InlineRename;
   onEdit: () => void;
   /** Quiet trigger for Synthesis (⇧⌘K), undefined when plugin or corner icon is off. */
   onOpenSynthesis?: () => void;

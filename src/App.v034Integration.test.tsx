@@ -30,6 +30,7 @@ describe('v0.34 combined desktop + mobile-guard + triage integration', () => {
       await Promise.resolve();
     });
     clearMocks();
+    vi.useRealTimers();
     if (originalMatchMediaDescriptor) {
       Object.defineProperty(window, 'matchMedia', originalMatchMediaDescriptor);
     } else {
@@ -89,6 +90,10 @@ describe('v0.34 combined desktop + mobile-guard + triage integration', () => {
   });
 
   it('applies Library templates on New Note in Rating/music and opens card view, while plain notes stay empty in editor', async () => {
+    // The test vault contains a 2026 overview. Its template should link to the
+    // year the note was created, regardless of the year the suite runs in.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 8, 24, 12));
     const root = '/fixture/v034-library-template';
     const created: { path: string; text: string }[] = [];
     const mocPath = 'Rating/music/00. Music 2026 MOC.md';

@@ -60,7 +60,7 @@ export function WeekPage({ spec, path, text, actions }: Props) {
   return (
     <article className="periodic" data-testid="periodic" data-period="week" data-path={path}>
       <Hero
-        name={noteTitle(path)}
+        name={noteTitle(path)} rename={actions.rename}
         kicker={`Week ${isoWeek(monday).week} · ${isoWeek(monday).year}`}
         title={`${formatDate(monday, 'D MMM')} – ${formatDate(sunday, 'D MMM')}`}
         aside={<DoneRing value={done} label="Avg. done" />}
@@ -143,7 +143,7 @@ export function MonthPage({ spec, path, text, actions, files }: Props) {
   return (
     <article className="periodic" data-testid="periodic" data-period="month" data-path={path}>
       <Hero
-        name={noteTitle(path)}
+        name={noteTitle(path)} rename={actions.rename}
         kicker={`Month · ${days.length} days`}
         title={formatDate(first, 'MMMM YYYY')}
         aside={<DoneRing value={done} label="Avg. done" />}
@@ -194,7 +194,7 @@ export function MonthPage({ spec, path, text, actions, files }: Props) {
           </>
         )}
         {tab === 'Days' && <DayRows days={days} actions={actions} scales={spec.scales} />}
-        {tab === 'Habits' && spec.features?.habits !== false && <Habits sum={sum} labels={days.map((entry) => String(entry.date.getDate()))} />}
+        {tab === 'Habits' && spec.features?.habits !== false && <Habits sum={sum} month={formatDate(first, 'MMM')} labels={days.map((entry) => String(entry.date.getDate()))} />}
         {tab === 'Stats' && <Stats sum={sum} spec={spec} labels={days.map((entry) => String(entry.date.getDate()))} />}
       </div>
     </article>
@@ -448,7 +448,7 @@ function DayRows({ days, actions, scales }: { days: DayEntry[]; actions: Periodi
   );
 }
 
-function Habits({ sum, labels }: { sum: Rollup; labels: string[] }) {
+function Habits({ sum, labels, month }: { sum: Rollup; labels: string[]; month?: string }) {
   if (!sum.habits.length) return <p className="empty-line">No habits in these days' notes.</p>;
   const allDone = sum.days.filter((entry) => entry.day?.habits.length && entry.day.habits.every((habit) => habit.done)).length;
   const met = sum.totals.habits ? Math.round((sum.totals.habitsDone / sum.totals.habits) * 100) : 0;
@@ -468,7 +468,7 @@ function Habits({ sum, labels }: { sum: Rollup; labels: string[] }) {
         </Tile>
       </div>
       <Section title="Habit by habit" i={3}>
-        <HabitGrid habits={sum.habits} labels={labels} colors={sum.habits.map((_, i) => habitColor(i))} />
+        <HabitGrid month={month} habits={sum.habits} labels={labels} colors={sum.habits.map((_, i) => habitColor(i))} />
       </Section>
     </>
   );
@@ -563,6 +563,7 @@ function Weeks({ spec, actions }: { spec: PeriodicSpec; actions: PeriodicActions
     <div className="week-cards">
       {weeks.map(({ monday, sum, note, found }, i) => {
         const done = sum.average('done');
+        const mood = metricMean(sum.days, 'mood');
         const sleep = averageSleepMinutes(sum.series('sleep'));
         return (
           <div key={monday.getTime()} className={note.path ? 'week-card glass rise' : 'week-card glass rise is-missing'} style={order(i)} data-testid="week-card">
@@ -580,9 +581,16 @@ function Weeks({ spec, actions }: { spec: PeriodicSpec; actions: PeriodicActions
                 {note.path ? 'Open' : 'Create'}
               </button>
             </div>
-            <p className="week-card-line">
-              {sum.noted} days · {formatMinutes(sum.totals.logged)} · {sum.totals.xp} XP · mood {sum.average('mood') ?? '—'} · sleep {sleep === undefined ? '—' : formatMinutes(sleep)}
-            </p>
+            <dl className="week-card-metrics" aria-label="Weekly statistics">
+              <div><dt>Focus time</dt><dd>{sum.noted ? formatMinutes(sum.totals.logged) : '—'}</dd></div>
+              <div><dt>XP</dt><dd>{sum.noted ? sum.totals.xp.toLocaleString('en-US') : '—'}</dd></div>
+              <div><dt>Avg. mood</dt><dd style={{ color: metricColor('mood', mood, spec.scales.mood) }}>
+                {sum.average('mood') ?? '—'}
+              </dd></div>
+              <div><dt>Avg. sleep</dt><dd style={{ color: metricColor('sleep', sleep === undefined ? undefined : sleep / 60) }}>
+                {sleep === undefined ? '—' : formatMinutes(sleep)}
+              </dd></div>
+            </dl>
             {found && WEEK_HEADINGS.some((heading) => found[heading]) && (
               <ul className="week-card-reflections">
                 {WEEK_HEADINGS.map((heading) => found[heading] && <li key={heading} className={`is-${heading.toLowerCase()}`}><strong>{heading}</strong><span>{found[heading]}</span></li>)}

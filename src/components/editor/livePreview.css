@@ -339,3 +339,10 @@
   font-style: italic;
   cursor: text;
 }
+
+/* CodeMirror measures block heights without external margins. A margin here offsets
+   hit testing for every later line. Keep spacing inside the measured widget instead. */
+.cm-content > :is(.cm-lp-properties, .cm-callout-card, .cm-code-card, .cm-lp-image-embed, .mermaid-card, .live-table-wrap) {
+  margin-block: 0;
+}
+.cm-content > :is(.cm-lp-image-embed, .live-table-wrap) { padding-block: 12px; }

@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { WheelOfLife } from './WheelOfLife';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react';
+import { WheelOfLife, SphereRating } from './WheelOfLife';
 import { SPHERES } from '../../lib/categories';
 import type { VaultFile } from '../../lib/api';
 import { resolveLink } from '../../lib/links';
 import { addExpensePhoto, editExpenseText, expensePhotos, expenseText, removeExpensePhoto } from '../../lib/expensePhotos';
-import { readMonthlySection, readSphere, readSpending, spendingValue, sphereValue, writeMonthlySection, type MonthlyField, type MonthlySection } from '../../lib/monthlyReview';
+import { readMonthlySection, readSphere, readSpending, spendingValue, sphereValue, wheelWriter, writeMonthlySection, type MonthlyField, type MonthlySection } from '../../lib/monthlyReview';
 import { flushBeforeClose, trackSave } from '../../lib/saving';
 import type { PeriodicActions } from './types';
 import { SphereSymbol } from '../SphereSymbol';
@@ -23,10 +23,10 @@ interface Props {
 
 /** Don't parse an editor or subscribe to close until it's been opened. Once visited,
  * keep it mounted so switching tabs can't interrupt drafts or pending writes. */
-function ReviewPanel({ active, children }: { active: boolean; children: ReactNode }) {
+function ReviewPanel({ active, children, ...attributes }: { active: boolean; children: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
   const [visited, setVisited] = useState(active);
   if (active && !visited) setVisited(true);
-  return visited ? <div hidden={!active}>{children}</div> : null;
+  return visited ? <div hidden={!active} {...attributes}>{children}</div> : null;
 }
 
 export function MonthlyReview({ path, text, tab, files = [], onSave, onRecover, onImportPhoto }: Props) {
@@ -41,39 +41,78 @@ export function MonthlyReview({ path, text, tab, files = [], onSave, onRecover, 
       <ExpenseEditor path={path} text={text} files={files} active={tab === 'Expenses'} onSave={onSave} onRecover={onRecover} onImportPhoto={onImportPhoto} />
     </ReviewPanel>
     <ReviewPanel active={tab === 'Wheel of Life'}>
-      <AreaReview path={path} text={text} onSave={onSave} onRecover={onRecover} />
+      <WheelReview key={path} path={path} text={text} onSave={onSave} onRecover={onRecover} />
     </ReviewPanel>
   </div>;
 }
 
-function AreaReview({ path, text, onSave, onRecover }: Pick<Props, 'path' | 'text' | 'onSave' | 'onRecover'>) {
+function WheelReview(props: Pick<Props, 'path' | 'text' | 'onSave' | 'onRecover'>) {
   const [sphere, setSphere] = useState<string>(SPHERES[0].name);
-  const [previews, setPreviews] = useState<Record<string, string>>({});
-  const previewRating = useCallback((name: string, rating: string) => setPreviews((before) => before[name] === rating ? before : { ...before, [name]: rating }), []);
-  // The wheel, list and editors share each read. A local rating or a keystroke
-  // doesn't change the underlying Markdown until a save comes back.
+  const [previews, setPreviews] = useState<Record<string, { rating: string; failed: boolean }>>({});
+  const preview = useCallback((name: string, rating: string, failed: boolean) => {
+    setPreviews(before => before[name]?.rating === rating && before[name]?.failed === failed
+      ? before : { ...before, [name]: { rating, failed } });
+  }, []);
   const areas = useMemo(() => SPHERES.map(({ name, color }) => {
     const field = `sphere:${name}` as const;
-    const section = readMonthlySection(text, field);
+    const section = readMonthlySection(props.text, field);
     return { name, color, field, section, rating: readSphere(section.value).rating };
-  }), [text]);
-  const ratings = areas.map((item) => previews[item.name] ?? item.rating);
-  return <section className="card glass monthly-areas">
+  }), [props.text]);
+  const ratings = areas.map(item => previews[item.name]?.rating ?? item.rating);
+  const [writeArea] = useState(wheelWriter);
+  const saveArea: Props['onSave'] = (field, value, expected) => writeArea(props.text, field, value, expected, props.onSave);
+  const [all, setAll] = useState(false);
+  const fieldsId = useId();
+  const wheel = useRef<HTMLElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const fields = useRef<HTMLDivElement>(null);
+  const reposition = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!reposition.current) return;
+    reposition.current = false;
+    const target = all ? toggle.current : wheel.current;
+    target?.scrollIntoView?.({ block: 'start' });
+  }, [all]);
+
+  function select(name: string) {
+    setSphere(name);
+    if (!all) return;
+    const index = SPHERES.findIndex(item => item.name === name);
+    const input = fields.current?.children[index]?.querySelector('textarea');
+    input?.focus({ preventScroll: true });
+    input?.scrollIntoView?.({ block: 'center' });
+  }
+
+  return <section ref={wheel} className="card glass monthly-areas">
     <h2>Wheel of Life</h2>
-    <div className="monthly-area-layout">
-      <WheelOfLife ratings={ratings} selected={sphere} onSelect={setSphere} />
-      <div className="monthly-area-detail">
-        {areas.map((item) => <ReviewPanel key={item.name} active={sphere === item.name}>
-          <ReviewField field={item.field} section={item.section} path={path} text={text} onSave={onSave} onRecover={onRecover} title={item.name} hint="What shaped this area this month?" sphere onRating={previewRating} />
-        </ReviewPanel>)}
-      </div>
+    <div className={all ? 'monthly-area-layout is-all' : 'monthly-area-layout'}>
+      <WheelOfLife ratings={ratings} selected={sphere} onSelect={select} />
       <div className="monthly-area-list" role="group" aria-label="Choose a life area">
         {areas.map((item, index) => (
-          <button key={item.name} type="button" className={sphere === item.name ? 'monthly-area is-selected' : 'monthly-area'} data-sphere={item.name} aria-pressed={sphere === item.name} onClick={() => setSphere(item.name)}>
+          <button key={item.name} type="button" className={sphere === item.name ? 'monthly-area is-selected' : 'monthly-area'}
+            data-sphere={item.name} aria-pressed={sphere === item.name} onClick={() => select(item.name)}
+            aria-label={`${item.name}, ${ratings[index] ? `${ratings[index]} out of 10` : 'not rated'}${previews[item.name]?.failed ? ', not saved' : ''}`}>
             <span className="monthly-area-symbol" style={{ color: item.color }}><SphereSymbol name={item.name} size={16} /></span>
-            <span>{item.name}</span>
+            <span>{item.name}{previews[item.name]?.failed && <small className="wheel-unsaved">Not saved</small>}</span>
             <strong>{ratings[index] || '—'}<small> / 10</small></strong>
           </button>
+        ))}
+      </div>
+      <div className="wheel-comments-bar">
+        {all && <h3>Comments</h3>}
+        <button ref={toggle} type="button" className="wheel-comments-toggle" aria-expanded={all} aria-controls={fieldsId}
+          onClick={() => { reposition.current = true; setAll(!all); }}>
+          {all ? 'Hide comments' : 'Show all comments'}
+          <span aria-hidden="true" className={all ? 'chevron is-open' : 'chevron'} />
+        </button>
+      </div>
+      <div className="monthly-area-detail" ref={fields} id={fieldsId}>
+        {areas.map(item => (
+          <ReviewPanel key={item.name} active={all || sphere === item.name} style={{ '--area-color': item.color } as CSSProperties}
+            onFocus={() => setSphere(item.name)}>
+            <ReviewField {...props} onSave={saveArea} title={item.name} field={item.field} section={item.section} all={all} onPreview={preview} />
+          </ReviewPanel>
         ))}
       </div>
     </div>
@@ -87,10 +126,10 @@ interface FieldProps {
   onSave: Props['onSave'];
   onRecover: Props['onRecover'];
   title: string;
-  hint: string;
-  sphere?: boolean;
   section?: MonthlySection;
-  onRating?: (name: string, rating: string) => void;
+  hint?: string;
+  all?: boolean;
+  onPreview?: (name: string, rating: string, failed: boolean) => void;
 }
 
 type DraftProps = Pick<FieldProps, 'path' | 'text' | 'field' | 'onSave' | 'onRecover' | 'section'> & Pick<Props, 'onImportPhoto'>;
@@ -167,7 +206,12 @@ function useMonthlyDraft({ field, path, text, onSave, onRecover, onImportPhoto, 
     }
     // Future saves start from the section we just wrote, even before React renders the updated note.
     let savedText: string;
-    try { savedText = writeMonthlySection(source, field, value, seen.snapshot); }
+    try {
+      // Only after the conditional write succeeded, account for a sibling that created
+      // the shared heading between the original edit and this render.
+      const expected = field.startsWith('sphere:') && !seen.snapshot ? readMonthlySection(source, field).snapshot : seen.snapshot;
+      savedText = writeMonthlySection(source, field, value, expected);
+    }
     catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       callbacks.current.onRecover(field, state.current.draft, source, seen.snapshot, message);
@@ -271,20 +315,27 @@ function ExpenseEditor({ path, text, files, active, onSave, onRecover, onImportP
   </section>;
 }
 
-function ReviewField({ sphere, onRating, title, hint, ...props }: FieldProps) {
+function ReviewField({ all, onPreview, title, hint, ...props }: FieldProps) {
   const { field } = props;
   const { draft, problem, status, persist, update } = useMonthlyDraft(props);
-  const current = sphere ? readSphere(draft) : undefined;
-  useEffect(() => { if (sphere && onRating) onRating(title, current?.rating ?? ''); }, [sphere, onRating, title, current?.rating]);
-  const label = sphere ? `${title} reflection` : title;
-  return <div className={sphere ? 'monthly-field is-area' : 'card glass monthly-field'} data-testid="monthly-field" data-field={field}>
-    <div className="monthly-field-head"><div><h2>{title}</h2><p className="monthly-hint">{hint}</p></div><span role="status" className={status.failed ? 'monthly-status is-error' : 'monthly-status'}>{status.saving ? 'Saving…' : status.message}</span></div>
-    {sphere && <div className="wheel-rating"><div className="wheel-rating-heading"><span>How fulfilled do you feel?</span><strong>{current?.rating || '—'}<small> / 10</small></strong></div>
-      <div className="wheel-rating-steps" role="group" aria-label={`${title} rating`}>{Array.from({ length: 11 }, (_, i) => <button type="button" key={i} aria-label={`Rate ${title} ${i} out of 10`} aria-pressed={current?.rating === String(i)} onClick={() => update(sphereValue(String(i), current?.notes ?? ''))}>{i}</button>)}</div>
-      <div className="wheel-rating-captions"><span>Needs attention</span><button type="button" onClick={() => update(sphereValue('', current?.notes ?? ''))}>Clear rating</button><span>Fulfilled</span></div>
-    </div>}
-    <textarea aria-label={label} value={current?.notes ?? draft} onChange={(event) => update(sphere ? sphereValue(current?.rating ?? '', event.target.value) : event.target.value)}
-      placeholder={sphere ? 'Write a reflection…' : 'Write here…'} rows={sphere ? 6 : 10} />
+  const current = field.startsWith('sphere:') ? readSphere(draft) : undefined;
+  useEffect(() => { onPreview?.(title, current?.rating ?? '', !!status.failed); }, [onPreview, title, current?.rating, status.failed]);
+  const label = current ? `${title} reflection` : title;
+  const notes = current?.notes ?? draft;
+  const feedback = <span role="status" className={status.failed ? 'monthly-status is-error' : 'monthly-status'}>
+    {status.saving ? 'Saving…' : status.message}
+  </span>;
+  return <div className={current ? 'monthly-field is-area' : 'card glass monthly-field'} data-testid="monthly-field" data-field={field}>
+    {current ? <SphereRating key={all ? 'compact' : 'full'} title={title} rating={current.rating} compact={!!all}
+      onRate={(rating) => update(sphereValue(rating, current.notes))} /> : (
+      <div className="monthly-field-head"><div><h2>{title}</h2><p className="monthly-hint">{hint}</p></div>{feedback}</div>
+    )}
+    <div className={all ? 'wheel-comment-text' : undefined}>
+      {all && <span aria-hidden="true">{notes}{' '}</span>}
+      <textarea aria-label={label} value={notes} onChange={(event) => update(current ? sphereValue(current.rating, event.target.value) : event.target.value)}
+        placeholder={all ? 'Add a comment…' : current ? 'Write a reflection…' : 'Write here…'} rows={all ? 2 : current ? 6 : 10} />
+    </div>
+    {current && feedback}
     {problem && <p className="monthly-problem" role="alert">{problem}</p>}
     {status.failed && <button type="button" className="quiet-button" onClick={() => void persist()}>Retry</button>}
   </div>;

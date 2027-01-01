@@ -54,3 +54,23 @@ export function moveDay(from: Date, key: string, shift = false): Date | undefine
       return undefined;
   }
 }
+
+/** Prefer the field's leading edge. Use a side on short windows so a typed date stays visible. */
+export function pickerPlacement(field: { top: number; bottom: number; left: number; right: number },
+  panel: { width: number; height: number }, viewport: { width: number; height: number }) {
+  const gap = 8;
+  const maxLeft = viewport.width - panel.width - gap;
+  const maxTop = viewport.height - panel.height - gap;
+  const left = Math.max(gap, Math.min(field.left, maxLeft));
+  const below = field.bottom + gap;
+  if (below <= maxTop) return { left, top: below, side: 'below' };
+  const above = field.top - panel.height - gap;
+  if (above >= gap) return { left, top: above, side: 'above' };
+  const top = Math.max(gap, Math.min((field.top + field.bottom - panel.height) / 2, maxTop));
+  if (field.right + gap <= maxLeft) return { left: field.right + gap, top, side: 'right' };
+  if (field.left >= panel.width + gap * 2) return { left: field.left - panel.width - gap, top, side: 'left' };
+  // If the popover must overlap the field, keep the typed date legible on a wide input.
+  const inside = field.right - field.left >= panel.width + 120
+    ? Math.max(gap, Math.min(field.right - panel.width, maxLeft)) : left;
+  return { left: inside, top: field.top > viewport.height - field.bottom ? gap : Math.max(gap, maxTop), side: 'inside' };
+}

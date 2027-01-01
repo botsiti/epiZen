@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { noteFolder, noteTitle } from '../../lib/links';
 import { noteNameProblem, textIdentity } from '../../lib/text';
-import { FileMenu } from './FileMenu';
 import { LibraryDialog } from '../library/LibraryDialog';
+import { FileMenu } from './FileMenu';
+import './noteActions.css';
 
 export type NoteAction = 'rename' | 'move' | 'duplicate' | 'delete' | 'reveal';
 const fileActionsList = [
@@ -14,7 +15,7 @@ export function NoteMenu({ path, x, y, onPick, onClose, navigation = [], fileAct
     groups={[navigation, fileActions ? fileActionsList.map(([action, label]) => ({ label, run: () => onPick(action) })) : []]} />;
 }
 
-export function NoteActionDialog({ path, action, folders, updateLinks, onClose, onRun }: { path: string; action: Exclude<NoteAction, 'reveal'>; folders: string[]; updateLinks: boolean; onClose: () => void; onRun: (action: Exclude<NoteAction, 'reveal'>, path: string, name: string) => Promise<void> }) {
+export function NoteActionDialog({ path, action, folders, updateLinks, onClose, onRun }: { path: string; action: Exclude<NoteAction, 'reveal'>; folders: string[]; updateLinks?: boolean; onClose: () => void; onRun: (action: Exclude<NoteAction, 'reveal'>, path: string, name: string) => Promise<void> }) {
   const title = noteTitle(path);
   const [name, setName] = useState(action === 'duplicate' ? `${title} copy` : title);
   const [query, setQuery] = useState('');
@@ -23,8 +24,9 @@ export function NoteActionDialog({ path, action, folders, updateLinks, onClose, 
   useEffect(() => { list.current?.children[index]?.scrollIntoView?.({ block: 'nearest' }); }, [index]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const queryInput = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (action === 'move' && error) queryInput.current?.focus(); }, [action, error]);
+  const input = useRef<HTMLInputElement>(null);
+  const errorId = useId();
+  useEffect(() => { if (error) input.current?.focus({ preventScroll: true }); }, [error]);
   const run = async (destination?: string) => {
     if (busy) return;
     const problem = action === 'move' ? destination === undefined ? 'Choose a destination folder.' : undefined : action === 'delete' ? undefined : noteNameProblem(name);
@@ -37,7 +39,7 @@ export function NoteActionDialog({ path, action, folders, updateLinks, onClose, 
   const verb = { rename: 'Rename', duplicate: 'Duplicate', delete: 'Delete', move: 'Move' }[action];
   const matching = ['', ...folders].filter((folder) => folder !== noteFolder(path) && textIdentity(folder || 'Top of the vault').includes(textIdentity(query)));
   if (action === 'move') return <LibraryDialog title={`Move “${title}”`} className="note-move-picker" onClose={close}>
-    <input ref={queryInput} data-initial-focus type="search" aria-label="Find a folder" placeholder="Find a folder…" value={query} disabled={busy}
+    <input ref={input} data-initial-focus type="search" aria-label="Find a folder" placeholder="Find a folder…" value={query} disabled={busy}
       onChange={event => { setQuery(event.target.value); setIndex(0); setError(''); }}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing) return;
@@ -55,12 +57,27 @@ export function NoteActionDialog({ path, action, folders, updateLinks, onClose, 
     {busy && <p role="status">Moving…</p>}
     {error && <p role="alert">{error}</p>}
   </LibraryDialog>;
-  return <LibraryDialog title={`${verb} “${title}”`} onClose={close}>
+  return <LibraryDialog className="note-action-dialog" title={`${verb} “${title}”`} onClose={close}>
     <form className="add-body" onSubmit={(event) => { event.preventDefault(); void run(); }}>
-      {action === 'delete' ? <p className="muted">The note will move to this vault’s .trash folder, where it can be restored.</p> : <label className="note-action-label">Filename<input autoFocus value={name} onChange={(event) => setName(event.target.value)} aria-label="Filename" data-testid="note-action-name" /></label>}
+      {action === 'delete' ? (
+        <p className="muted">The note will move to this vault’s .trash folder, where it can be restored.</p>
+      ) : (
+        <label className="field">
+          <span>Filename</span>
+          <input ref={input} data-initial-focus data-testid="note-action-name" value={name} disabled={busy}
+            autoComplete="off" spellCheck={false} aria-invalid={!!error} aria-describedby={error ? errorId : undefined}
+            onFocus={(event) => event.currentTarget.select()}
+            onChange={(event) => { setName(event.target.value); setError(''); }} />
+        </label>
+      )}
       {action === 'rename' && updateLinks && <p className="muted">Links to this note will update automatically.</p>}
-      {error && <p className="form-error" role="alert">{error}</p>}
-      <div className="add-actions"><button type="button" className="nav-chip" disabled={busy} onClick={close}>Cancel</button><button type="submit" className="primary-button" disabled={busy} data-testid="note-action-confirm">{busy ? 'Working…' : action === 'delete' ? 'Move to trash' : verb}</button></div>
+      {error && <p className="form-error"  role="alert" id={errorId}>{error}</p>}
+      <div className="add-actions">
+        <button type="button" className="nav-chip" disabled={busy} onClick={close}>Cancel</button>
+        <button type="submit" className="primary-button" disabled={busy} data-testid="note-action-confirm">
+          {busy ? 'Working…' : action === 'delete' ? 'Move to trash' : verb}
+        </button>
+      </div>
     </form>
   </LibraryDialog>;
 }

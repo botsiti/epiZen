@@ -10,6 +10,7 @@ import { order } from '../periodic/effects';
 import { CountUp } from '../periodic/motion';
 import { Bar, Section } from '../periodic/parts';
 import { QuestBoard } from '../periodic/Quests';
+import { openClicks } from '../workspace/clicks';
 import { Memento } from './Memento';
 import { RecentLibrary } from './RecentLibrary';
 import { DEFAULT_HOME_SECTIONS, type HomeSections } from '../../lib/plugins';
@@ -41,7 +42,7 @@ export interface HomeProps {
   rewards?: import('../../lib/rewardRules').RewardSettings;
   onOpenNote: (path: string) => void;
   /** Opens the note of that day, week or month, or creates it with built-in starting text. */
-  onOpenPeriod: (period: Period, date: Date) => void;
+  onOpenPeriod: (period: Period, date: Date, newTab?: boolean) => void;
   /** Every weekly, monthly and mythic quest, their art, and the writes back into their notes. */
   quests: QuestEntry[];
   art: (quest: Quest) => string | undefined;
@@ -53,7 +54,8 @@ export interface HomeProps {
   onSeeQuests: () => void;
   onSeeStatistics: () => void;
   onEditSpheres?: () => void;
-  onSeeSummaries: () => void;
+  onSeeSummaries: (newTab: boolean) => void;
+  onSeeYear: (year: number, newTab: boolean) => void;
 }
 
 const thousands = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -75,7 +77,8 @@ export function Home(props: HomeProps) {
   const todayEntry = useMemo(() => sections.profile || sections.today ? dayOf(today) : { date: today }, [sections.profile, sections.today, dayOf, today]);
   const shortcuts = props.statisticsEnabled !== false && (
     <nav className="home-shortcuts" aria-label="Insights">
-      <button type="button" className="shelf-all" onClick={props.onSeeSummaries} data-testid="open-summaries">Summaries →</button>
+      <button type="button" className="shelf-all" {...openClicks((newTab) => props.onSeeYear(today.getFullYear(), newTab))} data-testid="open-year">Year in review →</button>
+      <button type="button" className="shelf-all" {...openClicks(props.onSeeSummaries)} data-testid="open-summaries">Summaries →</button>
       <button type="button" className="shelf-all" onClick={props.onSeeStatistics}>Statistics →</button>
     </nav>
   );

@@ -3,6 +3,16 @@ import { formatDate, parseDate } from './dates';
 import { isLibraryTab, type LibraryTab } from './library';
 import { noteTitle } from './links';
 
+/** Kept in tab history for this session. A freshly opened year starts folded. */
+export interface SummarySelection {
+  year: number;
+  expandedMonths: readonly number[];
+}
+
+export interface YearSelection extends SummarySelection {
+  wheel?: { month: number; area: number; by: 'month' | 'area'; expanded: boolean };
+}
+
 /** What a tab shows: one screen of the main pane. */
 export type View =
   | { kind: 'home' }
@@ -17,7 +27,8 @@ export type View =
   | { kind: 'quests' }
   | { kind: 'statistics' }
   | { kind: 'habits' }
-  | { kind: 'summaries' }
+  | { kind: 'summaries'; selection?: SummarySelection }
+  | ({ kind: 'year' } & YearSelection)
   | { kind: 'triage' }
   | { kind: 'library'; tab: LibraryTab }
   | { kind: 'problem'; title: string; message: string };
@@ -81,6 +92,7 @@ export function sameView(a: View, b: View): boolean {
     case 'settings': return b.kind === 'settings' && a.section === b.section;
     case 'graph': return b.kind === 'graph' && a.center === b.center;
     case 'day-creations': return b.kind === 'day-creations' && a.date === b.date;
+    case 'year': return b.kind === 'year' && a.year === b.year;
     case 'home':
     case 'calendar':
     case 'quests':
@@ -246,6 +258,8 @@ export function tabTitle(view: View): string {
       return 'Summaries';
     case 'triage':
       return 'Triage Inbox';
+    case 'year':
+      return `${view.year} · Year in review`;
     case 'problem':
       return view.title;
   }
@@ -284,6 +298,7 @@ function storable(view: View): View | undefined {
       return { kind: 'library', tab: view.tab };
     case 'graph': return view;
     case 'day-creations': return { kind: 'day-creations', date: view.date };
+    case 'year': return { kind: 'year', year: view.year, expandedMonths: [] };
     case 'home':
     case 'settings':
     case 'calendar':
@@ -315,6 +330,9 @@ export function parseView(value: unknown, notes: ReadonlySet<string>): View | un
   if (!isObject(value)) return undefined;
   switch (value.kind) {
     case 'graph': return typeof value.center === 'string' && notes.has(value.center) ? { kind: 'graph', center: value.center } : { kind: 'graph' };
+    case 'year':
+      return typeof value.year === 'number' && Number.isInteger(value.year) && value.year >= 1000 && value.year <= 9999
+        ? { kind: 'year', year: value.year, expandedMonths: [] } : undefined;
     case 'home':
     case 'settings':
     case 'calendar':

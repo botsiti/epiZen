@@ -1,3 +1,4 @@
+import { usePluginDisplay } from './workspace/PluginDisplay';
 import { SearchVaultContext } from './workspace/searchContext';
 import { EmbeddedSearch } from './workspace/EmbeddedSearch';
 import { createContext, lazy, memo, startTransition, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -274,7 +275,7 @@ const components: Components = {
     const blockId = typeof node?.properties?.dataBlockId === 'string' ? node.properties.dataBlockId : undefined;
     return hasBase ? <div className="note-base-embed" data-block-id={blockId}>{children}</div> : <p data-block-id={blockId}>{children}</p>;
   },
-  mark({ node, children }) { const color = node?.properties?.dataHighlightColor; const hex = typeof color === 'string' ? color : undefined; return <mark className="note-highlight" style={hex ? { backgroundColor: hex, color: highlightInk(hex) } : undefined}>{children}</mark>; },
+  mark({ node, children }) { const color = node?.properties?.dataHighlightColor; const hex = typeof color === 'string' ? color : undefined; return <mark className="note-highlight" style={hex ? { '--mark-color': hex, backgroundColor: hex, color: highlightInk(hex) } as React.CSSProperties : undefined}>{children}</mark>; },
   span({ node, children, className }) { const color = node?.properties?.dataHighlightColor; return <span className={typeof color === 'string' ? 'note-colored-text' : className} style={typeof color === 'string' ? { color } : undefined}>{children}</span>; },
   a: function MarkdownLink({ href, children, node }) {
     const { path, body, vaultRoot, files, headings, texts, onOpenLink } = useNote();
@@ -452,7 +453,8 @@ export const NoteMarkdown = memo(function NoteMarkdown({ path, body, vaultRoot, 
       target.classList.remove('is-heading-target');
     };
   }, [scrollToHeading, body, hydratedCount, totalChunks]);
-  return <Context.Provider value={ctx}><div ref={containerRef} className="note-body" data-from-path={path}>{rendered}</div></Context.Provider>;
+  const { style } = usePluginDisplay('editingToolbar');
+  return <Context.Provider value={ctx}><div ref={containerRef} className="note-body" data-highlighter={style} data-from-path={path}>{rendered}</div></Context.Provider>;
 });
 function EmbedLink({ target, found, onOpen }: { target: string; found: boolean; onOpen: (newTab: boolean) => void }): ReactNode {
   return <a href="#" className={found ? 'wikilink' : 'wikilink is-missing'} data-wikilink={target} {...openClicks(onOpen)}>{target}</a>;

@@ -34,8 +34,16 @@ Ordinary notes open in Live Preview by default. Switch between reading and editi
 - **Keep Home focused.** A compact overview of your day, life spheres, eight quests at a time and
   ten recent library entries, with dedicated views for the full collections. Choose which sections
   to display and set a lifetime horizon for Home and Summaries.
-- **Review your year.** Open Summaries from Home to see each month's reflection and daily averages.
+- **Review your year.** Open Year in review from Home, Summaries or Statistics to compare months, inspect
+  daily activity and browse the year's library. ⌘-click the year arrows to compare years in tabs.
+  Expand individual months to read their reflections and decisions.
   Monthly pages include money notes, optional local photos, life-area ratings and weekly reflections.
+  Open Wheel of Life to read all eight comments together. The yearly wheel compares each area
+  across months and links back to the original notes.
+- **Customize the editor.** In Settings → Editing toolbar, pin the toolbar or let it hide,
+  arrange your buttons, and choose a highlight style and colors. Assign each color in Hotkeys.
+- **Date an entry.** New albums, films and books use the local day when you opened Add.
+  Choose Add only to leave it undated or Log now to record a timed activity.
 - **Review quests and statistics.** Browse quests by month, track progress and XP, inspect daily
   focus by task and category, and see habit completion as proportionally filled monthly bars.
   Configure XP per logged minute and split task rewards across your own life spheres.

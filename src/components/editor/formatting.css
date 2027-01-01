@@ -7,19 +7,20 @@
 .note-format-tools[data-density=compact] button { min-width: 25px; height: 24px; }
 .note-format-tools button:hover, .note-format-tools button:focus-visible, .note-format-tools button[aria-expanded=true] { background: var(--accent-soft); color: var(--accent); }
 .note-format-tools button:active { transform: scale(0.94); }
-.note-format-tools small { margin-left: 2px; font-size: 10px; }
-.note-format-tools [aria-label=Bold] { font-weight: 750; }
-.note-format-tools [aria-label=Italic] { font-family: var(--font-display); font-style: italic; }
-.note-format-tools [aria-label=Strikethrough] { text-decoration: line-through; }
-.note-format-tools [aria-label=Underline] { text-decoration: underline; }
-.note-format-tools [aria-label=Highlight] { text-decoration: underline 3px var(--accent); }
-.format-divider { width: 1px; height: 16px; margin-inline: 3px; background: var(--hairline); }
-.format-palette { position: absolute; top: 100%; right: 0; max-width: 100%; width: 232px; margin-top: 6px; padding: 12px; border: 1px solid var(--hairline-strong); border-radius: 12px; background: var(--glass-sheen), var(--surface-floating); backdrop-filter: var(--glass-blur-float); box-shadow: var(--rim-specular), var(--shadow-float); transform-origin: top right; animation: popover-in var(--dur-state) var(--ease-popover) both; }
+.format-palette { position: absolute; top: 100%; left: 50%; translate: -50% 0; width: min(224px, calc(100vw - 32px)); max-height: 55vh; overflow-y: auto; margin-top: 6px; padding: 12px; border: 1px solid var(--hairline-strong); border-radius: 12px; background: var(--glass-sheen), var(--surface-floating); backdrop-filter: var(--glass-blur-float); box-shadow: var(--rim-specular), var(--shadow-float); transform-origin: top center; animation: popover-in var(--dur-state) var(--ease-popover) both; }
 .format-palette strong { font-size: 12px; }
-.format-swatches, .format-custom { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
-.format-swatches { flex-wrap: wrap; }
-.note-format-tools .format-swatches button { min-width: 22px; width: 22px; height: 22px; background: var(--swatch); border: 1px solid var(--hairline); }
+.format-custom { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+.note-format-tools .format-swatches button { min-width: 22px; width: 26px; height: 26px; border-radius: 50%; background: var(--swatch); border: 1px solid var(--hairline); }
 .format-custom input { width: 0; flex: 1; padding: 5px; color: var(--text); background: var(--surface-recessed); border: 1px solid var(--hairline); border-radius: var(--radius-xs); }
 .format-custom button { font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .note-format-tools, .format-palette { transition: none; animation: none; transform: none; } }
 :root[data-motion='off'] .note-format-tools, :root[data-motion='off'] .format-palette { transition: none; animation: none; transform: none; }
+
+/* A pinned bar owns a row, so it can wrap without covering the first lines of a note. */
+.workspace:has(> .format-edge[data-pinned=true]) { grid-template-rows: auto auto minmax(0, 1fr); }
+.workspace:has(> .format-edge[data-pinned=true]) > .main { grid-row: 3; }
+.format-edge[data-pinned=true] { position: relative; height: auto; padding: 2px 0 8px; }
+.format-edge[data-pinned=true] .note-format-tools { opacity: 1; pointer-events: auto; transform: none; box-shadow: var(--shadow-control); }
+.format-palette .format-swatches { display: grid; grid-template-columns: repeat(5, 1fr); margin-top: 8px; justify-items: center; gap: 8px 4px; }
+.note-format-tools .format-swatches button:is(:hover,:focus-visible) { outline: 1.5px solid var(--text); outline-offset: 2px; background: var(--swatch); }
+.note-format-tools .format-remove { margin-top: 9px; font-size: 12px; color: var(--text-muted); width: 100%; }

@@ -1,3 +1,5 @@
+import { EditableName } from './workspace/NoteTitle';
+import { SidebarRename } from './workspace/useInlineRename';
 import { PluginIcon } from './PluginIcon';
 import { WorkspaceSwitch } from './workspace/WorkspaceSwitch';
 import { PluginShortcuts, type PluginDestination } from './workspace/PluginShortcuts';
@@ -5,7 +7,7 @@ import type { PluginDisplays } from '../lib/pluginDisplay';
 import type { View } from '../lib/tabs';
 import { PreferenceIcon } from './settings/icons';
 import './workspace/creation.css';
-import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { memo, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import type { NoteNavMeta, VaultFile } from '../lib/api';
 import { clampWidth, LEFT_WIDTH_LIMITS, navigationSplitLimits, sidebarWidthForMode } from '../lib/navigator/preferences';
 import type { NavigatorPreferences, SidebarMode } from '../lib/navigator/types';
@@ -253,7 +255,7 @@ export const Sidebar = memo(function Sidebar(props: Props) {
   const onTreeKeyDown = useCallback((event: KeyboardEvent<HTMLUListElement>) => {
     if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     const active = document.activeElement as HTMLElement | null;
-    if (!active || active.tagName === 'INPUT') return;
+    if (!active || active.tagName === 'INPUT' || active.isContentEditable) return;
     const currentPath = active.dataset.path;
     const navigable = flatRows.filter((r): r is Exclude<FlatTreeRow, { kind: 'draft' }> => r.kind !== 'draft');
     if (navigable.length === 0) return;
@@ -560,10 +562,15 @@ function treeIndent(depth: number, kind: 'note' | 'folder') {
 }
 
 function TreeItems({ nodes, depth, selected, isOpen, toggle, onOpenNote, onNoteMenu, onFolderMenu, drag, canMove, draftParent, folderDraft }: ItemsProps) {
+  const renaming = useContext(SidebarRename);
   const indent = treeIndent(depth, 'folder');
   return nodes.map((node) => {
     if (node.kind === 'note') {
       const current = node.path === selected;
+      if (renaming?.path === node.path) return <li key={node.path} role="treeitem" aria-selected={current}
+        className="tree-rename-row" style={treeIndent(depth, 'note')}>
+        <EditableName inTree title={noteTitle(node.path)} rename={renaming.edit} />
+      </li>;
       return (
         <li key={node.path} role="treeitem" aria-selected={current}>
           <button
@@ -694,6 +701,7 @@ interface VirtualItemsProps {
 }
 
 function VirtualTreeItems({ rows, window, selected, toggle, onOpenNote, onNoteMenu, onFolderMenu, drag, canMove, folderDraft }: VirtualItemsProps) {
+  const renaming = useContext(SidebarRename);
   const start = Math.min(window.start, rows.length);
   const end = Math.min(Math.max(window.end, start), rows.length);
   const topHeight = start * TREE_ROW_HEIGHT;
@@ -706,6 +714,10 @@ function VirtualTreeItems({ rows, window, selected, toggle, onOpenNote, onNoteMe
         if (row.kind === 'draft') return folderDraft(row.depth);
         if (row.kind === 'note') {
           const current = row.path === selected;
+          if (renaming?.path === row.path) return <li key={row.path} role="treeitem" aria-selected={current}
+            className="tree-rename-row" style={treeIndent(row.depth, 'note')}>
+            <EditableName inTree title={noteTitle(row.path)} rename={renaming.edit} />
+          </li>;
           return (
             <li key={row.path} role="treeitem" aria-level={row.depth + 1} aria-selected={current}>
               <button

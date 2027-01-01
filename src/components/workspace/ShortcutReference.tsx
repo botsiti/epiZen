@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { getGlobalCaptureShortcut, setGlobalCaptureShortcut } from '../../lib/api';
 import { SHORTCUT_REFERENCE, type ShortcutReferenceItem } from './shortcuts';
-import { FileHotkeys } from './FileHotkeys';
+import { EditableHotkeys } from './FileHotkeys';
 import {
   captureChord,
-  DEFAULT_FILE_KEYS,
+  DEFAULT_FILE_KEYS, DEFAULT_HIGHLIGHT_KEYS, HIGHLIGHT_COMMANDS, type UserKeys, type HighlightKeys,
   FILE_COMMANDS,
   formatChordDisplay,
   normalizeChordString,
@@ -14,18 +14,21 @@ import { useNativeHotkeyCapture } from './useNativeHotkeyCapture';
 import './shortcuts.css';
 
 interface Props {
-  fileKeys?: FileKeys;
-  onSave?: (keys: FileKeys) => Promise<void>;
+  initialQuery?: string;
+  fileKeys?: FileKeys & Partial<HighlightKeys>;
+  onSave?: (keys: UserKeys) => Promise<void>;
   /** Optional reference list override (defaults to `SHORTCUT_REFERENCE`, used in fixture tests). */
   shortcuts?: readonly ShortcutReferenceItem[];
 }
 
 export function ShortcutReference({
-  fileKeys = DEFAULT_FILE_KEYS,
+  fileKeys: bindings = DEFAULT_FILE_KEYS,
+  initialQuery = '',
   onSave,
   shortcuts = SHORTCUT_REFERENCE,
 }: Props) {
-  const [filter, setFilter] = useState('');
+  const fileKeys = useMemo(() => ({ ...DEFAULT_HIGHLIGHT_KEYS, ...bindings }), [bindings]);
+  const [filter, setFilter] = useState(initialQuery);
   const [capturing, setCapturing] = useState(false);
   const [capturedChord, setCapturedChord] = useState<string | null>(null);
   const [captureAnnouncement, setCaptureAnnouncement] = useState('');
@@ -62,29 +65,23 @@ export function ShortcutReference({
     ];
   }, [savedShortcut, shortcuts]);
 
-  const countMatchesFor = useCallback(
-    (textQuery: string, chordFilter: string | null) => {
-      const normalizedQuery = textQuery.trim().toLocaleLowerCase();
-      const fileCount = FILE_COMMANDS.filter(({ id, label }) => {
-        const textHit = !normalizedQuery || `files ${label} ${fileKeys[id].join(' ')}`.toLowerCase().includes(normalizedQuery);
-        const chordHit = !chordFilter || fileKeys[id].some((raw) => normalizeChordString(raw) === chordFilter);
-        return textHit && chordHit;
-      }).length;
-      const refCount = allShortcuts.filter(({ label, keys, group, chords }) => {
-        const textHit = !normalizedQuery || `${label} ${keys} ${group}`.toLocaleLowerCase().includes(normalizedQuery);
-        const chordHit = !chordFilter || chords.includes(chordFilter);
-        return textHit && chordHit;
-      }).length;
-      return fileCount + refCount;
-    },
-    [allShortcuts, fileKeys],
-  );
+  const matching = useCallback((text: string, chord: string | null) => {
+    const query = text.trim().toLocaleLowerCase();
+    const matches = (label: string, chords: readonly string[]) =>
+      (!query || label.toLocaleLowerCase().includes(query)) && (!chord || chords.includes(chord));
+    return {
+      fileMatches: FILE_COMMANDS.filter(({ id, label }) => matches(`files ${label} ${fileKeys[id].join(' ')}`, fileKeys[id])),
+      highlightMatches: HIGHLIGHT_COMMANDS.filter(({ id, label }) =>
+        matches(`editing toolbar highlighter ${label} ${fileKeys[id].join(' ')}`, fileKeys[id])),
+      matches: allShortcuts.filter(({ label, keys, group, chords }) => matches(`${label} ${keys} ${group}`, chords)),
+    };
+  }, [allShortcuts, fileKeys]);
 
   const applyCapturedChord = useCallback(
     (chord: string) => {
       setCapturing(false);
       setCapturedChord(chord);
-      const count = countMatchesFor(filter, chord);
+      const count = Object.values(matching(filter, chord)).reduce((n, list) => n + list.length, 0);
       const display = formatChordDisplay(chord);
       setCaptureAnnouncement(
         count === 0
@@ -93,7 +90,7 @@ export function ShortcutReference({
       );
       searchInputRef.current?.focus();
     },
-    [countMatchesFor, filter],
+    [matching, filter],
   );
 
   const cancelCapture = useCallback((returnFocus = false) => {
@@ -176,18 +173,8 @@ export function ShortcutReference({
     }
   };
 
-  const query = filter.trim().toLocaleLowerCase();
-  const fileMatches = FILE_COMMANDS.filter(({ id, label }) => {
-    const textHit = !query || `files ${label} ${fileKeys[id].join(' ')}`.toLowerCase().includes(query);
-    const chordHit = !capturedChord || fileKeys[id].some((raw) => normalizeChordString(raw) === capturedChord);
-    return textHit && chordHit;
-  });
-  const matches = allShortcuts.filter(({ label, keys, group, chords }) => {
-    const textHit = !query || `${label} ${keys} ${group}`.toLocaleLowerCase().includes(query);
-    const chordHit = !capturedChord || chords.includes(capturedChord);
-    return textHit && chordHit;
-  });
-
+  const { fileMatches, highlightMatches, matches } = matching(filter, capturedChord);
+  const global = normalizeChordString(savedShortcut);
   const capturedDisplay = capturedChord ? formatChordDisplay(capturedChord) : '';
   const noMatchText = capturedChord
     ? filter.trim()
@@ -301,13 +288,17 @@ export function ShortcutReference({
       </div>
       {shortcutStatus && <p role="status" data-testid="global-capture-shortcut-status">{shortcutStatus}</p>}
     </section>
-    <div className="shortcut-groups"><FileHotkeys commands={fileMatches} value={fileKeys} onSave={onSave} />{['Workspace', 'Navigation', 'Tabs', 'Markdown'].map((group) => {
+    <div className="shortcut-groups">
+      <EditableHotkeys commands={fileMatches} value={fileKeys} onSave={onSave} />
+      <EditableHotkeys highlights global={global} commands={highlightMatches} value={fileKeys} onSave={onSave} />
+      {['Workspace', 'Navigation', 'Tabs', 'Markdown'].map((group) => {
       const commands = matches.filter((item) => item.group === group);
       return commands.length > 0 && <section key={group}><h3>{group}</h3><dl>
         {commands.map(({ label, keys }) => <div className="workspace-shortcut" key={`${group}-${label}`}><dt>{label}</dt><dd><kbd>{keys}</kbd></dd></div>)}
       </dl></section>;
     })}</div>
-    {!fileMatches.length && matches.length === 0 && <p role="status">{noMatchText}</p>}
-    <p>Today opens your daily note, creating it if needed. Workspace shortcuts pause while a dialog is open.</p>
+    {!fileMatches.length && !highlightMatches.length && matches.length === 0 && <p role="status">{noMatchText}</p>}
+    {filter && highlightMatches.length ? <p>Color shortcuts apply to selected text. Use Option with a digit, or Command or Control with a letter.</p>
+      : <p>Today opens your daily note, creating it if needed. Workspace shortcuts pause while a dialog is open.</p>}
   </section>;
 }

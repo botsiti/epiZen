@@ -195,3 +195,18 @@ describe('ShortcutReference hotkey capture filter', () => {
     expect(screen.queryByText('Toggle Navigator mode')).toBeNull();
   });
 });
+
+it('matches a highlighter by its physical Option key and protects workspace shortcuts', async () => {
+  const user = userEvent.setup();
+  const onSave = vi.fn().mockResolvedValue(undefined);
+  render(<ShortcutReference onSave={onSave} />);
+  await user.click(screen.getByRole('button', { name: 'Filter by hotkey' }));
+  fireEvent.keyDown(window, { key: '£', code: 'Digit3', altKey: true });
+  expect(screen.getByText('Highlighter · Blue')).toBeVisible();
+  expect(screen.getByTestId('hotkey-filter-announcement')).toHaveTextContent('1 shortcut');
+  const recorder = screen.getByRole('button', { name: 'Add shortcut for Highlighter · Blue' });
+  await user.click(recorder);
+  fireEvent.keyDown(recorder, { key: 'p', metaKey: true, shiftKey: true });
+  expect(await screen.findByRole('alert')).toHaveTextContent('already used');
+  expect(onSave).not.toHaveBeenCalled();
+});

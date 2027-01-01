@@ -1,7 +1,8 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
-import { addDays, formatDate } from '../../lib/dates';
+import { addDays, day, formatDate } from '../../lib/dates';
 import { formatMinutes } from '../../lib/day';
 import type { DayEntry } from '../../lib/rollup';
+import { openClicks } from '../workspace/clicks';
 import { useTaskColor } from '../CategoryColors';
 
 const LEVELS = [
@@ -9,9 +10,11 @@ const LEVELS = [
   { minimum: 180, label: '3–5h' }, { minimum: 300, label: '5h+' },
 ] as const;
 
-function DayDetail({ entry }: { entry: DayEntry }) {
+type OpenNote = (path: string, newTab: boolean) => void;
+
+function DayDetail({ entry, onOpenNote }: { entry: DayEntry; onOpenNote?: OpenNote }) {
   const taskColor = useTaskColor();
-  const { date, day, scheduledOnly } = entry;
+  const { date, day, scheduledOnly, path } = entry;
   const tasks = day?.tasks ?? [];
   const categories = day?.byCategory ?? [];
   return <div className="activity-detail" data-testid="activity-detail">
@@ -29,7 +32,12 @@ function DayDetail({ entry }: { entry: DayEntry }) {
       </div>}
     </div>
     <div className="activity-records">
-      <div className="activity-records-heading"><strong>{tasks.length} {tasks.length === 1 ? 'task' : 'tasks'}</strong>{tasks.length > 0 && <span>Logged</span>}</div>
+      <div className="activity-records-heading">
+        <strong>{tasks.length} {tasks.length === 1 ? 'task' : 'tasks'}</strong>
+        {path && onOpenNote
+          ? <button type="button" className="year-day-link" {...openClicks(newTab => onOpenNote(path, newTab))}>Open day →</button>
+          : tasks.length > 0 && <span>Logged</span>}
+      </div>
       <div key={date.getTime()} className="activity-detail-scroll" role="region" aria-label="Selected day details" tabIndex={0}>
         {tasks.length ? <ul>{tasks.map((task) => <li key={task.line}>
           <span className="activity-task-category" style={{ '--task-color': taskColor(task.category?.name) } as CSSProperties}>{task.category?.name ?? 'Other'}</span>
@@ -102,14 +110,20 @@ const ActivityWeek = memo(function ActivityWeek({ days, selected, onSelect, navi
 });
 
 /** Keep the grid and other statistics stationary while inspecting a day. */
-export function FocusActivity({ dayOf, today }: { dayOf: (date: Date) => DayEntry; today: Date }) {
+export function FocusActivity({ dayOf, today, year, onOpenNote }: {
+  dayOf: (date: Date) => DayEntry;
+  today: Date;
+  year?: number;
+  onOpenNote?: OpenNote;
+}) {
   const [selected, setSelected] = useState<number>();
   const grid = useRef<HTMLDivElement>(null);
   const { days, weeks, labels } = useMemo(() => {
-    const first = addDays(today, -363);
+    const first = year === undefined ? addDays(today, -363) : day(year, 0, 1);
+    const length = year === undefined ? 364 : day(year, 1, 29).getMonth() === 1 ? 366 : 365;
     const offset = (first.getDay() + 6) % 7; // Monday occupies the first row.
-    const columns = Math.ceil((364 + offset) / 7);
-    const days = Array.from({ length: 364 }, (_, index) => {
+    const columns = Math.ceil((length + offset) / 7);
+    const days = Array.from({ length }, (_, index) => {
       const date = addDays(first, index);
       const entry = dayOf(date);
       const minutes = entry.day?.totals.logged ?? 0;
@@ -127,12 +141,13 @@ export function FocusActivity({ dayOf, today }: { dayOf: (date: Date) => DayEntr
     const weeks = Array.from({ length: columns }, (): ActivityDay[] => []);
     for (const day of days) weeks[day.column - 1]!.push(day);
     return { days, weeks, labels: days.filter(day => day.month) };
-  }, [dayOf, today]);
+  }, [dayOf, today, year]);
 
-  const active = days.find(({ key }) => key === selected) ?? days[days.length - 1]!;
+  const latest = year === undefined ? undefined : days.findLast(({ entry }) => entry.day && !entry.scheduledOnly);
+  const active = days.find(({ key }) => key === selected) ?? latest ?? days[days.length - 1]!;
   useLayoutEffect(() => {
-    if (grid.current) grid.current.scrollLeft = grid.current.scrollWidth;
-  }, []);
+    if (grid.current) grid.current.scrollLeft = year === undefined ? grid.current.scrollWidth : 0;
+  }, [year]);
 
   const navigate = useCallback((event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     let next: number;
@@ -150,12 +165,12 @@ export function FocusActivity({ dayOf, today }: { dayOf: (date: Date) => DayEntr
     grid.current?.querySelector<HTMLButtonElement>(`[data-date="${day.iso}"]`)?.focus();
   }, [days]);
 
-  return <section className="card glass insight-card focus-activity" aria-labelledby="focus-activity-title">
-    <RecentFocus days={days.slice(-14).map(d => d.entry)} onSelect={setSelected} active={active.key} />
-    <header className="activity-heading"><h2 id="focus-activity-title">Focus activity</h2><span>Last 52 weeks</span></header>
+  return <section className="card glass insight-card focus-activity" id={year ? 'year-activity' : undefined} tabIndex={year ? -1 : undefined} aria-labelledby="focus-activity-title">
+    {year === undefined && <RecentFocus days={days.slice(-14).map(d => d.entry)} onSelect={setSelected} active={active.key} />}
+    <header className="activity-heading"><h2 id="focus-activity-title">Focus activity</h2><span>{year ?? 'Last 52 weeks'}</span></header>
     <div className="activity-chart">
       <div className="activity-weekdays" aria-hidden="true"><span>Mon</span><span>Wed</span><span>Fri</span><span>Sun</span></div>
-      <div ref={grid} className="activity-grid" role="group" aria-label="Focus activity over the last 52 weeks">
+      <div ref={grid} className="activity-grid" role="group" aria-label={year === undefined ? 'Focus activity over the last 52 weeks' : `Focus activity in ${year}`}>
         <div className="activity-days" style={{ '--weeks': weeks.length } as CSSProperties}>
           {labels.map((day) =>
             <span key={day.key} className="activity-month" aria-hidden="true" style={{ gridColumn: `${day.column} / span 2` }}>{day.month}</span>)}
@@ -167,6 +182,6 @@ export function FocusActivity({ dayOf, today }: { dayOf: (date: Date) => DayEntr
     <div className="activity-legend" role="group" aria-label="Daily focus hours">
       {LEVELS.map(({ label }, level) => <span key={label}><i aria-hidden="true" data-level={level} />{label}</span>)}
     </div>
-    <DayDetail entry={active.entry} />
+    <DayDetail entry={active.entry} onOpenNote={onOpenNote} />
   </section>;
 }

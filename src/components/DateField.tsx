@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type KeyboardEvent, type RefObject } from 'react';
 import { addDays, day, formatDate, sameDay, startOfMonth, today as currentDay } from '../lib/dates';
-import { dayValue, moveDay, openingMonth, pickerWeeks, readDay, shiftMonths } from '../lib/datePicker';
+import { dayValue, moveDay, openingMonth, pickerPlacement, pickerWeeks, readDay, shiftMonths } from '../lib/datePicker';
 import { Layer } from './Layer';
 import { CalendarGlyph } from './calendar/CalendarGlyph';
 import './periodic/periodic.css';
@@ -24,7 +24,7 @@ interface Props {
   inputProps?: InputProps;
 }
 
-const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 
 /**
  * A date field that opens a small month calendar beside it when clicked or focused, and still
@@ -189,17 +189,12 @@ function Calendar({ id, anchor, panelRef, value, today, label, keyboard, onPick,
       if (!panel || !box) return;
       // Layout dimensions stay stable through the entrance animation. On a
       // short display neither side may fit, so keep the entire picker in view.
-      const below = box.bottom + 8;
-      const upper = box.top - panel.offsetHeight - 8;
-      const lastTop = window.innerHeight - panel.offsetHeight - 8;
-      const above = below > lastTop && upper >= 8;
-      // When clamping over a long field, leave the typed date visible on the left.
-      const alignRight = !above && below > lastTop && box.width >= panel.offsetWidth + 120;
-      const x = alignRight ? box.right - panel.offsetWidth : box.left;
-      const left = Math.max(8, Math.min(x, window.innerWidth - panel.offsetWidth - 8));
-      panel.style.top = `${above ? upper : Math.max(8, Math.min(below, lastTop))}px`;
+      const { top, left, side } = pickerPlacement(box,
+        { width: panel.offsetWidth, height: panel.offsetHeight },
+        { width: window.innerWidth, height: window.innerHeight });
+      panel.style.top = `${top}px`;
       panel.style.left = `${left}px`;
-      panel.dataset.side = above ? 'above' : 'below';
+      panel.dataset.side = side;
     };
     place();
     window.addEventListener('resize', place);

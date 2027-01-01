@@ -1,3 +1,4 @@
+import { ToolbarPreferences } from './ToolbarPreferences';
 import { useId, useState, type ReactNode } from 'react';
 import { CHECK_INS, HOME_SECTIONS, CORE_PLUGINS, effectivePlugins, setPlugin, type CheckInSettings, type HomeSections, type LanguageSettings, type PluginConfiguration, type PluginId, type PluginSettings } from '../../lib/plugins';
 import { PreferenceIcon } from './icons';
@@ -6,7 +7,7 @@ import './plugins.css';
 import { hasPluginShortcut, type PluginDisplays } from '../../lib/pluginDisplay';
 import { manifests, pluginDependencies, type PluginSetupPage } from '../../lib/pluginCatalog';
 
-interface Props { folders?: string[]; calendarImportControl?: ReactNode; calendarMappingControl?: ReactNode; calendarZoneControl?: ReactNode; value: PluginConfiguration; onChange: (next: PluginConfiguration) => void; onSetup?: (section: PluginSetupPage) => void }
+interface Props { onHotkeys?: () => void; folders?: string[]; calendarImportControl?: ReactNode; calendarMappingControl?: ReactNode; calendarZoneControl?: ReactNode; value: PluginConfiguration; onChange: (next: PluginConfiguration) => void; onSetup?: (section: PluginSetupPage) => void }
 function SidebarShortcut({ plugin, value, onChange }: Pick<Props, 'value' | 'onChange'> & { plugin: (typeof CORE_PLUGINS)[number] }) {
   const { display } = value;
   const current = display[plugin.id];
@@ -26,7 +27,7 @@ function SidebarShortcut({ plugin, value, onChange }: Pick<Props, 'value' | 'onC
   </label>;
 }
 
-export function PluginPreferences({ folders, calendarZoneControl, calendarMappingControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props) {
+export function PluginPreferences({ onHotkeys, folders, calendarZoneControl, calendarMappingControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props) {
   const value = configuration.enabled;
   const onChange = (enabled: PluginSettings) => update({ ...configuration, enabled });
   const [expanded, setExpanded] = useState<PluginId>();
@@ -47,7 +48,7 @@ export function PluginPreferences({ folders, calendarZoneControl, calendarMappin
           <SidebarShortcut plugin={plugin} value={configuration} onChange={update} />
           <input className="preference-switch" type="checkbox" role="switch" aria-label={`Enable ${plugin.name}`} checked={value[plugin.id]} onChange={(event) => onChange(setPlugin(value, plugin.id, event.target.checked))} />
         </div>
-        {expanded === plugin.id && <PluginOptions inCatalog plugin={plugin} folders={folders} value={configuration} onChange={update} onSetup={onSetup} calendarZoneControl={calendarZoneControl} calendarMappingControl={calendarMappingControl} calendarImportControl={calendarImportControl} />}
+        {expanded === plugin.id && <PluginOptions inCatalog onHotkeys={onHotkeys} plugin={plugin} folders={folders} value={configuration} onChange={update} onSetup={onSetup} calendarZoneControl={calendarZoneControl} calendarMappingControl={calendarMappingControl} calendarImportControl={calendarImportControl} />}
       </div>)}</div></section>;
   };
   return <div className="plugin-preferences" data-testid="plugin-settings">
@@ -63,11 +64,13 @@ export function PluginPreferences({ folders, calendarZoneControl, calendarMappin
   </div>;
 }
 
-export function PluginOptions({ inCatalog, plugin, folders, calendarZoneControl, calendarMappingControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props & { inCatalog?: boolean; plugin: (typeof CORE_PLUGINS)[number] }) {
+export function PluginOptions({ onHotkeys, inCatalog, plugin, folders, calendarZoneControl, calendarMappingControl, calendarImportControl, value: configuration, onChange: update, onSetup }: Props & { inCatalog?: boolean; plugin: (typeof CORE_PLUGINS)[number] }) {
   const { checks, home, display, language } = configuration;
   const onChecks = (checks: CheckInSettings) => update({ ...configuration, checks });
   const onHome = (home: HomeSections) => update({ ...configuration, home });
   const onDisplay = (display: PluginDisplays) => update({ ...configuration, display });
+  if (plugin.id === 'editingToolbar') return <ToolbarPreferences value={display.editingToolbar} onHotkeys={onHotkeys}
+    onChange={editingToolbar => onDisplay({ ...display, editingToolbar })} />;
   const onLanguage = (language: LanguageSettings) => update({ ...configuration, language });
   return <>
     <div className="plugin-options plugin-display-options" aria-label={`${plugin.name} display settings`}>

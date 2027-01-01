@@ -259,7 +259,7 @@ function decorateStudyTags(state: EditorState, tags: Span[], marks: Range<Decora
     const { element, color } = opening.format;
     if (!element) continue;
     if (from < to) {
-      const style = color && (element === 'mark' ? `background-color:${color};color:${highlightInk(color)}` : `color:${color}`);
+      const style = color && (element === 'mark' ? `--mark-color:${color};background-color:${color};color:${highlightInk(color)}` : `color:${color}`);
       marks.push(Decoration.mark({
         tagName: element,
         class: element === 'mark' ? 'cm-note-highlight' : 'cm-note-study',
@@ -699,6 +699,10 @@ function preview(
       if (!parent) return;
       const parentFrom = parent.from + treeOffset;
       const parentTo = parent.to + treeOffset;
+      if (name === 'HighlightMark' && !state.selection.ranges.some(r => r.empty && r.from >= parentFrom && r.from <= parentTo)) {
+        hide(from, to);
+        return;
+      }
       if (edited(parentFrom, parentTo)) return;
       if (name === 'HeaderMark') hide(from, state.sliceDoc(to, to + 1) === ' ' ? to + 1 : to);
       if (['EmphasisMark', 'HighlightMark', 'StrikethroughMark'].includes(name) || name === 'CodeMark' && parent.name === 'InlineCode') hide(from, to);

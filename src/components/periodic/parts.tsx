@@ -1,24 +1,27 @@
-import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
+import type { CSSProperties, KeyboardEvent, MouseEventHandler, ReactNode } from 'react';
+import { longestHabitRun } from '../../lib/rollup';
 import type { Category } from '../../lib/categories';
 import { formatMinutes } from '../../lib/day';
 import type { MediaItem } from '../../lib/media';
+import { EditableName } from '../workspace/NoteTitle';
+import type { InlineRename } from '../workspace/useInlineRename';
 import { VaultImage } from '../VaultImage';
 import { CalendarGlyph } from '../calendar/CalendarGlyph';
 import { order } from './effects';
 
-/** Keep the period and summary aligned with the contents below. */
-export function Hero({ name, kicker, title, children, aside, nav }: { name: string; kicker: string; title: string; children?: ReactNode; aside?: ReactNode; nav: ReactNode }) {
+/** The top of a page: a small kicker, the period's name in the display face, a line under it, and its way around. */
+export function Hero({ name, rename, kicker, title, children, aside, nav }: { name: string; rename?: InlineRename; kicker: string; title: string; children?: ReactNode; aside?: ReactNode; nav: ReactNode }) {
   return (
     <header className="period-heading" data-testid="hero">
       <div className="hero-main">
         <p className="kicker">
           <span>{kicker}</span>
           {name !== title && <span className="hero-name" data-testid="note-title" title={name}>
-            {name}
+            {rename ? <EditableName title={name} rename={rename} /> : name}
           </span>}
         </p>
         <h1 className="hero-title" data-testid="hero-title">
-          {name === title ? <span data-testid="note-title">{title}</span> : title}
+          {name === title ? <span data-testid="note-title">{rename ? <EditableName title={name} rename={rename} /> : title}</span> : title}
         </h1>
         {children}
       </div>
@@ -29,14 +32,14 @@ export function Hero({ name, kicker, title, children, aside, nav }: { name: stri
 }
 
 /** A way to the next or previous period, or up to the week or month. Faint when that note doesn't exist yet. */
-export function NavButton({ label, onClick, exists, testId, title }: { label: string; onClick: () => void; exists: boolean; testId: string; title: string }) {
+export function NavButton({ label, onClick, onAuxClick, exists, testId, title }: { label: string; onClick: MouseEventHandler<HTMLButtonElement>; onAuxClick?: MouseEventHandler<HTMLButtonElement>; exists: boolean; testId: string; title: string }) {
   const arrow = label === '‹' || label === '›';
   const help = exists ? title : `${title}: no note yet; opening it creates it with built-in starting text`;
   return (
     <button
       type="button"
       className={`nav-chip${arrow ? ' period-arrow' : ''}${exists ? '' : ' is-missing'}`}
-      onClick={onClick}
+      onClick={onClick} onAuxClick={onAuxClick}
       title={help}
       aria-label={arrow ? title : undefined}
       data-testid={testId}
@@ -130,31 +133,37 @@ export function CategoryBars({ rows }: { rows: [Category, number][] }) {
 }
 
 /** Habits down the side, days across: a lit cell for each tick, a dim one for a miss, a dot where there was no note. */
-export function HabitGrid({ habits, labels, colors }: { habits: { name: string; marks: (boolean | null)[] }[]; labels: string[]; colors: string[] }) {
-  const columns = labels.length;
+export function HabitGrid({ habits, labels, colors, month }: {
+  habits: { name: string; marks: (boolean | null)[] }[];
+  labels: string[];
+  colors: string[];
+  month?: string;
+}) {
   return (
-    <div className="habit-grid" style={{ '--days': columns } as CSSProperties} data-testid="habit-grid">
-      <span />
-      {labels.map((label, i) => (
-        <span key={i} className="habit-day">
-          {label}
-        </span>
-      ))}
-      {habits.map((habit, h) => (
-        <div className="habit-row" key={habit.name} style={{ display: 'contents' }}>
-          <span className="habit-name" title={habit.name}>
-            {habit.name}
-          </span>
-          {habit.marks.map((mark, d) => (
-            <span
-              key={d}
-              className={mark === null ? 'habit-cell is-none' : mark ? 'habit-cell is-done' : 'habit-cell'}
-              style={{ '--tone': colors[h], '--i': h * 2 + d } as CSSProperties}
-              title={`${habit.name}, ${labels[d]}: ${mark === null ? 'no note' : mark ? 'done' : 'missed'}`}
-            />
-          ))}
-        </div>
-      ))}
+    <div className="habit-grid-frame">
+      <div className="habit-grid" style={{ '--days': labels.length } as CSSProperties} data-testid="habit-grid">
+        <span />
+        {labels.map((label, i) => <span key={i} className="habit-day">{label}</span>)}
+        {habits.map((habit, h) => {
+          const { length, start } = longestHabitRun(habit.marks);
+          const dates = month && length ? ` · ${month} ${labels[start]}${length > 1 ? `–${labels[start + length - 1]}` : ''}` : '';
+          const record = `Longest streak · ${length} ${length === 1 ? 'day' : 'days'}${dates}`;
+          return <div key={habit.name} className="habit-row" role={month ? 'group' : undefined}
+            tabIndex={month ? 0 : undefined} aria-label={month ? `${habit.name} · ${record}` : undefined}>
+            <span className="habit-name" title={month ? undefined : habit.name}>{habit.name}</span>
+            {habit.marks.map((mark, d) => (
+              <span
+                key={d}
+                className={mark === null ? 'habit-cell is-none' : mark ? 'habit-cell is-done' : 'habit-cell'}
+                style={{ '--tone': colors[h], '--i': h * 2 + d } as CSSProperties}
+                data-longest={month && d >= start && d < start + length ? '' : undefined}
+                title={`${habit.name}, ${labels[d]}: ${mark === null ? 'no note' : mark ? 'done' : 'missed'}`}
+              />
+            ))}
+            {month && <span role="tooltip" className="habit-month-streak"><strong>{habit.name}</strong>{record}</span>}
+          </div>;
+        })}
+      </div>
     </div>
   );
 }

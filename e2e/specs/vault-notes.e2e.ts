@@ -31,6 +31,20 @@ import {
   workspaceTabs,
 } from '../support';
 
+async function editFilename(value: string, field = 'note-title-input', submit = true) {
+  const selector = `[data-testid="${field}"]`;
+  await $(selector).waitForDisplayed();
+  await browser.execute((css, name) => {
+    const node = document.querySelector<HTMLElement>(css)!;
+    node.focus({ preventScroll: true });
+    window.getSelection()!.selectAllChildren(node);
+    document.execCommand('insertText', false, name);
+  }, selector, value);
+  if (submit) await browser.execute((css) => {
+    document.querySelector(css)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  }, selector);
+}
+
 const DAYS = 'Calendar/2026/days 2026';
 const title = () => $('[data-testid="note-title"]');
 const ALBUM = 'Rating/music/Glasshouse Weather.md';
@@ -102,6 +116,55 @@ describe('the demo vault (notes, workspace and graph)', () => {
     await browser.execute(() => document.querySelector('.main')?.scrollTo(0, 0));
   });
 
+  it('edits the note title in place and leaves the vault unchanged on Escape', async () => {
+    const before = snapshotVault(vaultCopy());
+    await openNote('00. Home 2026.md');
+    await nextFrame();
+    const position = () => browser.execute(() => [window.scrollY, document.querySelector('.main')!.scrollTop]);
+    const original = await position();
+    await editFilename('Tentative title', 'note-title-input', false);
+    await expect($('[data-testid="note-title-input"]')).toBeFocused();
+    await expect($('[role="dialog"]')).not.toBeExisting();
+    await expect(title()).toHaveText('Tentative title');
+    expect(await position()).toEqual(original);
+    await screenshot('03-rename-note');
+    await browser.keys('Escape');
+    await expect(title()).toHaveText('00. Home 2026');
+    expect(await position()).toEqual(original);
+    expect(diffSnapshots(before, snapshotVault(vaultCopy()))).toEqual([]);
+    await $('[data-testid="sidebar-vault"]').click();
+    await $('[data-testid="home"]').waitForDisplayed();
+  });
+
+  it('opens a fixed calendar year from Home with the yearly library, activity and monthly notes', async () => {
+    const before = snapshotVault(vaultCopy());
+    const tabs = await tabTitles();
+    await clickAs('[data-testid="open-year"]', 'meta');
+    await $('[data-testid="year-dashboard"]').waitForDisplayed();
+    for (let year = new Date().getFullYear(); year !== 2026; year += year > 2026 ? -1 : 1) {
+      await $(`[aria-label="${year > 2026 ? 'Previous' : 'Next'} review year"]`).click();
+    }
+    await expect(frontTab()).toHaveAttribute('data-title', '2026 · Year in review');
+    await expect($('.year-totals').$('button*=Days written').$('strong')).toHaveText('60');
+    expect(await $$('[data-testid="summary-month"]').length).toBe(12);
+    expect(await $$('.activity-dot').length).toBe(365);
+    await expect($('.activity-dot[data-date="2026-12-31"]')).toBeExisting();
+    await screenshot('03-year-overview');
+    await $('.year-index').$('button*=Library').click();
+    await nextFrame();
+    await expect($(`.year-library [data-path="${ALBUM}"]`)).toBeDisplayed();
+    await screenshot('03-year-library');
+    await browser.setWindowSize(800, 820);
+    await scrollIntoView('.year-heading');
+    expect(await browser.execute(() => document.querySelector('.app')!.scrollWidth <= window.innerWidth)).toBe(true);
+    await screenshot('03-year-narrow');
+    await browser.setWindowSize(1280, 820);
+    await frontTab().$('[data-testid="tab-close"]').click();
+    await $('[data-testid="home"]').waitForDisplayed();
+    expect(await tabTitles()).toEqual(tabs);
+    expect(diffSnapshots(before, snapshotVault(vaultCopy()))).toEqual([]);
+  });
+
   it('opens an album from its cover on the home screen', async () => {
     const cover = $('[data-testid="recent-library"] [data-testid="cover-card"]');
     const name = await cover.$('.cover-title').getText();
@@ -168,6 +231,36 @@ describe('the demo vault (notes, workspace and graph)', () => {
     await browser.waitUntil(() => saved() === typed, { timeout: 5000, timeoutMsg: 'the link was never completed and saved' });
     await expect($('[data-testid="save-state"]')).toHaveText('Saved');
     await expect(preview).toHaveText(expect.stringContaining('Hello from Epizen'));
+
+    // CodeMirror must hit the correct line even below two rendered block widgets.
+    const passage = 'Noticed the first crocuses.';
+    const sample = `---\nproject: Garden\n---\n\n> [!note] Keep in mind\n> Friday at the studio.\n\n${passage}\nBack to the studio.`;
+    await replaceEditorText(sample);
+    await browser.waitUntil(() => saved() === sample);
+    await $('.cm-lp-properties').waitForDisplayed();
+    await $('.cm-callout-card').waitForDisplayed();
+    await nextFrame();
+    await browser.execute((target) => {
+      const line = Array.from(document.querySelectorAll('.cm-line')).find(el => el.textContent === target)!;
+      const box = line.getBoundingClientRect();
+      const options = { bubbles: true, cancelable: true, button: 0, detail: 3, clientX: box.x + 54, clientY: box.y + 13, view: window };
+      line.dispatchEvent(new MouseEvent('mousedown', { ...options, buttons: 1 }));
+      line.dispatchEvent(new MouseEvent('mouseup', options));
+    }, passage);
+    expect(await browser.execute(() => window.getSelection()?.toString().trim())).toBe(passage);
+    const highlightKey = (digit: string) => browser.execute((key) => {
+      document.querySelector('.cm-content')!.dispatchEvent(new KeyboardEvent('keydown', {
+        key, code: 'Digit' + key, altKey: true, bubbles: true, cancelable: true,
+      }));
+    }, digit);
+    await highlightKey('3');
+    await browser.waitUntil(() => saved() === sample.replace(passage, `<span style="background:#abcfff">${passage}</span>`));
+    await expect(preview.$('mark')).toHaveText(passage);
+    await screenshot('13b-highlighter-sentence');
+    await highlightKey('0');
+    await browser.waitUntil(() => saved() === sample);
+    await replaceEditorText(typed);
+    await browser.waitUntil(() => saved() === typed);
     await revealTreeRow('[data-testid="tree-note"][data-path="Inbox idea.md"]');
     await $('[data-testid="edit-done"]').click();
     await expect($('[data-testid="note"] .note-body mark')).toHaveText('A quiet thought');
@@ -494,9 +587,8 @@ describe('the demo vault (notes, workspace and graph)', () => {
       row?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 300 }));
     }, ALBUM);
     await $('[role="menuitem"]=Rename…').click();
-    await $('[data-testid="note-action-name"]').setValue('Backlink rename check');
-    await $('[data-testid="note-action-confirm"]').click();
-    // The move flushes the editor and remounts it with the rewritten note before closing the dialog.
+    await editFilename('Backlink rename check', 'tree-rename');
+    // Sidebar rename flushes the editor and remounts it with the rewritten links.
     await browser.waitUntil(() => browser.execute(() =>
       !document.querySelector('[aria-modal="true"]') && !document.querySelector<HTMLElement>('.main')?.inert
       && !!document.querySelector('[data-testid="tree-note"][data-path="Rating/music/Backlink rename check.md"]')
@@ -552,12 +644,12 @@ describe('the demo vault (notes, workspace and graph)', () => {
     const edited = original + '\nFilename action draft survives rename.\n';
     await replaceEditorText(edited);
     await $('[aria-label="Rename Filename action copy"]').click();
-    await $('[data-testid="note-action-name"]').setValue('Glasshouse Weather');
-    await $('[data-testid="note-action-confirm"]').click();
-    await expect($('[role="dialog"] [role="alert"]')).toHaveText(expect.stringContaining('already exists'));
+    await editFilename('Glasshouse Weather');
+    await expect($('.inline-rename-error')).toHaveText(expect.stringContaining('already exists'));
+    await expect($('[data-testid="note-title-input"]')).toHaveText('Glasshouse Weather');
+    await expect($('[data-testid="note-title-input"]')).toBeFocused();
     expect(readFileSync(join(vaultCopy(), ALBUM), 'utf8')).toBe(original);
-    await $('[data-testid="note-action-name"]').setValue('Filename action renamed');
-    await $('[data-testid="note-action-confirm"]').click();
+    await editFilename('Filename action renamed');
     const renamed = 'Rating/music/Filename action renamed.md';
     await $('[data-testid="note-editor"][data-path="Rating/music/Filename action renamed.md"]').waitForDisplayed();
     expect(existsSync(join(vaultCopy(), duplicate))).toBe(false);

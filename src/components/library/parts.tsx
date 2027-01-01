@@ -11,7 +11,13 @@ const TAU = Math.PI * 2;
  * With `onSet` it is a slider: drag round it, or use the arrow keys (Shift for tens). A drag is
  * set when the pointer lets go; keys, a moment after the last press.
  */
-export function RatingRing({ value, onSet, size = 152, label = 'Rating' }: { value?: number; onSet?: (value: number) => void; size?: number; label?: string }) {
+export function RatingRing({ value, onSet, size = 152, label = 'Rating', input }: {
+  value?: number;
+  onSet?: (value: number) => void;
+  size?: number;
+  label?: string;
+  input?: { autoFocus?: boolean; text: string; setText: (text: string) => void };
+}) {
   const [pending, setPending] = useState<number>();
   const dragging = useRef(false);
   const shown = pending ?? value;
@@ -61,11 +67,13 @@ export function RatingRing({ value, onSet, size = 152, label = 'Rating' }: { val
     const move = moves[event.key];
     if (!move) return;
     event.preventDefault();
-    setPending(Math.max(0, Math.min(100, move(shown ?? 50))));
+    const next = Math.max(0, Math.min(100, move(shown ?? 50)));
+    if (input) onSet?.(next);
+    else setPending(next);
   };
 
   const interactive = Boolean(onSet);
-  return (
+  const ring = (
     <div
       className={interactive ? 'rating-ring is-interactive' : 'rating-ring'}
       style={{ width: size, height: size }}
@@ -98,6 +106,7 @@ export function RatingRing({ value, onSet, size = 152, label = 'Rating' }: { val
             }
           : undefined
       }
+      onPointerCancel={() => { dragging.current = false; setPending(undefined); }}
       onPointerUp={
         interactive
           ? () => {
@@ -140,7 +149,7 @@ export function RatingRing({ value, onSet, size = 152, label = 'Rating' }: { val
           </>
         )}
       </svg>
-      <div className="ring-center">
+      {!input && <div className="ring-center">
         {shown === undefined ? (
           <span className="rating-none">—</span>
         ) : pending !== undefined ? (
@@ -151,9 +160,19 @@ export function RatingRing({ value, onSet, size = 152, label = 'Rating' }: { val
           </span>
         )}
         <span className="ring-label">{shown === undefined ? 'not rated' : 'of 100'}</span>
-      </div>
+      </div>}
     </div>
   );
+  if (!input) return ring;
+  return <div className="add-score">
+    {ring}
+    <label>
+      <input autoFocus={input.autoFocus} data-testid="add-rating" aria-label="Rating" inputMode="numeric" autoComplete="off" placeholder="—"
+        value={pending ?? input.text} onChange={event => input.setText(event.target.value.trim())}
+        onFocus={event => event.currentTarget.select()} />
+      <span>Rating / 100</span>
+    </label>
+  </div>;
 }
 
 /**

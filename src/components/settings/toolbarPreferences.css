@@ -1,0 +1,39 @@
+.toolbar-prefs { container: toolbar / inline-size; padding: 4px 20px; font-size: 13px; }
+.tool-pref-row, .tool-actions > div, .tool-custom label, .tool-colors, .tool-preview, .tool-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tool-pref-row { justify-content: space-between; gap: 8px 18px; min-height: 54px; padding-block: 10px; }
+.tool-pref-row strong { font-weight: 500; }
+.toolbar-prefs > * + * { border-top: 1px solid var(--pref-edge); }
+.tool-segment { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--pref-field); }
+.tool-segment button, .tool-actions button, .tool-choices button { font: 500 12px var(--font-ui); color: var(--text-muted); padding: 6px 10px; border-radius: 6px; }
+.tool-segment button[aria-pressed=true] { color: var(--text); background: var(--surface-elevated); box-shadow: var(--shadow-control); }
+.toolbar-prefs button:hover:not(:disabled), .toolbar-prefs summary:hover { color: var(--accent); }
+.tool-link, .toolbar-prefs summary { width: fit-content; color: var(--accent); cursor: pointer; font-size: 12.5px; }
+.toolbar-prefs :is(.tool-link:hover, summary:hover) { text-decoration: underline; text-underline-offset: 3px; }
+.tool-config, .tool-highlighter { padding: 2px 0 16px; }
+.tool-preview { gap: 2px; padding: 6px; border: 1px solid var(--pref-edge); border-radius: 10px; background: var(--pref-field); }
+.tool-preview button { color: var(--text); }
+.tool-preview button[aria-pressed=true], .tool-preview button:hover, .tool-actions button, .tool-choices button { background: var(--pref-hover); }
+.tool-preview button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
+.tool-actions { color: var(--text-muted); font-size: 12px; min-height: 48px; }
+.tool-actions button:disabled { opacity: .4; }
+.tool-choices { margin-top: 10px; }
+.tool-choices button { display: inline-flex; gap: 7px; align-items: center; color: var(--text); }
+.tool-highlighter h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.mark-styles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 6px; }
+.mark-styles button { font-size: 14px; min-height: 58px; border: 1px solid var(--pref-edge); border-radius: 9px; background: var(--pref-field); color: var(--text); }
+.mark-styles button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.tool-colors { gap: 9px; padding: 3px; }
+.tool-colors button { width: 23px; height: 23px; border-radius: 50%; background: var(--swatch); border: 1px solid var(--hairline-strong); }
+.tool-colors button[aria-pressed=true], .tool-colors button:hover { outline: 1.5px solid var(--text); outline-offset: 2px; }
+.tool-custom { min-height: 30px; color: var(--text-muted); padding: 0; }
+.tool-custom label { cursor: pointer; gap: 10px; }
+.tool-custom label span { font: 12px var(--font-mono); }
+.tool-color-edit { border-radius: 6px; background: var(--swatch); width: 18px; height: 18px; }
+.tool-color-edit:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+.preferences .toolbar-prefs input[type=color] { cursor: pointer; padding: 0; width: 100%; height: 100%; opacity: 0; }
+.tool-custom label:hover { color: var(--text); }
+@container toolbar (max-width: 430px) {
+  .mark-styles { grid-template-columns: repeat(2, 1fr); }
+  .tool-pref-row { min-height: 44px; }
+  .tool-segment button { padding: 6px 7px; }
+}

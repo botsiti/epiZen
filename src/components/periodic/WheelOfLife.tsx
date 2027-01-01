@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { SPHERES } from '../../lib/categories';
 import { still } from './effects';
+import './monthlyReview.css';
 
 const point = (index: number, radius: number) => {
   const angle = index * Math.PI / 4 - Math.PI / 2;
@@ -22,9 +23,11 @@ export function WheelOfLife({ ratings, selected, onSelect }: { ratings: string[]
       {SPHERES.map((item, i) => {
         const [x, y] = point(i, 177);
         const [dx, dy] = point(i, (values[i] ?? 0) * 14);
+        const [innerX, innerY] = point(i, 32);
         const active = item.name === selected;
         return <g key={item.name} role="button" tabIndex={0} aria-label={`Select ${item.name}, ${ratings[i] === '' ? 'not rated' : `${ratings[i]} out of 10`}`} aria-pressed={active} className={active ? 'life-wheel-sector is-selected' : 'life-wheel-sector'} onClick={() => onSelect(item.name)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(item.name); } }}>
-          <rect x={x - 42} y={y - 20} width="84" height="40" rx="9" className="life-wheel-label-bg" />
+          <line x1={innerX} y1={innerY} x2={x} y2={y} stroke="transparent" strokeWidth="20" />
+          <rect x={x - 42} y={y - 20} width="84" height="40" rx="10" className="life-wheel-label-bg" />
           <text x={x} y={y - 2} textAnchor="middle" fill={item.color} className="life-wheel-label">{labels[i]}</text>
           <text x={x} y={y + 13} textAnchor="middle" className="life-wheel-score">{ratings[i] || '—'}</text>
           {ratings[i] !== '' && <circle cx={dx} cy={dy} r={active ? 5 : 3.5} fill={item.color} className="life-wheel-point" />}
@@ -32,6 +35,60 @@ export function WheelOfLife({ ratings, selected, onSelect }: { ratings: string[]
       })}
     </svg>
     <p className="life-wheel-caption">{rated} of {SPHERES.length} areas rated</p>
+  </div>;
+}
+
+/** The overview keeps the same 0–10 controls within reach without repeating them eight times. */
+export function SphereRating({ title, rating, compact, onRate }: {
+  title: string;
+  rating: string;
+  compact: boolean;
+  onRate: (rating: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const control = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  function close() {
+    setEditing(false);
+    control.current?.focus({ preventScroll: true });
+  }
+  function choose(value: string) {
+    onRate(value);
+    if (compact) close();
+  }
+  const score = <strong>{rating || '—'}<small> / 10</small></strong>;
+  return <div className="wheel-rating" onKeyDown={event => {
+    if (compact && editing && event.key === 'Escape') {
+      event.stopPropagation();
+      close();
+    }
+  }}>
+    {compact ? <div className="wheel-comment-heading">
+      <h4>{title}</h4>
+      <button type="button" ref={control} className="wheel-comment-score" aria-expanded={editing} aria-controls={id}
+        aria-label={`Change ${title} rating, ${rating === '' ? 'not rated' : `${rating} out of 10`}`}
+        onClick={() => setEditing(!editing)}>
+        <span className="wheel-score-scale" aria-hidden="true">
+          {Array.from({ length: 10 }, (_, i) => <i key={i} className={i < Number(rating) ? 'filled' : undefined} />)}
+        </span>
+        {score}
+        <span aria-hidden="true" className={editing ? 'chevron is-open' : 'chevron'} />
+      </button>
+    </div> : <>
+      <h3>{title}</h3>
+      <div className="wheel-rating-heading"><span>How fulfilled do you feel?</span>{score}</div>
+    </>}
+    <div id={id} hidden={compact && !editing}>
+      <div className="wheel-rating-steps" role="group" aria-label={`${title} rating`}>
+        {Array.from({ length: 11 }, (_, i) => <button type="button" key={i} aria-label={`Rate ${title} ${i} out of 10`}
+          aria-pressed={rating === String(i)} onClick={() => choose(String(i))}>{i}</button>)}
+      </div>
+      <div className="wheel-rating-captions">
+        <span>Needs attention</span>
+        <button type="button" onClick={() => choose('')}>Clear rating</button>
+        <span>Fulfilled</span>
+      </div>
+    </div>
   </div>;
 }
 

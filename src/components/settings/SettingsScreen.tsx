@@ -31,7 +31,7 @@ import { DEFAULT_RECOGNITION, periodicNamingError, type Period, type PeriodicRec
 import type { VaultFile } from '../../lib/api';
 import { PeriodicFolders, PeriodicRecognitionFields } from '../periodic/PeriodicPreferences';
 import { type PodcastSettings } from '../../lib/podcasts';
-import type { FileKeys } from '../workspace/fileShortcuts';
+import type { UserKeys } from '../workspace/fileShortcuts';
 import { ShortcutReference } from '../workspace/ShortcutReference';
 import { DEFAULT_SOURCES, DEFAULT_STOREFRONT, type AlbumStorefront, type LibrarySources } from '../../lib/librarySources';
 import { DEFAULT_FILE_PREFERENCES, folderProblem, type FilePreferences } from '../../lib/filePreferences';
@@ -75,8 +75,8 @@ export interface SettingsDraft {
 interface Props {
   capture?: CapturePreferences;
   editor?: EditorPreferences;
-  fileKeys?: FileKeys;
-  onSaveFileKeys?: (keys: FileKeys) => Promise<void>;
+  fileKeys?: UserKeys;
+  onSaveFileKeys?: (keys: UserKeys) => Promise<void>;
   wallpaperLibrary?: WallpaperLibrary;
   calendarTimeZone?: string;
   calendarImport?: DailyCalendarImport;
@@ -135,6 +135,7 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
   const [section, setSection] = useState<Section>(initialSection ?? (plugins ? 'plugins' : 'periodic'));
   const [seenSection, setSeenSection] = useState(initialSection);
   if (initialSection !== seenSection) { setSeenSection(initialSection); if (initialSection) setSection(initialSection); }
+  const [shortcutQuery, setShortcutQuery] = useState('');
   const [pluginDraft, setPluginDraft] = useState<PluginConfiguration>(() => ({ enabled: plugins ?? ALL_PLUGINS, home: homeSections, checks: checkInSettings(features.checkIns), display: pluginDisplay ?? pluginDisplays(), language: language ?? DEFAULT_LANGUAGE_SETTINGS, synthesis: synthesis ?? DEFAULT_SYNTHESIS_SETTINGS }));
   const [selectedPeriod, setSelectedPeriod] = useState<Period>('day');
   const [query, setQuery] = useState('');
@@ -239,7 +240,7 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
     focusAfterNavigation.current = false;
   };
   useLayoutEffect(showHeading, [section]);
-  const navigate = (next: Section) => { setSection(next); setQuery(''); };
+  const navigate = (next: Section) => { setSection(next); setQuery(''); setShortcutQuery(''); };
   const chooseSection = (next: Section) => {
     // Focus during layout so a later frame cannot interrupt typing in the new section.
     focusAfterNavigation.current = true;
@@ -271,6 +272,7 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
     value: pluginDraft,
     onChange: (next: PluginConfiguration) => { setPluginDraft(next); changed(); },
     onSetup: navigate,
+    onHotkeys: () => { navigate('hotkeys'); setShortcutQuery('highlighter'); },
     calendarMappingControl: running.calendar && taskCategories && (
       <CategoryCalendarPreferences
         value={categoryCalendarsDraft ?? categoryCalendars ?? {}}
@@ -307,7 +309,7 @@ export function SettingsScreen({ capture, editor, fileKeys, onSaveFileKeys, menu
         ? section === 'habits' ? habitSettings : timerSettings?.()
         : <p className="preferences-footnote">Enable {active.title} to use these controls.</p>}</PluginSurface>
         : section === 'agents' ? <AgentAccess />
-        : section === 'appearance' && appearance && onSaveAppearance ? <AppearancePreferences library={wallpaperLibrary} value={appearanceDraft ?? appearance} onChange={setAppearanceDraft} onSave={onSaveAppearance} nativeError={appearanceError} /> : section === 'hotkeys' ? <ShortcutReference fileKeys={fileKeys} onSave={onSaveFileKeys} /> : <form id={id} className="preferences-form" onSubmit={(event) => event.preventDefault()}>
+        : section === 'appearance' && appearance && onSaveAppearance ? <AppearancePreferences library={wallpaperLibrary} value={appearanceDraft ?? appearance} onChange={setAppearanceDraft} onSave={onSaveAppearance} nativeError={appearanceError} /> : section === 'hotkeys' ? <ShortcutReference initialQuery={shortcutQuery} fileKeys={fileKeys} onSave={onSaveFileKeys} /> : <form id={id} className="preferences-form" onSubmit={(event) => event.preventDefault()}>
         <fieldset className="preferences-fields">
           {(section === 'plugins' || section === 'menubar') && menuBarNotice}
           {section === 'editor' && <div className="preferences-card">

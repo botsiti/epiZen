@@ -1,14 +1,15 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Layer } from '../Layer';
 import { useEscape } from '../calendar/useEscape';
+import './libraryDialog.css';
 
 export function LibraryDialog({ title, onClose, children, footer, className = '' }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; className?: string }) {
   const panel = useRef<HTMLDivElement>(null);
   useEscape(onClose);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    (panel.current?.querySelector<HTMLElement>('[data-initial-focus]') ?? panel.current)?.focus();
-    return () => { if (previous?.isConnected) previous.focus(); };
+    (panel.current?.querySelector<HTMLElement>('[data-initial-focus]') ?? panel.current)?.focus({ preventScroll: true });
+    return () => { if (previous?.isConnected) previous.focus({ preventScroll: true }); };
   }, []);
   return <Layer><div className="add-backdrop periodic-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
     <div ref={panel} className={`add-sheet library-dialog ${className}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onKeyDown={(event) => {

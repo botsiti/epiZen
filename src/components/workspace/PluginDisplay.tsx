@@ -8,7 +8,7 @@ const Display = createContext(pluginDisplays());
 export function PluginDisplayProvider({ value, children }: { value: PluginDisplays; children: ReactNode }) { return <Display value={value}>{children}</Display>; }
 // Views read only their own preferences. Persistence and draft ownership stay in Settings.
 // eslint-disable-next-line react-refresh/only-export-components
-export function usePluginDisplay(id: PluginId) { return useContext(Display)[id]; }
+export function usePluginDisplay<I extends PluginId>(id: I): PluginDisplays[I] { return useContext(Display)[id]; }
 export function PluginAppearance({ id, children }: { id: PluginId; children: ReactNode }) {
   const display = usePluginDisplay(id);
   return <div className="plugin-display" data-plugin-display={id} data-density={display.density}>{children}</div>;

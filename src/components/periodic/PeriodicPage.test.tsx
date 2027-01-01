@@ -739,9 +739,14 @@ it('shows full-week time, mood, sleep and plain-text reflections in the monthly 
   render(<PeriodicPage spec={monthSpec} path="month.md" text="" actions={actions()} />);
   await user.click(screen.getByRole('tab', { name: 'Weeks' }));
   const card = screen.getAllByTestId('week-card')[0]!;
-  expect(card).toHaveTextContent('1h 30m');
-  expect(card).toHaveTextContent('mood 3');
-  expect(card).toHaveTextContent('sleep 7h');
+  const statistics = within(card).getByLabelText('Weekly statistics');
+  expect([...statistics.querySelectorAll('dt')].map(label => label.textContent)).toEqual(['Focus time', 'XP', 'Avg. mood', 'Avg. sleep']);
+  expect([...statistics.querySelectorAll('dd')].map(value => value.textContent)).toEqual(['1h 30m', '90', '3', '7h 0m']);
+  expect(card).not.toHaveTextContent(/\d+ days/);
+  expect(card).toHaveTextContent('31 Aug – 6 Sep');
+  const empty = screen.getAllByTestId('week-card')[1]!;
+  expect(within(empty).getByLabelText('Weekly statistics').querySelectorAll('dd')).toHaveLength(4);
+  expect([...empty.querySelectorAll('dd')].every(value => value.textContent === '—')).toBe(true);
   expect(card).toHaveTextContent('PlusShipped a feature.');
   expect(card).toHaveTextContent('MinusToo little sleep.');
   expect(card).toHaveTextContent('NextTake a break.');
@@ -779,4 +784,24 @@ it.each(['week', 'month'] as const)('shows sleep in hours and minutes in %s aver
   expect(screen.getByTestId('day-rows')).toHaveTextContent('8h 35m');
   expect(screen.getByTestId('day-rows')).toHaveTextContent('8h 36m');
   expect(screen.getByTestId('day-rows')).not.toHaveTextContent('8.583333');
+});
+
+it('describes the longest run of each habit only inside the displayed month, including the last day', async () => {
+  const user = userEvent.setup();
+  const dayOf = (date: Date) => {
+    const n = date.getDate();
+    if (date.getMonth() === 1 && n === 3) return { date };
+    const walked = n <= 5 || n >= 27;
+    const text = `> [!habits] Habits\n> - [${walked ? 'x' : ' '}] Walk\n> - [${n === 7 ? 'x' : ' '}] Read\n> - [ ] Swim\n`;
+    return { date, day: parseDay(text) };
+  };
+  render(<PeriodicPage spec={{ ...spec('month', new Date(2024, 1, 1)), dayOf }} path="2024-02.md" text="" actions={actions()} />);
+  await user.click(screen.getByRole('tab', { name: 'Habits' }));
+  const grid = within(screen.getByTestId('habit-grid'));
+  const walk = grid.getByRole('group', { name: /Walk · Longest streak · 3 days · Feb 27–29/ });
+  expect(walk.querySelectorAll('[data-longest]')).toHaveLength(3);
+  expect(grid.getByRole('group', { name: /Read · Longest streak · 1 day · Feb 7/ })).toBeInTheDocument();
+  expect(grid.getByRole('group', { name: /Swim · Longest streak · 0 days/ })).toBeInTheDocument();
+  expect(grid.getByTitle('Walk, 3: no note')).toBeInTheDocument();
+  await user.click(screen.getByRole('tab', { name: 'Overview' }));
 });

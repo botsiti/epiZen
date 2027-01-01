@@ -402,3 +402,9 @@
 .language-connections p, .language-connections label { color: var(--text-muted); font-size: 13px; }
 .language-connections .quiet-button { justify-self: start; color: var(--accent); }
 .language-voice fieldset { padding: 0; margin: 8px 0 0; border: 0; min-width: 0; }
+
+.shortcut-groups > section:only-child { grid-column: 1 / -1; }
+@container preference-page (min-width: 650px) {
+  .shortcut-groups > section:only-child dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 26px; }
+  .shortcut-groups > section:only-child .workspace-shortcut:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
+}
