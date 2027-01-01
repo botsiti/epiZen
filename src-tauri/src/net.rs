@@ -9,14 +9,14 @@
 //! and every request says who is asking ([`USER_AGENT`]). A cover reaches the vault only through
 //! [`Vault::create_file`], so it never replaces a file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::{Client, Url, redirect};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OnceCell};
 
 use crate::vault::{Vault, VaultError};
 
@@ -583,8 +583,60 @@ pub fn store_youtube_thumbnail(
     Ok(path)
 }
 
+struct Preview {
+    url: String,
+    started: Instant,
+    bytes: Arc<OnceCell<Vec<u8>>>,
+}
+
+/// Share a validated download between a preview and Save, even if Save arrives first.
+/// Only public lookup images stay in memory, limited to 16 URLs and one response budget.
+#[derive(Default)]
+struct Previews(Mutex<VecDeque<Preview>>);
+
+impl Previews {
+    async fn image(
+        &self,
+        url: &str,
+        download: impl Future<Output = Result<Vec<u8>, NetError>>,
+    ) -> Result<Vec<u8>, NetError> {
+        allowed(url)?;
+        let bytes = {
+            let mut entries = self.0.lock().await;
+            entries.retain(|entry| entry.started.elapsed() < Duration::from_secs(300));
+            let existing = entries.iter().position(|entry| entry.url == url);
+            let entry = existing.and_then(|i| entries.remove(i)).unwrap_or_else(|| Preview {
+                url: url.to_owned(),
+                started: Instant::now(),
+                bytes: Arc::default(),
+            });
+            let bytes = Arc::clone(&entry.bytes);
+            entries.push_front(entry);
+            entries.truncate(16);
+            bytes
+        };
+        // Never hold the list lock across a request. Failed loads leave the cell retryable.
+        let image = bytes.get_or_try_init(|| async {
+            let image = download.await?;
+            ImageFormat::sniff(&image).ok_or(NetError::NotAnImage)?;
+            Ok::<_, NetError>(image)
+        }).await?;
+        let mut budget = MAX_BYTES;
+        self.0.lock().await.retain(|entry| {
+            let size = entry.bytes.get().map_or(0, Vec::len);
+            if size > budget {
+                return false;
+            }
+            budget -= size;
+            true
+        });
+        Ok(image.clone())
+    }
+}
+
 /// The HTTP clients and per-provider pacing/cooldown schedules shared by lookups.
 pub struct Net {
+    previews: Previews,
     client: OnceLock<Client>,
     json_client: OnceLock<Client>,
     assistant_client: OnceLock<Client>,
@@ -602,6 +654,7 @@ impl Net {
     /// certificate store) until the first user-triggered network lookup or API call.
     pub fn new() -> Result<Self, NetError> {
         Ok(Self {
+            previews: Previews::default(),
             client: OnceLock::new(),
             json_client: OnceLock::new(),
             assistant_client: OnceLock::new(),
@@ -740,9 +793,7 @@ impl Net {
 
     /// An image's bytes, refused unless they are a JPEG, PNG, GIF or WebP.
     pub async fn image(&self, url: &str) -> Result<Vec<u8>, NetError> {
-        let bytes = self.get(url).await?;
-        ImageFormat::sniff(&bytes).ok_or(NetError::NotAnImage)?;
-        Ok(bytes)
+        self.previews.image(url, self.get(url)).await
     }
 
     /// User-triggered assistant requests use a fixed authenticated endpoint. Credentials never
@@ -1005,6 +1056,33 @@ mod e2e {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[tokio::test]
+    async fn saving_a_cover_reuses_a_validated_pending_or_finished_preview() {
+        let cache = Previews::default();
+        let url = "https://coverartarchive.org/release-group/album/front-500";
+        let png = include_bytes!("../../test/fixtures/lookup/cover-1.png");
+        let once = cache.image(url, async {
+            tokio::task::yield_now().await;
+            Ok(png.to_vec())
+        });
+        let duplicate = cache.image(url, async { panic!("downloaded the same image twice") });
+        let (first, saved) = tokio::join!(biased; once, duplicate);
+        assert_eq!(first.unwrap(), png);
+        assert_eq!(saved.unwrap(), png);
+        assert_eq!(cache.image(url, async { panic!("refetched preview") }).await.unwrap(), png);
+    }
+
+    #[tokio::test]
+    async fn cover_previews_reject_bad_images_retry_and_keep_sizes_separate() {
+        let cache = Previews::default();
+        let url = "https://coverartarchive.org/release-group/album/front-250";
+        assert!(matches!(cache.image(url, async { Ok(b"bad".to_vec()) }).await, Err(NetError::NotAnImage)));
+        let png = include_bytes!("../../test/fixtures/lookup/cover-1.png");
+        assert_eq!(cache.image(url, async { Ok(png.to_vec()) }).await.unwrap(), png);
+        assert!(matches!(cache.image(&url.replace("250", "500"), async { Err(NetError::NotAnImage) }).await, Err(NetError::NotAnImage)));
+        assert!(matches!(cache.image("http://example.org", async { panic!("unexpected fetch") }).await, Err(NetError::NotAllowed(_))));
+    }
 
     #[test]
     fn user_agent_uses_cargo_package_version() {

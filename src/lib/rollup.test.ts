@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseDay } from './day';
-import { metricScale, missingFromDay, reflections, rollup, spread } from './rollup';
+import { longestHabitRun, metricScale, missingFromDay, reflections, rollup, spread } from './rollup';
 
 const note = (props: string, tasks: string, habits = '') => `---\n${props}\n---\n\n>[!habits]- Habits\n${habits}\n\n### Tasks\n${tasks}\n`;
 
@@ -74,4 +74,10 @@ describe('reflections', () => {
     expect(reflections(week)).toEqual({ plus: ['Shipped on Friday'], minus: ['Meetings ate Wednesday'], next: ['Plan the month review'] });
     expect(reflections('#### Plus\nGoals\n\n#### Plus\n- one\n').plus).toEqual(['one']);
   });
+});
+
+it('finds the longest consecutive run in a habit row, including a run ending on the last day', () => {
+  expect(longestHabitRun([true, null, true, false, true, true, true])).toEqual({ start: 4, length: 3 });
+  expect(longestHabitRun([true, true, false, true, true])).toEqual({ start: 0, length: 2 });
+  expect(longestHabitRun([null, false, null]).length).toBe(0);
 });

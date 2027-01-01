@@ -1,4 +1,7 @@
-import { memo, useState, type DragEvent, type MouseEvent } from 'react';
+import { EditableName } from '../workspace/NoteTitle';
+import { SidebarRename } from '../workspace/useInlineRename';
+import { noteTitle } from '../../lib/links';
+import { memo, useContext, useState, type DragEvent, type MouseEvent } from 'react';
 import { formatCardDate } from '../../lib/navigator/grouping';
 import type { NavigatorDensity, NavigatorNoteItem } from '../../lib/navigator/types';
 import { useVaultImage } from '../useVaultImage';
@@ -47,6 +50,11 @@ export const NoteCard = memo(function NoteCard({
 }: NoteCardProps) {
   const [thumbFailedUrl, setThumbFailedUrl] = useState<string>();
   const thumb = useVaultImage(item.coverPath, Boolean(item.coverPath), 112, item.coverModified);
+  const renaming = useContext(SidebarRename);
+  if (renaming?.path === item.path) return <div role="option" aria-selected={selected}
+    className="tree-rename-row nav-rename-row" style={{ height }}>
+    <EditableName inTree title={noteTitle(item.path)} rename={renaming.edit} />
+  </div>;
   const showThumb = Boolean(item.coverPath && thumb.url && !thumb.failed && thumbFailedUrl !== thumb.url);
 
   const dateIso = sortByCreated ? item.createdDay : item.modifiedDay;

@@ -1,3 +1,4 @@
+import { EditorView } from '@codemirror/view';
 import { emit } from '@tauri-apps/api/event';
 import { startCommand, type PanelView, type TrayCommand } from './lib/tray';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
@@ -457,6 +458,17 @@ it('includes enabled Language and Search in Commands with the explorer closed', 
   expect(within(picker).getByRole('button', { name: 'Language' })).toBeVisible();
   await user.click(within(picker).getByRole('button', { name: 'Search' }));
   expect(await screen.findByRole('searchbox', { name: 'Search in all files' })).toHaveFocus();
+});
+
+it('opens toolbar and highlighter preferences directly from Commands', async () => {
+  const { user } = workspace();
+  await screen.findByTestId('markdown-home');
+  command('p', true);
+  const picker = await screen.findByRole('dialog', { name: 'Commands' });
+  await user.click(within(picker).getByRole('button', { name: 'Editing toolbar' }));
+  const settings = await screen.findByTestId('settings');
+  expect(await within(settings).findByRole('button', { name: 'Always visible' })).toBeVisible();
+  expect(within(settings).getByRole('button', { name: 'Color hotkeys →' })).toBeVisible();
 });
 
 it('applies incremental deltas for periodic note creation without triggering full read_vault_snapshot reloads', async () => {
@@ -928,4 +940,57 @@ it('keeps the workspace usable and releases the close guard after a save rejects
   await act(async () => { await emit('epizen://close-requested'); });
   await waitFor(() => expect(closeNow).toHaveBeenCalledOnce());
   expect(notes).toEqual(before);
+});
+
+it('renames directly in the title and keeps the failed draft across a collision refresh', async () => {
+  const idea = 'Notes/Projects/Idea.md';
+  const taken = 'Notes/Projects/Taken.md';
+  const { notes, user } = workspace([[taken, 'Keep this file.'], ['Index.md', 'See [[Idea|the draft]].']], false, undefined, undefined, false, false);
+  const before = new Map(notes);
+  const home = within(await screen.findByTestId('markdown-home'));
+  await user.click(home.getByRole('button', { name: /Idea/ }));
+  const title = await screen.findByRole('textbox', { name: 'Rename Idea' });
+  await user.click(title);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  title.textContent = 'Taken';
+  fireEvent.input(title);
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Move conflict');
+  expect(notes).toEqual(before);
+  const retry = await screen.findByRole('textbox', { name: 'Rename Idea' });
+  expect(retry).toHaveTextContent('Taken');
+  expect(retry).toHaveFocus();
+  retry.textContent = 'Revised';
+  fireEvent.input(retry);
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('textbox', { name: 'Rename Revised' })).toHaveTextContent('Revised');
+  before.set('Notes/Projects/Revised.md', before.get(idea)!);
+  before.delete(idea);
+  before.set('Index.md', 'See [[Revised|the draft]].');
+  expect(notes).toEqual(before);
+});
+
+it('assigns a highlighter key without taking file shortcuts, then applies and clears it only in the note editor', async () => {
+  const { settings, user } = workspace();
+  await screen.findByTestId('markdown-home');
+  command(',');
+  await user.click(await screen.findByTestId('settings-nav-hotkeys'));
+  const add = screen.getByRole('button', { name: 'Add shortcut for Highlighter · Purple' });
+  await user.click(add);
+  fireEvent.keyDown(add, { key: 'f', shiftKey: true, metaKey: true });
+  expect(screen.getByRole('alert')).toHaveTextContent('assigned to Search in all files');
+  fireEvent.keyDown(add, { key: '3', altKey: true });
+  expect(screen.getByRole('alert')).toHaveTextContent('assigned to Highlighter · Blue');
+  fireEvent.keyDown(add, { key: '4', altKey: true });
+  await screen.findByRole('button', { name: 'Remove ⌥4 from Highlighter · Purple' });
+  expect(settings.highlightKeys).toMatchObject({ Purple: ['⌥4'] });
+  command('f', true);
+  await user.type(await screen.findByRole('searchbox', { name: 'Search in all files' }), 'content:"distinct line"{Enter}');
+  const host = await screen.findByTestId('editor');
+  const view = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!;
+  act(() => view.dispatch({ selection: { anchor: 2, head: 10 } }));
+  fireEvent.keyDown(view.contentDOM, { key: '4', altKey: true });
+  expect(view.state.doc.toString()).toBe('A <span style="background:#dbc1ff">distinct</span> line from the notebook.');
+  fireEvent.keyDown(view.contentDOM, { key: '0', altKey: true });
+  expect(view.state.doc.toString()).toBe('A distinct line from the notebook.');
 });

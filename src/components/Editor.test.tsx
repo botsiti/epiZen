@@ -133,3 +133,82 @@ it('applies a native selection-menu command through the editor undo history', as
     await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
   } finally { native.mockRestore(); }
 });
+
+it('keeps a triple-clicked sentence on one line, including backwards selections and CRLF', () => {
+  const onChange = vi.fn();
+  const first = 'Выбрано предложение.';
+  render(<Editor toolbar live initial={first + '  \r\nДальше.'} lineSeparator={'\r\n'} onChange={onChange} />);
+  const view = EditorView.findFromDOM(screen.getByTestId('editor').querySelector<HTMLElement>('.cm-editor')!)!;
+  act(() => view.dispatch({ selection: { anchor: first.length + 3, head: 0 } }));
+  fireEvent.click(screen.getByRole('button', { name: 'Highlight' }));
+  expect(onChange).toHaveBeenLastCalledWith(`==${first}==  \r\nДальше.`);
+  expect(view.contentDOM.querySelector('mark')).toHaveTextContent(first);
+  expect(view.contentDOM.textContent).not.toContain('==');
+  expect(view.state.selection.main.head).toBe(2);
+  fireEvent.keyDown(view.contentDOM, { key: '£', code: 'Digit3', altKey: true });
+  expect(onChange).toHaveBeenLastCalledWith(`<span style="background:#abcfff">${first}</span>  \r\nДальше.`);
+  fireEvent.keyDown(view.contentDOM, { key: '0', altKey: true });
+  expect(onChange).toHaveBeenLastCalledWith(first + '  \r\nДальше.');
+});
+
+it('highlights each selected line, leaves the list shape intact and removes the entire change in one undo', () => {
+  const initial = '## Header\n- [ ] Alpha  \n\n> Last\nUnselected.';
+  render(<Editor toolbar live initial={initial} lineSeparator={'\n'} onChange={vi.fn()} />);
+  const view = EditorView.findFromDOM(screen.getByTestId('editor').querySelector<HTMLElement>('.cm-editor')!)!;
+  act(() => view.dispatch({ selection: { anchor: 0, head: initial.indexOf('Unselected') } }));
+  const toggle = () => fireEvent.click(screen.getByRole('button', { name: 'Highlight' }));
+  toggle();
+  expect(view.state.doc.toString()).toBe('## ==Header==\n- [ ] ==Alpha==  \n\n> ==Last==\nUnselected.');
+  act(() => { undo(view); });
+  expect(view.state.doc.toString()).toBe(initial);
+  toggle();
+  toggle();
+  expect(view.state.doc.toString()).toBe(initial);
+  act(() => view.dispatch({ selection: { anchor: 2 } }));
+  fireEvent.keyDown(view.contentDOM, { key: '1', altKey: true });
+  expect(view.state.doc.toString()).toBe(initial);
+});
+
+it('changes only the selected part of a highlight and clears several colours together', () => {
+  render(<Editor toolbar live initial="==One two three==." lineSeparator={'\n'} onChange={vi.fn()} />);
+  const view = EditorView.findFromDOM(screen.getByTestId('editor').querySelector<HTMLElement>('.cm-editor')!)!;
+  act(() => view.dispatch({ selection: { anchor: 6, head: 9 } }));
+  fireEvent.keyDown(view.contentDOM, { key: '3', altKey: true });
+  expect(view.state.doc.toString()).toBe('==One== <span style="background:#abcfff">two</span> ==three==.');
+  act(() => view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } }));
+  fireEvent.keyDown(view.contentDOM, { key: '0', altKey: true });
+  expect(view.state.doc.toString()).toBe('One two three.');
+});
+
+it('can start a colored highlight with an empty selection and remove it without leaving a tag', () => {
+  render(<Editor toolbar live initial="" lineSeparator={'\n'} onChange={vi.fn()} />);
+  const view = EditorView.findFromDOM(screen.getByTestId('editor').querySelector<HTMLElement>('.cm-editor')!)!;
+  const mint = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Highlight colors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Highlight · Mint' }));
+  };
+  mint();
+  expect(view.state.doc.toString()).toBe('<span style="background:#affad1"></span>');
+  mint();
+  expect(view.state.doc.length).toBe(0);
+});
+
+it('preserves unselected text when a new selection crosses differently coloured marks', () => {
+  const initial = '==One two== and <span style="background:#abcfff">three four</span>';
+  render(<Editor toolbar live initial={initial} lineSeparator={'\n'} onChange={vi.fn()} />);
+  const view = EditorView.findFromDOM(screen.getByTestId('editor').querySelector<HTMLElement>('.cm-editor')!)!;
+  act(() => view.dispatch({ selection: { anchor: initial.indexOf('two'), head: initial.indexOf(' four') } }));
+  fireEvent.keyDown(view.contentDOM, { key: '0', altKey: true });
+  expect(view.state.doc.toString()).toBe('==One== two and three <span style="background:#abcfff">four</span>');
+});
+
+it.each([true, false])('keeps YAML, code, tables, callout markers and block IDs intact when formatting a broad selection (live=%s)', live => {
+  const header = '---\ntags: [paper]\n---\n\n';
+  const rest = '\n\n```js\nconst a = 1;\n```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n';
+  const initial = header + 'Opening ^start\n\n> [!note] Title\n> Details' + rest;
+  render(<Editor toolbar live={live} initial={initial} lineSeparator={'\n'} onChange={vi.fn()} />);
+  const view = EditorView.findFromDOM(screen.getByTestId('editor').querySelector<HTMLElement>('.cm-editor')!)!;
+  act(() => view.dispatch({ selection: { anchor: 0, head: initial.length } }));
+  fireEvent.click(screen.getByRole('button', { name: 'Highlight' }));
+  expect(view.state.doc.toString()).toBe(header + '==Opening== ^start\n\n> [!note] ==Title==\n> ==Details==' + rest);
+});

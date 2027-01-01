@@ -1,3 +1,4 @@
+import { colorNames, type HighlightColor } from '../../lib/toolbar';
 import { SHORTCUT_REFERENCE } from './shortcuts';
 
 export const FILE_COMMANDS = [
@@ -12,6 +13,19 @@ export type FileKeys = Record<FileCommand, string[]>;
 export const DEFAULT_FILE_KEYS: FileKeys = {
   newFolder: [], revealCurrent: ['⇧⌘R'], showExplorer: [], recentFiles: [], searchFiles: ['⇧⌘F'],
 };
+
+export const HIGHLIGHT_COMMANDS = [
+  ...colorNames.map(color => ({ id: color, label: `Highlighter · ${color}` })),
+  { id: 'clearHighlight', label: 'Remove highlight' } as const,
+];
+export type HighlightAction = HighlightColor | 'clearHighlight';
+export type HighlightKeys = Record<HighlightAction, string[]>;
+export const DEFAULT_HIGHLIGHT_KEYS: HighlightKeys = {
+  Yellow: ['⌥1'], Green: ['⌥2'], Blue: ['⌥3'], Orange: [], Pink: [], Red: ['⌥6'],
+  Purple: [], Cyan: [], Mint: [], Grey: [], clearHighlight: ['⌥0'],
+};
+export type UserKeys = FileKeys & HighlightKeys;
+export const DEFAULT_KEYS: UserKeys = { ...DEFAULT_FILE_KEYS, ...DEFAULT_HIGHLIGHT_KEYS };
 
 const PHYSICAL_KEYS: Record<string, string> = {
   BracketLeft: '[',
@@ -175,6 +189,13 @@ export function formatChordDisplay(canonical: string): string {
   return `${mods} ${key}`;
 }
 
+export function highlightChord(event: KeyboardEvent) {
+  // Option can type a symbol on macOS, so use the physical number row.
+  const key = /^Digit\d$/.test(event.code) ? event.code.slice(5) : event.key;
+  return event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && /^\d$/.test(key)
+    ? '⌥' + key : fileChord(event);
+}
+
 const reserved = new Set([
   ...SHORTCUT_REFERENCE.flatMap(({ keys }) => keys.split(' / ')),
   '⌘A', '⌘C', '⌘F', '⌘H', '⌘M', '⌘Q', '⌘V', '⌘X', '⇧⌘W', '⌥⌘H', '⌃⌘F',
@@ -200,4 +221,35 @@ export function readFileKeys(value: unknown): FileKeys {
     }
   }
   return result;
+}
+
+export function shortcutProblem(chord: string, keys: FileKeys & Partial<HighlightKeys>, highlight: boolean, global?: string) {
+  if (highlight && global === chord) return 'That shortcut is assigned to Global Quick Entry.';
+  // Existing custom file shortcuts keep their priority over newer built-ins.
+  if (highlight && reserved.has(chord)) return 'That shortcut is already used by the editor or workspace.';
+  const problem = fileKeyProblem(chord, keys);
+  if (problem) return problem;
+  const owner = HIGHLIGHT_COMMANDS.find(({ id }) => keys[id]?.includes(chord));
+  if (owner) return `That shortcut is assigned to ${owner.label}.`;
+}
+
+export function readUserKeys(fileKeys: unknown, highlightKeys: unknown): UserKeys {
+  const result = readFileKeys(fileKeys) as UserKeys;
+  const saved = highlightKeys && typeof highlightKeys === 'object' ? highlightKeys as Record<string, unknown> : {};
+  for (const { id } of HIGHLIGHT_COMMANDS) {
+    const chords = saved[id];
+    result[id] = [];
+    for (const chord of Array.isArray(chords) ? chords : DEFAULT_HIGHLIGHT_KEYS[id]) {
+      if (typeof chord !== 'string' || shortcutProblem(chord, result, true)) continue;
+      if (/^(?=.*[⌃⌘])⌃?⌥?⇧?⌘?[A-Z]$/.test(chord) || /^⌥\d$/.test(chord)) result[id].push(chord);
+    }
+  }
+  return result;
+}
+
+export function shortcutPatch(keys: UserKeys) {
+  return {
+    fileKeys: Object.fromEntries(FILE_COMMANDS.map(({ id }) => [id, keys[id]])),
+    highlightKeys: Object.fromEntries(HIGHLIGHT_COMMANDS.map(({ id }) => [id, keys[id]])),
+  };
 }

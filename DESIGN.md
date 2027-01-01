@@ -2,6 +2,8 @@
 
 Dark and calm. One accent colour. A lot of space. The note is the subject; the app gets out of its way.
 
+For examples of common interactions and where to look for more, see [UI references](docs/UI-REFERENCES.md).
+
 ## Desktop interface
 
 Follow the [Apple Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos).
@@ -131,12 +133,20 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   area and retains a subtle outline; keyboard focus has the same feedback. Nothing on it writes to
   the vault, except that Today, Week and Month create a missing note with built-in starting text,
   as the calendar does.
-- **Summaries**: a Home shortcut opens a year at a glance, with time-in-perspective cards and one
-  readable row for each month. Each row combines its monthly reflection with logged focus time,
-  XP and the averages of the daily metrics actually recorded in that month. Missing notes and
-  metrics are shown as empty rather than zero. A row opens or explicitly creates its monthly note.
-  The older Obsidian Home dashboard's JSON summary table is not read or changed; this view reads
-  the monthly Markdown notes.
+- **Summaries**. A Home shortcut opens a year at a glance, with time-in-perspective cards and
+  twelve equal-height rows. Focus time, spending, XP and recorded daily averages stay visible.
+  Expand a month to read its reflection and decisions. Each month folds independently.
+  Missing values stay empty. Open month opens the note and ⌘-click opens it in a new tab.
+  The Summaries tab keeps its year and expanded months. Creating a missing note is explicit.
+  The source is each monthly Markdown note.
+- **Year in review**. Home opens this calendar year and Summaries opens the displayed year.
+  The tab keeps its year when the workspace reopens. Choose a total to compare the twelve months
+  and click a month to reach its folded summary. Activity, habits, daily averages, life areas and
+  completed quests use the selected year. The library uses the date watched, read or listened.
+  Its filters stay local to the dashboard. Recorded spending stays separate by currency.
+  Wheel of Life pairs the selected month's wheel with twelve columns of satisfaction ratings.
+  A month reveals its comments across areas. A sphere reveals its comments through the year.
+  Missing ratings remain blank dashes. Reading the history never creates a note.
 - **Graph**. The canvas fills the workspace. Neutral dots show files, tags and unresolved links,
   with colour reserved for ordered query groups and the focused node. Direct links brighten
   on hover. Labels compete for screen space by priority, so a busy hub keeps its name while
@@ -151,8 +161,16 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   gets the soft accent background. Days of other months are faint.
 - **Editor**: ordinary Markdown notes open in a single editable reading column. Live preview
   renders Obsidian highlights, ink colours, underline, superscript and editable GFM Markdown tables (with hairline cell borders, direct click-to-edit, Tab/Enter/Arrow navigation, and hover row/column handles) in place. Right-clicking in the editor opens a calm dark context menu with Insert ▸ Table (alongside Callout, Horizontal rule, Code block, and clipboard actions) plus contextual row, column, alignment, and delete actions inside active tables. The pencil/book control and ⌘E switch between writing and reading. Settings → Editor controls the initial view and the editing mode (Live Preview by default, or Source).
-  Hover along the top of the note pane or keyboard-focus the Editing toolbar for formatting and colour palettes. A selection’s native context menu offers the same formatting commands and a display math block. Both use the editor’s undo history. Note
+  Settings → Editing toolbar controls automatic hiding, pinning, density, button order and visibility.
+  When pinned, the toolbar occupies a row above the scrolling note. When hidden, hover at the top or focus it with the keyboard.
+  Highlighter previews show Rounded, Marker, Lowlight and Underline. Each palette colour is editable.
+  The plain default uses `==` and coloured marks use the existing Obsidian-compatible background spans.
+  Styles affect both reading and live preview without changing saved markup. Each selected line keeps its own
+  delimiters inside the line boundary. The toolbar, colour shortcuts and selection menu share one undo history.
+  Settings → Hotkeys assigns colour shortcuts and Remove highlight across vaults. Note
   edits save after a short pause. A failed write keeps the draft available for recovery.
+  Rename a regular note directly in the title or in its sidebar row. Enter commits, Escape cancels,
+  and a rejected name stays editable. The same guarded rename updates links, Navigator and timer state.
   Holding ⌘ and resting on any resolved wikilink, local Markdown note link or sidebar note row (or pressing ⌥⌘P on a focused link) opens a chromeless floating editor over `--surface-floating-opaque` without stealing focus until clicked; its hairline shifts to `--hairline-accent` while focused, `⤢` (or ⌥⌘↵) expands seamlessly into a full tab preserving draft, cursor and scroll position, and Escape peels up to two stacked popovers back in order.
 - **Tabs and the right sidebar**: see "Tabs and the right sidebar" below. Backlinks live there now,
   not under the note.
@@ -170,15 +188,11 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 - **Podcast settings**: one artwork preference for newly added episodes, defaulting to the show's
   thumbnail. Episode artwork can be chosen instead; either falls back to the other when missing.
   An episode entered by hand uses its selected show's thumbnail. The preference lives in app settings.
-- **Date fields**: a faint calendar mark inside the field's right edge. A click or focus opens a small
-  month calendar under the field (over it when there's no room), in the pages' glass: the field's
-  label small and faint, the month in the display face with the year faint, ‹ › as round chips; weekday
-  initials Monday first, today's in accent; six weeks of round days, the other months' faint, today
-  a thin sage ring, the chosen day a lit sage disc. Under a hairline, Today and Yesterday as quiet
-  chips and the chosen day in italic type. The field keeps the focus, so YYYY-MM-DD can still be
-  typed and the calendar follows it; ↓ goes into the days, the arrows move by day and week, Page Up
-  and Down by month, Enter picks, Escape closes it and nothing behind it. After Notion's and
-  Calendars' date sheets, Timepage and Booking.com, in Epizen's look (`src/components/DateField.tsx`).
+- **Date fields** open a small calendar below the field, above it or alongside it on short screens.
+  The month and year sit beside paired navigation buttons. Weeks start on Monday. Today has an outline,
+  the selected day has a solid accent fill, and the footer offers Today and Yesterday.
+  Type YYYY-MM-DD or press ↓ to move into the calendar. Arrows step by day or week.
+  Page Up and Page Down step by month, with Shift for years. Enter picks and Escape closes the calendar.
 - **Empty and error screens**: a title, concise guidance and an action when one is available. The welcome screen uses the Epizen app mark.
 
 ## Business workspace
@@ -485,27 +499,20 @@ Letterboxd's film page; their palette is Epizen's. The covers bring the colour.
   found, each a cover card with its title, maker and year, and "Best match" in accent on a sure one,
   which is chosen; the chosen card is ringed in sage. A field above searches other words. The foot
   says where it saves and what it fills, with Cancel and Save cover.
-- **Add**: a dark glass sheet over the window. A large search field that asks the kind's sources as
-  typing pauses (a fifth of a second; MusicBrainz, which takes a request a second, waits a little
-  longer): MusicBrainz and the Cover Art Archive for albums, Wikipedia for films, Wikipedia and Open
-  Library together for books, iTunes for podcasts. Result rows with their cover, the title in
-  semibold, the maker and year muted (or, from Wikipedia, its one line: "2023 film by Cord
-  Jefferson"), the kind and genres faint; and a dashed "Enter it yourself". Each service's results
-  show as soon as they land, the hint naming the one still being asked. Books list Wikipedia's first,
-  then Open Library's, a book both have once, and each card says in a faint pill which one it is from.
-  A Wikipedia result's director or author, year and genres come from Wikidata, read while it is
-  pointed at, so picking it is quick; its poster or cover is saved. Picking one opens the form: the cover and
-  a rating ring on the left; title, maker, year, genres (pills to remove, a field to add), rating and
-  date on the right, the date set to today; the path it will be saved at, faint, and Save in the
-  primary button. Nothing goes out until something is typed, and nothing is written until Save.
-  The dates are date fields (above).
+- **Add media.** Search rows keep the title, maker and source visible. Arrow keys move between
+  the search field and results. Album lookup keeps Auto, individual providers, storefront choices
+  and retry. The editable rating sits inside the dial under the cover. The save path and actions
+  remain in the footer while the form scrolls. A book’s Started field can remain blank.
+  Album Listened, film Watched and book Finished open on the local date the sheet was opened.
+  **Date** records that day or a replacement. **Log now** adds a timestamped history entry.
+  **Add only** leaves the activity date empty and remains the podcast default.
 - **Adding a podcast episode**: the search finds shows; picking one lists its latest episodes (up to
   the 200 iTunes gives) under the show's own row, with a field that narrows them as it is typed, here,
   without asking again. Each episode is a row with the day it came out as a small leaf (the month in
   accent caps, the day in the display face, the year faint), its title, its date and length muted, and two
   faint lines of what it is about. Picking one fills the form: its title without its number (the
   vault's notes leave "#494 –" and "- #1073" out), the show as Author, the year it came out, the show's
-  genre and the episode's artwork as the cover. "Enter it yourself" is there too, with the show filled
+  genre and the episode's artwork as the cover. "Enter manually" is there too, with the show filled
   in. Escape steps back: the form, the episodes, the shows.
 - **Writes**: on a media page, setting the rating or a date (typed, or picked in the calendar) writes
   that one property, under the key the note already uses (`rating` or `Rating`), over the note as it is
@@ -530,7 +537,11 @@ Letterboxd's film page; their palette is Epizen's. The covers bring the colour.
 - The add form accepts local PNG, JPEG, GIF or WebP covers for albums, movies, books and podcast
   episodes. The chosen image previews in the form and is copied beside the note on save. Albums
   accept an ordered list of titles, one per line, which takes precedence over a lookup.
-- Saving an album in Library looks up its Wikipedia track listing. The selected Wikipedia album
+- After choosing a catalogue album, the optional Wikipedia track lookup starts while the form
+  is open. Manual entries start this lookup on Save. Typed tracks always win. Track lookup can
+  delay Save by up to 750 ms, including time spent waiting for the cover. Late results never
+  change a saved file. Verified cover downloads can be reused by an exact URL match for five minutes.
+  The selected Wikipedia album
   page or a unique album-title and artist match supplies the standard listing. An unavailable
   lookup or ambiguous match leaves the manual picker available. Existing albums can choose a
   page and edition, then star favorites. Stars use the sage accent. The full `tracks` list and `favorite tracks` are
@@ -596,16 +607,15 @@ nothing cramped, nothing cut off without "…", chevrons that match their folder
 
 Monthly reviews have a dedicated **Decisions** tab, distinct from the reflection: choices, reasons
 and next steps. **Expenses** uses one autosaving card for the total, reflection and photo links. The attachment control sits beneath the full-width reflection. The card includes a manually entered total and optional three-letter currency,
-kept separately from photos and finance prose. Home Summaries shows Decisions in its own column
-and Expenses beside the month's metrics; unrecorded totals remain empty, including on months with
+kept separately from photos and finance prose. Summaries shows Decisions inside each expanded month
+and Expenses beside the month's metrics. Unrecorded totals remain empty, including on months with
 no daily notes. These values live in ordinary `## Decisions` and `## Monthly spending` sections.
 
-**Wheel of Life** replaces Life areas in the interface. Eight coloured axes, a quiet polygon and
-labelled scores show the month; zero is different from unrated. Clicking or keyboard-activating an
-area selects its reflection. The rating is a row of direct 0–10 buttons with a clear selected state,
-not a dropdown. Draft scores update the wheel immediately; changing areas retains drafts. The wheel
-and editor sit alongside each other on wide panes and stack in narrow panes. Existing sphere
-Markdown remains compatible.
+**Wheel of Life** shows eight areas and distinguishes zero from an unrated area. **Show all comments**
+opens the eight editable reflections together. A rating expands in place. Switching views or selecting an
+area keeps pending drafts available. Independent saves check each row for conflicts and share one heading
+when a new wheel is created. The monthly Weeks tab groups focus time, XP, mood and sleep in four blocks.
+Monthly habit rows reveal the longest run in that month on hover or keyboard focus.
 
 Quest details offer **Edit quest** for title, description, XP, tier and target, with the existing
 deadline control retained. Existing progress and log entries stay intact. **Delete quest** requires

@@ -31,7 +31,7 @@
   /* Semantic surfaces — Solid defaults. */
   --surface-canvas: var(--palette-bg);
   --surface-rail: var(--palette-sidebar);
-  --surface-card: color-mix(in srgb, var(--palette-surface) 97%, var(--text) 3%);
+  --surface-card: color-mix(in srgb, var(--palette-surface) 98%, var(--text) 2%);
   --surface-elevated: color-mix(in srgb, var(--palette-surface) 88%, var(--text) 12%);
   --surface-recessed: color-mix(in srgb, var(--palette-sidebar) 72%, var(--palette-bg));
   --surface-floating: color-mix(in srgb, var(--palette-surface) 92%, var(--text) 8%);
@@ -515,10 +515,10 @@ code {
   overflow-wrap: break-word;
 }
 
-.note-body .note-highlight {
-  background: var(--accent-soft);
-  color: var(--text);
-  border-radius: 4px;
+.note-body .note-highlight, .cm-note-highlight, .mark-sample {
+  background: var(--mark-color, #fff88f);
+  color: var(--mark-ink, #171a1d);
+  border-radius: .36em;
   padding: 0.08em 0.22em;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
@@ -874,12 +874,13 @@ code {
 
 .title-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-4);
 }
 
 .title-row h1 {
-  flex: 1;
+  flex: 1 1 min(180px, 100%);
   min-width: 0;
 }
 
@@ -1519,7 +1520,22 @@ button.dash-row:hover {
 }
 
 .note-writing-surface { min-width: 0; }
-.cm-note-highlight { background: var(--accent-soft); color: var(--text); border-radius: 3px; }
+.cm-note-highlight { padding-inline: 0; }
+[data-highlighter=marker] :is(.note-highlight, .cm-note-highlight, .mark-sample) {
+  border-radius: .2em .08em .25em .11em;
+  background-color: transparent !important;
+  background-image: linear-gradient(178deg, transparent 4%, var(--mark-color, #fff88f) 9% 91%, transparent 96%);
+}
+[data-highlighter=lowlight] :is(.note-highlight, .cm-note-highlight, .mark-sample),
+[data-highlighter=underline] :is(.note-highlight, .cm-note-highlight, .mark-sample) {
+  background-color: transparent !important;
+  color: var(--text) !important;
+  border-radius: 0;
+  box-shadow: inset 0 -.16em var(--mark-color, #fff88f);
+}
+[data-highlighter=lowlight] :is(.note-highlight, .cm-note-highlight, .mark-sample) {
+  box-shadow: inset 0 -.53em color-mix(in srgb, var(--mark-color, #fff88f) 42%, transparent);
+}
 .cm-note-link { color: var(--accent); }
 .cm-note-link-missing { color: var(--text-muted); text-decoration: underline dotted var(--text-faint); text-underline-offset: 3px; }
 .cm-note-link-missing-heading { color: var(--text-muted); text-decoration: underline dashed var(--text-faint); text-underline-offset: 3px; }

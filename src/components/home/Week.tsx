@@ -8,6 +8,7 @@ import type { DayEntry } from '../../lib/rollup';
 import { order } from '../periodic/effects';
 import { CountUp } from '../periodic/motion';
 import { Bar, NavButton } from '../periodic/parts';
+import { openClicks } from '../workspace/clicks';
 
 /** Sleep, focus, energy, mood and social over the last seven days, each against its scale. */
 export function Averages({ dayOf, today, scales, i }: { dayOf: (date: Date) => DayEntry; today: Date; scales: Record<string, number>; i: number }) {
@@ -107,7 +108,7 @@ interface TodayProps {
   today: Date;
   todayNote: { name: string; path?: string };
   exists: (period: Period, date: Date) => boolean;
-  onOpenPeriod: (period: Period, date: Date) => void;
+  onOpenPeriod: (period: Period, date: Date, newTab?: boolean) => void;
   i: number;
 }
 
@@ -141,15 +142,15 @@ export function Today({ entry, today, todayNote, exists, onOpenPeriod, i }: Toda
         <NavButton
           label="Today"
           title={`Open ${todayNote.name}`}
-          onClick={() => onOpenPeriod('day', today)}
+          {...openClicks((newTab) => onOpenPeriod('day', today, newTab))}
           exists={Boolean(todayNote.path)}
           testId={todayNote.path ? 'today-open' : 'today-create'}
         />
-        <NavButton label={`Week ${isoWeek(today).week}`} title="This week's note" onClick={() => onOpenPeriod('week', monday)} exists={exists('week', monday)} testId="today-week" />
+        <NavButton label={`Week ${isoWeek(today).week}`} title="This week's note" {...openClicks((newTab) => onOpenPeriod('week', monday, newTab))} exists={exists('week', monday)} testId="today-week" />
         <NavButton
           label={formatDate(today, 'MMMM')}
           title="This month's note"
-          onClick={() => onOpenPeriod('month', month)}
+          {...openClicks((newTab) => onOpenPeriod('month', month, newTab))}
           exists={exists('month', month)}
           testId="today-month"
         />

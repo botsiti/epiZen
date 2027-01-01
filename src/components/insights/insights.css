@@ -1,5 +1,6 @@
 .insights { max-width: 1200px; }
 .insights-header { margin: 0 0 22px; }
+.insights-header.home-fallback-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .insights-header h1 { margin: 0; font: 630 34px/1.2 var(--display); letter-spacing: -.03em; color: var(--text); }
 .insights-header > p:last-child, .insight-subtitle { color: var(--text-muted); font-size: 13px; }
 .insight-navigation, .insight-period { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 20px 0; }
@@ -123,7 +124,7 @@
 .habit-months > span { color: var(--text-muted); font-size: 11px; text-align: center; }
 .habit-months > .habit-name { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .habit-fill { height: 20px; }
-@container (max-width: 760px) { .focus-analysis { flex-direction: column; align-items: stretch; } .focus-analysis .donut { align-self: center; } .insight-totals { grid-template-columns: 1fr; } }
+@container (max-width: 760px) { .focus-analysis { flex-direction: column; align-items: stretch; } .focus-analysis .donut { align-self: center; } .insight-totals { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); } }
 
 .quest-xp-summary { padding: 24px; margin: 20px 0; }
 .quest-xp-heading { display: flex; align-items: start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }

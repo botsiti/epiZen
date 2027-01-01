@@ -27,7 +27,14 @@ it('changes only the selected monthly note on a demo-vault copy', () => {
     text = writeMonthlySection(text, 'expenses', 'Rent and travel.', '');
     text = writeMonthlySection(text, 'decisions', 'Choose a quieter place.', '');
     text = writeMonthlySection(text, 'spending', '**Amount:** 150000\n**Currency:** RUB', '');
+    const social = readMonthlySection(text, 'sphere:Social');
     text = writeMonthlySection(text, 'sphere:Health/Fitness', sphereValue('7', 'Rested well.'), '');
+    const first = text;
+    expect(() => writeMonthlySection(first, 'sphere:Social', sphereValue('8', 'Stale.'), social.snapshot)).toThrow('changed outside');
+    const seen = readMonthlySection(first, 'sphere:Social');
+    text = writeMonthlySection(text, 'sphere:Social', sphereValue('8', 'Dinner with friends.'), seen.snapshot);
+    expect(text).toBe(first.replace('- Health/Fitness: 7 — Rested well.', '- Health/Fitness: 7 — Rested well.\n- Social: 8 — Dinner with friends.'));
+    expect(() => writeMonthlySection(text, 'sphere:Social', sphereValue('2', 'Stale draft.'), seen.snapshot)).toThrow('changed outside');
     writeFileSync(full, text);
     expect(diffSnapshots(before, snapshotVault(vault))).toEqual([`changed: ${path}`]);
     expect(text.startsWith(original)).toBe(true);

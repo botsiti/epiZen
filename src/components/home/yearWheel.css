@@ -1,0 +1,107 @@
+.year-wheel-nav, .year-wheel-controls, .year-wheel-switch, .year-wheel-disclosure, .year-wheel-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.year-wheel-nav strong { min-width: 124px; font-size: 13px; font-weight: 550; text-align: center; }
+.year-wheel-nav button {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  background: var(--surface-interactive);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  font-size: 18px;
+  line-height: 1;
+}
+.year-wheel-nav button:disabled { opacity: .35; cursor: default; }
+.year-wheel-nav button:enabled:hover { background: var(--surface-interactive-hover); }
+.year-wheel-view {
+  display: grid;
+  grid-template-areas: "wheel ratings";
+  grid-template-columns: minmax(0, .8fr) minmax(555px, 1.4fr);
+  align-items: center;
+  gap: var(--space-5);
+}
+.year-wheel .life-wheel svg { max-width: 370px; }
+.year-wheel .life-wheel-label { font-weight: 550; font-size: 14px; }
+.year-wheel .life-wheel-score { font-size: 13px; }
+.year-wheel-table { grid-area: ratings; min-width: 0; overflow-x: auto; }
+.year-wheel-table table {
+  width: 100%;
+  min-width: 546px;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 3px 4px;
+  font-size: 12px;
+}
+.year-wheel-table th, .year-wheel-table td { padding: 0; font-weight: 500; }
+.year-wheel-table th:first-child { width: 132px; text-align: left; }
+.year-wheel-table button {
+  width: 100%;
+  min-height: 30px;
+  padding: 0;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  border-radius: var(--radius-sm);
+  transition: background-color var(--ease), color var(--ease);
+}
+.year-wheel-table button:focus-visible { outline-offset: -2px; }
+.year-wheel-table thead button { font-size: 11px; }
+.year-wheel-table thead button[aria-pressed="true"], .year-wheel-table thead button:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.year-wheel-table tbody th button { text-align: left; padding-inline: 6px; color: color-mix(in srgb, var(--area-color) 85%, var(--text)); }
+.year-wheel-table tbody th button:is(:hover, [aria-pressed="true"]) { background: color-mix(in srgb, var(--area-color) 12%, transparent); }
+.year-wheel-table .year-wheel-cell {
+  background: var(--surface-interactive);
+  color: var(--text-faint);
+  font-weight: 550;
+}
+.year-wheel-table .year-wheel-cell[data-rated] {
+  background: color-mix(in srgb, var(--area-color) var(--strength), var(--palette-bg));
+  color: var(--text);
+}
+.year-wheel-table td[data-current] button { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--area-color) 65%, transparent); }
+.year-wheel-table td button:is(:hover, [aria-pressed="true"]) { box-shadow: inset 0 0 0 2px var(--area-color); color: var(--text); }
+.year-wheel-controls {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+.year-wheel-disclosure { text-align: left; padding: 4px 0; font-size: 14px; font-weight: 550; }
+.year-wheel-disclosure:hover { color: var(--accent); }
+.year-wheel-disclosure .chevron::before { border-color: currentColor; }
+.year-wheel-switch { gap: 2px; padding: 3px; border-radius: var(--radius-md); background: var(--surface-recessed); }
+.year-wheel-switch button { padding: 5px 12px; color: var(--text-muted); font-size: 12px; border-radius: var(--radius-sm); }
+.year-wheel-switch button:hover { color: var(--text); }
+.year-wheel-switch button[aria-pressed="true"] { background: var(--surface-elevated); box-shadow: var(--rim-specular-soft); color: var(--text); }
+#year-wheel-comments ul { list-style: none; padding: 0; margin: 4px 0 0; }
+#year-wheel-comments > p, #year-wheel-comments > button { margin-top: var(--space-4); }
+#year-wheel-comments li {
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-6);
+  padding-block: 16px;
+}
+#year-wheel-comments li + li { border-top: 1px solid var(--hairline-subtle); }
+.year-wheel-label { justify-content: space-between; font-size: 13px; }
+.year-wheel-label strong, .year-wheel-label button { font-weight: 550; color: var(--area-color); padding: 0; }
+.year-wheel-label button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.year-wheel-label span { white-space: nowrap; font-weight: 600; }
+.year-wheel-label small { color: var(--text-faint); font-weight: 400; }
+#year-wheel-comments li p { margin: 0; max-width: var(--reading-width); white-space: pre-wrap; overflow-wrap: anywhere; font: 14.5px/1.65 var(--font-ui); }
+
+@container (max-width: 960px) {
+  .year-wheel-view { grid-template-columns: minmax(0, 1fr); grid-template-areas: "wheel" "ratings"; gap: 16px; }
+  .year-wheel .life-wheel svg { max-width: 330px; }
+}
+@container (max-width: 630px) {
+  .year-wheel-table th:first-child { position: sticky; left: 0; z-index: 1; background: var(--palette-surface); border-radius: var(--radius-sm); }
+  #year-wheel-comments li { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .year-wheel-nav { gap: 4px; }
+}

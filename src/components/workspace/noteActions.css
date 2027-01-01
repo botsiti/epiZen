@@ -1,0 +1,44 @@
+.note-action-dialog.library-dialog {
+  width: min(440px, 100%);
+  max-height: calc(100dvh - 64px);
+  border-radius: var(--radius-xl);
+  background: var(--glass-sheen), var(--surface-floating);
+}
+
+.note-action-dialog .add-top {
+  align-items: center;
+  padding: 20px 24px 12px;
+}
+
+.note-action-dialog .add-title {
+  margin: 0;
+  font: 600 18px/1.35 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.note-action-dialog .wizard-round {
+  width: 28px;
+  height: 28px;
+  font-size: 18px;
+}
+
+.note-action-dialog .add-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 4px 24px 24px;
+}
+
+.note-action-dialog .field > span {
+  color: var(--text-muted);
+  font: 500 13px/1.4 var(--font-ui);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.note-action-dialog input { min-width: 0; border-radius: var(--radius-md); }
+.note-action-dialog input::selection { color: var(--text); background: var(--accent-soft-strong); }
+.note-action-dialog p { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.note-action-dialog .add-actions { justify-content: flex-end; gap: 8px; }
+.note-action-dialog .add-actions button { min-width: 84px; border-radius: var(--radius-md); }
+.note-action-dialog .primary-button { background: var(--accent); color: var(--on-accent); }

@@ -4,7 +4,7 @@ import type { StoredWorkspace } from '../../src/lib/tabs';
 import { dirname, join } from 'node:path';
 import { snapshotVault, diffSnapshots } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
-import { openFolders, openNote, prepareWindow, reloadWindow, screenshot, scrollIntoView, selectOption, showTab } from '../support';
+import { openFolders, openNote, prepareWindow, reloadWindow, screenshot, scrollIntoView, selectOption, showReviewYear, showTab } from '../support';
 const root = join(dirname(vaultCopy()), 'plugins-vault');
 const DAY = 'Journal/24.11.2026.md';
 async function save() { await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved'); }
@@ -54,6 +54,7 @@ describe('a Markdown core with optional workflows', () => {
     await screenshot('204-daily-without-optional-blocks');
     await $('[data-testid="sidebar-vault"]').click();
     await $('[data-testid="open-summaries"]').click();
+    await showReviewYear(2026);
     const november = $('[data-month="2026-11"]');
     await expect(november.$('[data-metric="focus"]')).toHaveText('Focus3.67');
     await expect(november.$('[data-metric="energy"]')).not.toBeExisting();

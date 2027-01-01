@@ -1,3 +1,5 @@
+import { markdownShortcuts } from '../../lib/toolbar';
+import { highlightSelection } from '../editor/highlighter';
 import { EditorSelection } from '@codemirror/state';
 import type { Command } from '@codemirror/view';
 
@@ -38,11 +40,12 @@ const insertLink: Command = (view) => {
   return true;
 };
 
-export const MARKDOWN_KEYS = [
-  { key: 'Mod-b', run: wrap('**'), label: 'Bold', keys: '⌘B' },
-  { key: 'Mod-i', run: wrap('_'), label: 'Italic', keys: '⌘I' },
-  { key: 'Mod-Shift-x', run: wrap('~~'), label: 'Strikethrough', keys: '⇧⌘X' },
-  { key: 'Mod-Alt-c', run: wrap('`'), label: 'Inline code', keys: '⌥⌘C' },
-  { key: 'Mod-Alt-Shift-h', run: wrap('=='), label: 'Highlight', keys: '⌥⇧⌘H' },
-  { key: 'Mod-k', run: insertLink, label: 'Insert Markdown link', keys: '⌘K' },
-];
+const actions = {
+  bold: wrap('**'),
+  italic: wrap('_'),
+  strike: wrap('~~'),
+  code: wrap('`'),
+  highlight: highlightSelection(),
+  link: insertLink,
+};
+export const MARKDOWN_KEYS = markdownShortcuts.map(spec => ({ ...spec, run: actions[spec.id] }));

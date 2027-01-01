@@ -17,6 +17,9 @@ it('unmounts disabled views and their subscriptions, including an already-open b
   expect(screen.getByText('New Markdown note')).toBeVisible();
   rerender(<PluginRoute {...props} view={{ kind: 'summaries' }} active={effectivePlugins({ ...ALL_PLUGINS, periodic: false })}>Summaries</PluginRoute>);
   expect(screen.getByRole('heading', { name: 'Statistics' })).toBeVisible();
+  rerender(<PluginRoute {...props} view={{ kind: 'year', year: 2026, expandedMonths: [] }} active={{ ...ALL_PLUGINS, statistics: false }}>Year in review</PluginRoute>);
+  expect(screen.getByRole('heading', { name: 'Statistics' })).toBeVisible();
+  expect(screen.queryByText('Year in review')).toBeNull();
   rerender(<PluginRoute {...props} view={{ kind: 'home' }} active={NO_PLUGINS}>Dashboard</PluginRoute>);
   expect(screen.getByText('Recent notes')).toBeVisible();
 });

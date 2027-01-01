@@ -20,7 +20,8 @@ const dayOf = (date: Date) => entries.find((entry) => sameDay(entry.date, date))
 describe('statistics', () => {
   it('reveals a day, changes focus periods, and fills habits by calendar days', async () => {
     const user = userEvent.setup();
-    render(<StatisticsPage days={entries} dayOf={dayOf} today={today} showHabits />);
+    const onSeeYear = vi.fn();
+    render(<StatisticsPage days={entries} dayOf={dayOf} today={today} showHabits onSeeYear={onSeeYear} />);
     await user.hover(screen.getByRole('button', { name: 'Oct 1, 2026: 1h 0m' }));
     expect(screen.getByTestId('activity-detail')).toHaveTextContent('Build');
     expect(screen.getByTestId('activity-detail')).toHaveTextContent('Review');
@@ -40,6 +41,9 @@ describe('statistics', () => {
     expect(screen.queryByRole('group', { name: 'Focus period' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Focus time' }));
     expect(screen.getByRole('button', { name: 'Yearly' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Previous focus period' }));
+    await user.click(screen.getByRole('button', { name: '2025 in review →' }));
+    expect(onSeeYear).toHaveBeenCalledWith(2025, false);
   });
 
   it('compares consecutive seven-day totals and inspects a recent day in the same grid', async () => {

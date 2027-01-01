@@ -8,5 +8,5 @@
 .markdown-home ul { list-style: none; padding: 0; margin: 0; }
 .markdown-home li + li { border-top: 1px solid var(--border); }
 .markdown-home li button { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 24px; padding: 13px 10px; overflow-wrap: anywhere; border-radius: var(--radius-sm); border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.markdown-home li button:hover { color: var(--accent); background: var(--surface-interactive); }
+.markdown-home li button:is(:hover, :focus-visible) { color: var(--text); background: var(--accent-soft); }
 .markdown-home li small { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }

@@ -269,3 +269,26 @@ export function recoveryText(source: string, field: MonthlyField, draft: string,
   try { return writeMonthlySection(source, field, draft, expected); }
   catch { return `${source}\n\n---\nUnsaved ${monthlyHeading(field)} draft:\n\n${draft}`; }
 }
+
+/** A wheel may start with no shared heading. Queue its first writes so only a heading
+ * created by a successful sibling save can become a pending field's new baseline.
+ * The actual writer still checks the row against the current file before every save. */
+export function wheelWriter() {
+  let created: string | undefined;
+  let queue = Promise.resolve();
+  return (source: string, field: MonthlyField, value: string, expected: string,
+    save: (field: MonthlyField, value: string, expected: string) => Promise<string | undefined>) => {
+    const work = queue.then(async () => {
+      const row = !expected && created ? readMonthlySection(created, field) : undefined;
+      const snapshot = row && !row.problem && !row.value ? row.snapshot : expected;
+      const problem = await save(field, value, snapshot);
+      if (!problem && !expected && !created && value.trim()) {
+        created = writeMonthlySection(source, field, value, expected);
+      }
+      return problem;
+    });
+    // The caller handles and displays the individual failure. Keep the queue available.
+    queue = work.then(() => undefined, () => undefined);
+    return work;
+  };
+}

@@ -1,0 +1,92 @@
+/* Shared by workspace dialogs and library sheets. These layouts must be ready before
+   any library screen is opened. */
+
+.add-backdrop {
+  --settle: var(--ease-settle);
+  --snap: var(--ease-press);
+
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  padding: var(--space-6);
+  /* A full-window blur can turn black on high-resolution WebKit displays. */
+  background: rgb(var(--scheme-shade) / 61%);
+  animation: soft-in var(--dur-fast) var(--ease-settle) both;
+}
+
+.add-sheet {
+  display: flex;
+  flex-direction: column;
+  width: min(780px, 100%);
+  max-height: calc(100vh - 64px);
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xl);
+  background: var(--glass-sheen), var(--palette-surface);
+  box-shadow: var(--rim-specular), var(--shadow-dialog);
+  animation: popover-in var(--dur-enter) var(--ease-popover) both;
+}
+
+.add-top {
+  display: flex;
+  gap: var(--space-4);
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 24px 24px 12px;
+}
+
+.add-title {
+  margin: 0;
+  font: 600 23px/1.2 var(--font-ui);
+  letter-spacing: -0.01em;
+}
+
+.add-body {
+  overflow-y: auto;
+  min-width: 0;
+  padding: 8px 24px 24px;
+}
+
+.add-actions {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--space-2);
+}
+
+/* Motion off: the end state, at once. The dialog lives outside the page, so it is named here. */
+
+@media (prefers-reduced-motion: reduce) {
+  .add-backdrop,
+  .add-backdrop * {
+    animation: none !important;
+  }
+}
+
+:root[data-motion='off'] .add-backdrop,
+:root[data-motion='off'] .add-backdrop * {
+  animation: none !important;
+}
+
+.library-dialog { max-height: 86vh; }
+.library-dialog > .add-top, .library-dialog-foot { flex-shrink: 0; }
+.library-dialog > .add-body { min-height: 0; }
+.library-dialog-foot { padding: 16px 32px 24px; border-top: 1px solid var(--border); }
+.library-dialog-foot .add-actions { margin: 0; }
+
+@media (max-height: 720px) {
+  .add-sheet { max-height: calc(100dvh - 32px); }
+  .add-top { padding: 14px 24px 4px; }
+  .add-title { margin-top: 4px; font-size: 21px; }
+}
+
+@media (max-width: 690px) {
+  .add-backdrop { padding: 16px; }
+  .add-sheet { min-width: 0; max-width: 100%; }
+  .add-top { padding: 16px; }
+  .add-body { padding-inline: 16px; }
+}

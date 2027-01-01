@@ -3,6 +3,15 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.41.0
+
+Review the year from Home, Summaries or Statistics. Compare Wheel of Life ratings and comments
+month by month, edit every sphere together and see weekly metrics at a glance. Customize the
+editing toolbar, highlight selections with per-color shortcuts, and rename notes inline.
+The Library picker uses the day it was opened and reuses artwork while saving albums.
+
+[Full release notes](releases/0.41.0.md)
+
 ## 0.40.0
 
 Life and Business share one workspace switch. Link local projects and files, organize work

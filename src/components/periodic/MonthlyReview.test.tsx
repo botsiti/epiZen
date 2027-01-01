@@ -30,7 +30,8 @@ function Page({ store, tab }: { store: ReturnType<typeof fixture>; tab: string }
   const [text, setText] = useState(NOTE);
   return <MonthlyReview path="month.md" text={text} tab={tab} onRecover={store.recover} onSave={async (...args) => {
     const problem = await store.save(...args);
-    if (!problem) setText(store.read());
+    // NoteView refreshes from disk after a conflict too. Unedited rows see that update.
+    setText(store.read());
     return problem;
   }} />;
 }
@@ -304,4 +305,84 @@ it('preserves a trailing paragraph break while the monthly reflection autosaves'
   expect(store.read()).toContain('First paragraph.');
   expect(field).toHaveValue('First paragraph.\n\n');
   expect(store.save).toHaveBeenCalledTimes(1);
+});
+
+it('opens all eight editable comments without saving and returns to the last selected sphere', async () => {
+  const user = userEvent.setup();
+  const text = NOTE + '\n### Spheres of Life\n- Career/Work: 8 — A new role.\n- Finance: 0 — Starting over.\n\n## Life area: Social\n**Rating:** 9 / 10\n\nA long walk.\n\nDinner with friends.\n';
+  const save = vi.fn();
+  render(<MonthlyReview path="2026-12.md" text={text} tab="Wheel of Life" onSave={save} onRecover={vi.fn()} />);
+  const button = screen.getByRole('button', { name: 'Show all comments', expanded: false });
+  expect(screen.getAllByRole('textbox')).toHaveLength(1);
+  await user.click(button);
+  expect(button).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getAllByRole('textbox')).toHaveLength(8);
+  expect(screen.getByLabelText('Career/Work reflection')).toHaveValue('A new role.');
+  expect(screen.getByLabelText('Finance reflection')).toHaveValue('Starting over.');
+  expect(screen.getByLabelText('Social reflection')).toHaveValue('A long walk.\n\nDinner with friends.');
+  expect(screen.getByLabelText('Spiritual reflection')).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Change Finance rating, 0 out of 10' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Change Spiritual rating, not rated' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Select Finance, 0 out of 10' }));
+  expect(screen.getByLabelText('Finance reflection')).toHaveFocus();
+  await user.click(screen.getByRole('button', { name: 'Social, 9 out of 10' }));
+  expect(screen.getByLabelText('Social reflection')).toHaveFocus();
+  await user.click(screen.getByRole('button', { name: 'Hide comments' }));
+  expect(screen.getAllByRole('textbox')).toEqual([screen.getByLabelText('Social reflection')]);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it('keeps unsaved comments and ratings in a single draft through switching views and tabs', async () => {
+  const user = userEvent.setup();
+  const store = fixture();
+  const view = render(<Page store={store} tab="Wheel of Life" />);
+  await user.click(screen.getByRole('button', { name: 'Rate Career/Work 7 out of 10' }));
+  const career = screen.getByLabelText('Career/Work reflection');
+  fireEvent.change(career, { target: { value: 'A new project.' } });
+  await user.click(screen.getByRole('button', { name: 'Show all comments' }));
+  expect(screen.getByLabelText('Career/Work reflection')).toHaveValue('A new project.');
+  const change = screen.getByRole('button', { name: 'Change Health/Fitness rating, not rated' });
+  await user.click(change);
+  await user.keyboard('{Escape}');
+  expect(change).toHaveAttribute('aria-expanded', 'false');
+  await user.click(change);
+  await user.click(screen.getByRole('button', { name: 'Rate Health/Fitness 6 out of 10' }));
+  expect(screen.getByRole('button', { name: 'Select Health/Fitness, 6 out of 10' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.change(screen.getByLabelText('Health/Fitness reflection'), { target: { value: 'Swimming twice a week.' } });
+  await user.click(screen.getByRole('button', { name: 'Hide comments' }));
+  expect(screen.getByRole('textbox')).toHaveValue('Swimming twice a week.');
+  view.rerender(<Page store={store} tab="Decisions" />);
+  await waitFor(() => {
+    expect(store.read()).toContain('- Career/Work: 7 — A new project.');
+    expect(store.read()).toContain('- Health/Fitness: 6 — Swimming twice a week.');
+  });
+  view.rerender(<Page store={store} tab="Wheel of Life" />);
+  await user.click(screen.getByRole('button', { name: 'Show all comments' }));
+  expect(screen.getByLabelText('Career/Work reflection')).toHaveValue('A new project.');
+  expect(store.read().startsWith(NOTE)).toBe(true);
+  expect(store.recover).not.toHaveBeenCalled();
+});
+
+it('keeps a conflicted comment for recovery while another sphere saves normally', async () => {
+  const user = userEvent.setup();
+  const store = fixture();
+  const view = render(<Page store={store} tab="Wheel of Life" />);
+  await user.click(screen.getByRole('button', { name: 'Show all comments' }));
+  await user.click(screen.getByRole('button', { name: 'Change Finance rating, not rated' }));
+  await user.click(screen.getByRole('button', { name: 'Rate Finance 4 out of 10' }));
+  fireEvent.change(screen.getByLabelText('Finance reflection'), { target: { value: 'Keep my draft.' } });
+  store.external(NOTE + '\n### Spheres of Life\n- Finance: 5 — Outside change.\n');
+  expect(await screen.findByText(/changed outside Epizen/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Change Social rating, not rated' }));
+  await user.click(screen.getByRole('button', { name: 'Rate Social 8 out of 10' }));
+  await waitFor(() => expect(store.read()).toContain('- Social: 8'));
+  expect(store.read()).toContain('Outside change.');
+  await user.click(screen.getByRole('button', { name: 'Hide comments' }));
+  await user.click(screen.getByRole('button', { name: 'Finance, 4 out of 10, not saved' }));
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+  expect(screen.getByLabelText('Finance reflection')).toHaveValue('Keep my draft.');
+  view.unmount();
+  await waitFor(() => expect(store.recover).toHaveBeenCalledWith(
+    'sphere:Finance', expect.stringContaining('Keep my draft.'), expect.any(String), expect.any(String), expect.stringMatching(/changed outside Epizen/),
+  ));
 });

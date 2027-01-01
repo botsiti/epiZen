@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { day } from './dates';
-import { dayValue, moveDay, openingMonth, pickerWeeks, readDay, shiftMonths } from './datePicker';
+import { dayValue, moveDay, openingMonth, pickerPlacement, pickerWeeks, readDay, shiftMonths } from './datePicker';
 
 // Dates as the demo vault's notes write them: "Listened: 2026-08-21", "Finshed: 2026-09-19".
 
@@ -48,4 +48,13 @@ describe('the date picker', () => {
     expect(shiftMonths(day(2027, 11, 15), 1)).toEqual(day(2028, 0, 15));
     expect(shiftMonths(day(2028, 1, 29), -12)).toEqual(day(2027, 1, 28));
   });
+});
+
+it('keeps the picker visible near edges, beside the field on short screens, and inside a narrow window', () => {
+  const field = { top: 242, bottom: 276, left: 580, right: 820 };
+  const panel = { width: 300, height: 324 };
+  expect(pickerPlacement(field, panel, { width: 835, height: 750 })).toEqual({ left: 527, top: 284, side: 'below' });
+  expect(pickerPlacement({ ...field, top: 454, bottom: 488 }, panel, { width: 900, height: 560 }).side).toBe('above');
+  expect(pickerPlacement(field, panel, { width: 900, height: 480 })).toEqual({ left: 272, top: 97, side: 'left' });
+  expect(pickerPlacement({ ...field, left: 14, right: 254 }, panel, { width: 344, height: 355 })).toEqual({ left: 14, top: 8, side: 'inside' });
 });

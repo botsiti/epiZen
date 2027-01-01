@@ -128,7 +128,7 @@ export function DayPage({ spec, path, text, actions }: Props) {
   return (
     <article className="periodic" data-testid="periodic" data-period="day" data-path={path}>
       <Hero
-        name={noteTitle(path)}
+        name={noteTitle(path)} rename={actions.rename}
         kicker={`${formatDate(date, 'dddd')} · Week ${isoWeek(date).week} · ${formatDate(date, 'YYYY')}`}
         title={formatDate(date, 'D MMMM')}
         aside={

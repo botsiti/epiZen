@@ -1,3 +1,4 @@
+import type { InlineRename } from './workspace/useInlineRename';
 import type { VaultDelta } from '../lib/vaultDelta';
 import { hasPeriodicDashboard } from '../lib/periodic';
 import { setMediaLists } from '../lib/mediaProperties';
@@ -89,7 +90,8 @@ interface ViewProps extends NoteProps {
   basesEnabled?: boolean;
   editing: boolean;
   onEditingChange: (editing: boolean) => void;
-  onRename: () => void;
+  onRename?: () => void;
+  rename?: InlineRename;
   onRenameInline?: (name: string) => Promise<void>;
   /** A save reached the note. */
   onSaved: (path: string, text: string) => void;
@@ -234,6 +236,7 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
       onOpenPeriod,
       onOpenNote,
       onEdit: () => onEditingChange(true),
+      rename: props.rename,
       onOpenSynthesis: props.onOpenSynthesis,
       synthesisActive: props.synthesisActive,
       // The task is found again in the text as it is now: the same line, still ticked or not as it was shown.
@@ -383,7 +386,7 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
       onRestoreCapture: (removed) => new Promise((settle) => change((text) => restoreCaptureInNote(text, removed), undefined, undefined, settle)),
       onNoteAction,
     }),
-    [change, onEditingChange, props.onOpenSynthesis, props.synthesisActive, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onSaved, onRefreshVault, onOpenSettings, onAddCapture, focusControls, onNoteAction],
+    [change, props.rename, onEditingChange, props.onOpenSynthesis, props.synthesisActive, onOpenNote, onOpenPeriod, onQuestToggle, onQuestProgress, onQuestChange, onStartTimer, onTaskChanged, onDeleteDailyTask, onUnsaved, path, periodic, seenLine, vaultRoot, expenseAttachmentFolder, onImageAdded, onManageHabits, onMeasureHabit, onHabitToggle, onLanguageSaved, onSaved, onRefreshVault, onOpenSettings, onAddCapture, focusControls, onNoteAction],
   );
 
   // Read once the saves under way for this path have landed: the editor this note was last open in
@@ -480,6 +483,7 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
         onHeadingSettled={props.onHeadingSettled}
         onExternalNoteUpdated={props.onExternalNoteUpdated}
         onDone={() => onEditingChange(false)}
+        rename={props.rename}
         onRename={props.onRename}
         onUnsaved={(text, message) => onUnsaved(path, text, message)}
         linkTargets={linkTargets}
@@ -602,6 +606,7 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
       scrollToHeading={props.scrollToHeading}
       onOpenLink={onOpenLink}
       actions={edit}
+      rename={props.rename}
       onRename={props.onRename}
       beforeBody={
         <>
@@ -675,7 +680,8 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
 });
 
 interface EditorProps extends NoteProps {
-  onRename: () => void;
+  onRename?: () => void;
+  rename?: InlineRename;
   text: string;
   onSaved: (text: string) => void;
   onHeadingSettled?: (path: string, before: readonly NoteHeading[], after: readonly NoteHeading[]) => Promise<void> | void;
@@ -690,7 +696,7 @@ interface EditorProps extends NoteProps {
  * meanwhile, saving stops and says so; nothing is overwritten, and the text that wasn't saved
  * is never dropped without a word: Done stays put, and leaving hands it to `onUnsaved`.
  */
-function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, texts, onOpenLink, onSaved, onHeadingSettled, onExternalNoteUpdated, onDone, onUnsaved, linkTargets, onRename, onOpenSynthesis, synthesisActive, editorRef, pendingHandoff, onConsumeHandoff }: EditorProps) {
+function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, texts, onOpenLink, onSaved, onHeadingSettled, onExternalNoteUpdated, onDone, onUnsaved, linkTargets, rename, onRename, onOpenSynthesis, synthesisActive, editorRef, pendingHandoff, onConsumeHandoff }: EditorProps) {
   const session = useNoteEditorSession({
     role: 'main',
     path,
@@ -763,7 +769,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
       <header className="note-header">
         {folder && <p className="eyebrow">{folder}</p>}
         <div className="title-row">
-          <NoteTitle title={noteTitle(path)} onRename={onRename} />
+          <NoteTitle title={noteTitle(path)} rename={rename} onRename={onRename} />
           <span className="save-state" data-testid="save-state">
             {label}
           </span>
@@ -783,7 +789,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
         </p>
       )}
       {separator ? (
-        <Editor path={path} editorRef={editorRef} onViewReady={setView} formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
+        <Editor path={path} autoFocus={!rename?.failure} editorRef={editorRef} onViewReady={setView} formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
           initial={initialText} searchLocation={searchLocation} scrollToHeading={scrollToHeading} lineSeparator={separator} onDirty={markDirty}
           linkTargets={linkTargets} headingsFor={headingsFor} blockSource={blockSource} resolvePreviewLink={resolvePreviewLink} resolvePreviewAsset={resolvePreviewAsset} previewRevision={externalPreviewRevision} />
       ) : (
@@ -795,14 +801,14 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
   );
 }
 
-export function NoteContent({ path, vaultRoot, text, parsed, files, headings, texts, scrollToHeading, onOpenLink, actions, onRename, beforeBody, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote; actions?: ReactNode; onRename?: () => void; beforeBody?: ReactNode }) {
+export function NoteContent({ path, vaultRoot, text, parsed, files, headings, texts, scrollToHeading, onOpenLink, actions, rename, onRename, beforeBody, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote; actions?: ReactNode; rename?: InlineRename; onRename?: () => void; beforeBody?: ReactNode }) {
   const folder = noteFolder(path);
   return (
     <article className="note" data-testid="note" data-path={path}>
       <header className="note-header">
         {folder && <p className="eyebrow">{folder}</p>}
         <div className="title-row">
-          <NoteTitle title={noteTitle(path)} onRename={onRename} />
+          <NoteTitle title={noteTitle(path)} rename={rename} onRename={onRename} />
           {actions}
         </div>
       </header>

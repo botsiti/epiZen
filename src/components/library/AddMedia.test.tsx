@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -466,4 +466,113 @@ describe('multi-source album search and recovery', () => {
       '/demo',
     );
   });
+});
+
+it.each(['album', 'film', 'book'] as const)('uses the local day Add opened for a %s across New Year, while preserving manual dates', async kind => {
+  const user = userEvent.setup();
+  const spec = kindSpec(kind);
+  const form = (today: Date) => <AddMedia vaultRoot="/demo" spec={{ ...spec, source: spec.source! }} files={files} today={today} onClose={vi.fn()} onCreated={vi.fn()} />;
+  const view = render(form(new Date(2026, 11, 31, 23, 59)));
+  view.rerender(form(new Date(2027, 0, 1)));
+  await user.click(screen.getByTestId('add-manual'));
+  const date = screen.getByTestId('add-date');
+  expect(date).toHaveValue('2026-12-31');
+  if (kind === 'book') expect(screen.getByTestId('add-started')).toHaveValue('');
+  await user.click(date);
+  await user.click(screen.getByRole('button', { name: 'Today' }));
+  view.rerender(form(new Date(2027, 0, 2)));
+  expect(date).toHaveValue('2027-01-01');
+  await user.type(screen.getByTestId('add-title'), 'Winter');
+  await user.click(screen.getByTestId('add-save'));
+  await waitFor(() => expect(createNote).toHaveBeenCalledOnce());
+  expect(vi.mocked(createNote).mock.calls[0]![1]).toContain(`${spec.keys.date}: 2027-01-01`);
+});
+
+function pendingLookup() {
+  let resolve!: (value: unknown) => void;
+  const promise = new Promise<unknown>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+it('limits the wait for a stalled track search and never writes again when the answer arrives', async () => {
+  const user = userEvent.setup();
+  const pending = pendingLookup();
+  vi.mocked(lookupJson).mockReturnValue(pending.promise);
+  const created = vi.fn();
+  render(<AddMedia vaultRoot="/demo" spec={{ ...kindSpec('album'), source: 'musicbrainz' }} files={files}
+    today={new Date(2026, 11, 31)} onClose={vi.fn()} onCreated={created} />);
+  await user.click(screen.getByTestId('add-manual'));
+  await user.type(screen.getByTestId('add-title'), 'Dog Man Star');
+  await user.type(screen.getByTestId('add-maker'), 'Suede');
+  vi.useFakeTimers();
+  try {
+    fireEvent.submit(screen.getByTestId('add-form'));
+    expect(lookupJson).toHaveBeenCalledOnce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(750); });
+    expect(created).toHaveBeenCalledOnce();
+    expect(vi.mocked(createNote).mock.calls[0]![1]).toContain('listened: 2026-12-31');
+    await act(async () => { pending.resolve(recorded('wikipedia-dog-man-star.json')); await pending.promise; });
+    expect(createNote).toHaveBeenCalledOnce();
+  } finally { vi.useRealTimers(); }
+});
+
+it('starts tracks on selection, saves the cover concurrently and uses a single matching listing', async () => {
+  const user = userEvent.setup();
+  const pending = pendingLookup();
+  vi.mocked(lookupJson).mockImplementation(async url => {
+    if (url.includes('musicbrainz.org')) return recorded(url.includes('query=') ? 'musicbrainz-search.json' : 'musicbrainz-release-group.json');
+    if (url.includes('action=parse')) return pending.promise;
+    return recorded('wikipedia-dog-man-star.json');
+  });
+  const created = vi.fn();
+  render(<AddMedia vaultRoot="/demo" spec={{ ...kindSpec('album'), source: 'musicbrainz' }} files={files}
+    today={new Date(2026, 11, 31)} onClose={vi.fn()} onCreated={created} />);
+  await user.type(screen.getByTestId('add-search'), 'dog man star');
+  await screen.findAllByTestId('add-result');
+  await user.click(document.querySelector<HTMLElement>('[data-id*="da15737e"]')!);
+  await screen.findByTestId('add-form');
+  await waitFor(() => expect(lookupJson).toHaveBeenCalledWith(expect.stringContaining('action=parse')));
+  await user.click(screen.getByTestId('add-save'));
+  expect(fetchImageIntoVault).toHaveBeenCalledOnce();
+  expect(createNote).not.toHaveBeenCalled();
+  pending.resolve(recorded('wikipedia-album-tracks.json'));
+  await waitFor(() => expect(created).toHaveBeenCalledOnce());
+  expect(vi.mocked(lookupJson).mock.calls.filter(([url]) => url.includes('action=parse'))).toHaveLength(1);
+  expect(vi.mocked(createNote).mock.calls[0]![1]).toContain('tracks:\n  - Introducing the Band');
+});
+
+it('moves from search to the form with the keyboard and keeps Tab inside the sheet', async () => {
+  const user = userEvent.setup();
+  render(<AddMedia vaultRoot="/demo" spec={film} files={files} today={new Date(2026, 11, 31)} onClose={vi.fn()} onCreated={vi.fn()} />);
+  await user.keyboard('{ArrowDown}');
+  expect(screen.getByTestId('add-manual')).toHaveFocus();
+  await user.keyboard('{ArrowUp}');
+  expect(screen.getByTestId('add-search')).toHaveFocus();
+  await user.keyboard('{ArrowDown}{Enter}');
+  expect(screen.getByTestId('add-title')).toHaveFocus();
+  await user.type(screen.getByTestId('add-rating'), '81');
+  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '81');
+  fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowDown' });
+  expect(screen.getByTestId('add-rating')).toHaveValue('80');
+  screen.getByTestId('add-save').focus();
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+});
+
+it.each(['album', 'film', 'book'] as const)('can still add an undated %s without logging or inventing a consumption date', async kind => {
+  const spec = kindSpec(kind);
+  const user = userEvent.setup();
+  render(<AddMedia vaultRoot="/demo" spec={{ ...spec, source: spec.source! }} files={files} today={new Date(2027, 0, 1)}
+    onClose={vi.fn()} onCreated={vi.fn().mockResolvedValue(undefined)} />);
+  await user.click(screen.getByTestId('add-manual'));
+  await user.type(screen.getByTestId('add-title'), 'Winter Studio');
+  expect(screen.getByTestId('add-date')).toHaveValue('2027-01-01');
+  await user.click(screen.getByTestId('add-mode-only'));
+  expect(screen.getByTestId('add-date')).toHaveValue('');
+  await user.click(screen.getByTestId('add-save'));
+  await waitFor(() => expect(createNote).toHaveBeenCalledOnce());
+  const text = vi.mocked(createNote).mock.calls[0]![1];
+  expect(text).toContain(`${spec.keys.date}:\n`);
+  expect(text).toContain('addedAt: ');
+  expect(text).not.toContain('### Activity');
 });

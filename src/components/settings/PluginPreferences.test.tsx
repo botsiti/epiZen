@@ -283,3 +283,27 @@ it('keeps a just-added category when an earlier reward save finishes and advance
   expect(next.value.areas.some(area => area.name === 'Music')).toBe(true);
   expect(next.value.categories.some(category => category.tag === 'piano')).toBe(true);
 });
+
+it('previews, reorders, adds and removes toolbar items, then saves a custom highlighter and opens its hotkeys', async () => {
+  const user = userEvent.setup(), save = vi.fn().mockResolvedValue(undefined);
+  render(<SettingsScreen initialSection="editingToolbar" plugins={ALL_PLUGINS} periodic={DEFAULT_PERIODIC} features={DEFAULT_PERIODIC_FEATURES} birthDate="" podcasts={{ artwork: 'show' }} folders={[]} onSave={save} />);
+  const click = (name: string) => user.click(screen.getByRole('button', { name }));
+  await click('Always visible');
+  await click('Compact');
+  await click('Blue');
+  await click('Lowlight');
+  fireEvent.change(screen.getByLabelText('Customize Blue'), { target: { value: '#123456' } });
+  await click('Italic');
+  await click('Remove');
+  await user.click(screen.getByText('Add buttons'));
+  await click('Heading 2');
+  await click('Move earlier');
+  await click('Color hotkeys →');
+  expect(screen.getByPlaceholderText('Find a command or key…')).toHaveValue('highlighter');
+  expect(screen.getByText('Highlighter · Blue')).toBeVisible();
+  await act(async () => { await flushAll(); });
+  const result = (save.mock.lastCall![0] as SettingsDraft).pluginDisplay!.editingToolbar;
+  expect(result).toMatchObject({ density: 'compact', pinned: true, style: 'lowlight', primary: 'Blue', colors: { Blue: '#123456' } });
+  expect(result.tools).not.toContain('italic');
+  expect(result.tools.at(-2)).toBe('h2');
+});

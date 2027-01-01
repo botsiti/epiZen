@@ -3,6 +3,17 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { NoteActionDialog, NoteMenu } from './NoteActions';
 import { NoteTitle } from './NoteTitle';
+import { useInlineRename } from './useInlineRename';
+
+function Title({ run }: { run: (action: 'rename', path: string, name: string) => Promise<void> }) {
+  const rename = useInlineRename('fixture', 'Notes/Annual review.md', run);
+  return <NoteTitle title="Annual review" rename={rename} />;
+}
+
+function enterName(node: HTMLElement, text: string) {
+  node.textContent = text;
+  fireEvent.input(node);
+}
 
 describe('note actions', () => {
   it('offers file actions from the menu and dismisses with Escape', async () => {
@@ -44,6 +55,52 @@ describe('note actions', () => {
     await user.click(screen.getByRole('button', { name: 'Rename' }));
     expect(run).toHaveBeenCalledWith('rename', 'Rating/music/Album.md', 'New title');
     expect(close).toHaveBeenCalled();
+  });
+
+  it('edits the heading in place, cancels with Escape and commits on blur', async () => {
+    const user = userEvent.setup(), run = vi.fn().mockResolvedValue(undefined);
+    render(<Title run={run} />);
+    const input = screen.getByRole('textbox', { name: 'Rename Annual review' });
+    await user.click(input);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    enterName(input, 'Cancelled');
+    await user.keyboard('{Escape}');
+    expect(input).toHaveTextContent('Annual review');
+    await user.click(input);
+    await user.tab();
+    expect(run).not.toHaveBeenCalled();
+    await user.click(input);
+    enterName(input, 'Revised title');
+    await user.tab();
+    expect(run.mock.calls).toEqual([['rename', 'Notes/Annual review.md', 'Revised title']]);
+  });
+
+  it('rejects invalid names, preserves the draft after failure and never resubmits on an untouched blur', async () => {
+    const user = userEvent.setup();
+    const run = vi.fn().mockRejectedValueOnce(new Error('Already exists')).mockResolvedValueOnce(undefined);
+    render(<Title run={run} />);
+    const input = screen.getByRole('textbox');
+    await user.click(input);
+    enterName(input, 'Not/valid');
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('alert')).toHaveTextContent("can't contain");
+    expect(run).not.toHaveBeenCalled();
+    enterName(input, 'New title');
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(run).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Already exists');
+    expect(input).toHaveTextContent('New title');
+    await user.tab();
+    expect(run).toHaveBeenCalledOnce();
+    await user.click(input);
+    enterName(input, 'Another title');
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(run.mock.calls).toEqual([
+      ['rename', 'Notes/Annual review.md', 'New title'],
+      ['rename', 'Notes/Annual review.md', 'Another title'],
+    ]);
   });
 
   it('validates names and requires a separate trash confirmation', async () => {

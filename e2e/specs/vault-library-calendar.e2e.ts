@@ -1,3 +1,4 @@
+import { formatDate, today as localToday } from '../../src/lib/dates';
 import { $, $$, browser, expect } from '@wdio/globals';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -347,6 +348,7 @@ describe('the demo vault (library, calendar and tray)', () => {
     // The e2e build answers lookups from test/fixtures/lookup/, so nothing here goes on the network.
     await $('[data-testid="media-library"]').click();
     await expect($('[data-testid="library"]')).toHaveAttribute('data-tab', 'album');
+    const openedOn = formatDate(localToday(), 'YYYY-MM-DD');
     await $('[data-testid="library-add"][data-kind="album"]').click();
     await $('[data-testid="add-search"]').setValue('dog man star');
     await browser.waitUntil(async () => (await $$('[data-testid="add-result"]').length) === 6, { timeoutMsg: 'no results came' });
@@ -356,6 +358,9 @@ describe('the demo vault (library, calendar and tray)', () => {
 
     await $('[data-testid="add-result"][data-id="da15737e-3eb3-31e4-97f0-fe46299f75fb"]').click();
     await $('[data-testid="add-form"]').waitForDisplayed();
+    await expect($('[data-testid="add-date"]')).toHaveValue(openedOn);
+    await expect($('[data-testid="add-mode-date"]')).toHaveAttribute('aria-pressed', 'true');
+    await $('[data-testid="add-mode-only"]').click();
     await expect($('[data-testid="add-mode-only"]')).toHaveAttribute('aria-pressed', 'true');
     await expect($('[data-testid="add-date"]')).toHaveValue('');
     await expect($('[data-testid="add-title"]')).toHaveValue('Dog Man Star');
@@ -372,6 +377,11 @@ describe('the demo vault (library, calendar and tray)', () => {
     await $('[data-testid="add-rating"]').click();
     await expect($('[data-testid="date-picker"]')).not.toBeExisting();
     await $('[data-testid="add-rating"]').setValue('86');
+    await expect($('.add-score [role="slider"]')).toHaveAttribute('aria-valuenow', '86');
+    await expect($('.add-tracks textarea')).not.toBeDisplayed();
+    await screenshot('52a-album-rating');
+    await $('.add-tracks summary').click();
+    await expect($('.add-tracks textarea')).toBeDisplayed();
     await $('[data-testid="add-form"] [data-testid="lookup-cover"]').waitForDisplayed();
     await screenshot('53-media-add-form');
     await $('[data-testid="add-save"]').click();
@@ -479,6 +489,7 @@ describe('the demo vault (library, calendar and tray)', () => {
     // The e2e build answers Wikipedia and Wikidata from test/fixtures/lookup/ too.
     await $('[data-testid="open-library"]').click();
     await expect($('[data-testid="library"]')).toHaveAttribute('data-tab', 'all');
+    const openedOn = formatDate(localToday(), 'YYYY-MM-DD');
     await $('[data-testid="library-add"][data-kind="film"]').click();
     await $('[data-testid="add-search"]').setValue('american fiction');
     // Wikipedia's answer also has a genre, a soundtrack, a list and a disambiguation page: only the films show.
@@ -490,6 +501,7 @@ describe('the demo vault (library, calendar and tray)', () => {
 
     await $('[data-testid="add-result"][data-id="wikipedia:72713326"]').click();
     await $('[data-testid="add-form"]').waitForDisplayed();
+    await expect($('[data-testid="add-date"]')).toHaveValue(openedOn);
     await expect($('[data-testid="add-title"]')).toHaveValue('American Fiction');
     await expect($('[data-testid="add-maker"]')).toHaveValue('Cord Jefferson');
     await expect($('[data-testid="add-year"]')).toHaveValue('2023');
@@ -514,6 +526,7 @@ describe('the demo vault (library, calendar and tray)', () => {
 
   it('finds a book on Wikipedia and Open Library together, each card saying where it is from, a book both have once', async () => {
     await $('[data-testid="open-library"]').click();
+    const openedOn = formatDate(localToday(), 'YYYY-MM-DD');
     await $('[data-testid="library-add"][data-kind="book"]').click();
     await $('[data-testid="add-search"]').setValue('life 3.0');
     await browser.waitUntil(async () => (await $$('[data-testid="add-result"]').length) === 5, { timeoutMsg: 'the books never came' });
@@ -528,6 +541,10 @@ describe('the demo vault (library, calendar and tray)', () => {
     await expect($('[data-testid="add-hint"]')).toHaveText('5 found on Wikipedia and Open Library.');
     await $('[data-testid="add-result"] [data-testid="lookup-cover"]').waitForDisplayed();
     await screenshot('88-book-search');
+    await $('[data-testid="add-result"]').click();
+    await expect($('[data-testid="add-date"]')).toHaveValue(openedOn);
+    await expect($('[data-testid="add-started"]')).toHaveValue('');
+    await $('[data-testid="add-back"]').click();
     await browser.keys(['Escape']);
     await expect($('[data-testid="media-add"]')).not.toBeExisting();
   });

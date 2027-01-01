@@ -319,7 +319,7 @@ export function LibraryView({ vaultRoot, library, files, tab, onTab, layout, onL
       {adder?.source &&
         createPortal(
           <ErrorBoundary label={`Adding ${a(adder.one)}`} frame={(message) => <div className="add-backdrop" onMouseDown={() => setAdding(undefined)}>{message}</div>}>
-            <AddMedia vaultRoot={vaultRoot} key={adder.kind} spec={{ ...adder, source: adder.kind === 'video' ? adder.source : sources[adder.kind] }} genreSuggestions={genreCounts(library.get(adder.kind) ?? []).map(([name]) => name)} files={files} today={today} podcastArtwork={podcastArtwork} storefront={albumStorefront} onClose={() => setAdding(undefined)} onCreated={onCreated} onDelta={onDelta} />
+            <AddMedia vaultRoot={vaultRoot} key={vaultRoot + '/' + adder.kind} spec={{ ...adder, source: adder.kind === 'video' ? adder.source : sources[adder.kind] }} genreSuggestions={genreCounts(library.get(adder.kind) ?? []).map(([name]) => name)} files={files} today={today} podcastArtwork={podcastArtwork} storefront={albumStorefront} onClose={() => setAdding(undefined)} onCreated={onCreated} onDelta={onDelta} />
           </ErrorBoundary>,
           document.body,
         )}

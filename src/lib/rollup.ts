@@ -10,6 +10,19 @@ export interface DayEntry {
   day?: Day;
 }
 
+/** One mark per calendar day in the visible range. Ties keep the first run. */
+export function longestHabitRun(marks: readonly (boolean | null)[]) {
+  let length = 0, start = 0, run = 0;
+  marks.forEach((done, index) => {
+    run = done ? run + 1 : 0;
+    if (run > length) {
+      length = run;
+      start = index + 1 - run;
+    }
+  });
+  return { length, start };
+}
+
 export interface Rollup {
   days: DayEntry[];
   /** Days that have a note. */

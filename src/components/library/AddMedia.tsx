@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createNote, fetchImageIntoVault, lookupJson, saveMediaCover, type VaultFile } from '../../lib/api';
 import type { VaultDelta } from '../../lib/vaultDelta';
 import {
@@ -45,6 +45,8 @@ import { DateField } from '../DateField';
 import { order } from '../periodic/effects';
 import { LookupCover, RatingRing } from './parts';
 import { MediaCoverPicker } from './MediaCoverPicker';
+import './libraryDialog.css';
+import './addMedia.css';
 import { GenreSuggestions } from './GenreSuggestions';
 
 interface Props {
@@ -56,7 +58,7 @@ interface Props {
   podcastArtwork?: PodcastArtwork;
   storefront?: AlbumStorefront;
   onClose: () => void;
-  /** The note was created: read the vault again and open it. */
+  /** Open the new note after applying its incremental index update. */
   onCreated: (path: string) => Promise<void>;
   onDelta?: (delta: VaultDelta) => void;
 }
@@ -120,6 +122,7 @@ export function AddMedia({
   onCreated,
   onDelta,
 }: Props) {
+  const [openedOn] = useState(() => isoDate(today));
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState('');
   const [composing, setComposing] = useState(false);
@@ -268,15 +271,19 @@ export function AddMedia({
 
   return (
     <div className="add-backdrop" onMouseDown={(event) => !saving && event.target === event.currentTarget && onClose()} data-testid="media-add">
-      <div className="add-sheet" role="dialog" aria-modal="true" aria-label={`Add ${a(episode ? 'episode' : spec.one)}`}>
+      <div className="add-sheet media-picker" role="dialog" aria-modal="true" aria-label={`Add ${a(episode ? 'episode' : spec.one)}`}
+        onKeyDown={event => {
+          if (event.key !== 'Tab' || event.defaultPrevented) return;
+          const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:enabled, input:enabled:not([hidden]), textarea:enabled, summary, [tabindex="0"]');
+          const start = controls[0], end = controls[controls.length - 1];
+          if (event.target !== (event.shiftKey ? start : end)) return;
+          event.preventDefault();
+          (event.shiftKey ? end : start)?.focus();
+        }}>
         <div className="add-top">
-          <div>
-            <p className="kicker" data-testid="add-source-kicker">
-              Add {a(episode ? 'podcast episode' : spec.one)} · {kickerSource}
-            </p>
-            <h2 className="add-title">{form ? 'Rate it' : show ? 'Pick the episode' : episode ? 'Find the show' : `Find ${a(spec.one)}`}</h2>
-          </div>
-          <button type="button" className="wizard-round is-small" disabled={saving} onClick={onClose} aria-label="Close" title="Close (Esc)">
+          <h2 className="add-title">{form ? `Add ${episode ? 'episode' : spec.one}` : show ? 'Pick the episode' : episode ? 'Find the show' : `Find ${a(spec.one)}`}</h2>
+          <span className="add-source" data-testid="add-source-kicker">{kickerSource}</span>
+          <button type="button" className="wizard-round is-small" disabled={saving} onClick={onClose} aria-label="Close" title="Close">
             ×
           </button>
         </div>
@@ -289,6 +296,7 @@ export function AddMedia({
             files={files}
             genreSuggestions={genreSuggestions}
             today={today}
+            openedOn={openedOn}
             result={picked}
             backLabel={show ? '← Episodes' : '← Results'}
             onBack={back}
@@ -304,9 +312,17 @@ export function AddMedia({
             onBack={() => setShow(undefined)}
           />
         ) : (
-          <div className="add-body">
+          <div className="add-body add-lookup" onKeyDown={event => {
+            if (event.nativeEvent.isComposing || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+            const options = [...event.currentTarget.querySelectorAll<HTMLElement>('.add-search, .add-result:not(:disabled)')];
+            const index = options.indexOf(event.target as HTMLElement);
+            if (index < 0) return;
+            event.preventDefault();
+            options[Math.max(0, Math.min(options.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))]?.focus();
+          }}>
             <input
               className="add-search"
+              aria-label={`Search ${source}`}
               type="search"
               value={query}
               onChange={(event) => {
@@ -325,7 +341,7 @@ export function AddMedia({
               data-testid="add-search"
             />
             <div className="add-hint-row">
-              <p className="add-hint" data-testid="add-hint">
+              <p className="add-hint" data-testid="add-hint" role="status">
                 {hint}
               </p>
               {(isAlbum || canRetry) && (
@@ -370,8 +386,7 @@ export function AddMedia({
                     +
                   </span>
                   <span className="add-result-text">
-                    <span className="add-result-title">Not there? Enter it yourself</span>
-                    <span className="add-result-meta">An empty form, without a cover</span>
+                    <span className="add-result-title">Enter manually</span>
                   </span>
                 </button>
               </li>
@@ -418,12 +433,23 @@ function ResultCard({ spec, result, mixed, onPick }: { spec: KindSpec; result: L
   );
 }
 
+/** Optional metadata can use time spent editing and saving the cover, with a short limit at Save. */
+async function availableTracks(lookup: Promise<string[]>, deadline: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<string[]>(resolve => {
+    timer = setTimeout(() => resolve([]), Math.max(0, deadline - performance.now()));
+  });
+  try { return await Promise.race([lookup, limit]); }
+  finally { clearTimeout(timer); }
+}
+
 function AddForm({
   saving, setSaving, vaultRoot,
   spec,
   files,
   genreSuggestions,
   today,
+  openedOn,
   result,
   backLabel,
   onBack,
@@ -437,6 +463,7 @@ function AddForm({
   files: VaultFile[];
   genreSuggestions: string[];
   today: Date;
+  openedOn: string;
   result?: LookupResult;
   backLabel: string;
   onBack: () => void;
@@ -449,7 +476,7 @@ function AddForm({
     year: result?.year ?? '',
     genres: result?.genres ?? [],
     rating: '',
-    date: '',
+    date: spec.kind === 'podcast' ? '' : openedOn,
     started: '',
   }));
   const [logNow, setLogNow] = useState(false);
@@ -460,6 +487,22 @@ function AddForm({
   }, []);
   const [coverFile, setCoverFile] = useState<File>();
   const [trackText, setTrackText] = useState('');
+  const listing = useRef<{ title: string; artist: string; tracks: Promise<string[]> } | undefined>(undefined);
+  const tracksFor = useCallback((title: string, artist: string) => {
+    const previous = listing.current;
+    if (previous?.title === title && previous.artist === artist) return previous.tracks;
+    const tracks = lookupAlbumTracks(title, artist, result, async url => {
+      const answer = await lookupJson(url);
+      if (!active.current || listing.current?.title !== title || listing.current.artist !== artist) return undefined;
+      return answer;
+    }).catch(() => []);
+    listing.current = { title, artist, tracks };
+    return tracks;
+  }, [result]);
+  // Only a picked catalogue result is eligible for read-ahead. Manual edits stay local until Save.
+  useEffect(() => {
+    if (spec.kind === 'album' && result?.title && result.maker) void tracksFor(result.title, result.maker);
+  }, [spec.kind, result, tracksFor]);
   const [genre, setGenre] = useState('');
   const [error, setError] = useState<string>();
   // A cover that couldn't be downloaded: the next Save goes on without it.
@@ -480,10 +523,10 @@ function AddForm({
     setSaving(true);
     setError(undefined);
     // Tracks are optional enrichment with a short independent timeout so Save never stalls.
-    let trackList = trackText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-    if (spec.kind === 'album' && !trackList.length) {
-      trackList = await lookupAlbumTracks(draft.title, draft.maker, result, lookupJson, { timeoutMs: 2_000 }).catch(() => []);
-    }
+    // Tracks are optional enrichment. The album can still be saved offline and filled in later.
+    const entered = trackText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const deadline = performance.now() + 750;
+    const lookup = spec.kind === 'album' && !entered.length ? tracksFor(draft.title, draft.maker) : undefined;
     if (!active.current) return;
     let cover: string | undefined;
     const imagePath = coverPath(spec, draft.title, files);
@@ -500,6 +543,7 @@ function AddForm({
       try {
         cover = await fetchImageIntoVault(result.cover, imagePath, vaultRoot);
       } catch (err) {
+        if (!active.current) return;
         if (result.coverFallback && result.coverFallback !== result.cover) {
           try {
             cover = await fetchImageIntoVault(result.coverFallback, imagePath, vaultRoot);
@@ -515,6 +559,8 @@ function AddForm({
         }
       }
     }
+    if (!active.current) return;
+    const trackList = lookup ? await availableTracks(lookup, deadline) : entered;
     if (!active.current) return;
     const nowMs = Date.now();
     const addedAt = formatOffsetIso(nowMs).iso;
@@ -544,127 +590,104 @@ function AddForm({
 
   const rating = /^\d{1,3}$/.test(draft.rating) ? Math.min(100, Number(draft.rating)) : undefined;
   return (
-    <form className="add-body add-form" inert={saving} aria-busy={saving} onSubmit={(event) => void save(event)} data-testid="add-form">
-      <div className="add-form-cover">
-        <MediaCoverPicker kind={spec.kind} onChange={setCoverFile}>
-          <LookupCover url={noCover ? undefined : result?.cover} title={draft.title || 'No cover'} className={`add-cover is-${spec.kind}`} onFound={(found) => !found && setNoCover(true)} />
-        </MediaCoverPicker>
-        <RatingRing value={rating} onSet={(value) => set({ rating: String(value) })} size={136} />
-      </div>
-      <div className="add-fields">
-        <label className="field">
-          <span>Title</span>
-          <input value={draft.title} onChange={(event) => set({ title: event.target.value })} data-testid="add-title" />
-        </label>
-        <div className="add-pair">
+    <form className="add-form" inert={saving} aria-busy={saving} onSubmit={(event) => void save(event)} data-testid="add-form">
+      <div className="add-body add-entry">
+        <div className="add-form-cover">
+          <MediaCoverPicker kind={spec.kind} onChange={setCoverFile}>
+            <LookupCover url={noCover ? undefined : result?.cover} title={draft.title || 'No cover'} className={`add-cover is-${spec.kind}`} onFound={(found) => !found && setNoCover(true)} />
+          </MediaCoverPicker>
+          <RatingRing value={rating} onSet={value => set({ rating: String(value) })} size={122}
+            input={{ autoFocus: !!result?.title, text: draft.rating, setText: rating => set({ rating }) }} />
+        </div>
+        <div className="add-fields">
           <label className="field">
-            <span>{spec.makerLabel}</span>
-            <input value={draft.maker} onChange={(event) => set({ maker: event.target.value })} data-testid="add-maker" />
+            <span>Title</span>
+            <input autoFocus={!draft.title} value={draft.title} onChange={(event) => set({ title: event.target.value })} data-testid="add-title" />
           </label>
-          {spec.keys.year && (
-            <label className="field is-short">
-              <span>Year</span>
-              <input value={draft.year} inputMode="numeric" onChange={(event) => set({ year: event.target.value })} data-testid="add-year" />
-            </label>
-          )}
-        </div>
-        <div className="field" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) addGenre(); }}>
-          <span>Genres</span>
-          <div className="add-genres">
-            {draft.genres.map((name) => (
-              <button key={name} type="button" className="media-genre is-removable" onClick={() => set({ genres: draft.genres.filter((g) => g !== name) })} title={`Remove ${name}`}>
-                {name} <span aria-hidden="true">×</span>
-              </button>
-            ))}
-            <input
-              value={genre}
-              onChange={(event) => setGenre(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ',') {
-                  event.preventDefault();
-                  addGenre();
-                }
-              }}
-              aria-label="Add genres"
-              placeholder="add a genre"
-              data-testid="add-genre"
-            />
-          </div>
-          <GenreSuggestions query={genre} selected={draft.genres} suggestions={genreSuggestions} onSelect={(name) => { set({ genres: [...draft.genres, name] }); setGenre(''); }} />
-        </div>
-        <div className="add-pair">
-          <label className="field is-short">
-            <span>Rating</span>
-            <input value={draft.rating} inputMode="numeric" placeholder="0–100" onChange={(event) => set({ rating: event.target.value.trim() })} data-testid="add-rating" />
-          </label>
-          <div className="field">
-            <span>{spec.dateLabel}</span>
-            <div className="add-log-mode" role="group" aria-label="Logging mode">
-              <button
-                type="button"
-                className={!logNow && !draft.date.trim() ? 'nav-chip is-action' : 'nav-chip'}
-                aria-pressed={!logNow && !draft.date.trim()}
-                data-testid="add-mode-only"
-                onClick={() => {
-                  setLogNow(false);
-                  set({ date: '' });
-                }}
-              >
-                Add only
-              </button>
-              <button
-                type="button"
-                className={logNow ? 'nav-chip is-action' : 'nav-chip'}
-                aria-pressed={logNow}
-                data-testid="add-mode-log-now"
-                onClick={() => {
-                  setLogNow(true);
-                  set({ date: isoDate(today) });
-                }}
-              >
-                Log now
-              </button>
-            </div>
-            <DateField
-              value={logNow ? isoDate(today) : draft.date}
-              onChange={(date) => {
-                setLogNow(false);
-                set({ date });
-              }}
-              label={spec.dateLabel}
-              today={today}
-              testId="add-date"
-              inputProps={{ placeholder: 'Optional past date (YYYY-MM-DD)' }}
-            />
-          </div>
-          {spec.keys.started && (
+          <div className="add-pair">
             <label className="field">
-              <span>Started</span>
-              <DateField value={draft.started} onChange={(started) => set({ started })} label="Started" today={today} testId="add-started" />
+              <span>{spec.makerLabel}</span>
+              <input value={draft.maker} onChange={(event) => set({ maker: event.target.value })} data-testid="add-maker" />
             </label>
-          )}
+            {spec.keys.year && (
+              <label className="field is-short">
+                <span>Year</span>
+                <input value={draft.year} inputMode="numeric" onChange={(event) => set({ year: event.target.value })} data-testid="add-year" />
+              </label>
+            )}
+          </div>
+          <div className="field" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) addGenre(); }}>
+            <span>Genres</span>
+            <div className="add-genres">
+              {draft.genres.map((name) => (
+                <button key={name} type="button" className="media-genre is-removable" onClick={() => set({ genres: draft.genres.filter((g) => g !== name) })} title={`Remove ${name}`}>
+                  {name} <span aria-hidden="true">×</span>
+                </button>
+              ))}
+              <input
+                value={genre}
+                onChange={(event) => setGenre(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ',') {
+                    event.preventDefault();
+                    addGenre();
+                  }
+                }}
+                aria-label="Add genres"
+                placeholder="Add a genre"
+                data-testid="add-genre"
+              />
+            </div>
+            <GenreSuggestions query={genre} selected={draft.genres} suggestions={genreSuggestions} onSelect={(name) => { set({ genres: [...draft.genres, name] }); setGenre(''); }} />
+          </div>
+          <div className="add-log">
+            <div className="add-log-top">
+              <span>{spec.dateLabel}</span>
+              <div className="add-log-mode" role="group" aria-label="Logging mode">
+                <button type="button" aria-pressed={!logNow && !draft.date.trim()} data-testid="add-mode-only"
+                  onClick={() => { setLogNow(false); set({ date: '' }); }}>Add only</button>
+                <button type="button" aria-pressed={!logNow && !!draft.date.trim()} data-testid="add-mode-date"
+                  onClick={() => { setLogNow(false); set({ date: logNow || !draft.date ? openedOn : draft.date }); }}>Date</button>
+                <button type="button" aria-pressed={logNow} data-testid="add-mode-log-now"
+                  onClick={() => { setLogNow(true); set({ date: isoDate(today) }); }}>Log now</button>
+              </div>
+            </div>
+            <div className="add-pair add-dates">
+              <div className="field">
+                <DateField value={logNow ? isoDate(today) : draft.date}
+                  onChange={date => { setLogNow(false); set({ date }); }} label={spec.dateLabel} today={today}
+                  testId="add-date" inputProps={{ 'aria-label': spec.dateLabel, placeholder: 'No date' }} />
+              </div>
+              {spec.keys.started && (
+                <div className="field add-started">
+                  <span>Started</span>
+                  <DateField value={draft.started} onChange={started => set({ started })} label="Started" today={today}
+                    testId="add-started" inputProps={{ 'aria-label': 'Started' }} />
+                </div>
+              )}
+            </div>
+          </div>
+          {spec.kind === 'album' && <details className="add-tracks" open={!result}>
+            <summary>
+              <span className="chevron" aria-hidden="true" />
+              Track list
+              <small>{trackText.trim() ? 'Manual' : 'Automatic · Wikipedia'}</small>
+            </summary>
+            <textarea aria-label="Track list" value={trackText} rows={3} onChange={event => setTrackText(event.currentTarget.value)}
+              placeholder="One title per line. Leave blank for automatic lookup." />
+          </details>}
         </div>
-        {spec.kind === 'album' && <label className="field">
-          <span>Track list</span>
-          <textarea value={trackText} rows={3} onChange={(event) => setTrackText(event.currentTarget.value)}
-            placeholder="One title per line. Leave blank to look up tracks on Wikipedia." />
-        </label>}
-        {noteFileName(draft.title) && (
-          <p className={target.taken ? 'add-where is-taken' : 'add-where'} data-testid="add-where">
-            {target.taken ? 'Taken: ' : 'Saves '}
-            <code>{target.path}</code>
-            {(coverFile || (!noCover && result?.cover)) && <> and its cover in _attachments</>}
-          </p>
-        )}
-        {error && (
-          <p className="form-error" role="alert" data-testid="add-error">
-            {error}
-          </p>
-        )}
+      </div>
+      <div className="add-entry-foot">
+        {error && <p className="form-error" role="alert" data-testid="add-error">{error}</p>}
         <div className="add-actions">
-          <button type="button" className="nav-chip" onClick={onBack} data-testid="add-back">
-            {backLabel}
-          </button>
+          <button type="button" className="nav-chip" onClick={onBack} data-testid="add-back">{backLabel}</button>
+          {noteFileName(draft.title) && (
+            <p className={target.taken ? 'add-where is-taken' : 'add-where'} data-testid="add-where"
+              title={`${target.path}${coverFile || (!noCover && result?.cover) ? ' and its cover in _attachments' : ''}`}>
+              {target.taken && 'Taken: '}<code>{target.path}</code>
+            </p>
+          )}
           <button type="submit" className="primary-button" disabled={saving} data-testid="add-save">
             {saving ? 'Saving…' : `Save ${spec.kind === 'podcast' ? 'episode' : spec.one}`}
           </button>
@@ -744,7 +767,7 @@ function Episodes({ show, artwork, onPick, onManual, onBack }: { show: LookupRes
               +
             </span>
             <span className="add-result-text">
-              <span className="add-result-title">Not there? Enter it yourself</span>
+              <span className="add-result-title">Enter manually</span>
               <span className="add-result-meta">The form with {show.title}{show.cover ? ' and its cover' : ''} filled in</span>
             </span>
           </button>

@@ -1,4 +1,4 @@
-import { MARKDOWN_KEYS } from './markdownKeys';
+import { markdownShortcuts } from '../../lib/toolbar';
 
 /** Shared by the keyboard handler and the reference in Settings. */
 export const SHORTCUTS = [
@@ -51,7 +51,7 @@ export const SHORTCUT_REFERENCE: readonly ShortcutReferenceItem[] = [
   { group: 'Tabs', label: 'Go to tab 1–6 (alternate)', keys: '⌘1–6', chords: rangeChords('⌘', 1, 6) },
   { group: 'Navigation', label: 'Back in tab history (outside text fields)', keys: '⌘[', chords: ['⌘['] },
   { group: 'Navigation', label: 'Forward in tab history (outside text fields)', keys: '⌘]', chords: ['⌘]'] },
-  ...MARKDOWN_KEYS.map(({ label, keys }) => ({ group: 'Markdown', label, keys, chords: [keys] })),
+  ...markdownShortcuts.map(({ label, keys }) => ({ group: 'Markdown', label, keys, chords: [keys] })),
   { group: 'Markdown', label: 'Save note now', keys: '⌘S', chords: ['⌘S'] },
   { group: 'Markdown', label: 'Save and finish editing', keys: '⌘↵', chords: ['⌘↵'] },
   { group: 'Markdown', label: 'Undo / redo', keys: '⌘Z / ⇧⌘Z', chords: ['⌘Z', '⇧⌘Z'] },

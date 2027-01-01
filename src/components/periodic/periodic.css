@@ -95,18 +95,10 @@
 
 .hero-title {
   margin: var(--space-2) 0 var(--space-3);
-  font: 500 58px/1.05 var(--display);
+  font: 630 clamp(30px, 5cqi, 42px)/1.1 var(--display);
   letter-spacing: -0.025em;
   font-variant-numeric: lining-nums tabular-nums;
-  background: linear-gradient(
-    110deg,
-    var(--text) 0%,
-    color-mix(in srgb, var(--text) 92%, rgb(var(--scheme-tint))) 46%,
-    color-mix(in srgb, var(--text) 74%, var(--accent)) 100%
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 
@@ -1254,13 +1246,54 @@ button.segment:hover::before {
 .daily-habit-streak span { white-space: nowrap; }
 .daily-habit-streak strong { color: var(--text); font-variant-numeric: tabular-nums; }
 
-.habit-grid {
+.habit-grid, .habit-grid .habit-row {
   display: grid;
-  grid-template-columns: min(150px, 30%) repeat(var(--days), minmax(16px, 1fr));
-  gap: 6px 4px;
+  grid-template-columns: clamp(104px, 25cqw, 150px) repeat(var(--days), minmax(16px, 1fr));
+  gap: 4px;
   align-items: center;
-  overflow-x: auto;
 }
+
+.habit-grid-frame { position: relative; }
+.habit-grid { overflow-x: auto; padding-block: 4px; }
+@container (max-width: 780px) {
+  .habit-grid > span:first-child, .habit-grid-frame .habit-name {
+    position: sticky;
+    left: 0;
+    align-self: stretch;
+    display: block;
+    padding-block: 1px;
+    background: var(--palette-bg);
+    box-shadow: 4px 0 var(--palette-bg);
+  }
+}
+.habit-grid .habit-row:focus-visible { outline-offset: -1px; border-radius: 4px; }
+.habit-grid .habit-row {
+  grid-column: 1 / -1;
+}
+
+.habit-month-streak {
+  position: absolute;
+  bottom: calc(100% + var(--space-3));
+  right: 0;
+  display: flex;
+  align-items: baseline;
+  max-width: calc(100% - 150px);
+  white-space: nowrap;
+  gap: var(--space-3);
+  color: var(--text-muted);
+  font-size: 12px;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.habit-month-streak strong { color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 510px) {
+  .habit-month-streak { max-width: 100%; bottom: calc(100% + 36px); }
+}
+.habit-row:hover .habit-month-streak,
+.habit-grid:not(:has(.habit-row:hover)) .habit-row:focus .habit-month-streak { visibility: visible; }
+.habit-row:hover [data-longest],
+.habit-grid:not(:has(.habit-row:hover)) .habit-row:focus [data-longest] { box-shadow: inset 0 0 0 2px var(--text); }
 
 .habit-day {
   color: var(--text-faint);
@@ -1650,6 +1683,7 @@ button.heatmap-cell:hover {
 }
 
 .week-card {
+  container-type: inline-size;
   padding: 18px;
 }
 
@@ -1676,10 +1710,39 @@ button.heatmap-cell:hover {
   font: 600 19px var(--display);
 }
 
-.week-card-line {
-  margin: var(--space-3) 0 0;
+.week-card-metrics {
+  display: grid;
+  grid-template-columns: 1.15fr .85fr 1fr 1.1fr;
+  gap: var(--space-2);
+  margin: var(--space-4) 0 0;
+}
+
+.week-card-metrics > div {
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface-recessed) 65%, var(--surface-card));
+  box-shadow: inset 0 0 0 1px var(--hairline-subtle);
+}
+
+.week-card-metrics dt {
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.week-card-metrics dd {
+  margin: 4px 0 0;
+  font: 600 clamp(14px, 3.6cqw, 17px)/1.3 var(--numbers);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.02em;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 390px) {
+  .week-card-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .week-card-head { gap: var(--space-2); }
+  .week-card-name .faint { font-size: 12px; }
 }
 
 .week-card-reflections {
@@ -1688,6 +1751,7 @@ button.heatmap-cell:hover {
   font-size: 13.5px;
 }
 
+.week-card-reflections li + li { margin-top: var(--space-3); }
 .week-card-reflections .is-plus::marker {
   color: var(--plus);
 }

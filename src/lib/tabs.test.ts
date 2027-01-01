@@ -321,6 +321,18 @@ it('keeps recent files in visit order across closed tabs, renames and a workspac
   expect(fromStored(stored, { vault: '/other', notes: new Set([ALBUM]) }).recentFiles).toBeUndefined();
 });
 
+it('restores fixed review years but opens personal reflections folded on restart', () => {
+  const first: View = { kind: 'year', year: 2024, expandedMonths: [2] };
+  const second: View = { kind: 'year', year: 2025, expandedMonths: [] };
+  const ws = open(newWorkspace(first), second, { newTab: true });
+  expect(currentView(activeTab(activate(ws, 1)))).toEqual(first);
+  expect(tabTitle(currentView(activeTab(ws)))).toContain('2025');
+  const restored = fromStored(toStored(ws, '/v'), { vault: '/v', notes: new Set() });
+  expect(restored.tabs.map(currentView)).toEqual([{ ...first, expandedMonths: [] }, second]);
+  expect(parseView({ kind: 'year', year: 2025.5 }, new Set())).toBeUndefined();
+  expect(parseView({ kind: 'year', year: '2025' }, new Set())).toBeUndefined();
+});
+
 it('keeps distinct local graph centers through rename and workspace restore', () => {
   let ws = newWorkspace({ kind: 'graph', center: 'One.md' });
   ws = open(ws, { kind: 'graph', center: 'Two.md' });

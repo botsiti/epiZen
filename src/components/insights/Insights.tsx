@@ -1,4 +1,5 @@
 import { useTaskColor } from '../CategoryColors';
+import { openClicks } from '../workspace/clicks';
 import { usePluginDisplay } from '../workspace/PluginDisplay';
 import { useMemo, useState } from 'react';
 import { sphereXp } from '../../lib/home';
@@ -78,7 +79,9 @@ export function StatisticsPage({
   showHabits,
   showQuestXp,
   rewards,
+  onSeeYear,
 }: {
+  onSeeYear?: (year: number, newTab: boolean) => void;
   showQuestXp?: boolean;
   rewards?: RewardSettings;
   days: DayEntry[];
@@ -118,7 +121,12 @@ export function StatisticsPage({
   const changePeriod = (step: number) => setPeriod(range === 'Weekly' ? addDays(period, step * 7) : addMonths(period, step * (range === 'Monthly' ? 1 : 12)));
   const periodLabel = range === 'Weekly' ? `${formatDate(start, 'MMM D')} – ${formatDate(addDays(end, -1), 'MMM D, YYYY')}` : formatDate(start, range === 'Monthly' ? 'MMMM YYYY' : 'YYYY');
   return <div className="periodic-frame insights" data-testid="statistics-page">
-    <header className="insights-header"><h1>Statistics</h1></header>
+    <header className="insights-header home-fallback-head">
+      <h1>Statistics</h1>
+      {onSeeYear && <button type="button" className="shelf-all" {...openClicks(newTab => onSeeYear(start.getFullYear(), newTab))}>
+        {start.getFullYear()} in review →
+      </button>}
+    </header>
     {display.sections.activity && <FocusActivity dayOf={dayOf} today={today} />}
     <section className="card glass insight-card"><div className="insight-card-head"><h2>Focus time by category</h2>
       <div className="insight-range" role="group" aria-label="Statistics view">
@@ -135,7 +143,7 @@ export function StatisticsPage({
       {showQuestXp && <TaskSphereCredits days={summary.days} rewards={rewards} />}
     </>}
     </section>
-    {showHabits && display.sections.habits && <section className="card glass insight-card"><h2>Habits</h2><p className="insight-subtitle">Completed days out of days elapsed · last 12 months</p>{habitNames.length === 0 ? <p className="empty-line">No habits recorded yet.</p> : <div className="habits-scroll"><div className="habit-months"><span />{months.map((month) => <span key={month.getTime()} title={formatDate(month, 'MMMM YYYY')}>{formatDate(month, 'MMM')}</span>)}{habitNames.map((name, i) => <HabitRow key={name} name={name} color={habitColor(i)} months={months} counts={habitCounts} today={today} />)}</div></div>}</section>}
+    {showHabits && display.sections.habits && <section className="card glass insight-card"><h2>Habits</h2><p className="insight-subtitle">Completed days out of days elapsed · last 12 months</p>{habitNames.length === 0 ? <p className="empty-line">No habits recorded yet.</p> : <HabitGrid months={months} habitNames={habitNames} counts={habitCounts} today={today} />}</section>}
   </div>;
 }
 
@@ -166,6 +174,12 @@ export function aggregateMonthlyHabits(days: readonly DayEntry[], months: readon
     }
   }
   return { habitNames: [...habitSet], habitCounts };
+}
+
+export function HabitGrid({ months, habitNames, counts, today }: {
+  months: Date[]; habitNames: string[]; counts: ReadonlyMap<string, number>; today: Date;
+}) {
+  return <div className="habits-scroll"><div className="habit-months"><span />{months.map((month) => <span key={month.getTime()} title={formatDate(month, 'MMMM YYYY')}>{formatDate(month, 'MMM')}</span>)}{habitNames.map((name, i) => <HabitRow key={name} name={name} color={habitColor(i)} months={months} counts={counts} today={today} />)}</div></div>;
 }
 
 function HabitRow({ name, color, months, counts, today }: { name: string; color: string; months: Date[]; counts: ReadonlyMap<string, number>; today: Date }) {

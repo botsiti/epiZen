@@ -1,0 +1,37 @@
+.editable-note-name {
+  display: block;
+  min-height: 1lh;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+  caret-color: var(--accent);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.hero-name .editable-note-name { display: inline-block; max-width: 100%; vertical-align: baseline; }
+.editable-note-name:focus { outline: none; }
+.editable-note-name:focus-visible { color: var(--text); }
+.editable-note-name::selection { background: var(--accent-soft-strong); }
+.inline-rename-error {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-muted);
+  font: 400 13px/1.45 var(--font-ui);
+  letter-spacing: normal;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tree-rename-row { padding: 3px 8px; }
+.tree-rename-row .editable-note-name {
+  padding: 3px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-recessed);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font: 13px/1.5 var(--font-ui);
+}
+
+.nav-rename-row { display: grid; align-content: center; overflow: auto; }
+.tree-rename-row .editable-note-name { white-space: pre; overflow-x: auto; scrollbar-width: none; }
+.tree-rename-row .inline-rename-error { margin: 3px 0; font-size: 12px; }
