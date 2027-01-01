@@ -460,6 +460,17 @@ it('includes enabled Language and Search in Commands with the explorer closed', 
   expect(await screen.findByRole('searchbox', { name: 'Search in all files' })).toHaveFocus();
 });
 
+it('opens toolbar and highlighter preferences directly from Commands', async () => {
+  const { user } = workspace();
+  await screen.findByTestId('markdown-home');
+  command('p', true);
+  const picker = await screen.findByRole('dialog', { name: 'Commands' });
+  await user.click(within(picker).getByRole('button', { name: 'Editing toolbar' }));
+  const settings = await screen.findByTestId('settings');
+  expect(await within(settings).findByRole('button', { name: 'Always visible' })).toBeVisible();
+  expect(within(settings).getByRole('button', { name: 'Color hotkeys →' })).toBeVisible();
+});
+
 it('applies incremental deltas for periodic note creation without triggering full read_vault_snapshot reloads', async () => {
   const { user, notes, snapshotReads } = workspace();
   await screen.findByTestId('markdown-home');

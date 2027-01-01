@@ -3308,7 +3308,6 @@ export function App() {
   const pluginCommands: Partial<Record<PluginId, () => void>> = {
     home: () => go(HOME),
     bases: () => go({ kind: 'new', item: 'base', folder: creationFolder(preferences.fileDefaults, 'note', currentNote) }),
-    editingToolbar: () => go({ kind: 'settings', section: 'editor' }),
     periodic: () => openPeriodicOrSay('day', now),
     search: () => { setLeftOpen(true); setFinder({ mode: 'search' }); },
     language: () => {
