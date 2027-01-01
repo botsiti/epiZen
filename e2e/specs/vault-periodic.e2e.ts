@@ -15,6 +15,7 @@ import {
   scrollIntoView,
   selectOption,
   showMonth,
+  showReviewYear,
   showTab,
 } from '../support';
 
@@ -629,8 +630,7 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     await $('[data-testid="sidebar-vault"]').click();
     await $('[data-testid="open-summaries"]').click();
     await $('[data-testid="summaries-page"]').waitForDisplayed();
-    const currentYear = new Date().getFullYear();
-    for (let year = currentYear; year !== 2026; year += year > 2026 ? -1 : 1) await $(`[aria-label="${year > 2026 ? 'Previous' : 'Next'} summary year"]`).click();
+    await showReviewYear(2026);
     const september = '[data-month="2026-09"]';
     const disclosure = `${september} [aria-expanded]`;
     const heights = () => browser.execute(() => [...document.querySelectorAll('[data-testid="summary-month"]')].map((row) => row.getBoundingClientRect().height));
@@ -668,7 +668,7 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     await screenshot('125-quest-xp');
     await $('[data-testid="sidebar-vault"]').click();
     await $('[data-testid="open-summaries"]').click();
-    for (let year = currentYear; year !== 2026; year += year > 2026 ? -1 : 1) await $(`[aria-label="${year > 2026 ? 'Previous' : 'Next'} summary year"]`).click();
+    await showReviewYear(2026);
     await $('[data-month="2026-09"] .summaries-open').click();
     await showTab('Reflection');
     await $('[data-field="summary"] textarea').setValue('A draft to recover.');
@@ -863,8 +863,7 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([`changed: ${path}`]);
     await $('[data-testid="sidebar-vault"]').click();
     await $('[data-testid="open-summaries"]').click();
-    const year = new Date().getFullYear();
-    for (let y = year; y !== 2026; y += y > 2026 ? -1 : 1) await $(`[aria-label="${y > 2026 ? 'Previous' : 'Next'} summary year"]`).click();
+    await showReviewYear(2026);
     await expect($('[data-month="2026-09"]')).toHaveText(expect.stringContaining('150,000 RUB'));
     await $('[data-month="2026-09"] [aria-expanded]').click();
     await expect($('[data-month="2026-09"]')).toHaveText(expect.stringContaining('Choose a quieter place.'));
@@ -879,7 +878,20 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     await $('[aria-label="Show September comments"]').click();
     await expect($('#year-wheel-comments')).toHaveText(expect.stringContaining('Dinner with friends after the opening.'));
     await expect($('#year-wheel-comments')).toHaveText(expect.stringContaining('Making room for recovery and a steadier routine.'));
+    await scrollIntoView('.year-wheel-table');
     await screenshot('136-year-wheel');
+    await scrollIntoView('#year-wheel-comments');
+    await screenshot('136-year-comments');
+    await browser.setWindowSize(720, 700);
+    await nextFrame();
+    await browser.waitUntil(() => browser.execute(() => {
+      const host = document.querySelector('.year-wheel-table')!;
+      const column = host.querySelector('thead [aria-pressed="true"]')!.getBoundingClientRect();
+      return column.left >= host.querySelector('thead th')!.getBoundingClientRect().right && column.right <= host.getBoundingClientRect().right + 1;
+    }), { timeoutMsg: 'Selected month moved outside the visible table after resizing' });
+    await scrollIntoView('.year-wheel-table');
+    await screenshot('136-year-wheel-narrow');
+    await browser.setWindowSize(1280, 820);
     await $('[aria-label="Show Social through the year"]').click();
     await expect($('#year-wheel-comments')).toHaveText(expect.stringContaining('Dinner with friends after the opening.'));
     await expect($('#year-wheel-comments')).not.toHaveText(expect.stringContaining('Making room for recovery and a steadier routine.'));

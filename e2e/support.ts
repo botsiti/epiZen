@@ -197,6 +197,19 @@ export async function waitForNote(path: string) {
  */
 export const foldersOf = (path: string) => path.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'));
 
+/** Navigate from the year actually shown. The display can follow today or a restored tab. */
+export async function showReviewYear(year: number, view: 'summary' | 'review' = 'summary') {
+  const title = $(view === 'summary' ? '.summaries-toolbar h2' : '.year-heading h1');
+  await title.waitForDisplayed();
+  const shown = Number(await title.getText());
+  if (!Number.isInteger(shown) || shown < 1000 || shown > 9999) throw new Error('Missing review year');
+  const step = shown < year ? 1 : -1;
+  for (let cursor = shown; cursor !== year; cursor += step) {
+    await $(`[aria-label="${step < 0 ? 'Previous' : 'Next'} ${view} year"]`).click();
+    await expect(title).toHaveText(String(cursor + step));
+  }
+}
+
 /** Shows a tab of the open daily, weekly or monthly page, such as "Note". */
 export async function showTab(name: string) {
   await $(`[data-testid="tab"][data-tab="${name}"]`).click();

@@ -87,10 +87,19 @@ function RatingsTable({ history, selection, choose }: {
     const host = scroller.current;
     const column = host?.querySelector('thead [aria-pressed="true"]');
     if (!host || !column) return;
-    const box = column.getBoundingClientRect(), bounds = host.getBoundingClientRect();
-    const left = bounds.left + (host.querySelector('thead th')?.clientWidth ?? 0);
-    if (box.left < left) host.scrollLeft += box.left - left;
-    else if (box.right > bounds.right) host.scrollLeft += box.right - bounds.right;
+    const revealMonth = () => {
+      if (host.scrollWidth <= host.clientWidth) return;
+      const box = column.getBoundingClientRect(), bounds = host.getBoundingClientRect();
+      // The sticky area label covers part of the scroll viewport in a narrow pane.
+      const left = bounds.left + (host.querySelector('thead th')?.clientWidth ?? 0) + 3;
+      if (box.left < left) host.scrollLeft -= Math.ceil(left - box.left);
+      else if (box.right > bounds.right) host.scrollLeft += Math.ceil(box.right - bounds.right);
+    };
+    revealMonth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(revealMonth);
+    observer.observe(host);
+    return () => observer.disconnect();
   }, [month]);
 
   function navigate(event: KeyboardEvent<HTMLButtonElement>, row: number, col: number) {

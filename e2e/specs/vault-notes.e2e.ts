@@ -25,6 +25,7 @@ import {
   scrollIntoView,
   setRightSidebar,
   showMonth,
+  showReviewYear,
   tabTitles,
   typeInEditor,
   waitForNote,
@@ -141,9 +142,7 @@ describe('the demo vault (notes, workspace and graph)', () => {
     const tabs = await tabTitles();
     await clickAs('[data-testid="open-year"]', 'meta');
     await $('[data-testid="year-dashboard"]').waitForDisplayed();
-    for (let year = new Date().getFullYear(); year !== 2026; year += year > 2026 ? -1 : 1) {
-      await $(`[aria-label="${year > 2026 ? 'Previous' : 'Next'} review year"]`).click();
-    }
+    await showReviewYear(2026, 'review');
     await expect(frontTab()).toHaveAttribute('data-title', '2026 · Year in review');
     await expect($('.year-totals').$('button*=Days written').$('strong')).toHaveText('60');
     expect(await $$('[data-testid="summary-month"]').length).toBe(12);
@@ -158,6 +157,10 @@ describe('the demo vault (notes, workspace and graph)', () => {
     await scrollIntoView('.year-heading');
     expect(await browser.execute(() => document.querySelector('.app')!.scrollWidth <= window.innerWidth)).toBe(true);
     await screenshot('03-year-narrow');
+    await browser.setWindowSize(720, 700);
+    await nextFrame();
+    expect(await browser.execute(() => document.querySelector('.app')!.scrollWidth <= window.innerWidth)).toBe(true);
+    await screenshot('03-year-minimum-width');
     await browser.setWindowSize(1280, 820);
     await frontTab().$('[data-testid="tab-close"]').click();
     await $('[data-testid="home"]').waitForDisplayed();
