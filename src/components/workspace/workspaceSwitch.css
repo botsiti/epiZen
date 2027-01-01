@@ -30,8 +30,13 @@
 .workspace-switch svg { width: 16px; height: 16px; flex: none; }
 .workspace-switch [aria-pressed=true] svg { color: var(--accent); }
 .tabbar > .workspace-switch { width: 175px; flex: none; margin: 0; }
-.app.is-suspended { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
-.business-fallback { display: grid; min-height: 100%; place-content: center; gap: 16px; }
+/* Glass and ambient light position the Life shell for its own background. Leave
+   its dimensions alone so the editor keeps its scroll position while inert.
+   The independent layer also covers the loading and recovery screens. */
+.app.is-suspended { visibility: hidden; pointer-events: none; }
+.business-layer { position: fixed; inset: 0; background: var(--palette-bg); }
+.business-fallback { display: grid; height: 100%; overflow: auto; place-content: safe center; gap: 16px; }
+.business-fallback > button { color: var(--accent); padding: 8px; }
 @container sidebar-chrome (max-width: 193px) {
   .workspace-switch svg { display: none; }
 }

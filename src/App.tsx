@@ -4009,11 +4009,13 @@ export function App() {
         />
       )}
     </div>
-    {inBusiness && <ErrorBoundary label="Business" key={status.root}
-      frame={message => <div className="business-fallback">{message}<button type="button" onClick={returnToLife}>Back to Life</button></div>}>
-      <BusinessHost root={status.root} assistant={reviewSettings} onLife={returnToLife}
-        agentStatus={AGENT_STATUS_EL} onSettings={openSettingsSection} />
-    </ErrorBoundary>}
+    {inBusiness && <div className="business-layer">
+      <ErrorBoundary label="Business" key={status.root}
+        frame={message => <div className="business-fallback">{message}<button type="button" onClick={returnToLife}>Back to Life</button></div>}>
+        <BusinessHost root={status.root} assistant={reviewSettings} onLife={returnToLife}
+          agentStatus={AGENT_STATUS_EL} onSettings={openSettingsSection} />
+      </ErrorBoundary>
+    </div>}
     </>)}</CategoryColors.Provider></HighlightBindings></PluginDisplayProvider>
     </AgentAccessProvider>
     </TimerProvider>
