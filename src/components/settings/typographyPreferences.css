@@ -1,0 +1,47 @@
+.font-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.font-controls button:disabled { opacity: .38; cursor: default; }
+.font-controls .font-reset, .font-stepper button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+}
+.font-controls .font-reset:hover:enabled, .font-stepper button:hover:enabled {
+  background: var(--surface-interactive-hover);
+  color: var(--text);
+}
+.font-custom { margin-top: var(--space-2); }
+.font-custom small { color: var(--text-muted); }
+.font-size-sample { color: var(--text-muted); line-height: 1.4; overflow-wrap: anywhere; }
+.font-stepper {
+  display: flex;
+  align-items: center;
+  background: var(--surface-interactive);
+  border: 1px solid var(--hairline-subtle);
+  border-radius: 8px;
+  box-shadow: var(--rim-specular-soft);
+}
+.font-stepper button { font: 500 16px/1 var(--font-ui); }
+.preferences .font-stepper input {
+  width: 52px;
+  min-height: 28px;
+  padding: 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+}
+.font-stepper input::-webkit-inner-spin-button { appearance: none; }
+@container preference-page (max-width: 480px) {
+  .font-controls { justify-content: space-between; }
+}

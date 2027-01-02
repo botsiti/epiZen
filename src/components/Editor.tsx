@@ -169,9 +169,9 @@ const highlight = HighlightStyle.define([
 
 const theme = EditorView.theme(
   {
-    '&': { color: 'var(--text)', backgroundColor: 'transparent', fontSize: '16.5px' },
+    '&': { color: 'var(--text)', backgroundColor: 'transparent', fontSize: 'var(--note-font-size)' },
     '&.cm-focused': { outline: 'none' },
-    '.cm-scroller': { fontFamily: 'var(--font-ui)', lineHeight: '1.7' },
+    '.cm-scroller': { fontFamily: 'var(--font-note)', lineHeight: '1.7' },
     '.cm-content': { padding: '0', caretColor: 'var(--accent)', overflowWrap: 'break-word' },
     '.cm-line': { padding: '0' },
     '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--accent)', borderLeftWidth: '2px' },

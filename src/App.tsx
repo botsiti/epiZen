@@ -29,6 +29,7 @@ import { LiveWallpaper } from './components/settings/WallpaperMedia';
 import { useWallpapers } from './components/settings/useWallpapers';
 import { appearanceSettings, type Appearance } from './lib/appearance';
 import { applyAppearanceTokens } from './components/settings/windowTheme';
+import { InterfaceZoom } from './components/settings/InterfaceZoom';
 import { selectedTheme, themeRgb } from './lib/colorThemes';
 import { isTauri } from '@tauri-apps/api/core';
 import { applyAppearance, calendarAccess, onBreakResponse, takeBreakResponse, updateNavIndexEntries, type BreakResponse, type NoteNavMeta } from './lib/api';
@@ -3800,7 +3801,8 @@ export function App() {
           />
         </Suspense>
       </ErrorBoundary>
-    ) : (<ProjectSession key={status.root} root={status.root} active={inBusiness || view.kind === 'calendar'}>
+    ) : (<InterfaceZoom initial={settings.interfaceZoom}>
+    <ProjectSession key={status.root} root={status.root} active={inBusiness || view.kind === 'calendar'}>
     <div ref={appShellRef} inert={inBusiness} className={['app', inBusiness && 'is-suspended', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
       style={{ '--left-sidebar-width': `${activeLeftWidth}px` } as CSSProperties}
       onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
@@ -4045,7 +4047,7 @@ export function App() {
         limits: LEFT_WIDTH_LIMITS[effectiveSidebarMode], onCommit: handleResizeSidebar,
         onReset: handleResetSidebarWidth, onNudge: handleNudgeSidebarWidth }}
       assistant={reviewSettings} onLife={returnToLife} agentStatus={AGENT_STATUS_EL} onSettings={openSettingsSection}/>
-    </ProjectSession>)}</CategoryColors.Provider></HighlightBindings></PluginDisplayProvider>
+    </ProjectSession></InterfaceZoom>)}</CategoryColors.Provider></HighlightBindings></PluginDisplayProvider>
     </AgentAccessProvider>
     </TimerProvider>
   );

@@ -7,6 +7,7 @@
   ],
   "permissions": [
     "core:default",
+    "core:webview:allow-set-webview-zoom",
     "allow-assistant-connection",
     "allow-assistant-models",
     "allow-assistant-cancel",

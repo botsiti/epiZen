@@ -1,5 +1,7 @@
 import { useAutosave } from '../useAutosave';
 import { ColorThemePicker } from './ColorThemePicker';
+import { InterfaceZoomControl } from './InterfaceZoom';
+import { TypographyPreferences } from './TypographyPreferences';
 import { WallpaperPreferences } from './WallpaperPreferences';
 import { LiveWallpaper } from './WallpaperMedia';
 import type { WallpaperLibrary } from './useWallpapers';
@@ -41,11 +43,13 @@ export function AppearancePreferences({ library, value: draft, onChange, onSave,
       </fieldset>
       {draft.surface === 'glass' && library && <WallpaperPreferences library={library} draft={draft} onChange={change} onBusy={setBusy} />}
       <section className="preferences-section"><h3>Display</h3><div className="preferences-card">
+        <InterfaceZoomControl />
         {draft.surface === 'glass' && <SettingRow title="Surface opacity">
           <span className="appearance-opacity"><input type="range" aria-label="Surface opacity" aria-valuetext={`${Math.round(draft.opacity * 100)}%`} min="45" max="95" value={Math.round(draft.opacity * 100)} onChange={(event) => change({ opacity: Number(event.target.value) / 100 })} /><span aria-hidden="true">{Math.round(draft.opacity * 100)}%</span></span>
         </SettingRow>}
         {!(draft.surface === 'glass' && selected) && <SettingRow title="Animated ambient background" description="Subtle colour movement behind the workspace."><input className="preference-switch" type="checkbox" aria-label="Animated ambient background" checked={draft.motion} onChange={(event) => change({ motion: event.target.checked })} /></SettingRow>}
       </div><p className="preferences-footnote">Epizen respects Reduce Motion and Reduce Transparency in macOS.</p></section>
+      <TypographyPreferences value={draft.typography} onChange={typography => change({ typography })} />
       <div className="preferences-local-action">{error && <button type="button" onClick={() => persist(draft)}>Retry</button>}
         {saved && <span role="status">Appearance saved for the whole app.</span>}</div>
       {(error || nativeError) && <p className="preferences-error" role="alert">{error ?? nativeError}</p>}

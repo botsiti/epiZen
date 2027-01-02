@@ -1,5 +1,15 @@
 import { expect, it } from 'vitest';
 import { appearanceSettings } from './appearance';
+it('preserves local font families and bounds note size without accepting raw CSS', () => {
+  const saved = { interfaceFont: ' Avenir Next ', textFont: 'PT Serif', monospaceFont: 'Menlo', fontSize: 18.3 };
+  expect(appearanceSettings({ typography: saved }).typography).toEqual({ ...saved, interfaceFont: 'Avenir Next', fontSize: 18.5 });
+  expect(appearanceSettings({ typography: { fontSize: 300 } }).typography).toEqual({ fontSize: 32 });
+  expect(appearanceSettings({ typography: { fontSize: -1 } }).typography).toEqual({ fontSize: 12 });
+  for (const textFont of ['url(https://example.com/font)', 'Helvetica, Arial', 'A";color:red', ' ', 'x'.repeat(97)]) {
+    expect(appearanceSettings({ typography: { textFont, fontSize: NaN } }).typography).toBeUndefined();
+  }
+});
+
 it('uses solid defaults and bounds malformed opacity settings', () => {
   expect(appearanceSettings(undefined)).toEqual({ surface: 'solid', opacity: .72, motion: false });
   expect(appearanceSettings({ surface: 'glass', opacity: 0, motion: true })).toEqual({ surface: 'glass', opacity: .45, motion: true });

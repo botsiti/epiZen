@@ -25,8 +25,8 @@
   max-width: 100%;
   background: transparent;
   color: var(--text);
-  font-family: var(--font-ui);
-  font-size: 15px;
+  font-family: var(--font-note);
+  font-size: calc(var(--note-font-size) * 15 / 16.5);
   line-height: 1.5;
 }
 

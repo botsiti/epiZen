@@ -1,0 +1,7 @@
+.interface-zoom-value { width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
+.interface-zoom-error {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 100;
+  padding: 10px 16px; background: var(--surface-floating-opaque); box-shadow: var(--shadow-float);
+  border: 1px solid var(--hairline); border-radius: var(--radius-md);
+}
+.interface-zoom-error button { color: var(--accent); margin-left: var(--space-3); }

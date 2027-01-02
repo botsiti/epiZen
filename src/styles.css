@@ -76,10 +76,21 @@
   --graph-7: #b3bc8f;
   --graph-8: #988fbc;
 
-  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  --font-system: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  --font-system-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  --font-ui: var(--font-system);
+  --font-note: var(--font-system);
+  --font-mono: var(--font-system-mono);
   --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
-  --font-numbers: -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
+  --font-numbers: var(--font-display);
+  --note-font-size: 16.5px;
+  --note-h1-size: calc(var(--note-font-size) * 26 / 16.5);
+  --note-h2-size: calc(var(--note-font-size) * 21 / 16.5);
+  --note-h3-size: calc(var(--note-font-size) * 18 / 16.5);
+  --note-code-size: calc(var(--note-font-size) * 13 / 16.5);
+  --note-table-size: calc(var(--note-font-size) * 14.5 / 16.5);
+  --note-callout-size: calc(var(--note-font-size) * 15 / 16.5);
+  --note-callout-title-size: calc(var(--note-font-size) * 14 / 16.5);
   --track-ui: 0.045em;
   --track-kicker: 0.075em;
 
@@ -510,7 +521,8 @@ code {
 }
 
 .note-body {
-  font-size: 16.5px;
+  font-family: var(--font-note);
+  font-size: var(--note-font-size);
   line-height: 1.7;
   overflow-wrap: break-word;
 }
@@ -551,21 +563,21 @@ code {
 }
 
 .note-body h1 {
-  font-size: 26px;
+  font-size: var(--note-h1-size);
 }
 
 .note-body h2 {
-  font-size: 21px;
+  font-size: var(--note-h2-size);
 }
 
 .note-body h3 {
-  font-size: 18px;
+  font-size: var(--note-h3-size);
 }
 
 .note-body h4,
 .note-body h5,
 .note-body h6 {
-  font-size: 16.5px;
+  font-size: var(--note-font-size);
   color: var(--text-muted);
 }
 
@@ -607,7 +619,8 @@ code {
   background: var(--surface);
   border-radius: var(--radius);
   overflow-x: auto;
-  font-size: 13px;
+  font-family: var(--font-mono);
+  font-size: var(--note-code-size);
   line-height: 1.6;
   color: var(--text-muted);
 }
@@ -629,7 +642,7 @@ code {
   width: 100%;
   margin: 0 0 var(--space-5);
   border-collapse: collapse;
-  font-size: 14.5px;
+  font-size: var(--note-table-size);
 }
 
 .note-body th,
@@ -676,7 +689,7 @@ code {
   padding: 16px 20px;
   background: var(--surface-card);
   border-radius: var(--radius-md);
-  font-size: 15px;
+  font-size: var(--note-callout-size);
 }
 
 .callout > :last-child {
@@ -686,7 +699,7 @@ code {
 .callout-title {
   margin-bottom: var(--space-2);
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--note-callout-title-size);
   font-weight: 590;
 }
 
