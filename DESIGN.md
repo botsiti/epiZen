@@ -223,6 +223,10 @@ Display project text as data. Distinguish a one-time question from ongoing conne
 
 ## Periodic pages
 
+In Year in review, start the Wheel of Life on **Year average** when ratings exist.
+Keep the average column beside the area labels and all twelve months available.
+Show one decimal per average and leave unrated areas blank on the plot.
+
 - **Width**: up to 1000px, wider than a note. Under 760px of pane the grids fold to one or two columns.
 - **Glass**: cards are a faint top-lit gradient over the page, a 1px hairline, an inner top light
   and a soft drop shadow, radius 16px (20px for large surfaces).

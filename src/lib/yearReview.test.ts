@@ -3,7 +3,7 @@ import { day } from './dates';
 import { parseDay } from './day';
 import type { MediaEntry } from './library';
 import { parseQuests } from './quests';
-import { reviewMonths, wheelHistory, yearCompletions, yearLibrary, yearReview } from './yearReview';
+import { reviewMonths, wheelHistory, yearCompletions, yearLibrary, yearlyWheelAverage, yearReview } from './yearReview';
 
 it('counts local calendar days, including leap day, without carrying in tasks or scheduled-only days', () => {
   const logged = parseDay('### Tasks\n- [x] #daily/code — Draft [minutes::45]');
@@ -57,4 +57,22 @@ it('keeps months aligned and reports a malformed wheel entry without hiding its 
   expect(wheel[0]!.recorded).toBe(false);
   expect(wheel[11]!.areas[0]!.problem).toContain('unfamiliar format');
   expect(wheel[11]!.areas[1]).toMatchObject({ rating: '9', notes: 'Back in training.' });
+});
+
+it('averages each area over valid months, preserving zero and skipping missing, conflicting and notes-only scores', () => {
+  const notes = [
+    { text: '### Spheres of Life\n- Career/Work: 10\n- Health/Fitness: 9\n- Social: 0' },
+    { text: '### Spheres of Life\n- Career/Work: 0\n- Health/Fitness: 2\n- Health/Fitness: 5' },
+    { text: '## Life area: Career/Work\n**Rating:** 7 / 10' },
+    { text: '## Life area: Finance\nKept a spending journal.' },
+    { text: '### Spheres of Life\n- Social: 10', ambiguous: true },
+    { text: '### Spheres of Life\n- Finance: 11' },
+  ];
+  const history = wheelHistory(reviewMonths(2026, [], date => notes[date.getMonth()] ?? {}));
+  expect(yearlyWheelAverage(history)).toEqual({
+    ratings: ['5.7', '9.0', '', '', '', '', '', '0.0'],
+    counts: [3, 1, 0, 0, 0, 0, 0, 1],
+    months: 3,
+  });
+  expect(yearlyWheelAverage(history.slice(3)).months).toBe(0);
 });

@@ -133,6 +133,11 @@ Plus / Minus / Next reflections and daily rollups. Monthly reviews include refle
 spending and optional local photos, a Wheel of Life, weekly reviews and quests. Home Summaries offers
 month-by-month reflections and recorded averages, including months without daily notes.
 
+In **Year in review → Wheel of Life**, **Year average** uses each area's recorded
+monthly scores. A zero counts. Missing ratings, comments without scores and ambiguous
+entries are excluded. Hover over an **Avg** cell to see how many months contributed,
+or select it to read the area's comments. Choose a month to view that month's wheel.
+
 A running task shows the same time in the menu bar and daily note. Pause or resume the session
 from the menu bar or Focus timer. Focus sounds pause at the end of a Pomodoro and resume at
 the same volume on the next round. Manually paused sounds stay paused.

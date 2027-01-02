@@ -11,14 +11,26 @@ const polygon = (radii: number[]) => radii.map((radius, i) => point(i, radius).j
 const labels = ['Career', 'Health', 'Growth', 'Finance', 'Spiritual', 'Love', 'Recreation', 'Social'];
 
 /** Scores are satisfaction, not an averaged judgement of the person's life. */
-export function WheelOfLife({ ratings, selected, onSelect }: { ratings: string[]; selected: string; onSelect: (name: string) => void }) {
+export function WheelOfLife({ ratings, selected, onSelect, average }: {
+  ratings: string[]; selected: string; onSelect: (name: string) => void;
+  average?: { year: number; months: number };
+}) {
   const values = useWheelMotion(ratings);
   const rated = ratings.filter((rating) => rating !== '').length;
   return <div className="life-wheel">
-    <svg viewBox="0 0 440 410" role="group" aria-label="Wheel of Life: monthly ratings">
+    <svg viewBox="0 0 440 410" role="group" aria-label={average ? `Wheel of Life: ${average.year} averages` : 'Wheel of Life: monthly ratings'}>
       {[2, 4, 6, 8, 10].map((score) => <circle key={score} cx="220" cy="205" r={score * 14} className="life-wheel-grid" />)}
       {SPHERES.map((item, i) => { const [x, y] = point(i, 140); return <line key={item.name} x1="220" y1="205" x2={x} y2={y} className="life-wheel-axis" />; })}
-      {rated > 0 && <polygon points={polygon(values.map((rating) => rating * 14))} className="life-wheel-shape" />}
+      {average && rated < SPHERES.length
+        ? ratings.map((rating, i) => {
+            // Leave a gap for unrated areas. A real zero is drawn at the center.
+            const next = (i + 1) % ratings.length;
+            if (!rating || !ratings[next]) return null;
+            const [x1, y1] = point(i, values[i]! * 14);
+            const [x2, y2] = point(next, values[next]! * 14);
+            return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} className="life-wheel-shape" />;
+          })
+        : rated > 0 && <polygon points={polygon(values.map((rating) => rating * 14))} className="life-wheel-shape" />}
       {[2, 6, 10].map((score) => <text key={score} x="225" y={205 - score * 14 + 12} className="life-wheel-scale">{score}</text>)}
       {SPHERES.map((item, i) => {
         const [x, y] = point(i, 177);
@@ -34,7 +46,9 @@ export function WheelOfLife({ ratings, selected, onSelect }: { ratings: string[]
         </g>;
       })}
     </svg>
-    <p className="life-wheel-caption">{rated} of {SPHERES.length} areas rated</p>
+    <p className="life-wheel-caption">{average
+      ? `${average.year} · ${average.months} of 12 months rated`
+      : `${rated} of ${SPHERES.length} areas rated`}</p>
   </div>;
 }
 

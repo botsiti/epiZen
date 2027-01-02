@@ -5,6 +5,8 @@ with its app archive and validation notes.
 
 ## 0.44.0
 
+Year in review opens with an average Wheel of Life and a month-by-month comparison.
+
 See project tasks in Calendar, open the project from a due date and track progress
 across Gallery, List and Board. Life and Business share one resizable sidebar.
 Use ⌘+ and ⌘− for interface zoom or customize fonts in Appearance. Linked folders

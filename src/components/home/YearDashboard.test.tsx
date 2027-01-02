@@ -98,11 +98,17 @@ it('compares monthly wheel ratings and reads comments by month or by sphere with
   }
   render(<Page />);
   const wheel = within(screen.getByRole('region', { name: 'Wheel of Life' }));
+  expect(wheel.getByRole('button', { name: 'Year average' })).toHaveAttribute('aria-pressed', 'true');
+  expect(wheel.getByText('2024 · 2 of 12 months rated')).toBeVisible();
+  expect(wheel.getByLabelText('Select Career/Work, 3.5 out of 10')).toBeVisible();
+  expect(wheel.getByLabelText('Year average · Finance · 8.0 out of 10 across 1 rated month')).toHaveTextContent('8.0');
+  expect(wheel.getByLabelText('Year average · Social · Not rated')).toHaveTextContent('—');
   expect(wheel.getByText('March 2024')).toBeVisible();
   expect(wheel.getByLabelText('January · Career/Work · 0 out of 10 · Comment')).toHaveTextContent('0');
   expect(wheel.getByLabelText('February · Career/Work · Not rated')).toHaveTextContent('—');
   expect(wheel.queryByText('Starting over.')).toBeNull();
   await user.click(wheel.getByLabelText('Show January comments'));
+  expect(wheel.getByRole('group', { name: 'Wheel of Life: monthly ratings' })).toBeVisible();
   expect(wheel.getByText('Starting over.')).toBeVisible();
   expect(wheel.getByText('Saved for a trip.')).toBeVisible();
   expect(wheel.queryByText('Family dinner.')).toBeNull();
@@ -120,6 +126,13 @@ it('compares monthly wheel ratings and reads comments by month or by sphere with
   expect(wheel.getByLabelText('February · Career/Work · Not rated')).toHaveFocus();
   expect(wheel.getByText('No monthly note for February.')).toBeVisible();
   expect(wheel.queryByText(/Open February note/)).toBeNull();
+  await user.click(wheel.getByRole('button', { name: 'Year average' }));
+  const mean = wheel.getByLabelText('Year average · Career/Work · 3.5 out of 10 across 2 rated months');
+  expect(mean).toHaveAttribute('aria-pressed', 'true');
+  await user.click(mean);
+  expect(wheel.getByText('Starting over.')).toBeVisible();
+  await user.keyboard('{ArrowRight}');
+  expect(wheel.getByLabelText('January · Career/Work · 0 out of 10 · Comment')).toHaveFocus();
   await user.click(screen.getByLabelText('Next review year'));
   expect(screen.getByText(/No Wheel of Life ratings or comments recorded in 2025/)).toBeVisible();
   expect(onOpenPeriod).not.toHaveBeenCalled();
