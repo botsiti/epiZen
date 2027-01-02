@@ -197,7 +197,8 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 
 ## Business workspace
 
-Keep the Life and Business switch above the sidebar. When Life hides its sidebar, carry
+Keep the Life and Business switch above the sidebar. Both workspaces share one saved
+width, resize handle and ⌘7 toggle. When either hides its sidebar, carry
 the same control into the toolbar. Editors, navigation and scroll positions stay mounted
 under the switched workspace. Business loads separately on first use. Its own fixed layer
 must fill the window during loading, normal use and recovery. Glass and ambient positioning
@@ -205,14 +206,17 @@ belong to Life. Reuse its wallpaper without drawing another video. Test the swit
 testing both the project action and return control before moving the pointer or scrolling.
 
 The project gallery and compact list share the same selection, next actions and project
-statuses. Use one system of small line symbols and one theme accent. Category illustrations
+statuses. Use one system of small line symbols and one theme accent for controls.
+Give each project a consistent color from the graph palette and a distinct cover.
+Show actual completed and total counts with the next due date. Category illustrations
 are static contours with no video, motion or network dependencies. Keep source locations
 visible during review and show text equivalents for status, unavailable links and sharing.
 Keep board lanes whole when the pane narrows. Expose horizontal navigation for the rest
 and a keyboard-accessible status control on every card. Every drag action has a button
 or field equivalent. Use the existing date picker for private tasks with the forward
 shortcut. Distinguish the day in focus from today. Keep private tasks separate from
-the next action on a shared brief.
+the next action on a shared brief. Show dated tasks in a separate Projects row aligned
+with the Day and Week columns. Keep task and project names independently actionable.
 
 Use modal sheets with a scrolling body and persistent actions for edits and transfers.
 Display project text as data. Distinguish a one-time question from ongoing connector access.
@@ -679,7 +683,9 @@ is visible in plugin rows alongside the enable switch, independent of Configure.
 Core Plugins supports search, on/off filtering and inline configuration. Calendar configuration also
 offers the application-wide time zone. Periodic notes uses a Daily / Weekly / Monthly selector.
 Homepage shows lifetime progress while editing. Library owns catalogue sources and podcast
-artwork. Appearance compares solid and glass surfaces before saving.
+artwork. Appearance compares solid and glass surfaces before saving. Display controls
+the whole workspace zoom (⌘+, ⌘− and ⌘0). Fonts sets independent interface, note
+and code families and the reading and editing size. Each control has its own reset.
 
 Daily notes offers a folder-scoped preview of existing notes before connecting their calendar dates.
 The date-order choice uses an actual example. Duplicate-date choices and individual date corrections
