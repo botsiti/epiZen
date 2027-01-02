@@ -3244,7 +3244,12 @@ export function App() {
   );
 
   // Stabilized callbacks & objects for memoized <NoteView>
-  const noteViewOnImageAdded = useCallback((path: string) => upsertVaultFile({ path, kind: 'image' }), [upsertVaultFile]);
+  const noteViewOnImageAdded = useCallback((path: string) => {
+    if (vaultRef.current === vault) upsertVaultFile({ path, kind: 'image' });
+  }, [upsertVaultFile, vault]);
+  const noteViewOnImageRemoved = useCallback((path: string) => {
+    if (vaultRef.current === vault) removeVaultFile(path);
+  }, [removeVaultFile, vault]);
   const noteViewOnOpenConnections = useCallback(
     () => {
       setNeighborhood(undefined);
@@ -3503,6 +3508,7 @@ export function App() {
                 editingMode={editorPrefs.editingMode} editingToolbar={plugins.editingToolbar}
                 basesEnabled={plugins.bases}
                 onImageAdded={noteViewOnImageAdded}
+                onImageRemoved={noteViewOnImageRemoved}
                 files={files}
                 {...readNoteLinks()}
                 texts={texts}

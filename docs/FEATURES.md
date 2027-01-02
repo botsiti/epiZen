@@ -14,6 +14,13 @@ edit its date. Tasks remain private even for a shared brief. Switch to Life to r
 
 ## Markdown workspace
 
+Press **⌘V** in a note editor to paste a PNG, JPEG, GIF or WebP up to 10 MB.
+The attachment location follows **Settings → Files & links**. Drag the lower-right
+corner in Live Preview or reading mode to resize the embed. Right-click for presets
+(25%, 50% or 75% of the original width), reset, copy, open or reveal in Finder.
+**Remove image** removes this embed and moves an unchanged, unused Epizen paste to
+the vault’s `.trash` after the note saves. Shared files and other originals stay in place.
+
 Right-click a folder or press Shift+F10 to create a note, a subfolder or a Base there.
 You can also search that folder, copy its relative path or reveal it in Finder.
 

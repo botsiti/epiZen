@@ -2,7 +2,8 @@
 import { forceParsing } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { renderHook } from '@testing-library/react';
+import { fireEvent, renderHook, screen } from '@testing-library/react';
+import { IMAGE_ACTION, type ImageAction } from '../imageControlsDom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { VaultFile } from '../../lib/api';
 import { createNoteLinkAdapters } from '../../lib/noteLinkAdapters';
@@ -139,6 +140,7 @@ describe('livePreview vault image embeds, YAML properties preview, and large-not
         expect(img?.height).toBe(180);
         expect(img?.getAttribute('loading')).toBe('lazy');
       });
+      expect(view.dom.querySelector('.note-image-handle')).toBeNull();
       expect(readImageMock).toHaveBeenCalledTimes(1);
       expect(vaultImageCacheStats().entries).toBe(1);
 
@@ -151,6 +153,47 @@ describe('livePreview vault image embeds, YAML properties preview, and large-not
       createUrlSpy.mockRestore();
       revokeUrlSpy.mockRestore();
     }
+  });
+
+  it('resolves a moved image at the current source offsets and only commits a drag on release', async () => {
+    const source = '![Detail|240](cover.png)';
+    const doc = 'Intro\n\n' + source + '\n\n' + source;
+    const mock = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:epizen-vault-embed');
+    const events: ImageAction[] = [];
+    try {
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      host.addEventListener(IMAGE_ACTION, event => events.push((event as CustomEvent<ImageAction>).detail));
+      const resolveAsset: LivePreviewAssetResolver = () => ({ kind: 'image', path: 'media/cover.png' });
+      view = new EditorView({
+        parent: host,
+        state: EditorState.create({ doc, extensions: [noteMarkdown, createLivePreview({ resolveAsset, imageControls: true })] }),
+      });
+      forceParsing(view, view.state.doc.length);
+      const handles = await screen.findAllByRole('button', { name: 'Resize image' });
+      expect(handles).toHaveLength(2);
+      const handle = handles[1]!;
+      const image = screen.getAllByRole('img', { name: 'Detail' })[1]!;
+      expect(image.getAttribute('width')).toBe('240');
+      Object.defineProperty(image, 'naturalWidth', { value: 1000 });
+      view.dispatch({ changes: { from: 0, insert: 'Start ' } });
+      const from = view.state.doc.toString().lastIndexOf(source);
+      const target = { path: 'media/cover.png', from, to: from + source.length };
+      fireEvent.contextMenu(image, { clientX: 30, clientY: 40 });
+      fireEvent.click(screen.getByRole('menuitem', { name: '50%' }));
+      expect(events).toEqual([{ ...target, action: 'resize', width: 500 }]);
+      fireEvent.pointerDown(handle, { button: 0, clientX: 240 });
+      fireEvent.pointerMove(window, { clientX: 160 });
+      expect(image.style.width).toBe('160px');
+      expect(events).toHaveLength(1);
+      fireEvent.pointerUp(window, { clientX: 160 });
+      expect(events[1]).toEqual({ ...target, action: 'resize', width: 160 });
+      expect(view.state.doc.toString()).toBe('Start ' + doc);
+      view.dispatch({ changes: { from: target.from, to: target.to, insert: '![Detail|160](cover.png)' } });
+      await vi.waitFor(() => {
+        expect(screen.getAllByRole('img', { name: 'Detail' })[1]?.getAttribute('width')).toBe('160');
+      });
+    } finally { mock.mockRestore(); }
   });
 
   it('renders compact valid leading YAML properties (excluding trailing body newline) while keeping invalid/unfinished YAML raw', () => {

@@ -221,6 +221,13 @@ with the Day and Week columns. Keep task and project names independently actiona
 Use modal sheets with a scrolling body and persistent actions for edits and transfers.
 Display project text as data. Distinguish a one-time question from ongoing connector access.
 
+## Note images
+
+Pasted images use the configured attachment location. Use one unobtrusive lower-right
+resize handle on hover or focus. Preview the width during a drag and commit one Markdown
+edit on release. The image menu groups percentage presets, reset, clipboard and file
+actions, with removal separated at the end. Preserve the original pixels.
+
 ## Periodic pages
 
 In Year in review, start the Wheel of Life on **Year average** when ratings exist.

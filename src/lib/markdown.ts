@@ -4,6 +4,7 @@ import type {} from 'mdast-util-to-hast';
 import { defaultUrlTransform } from 'react-markdown';
 import { SKIP, visit } from 'unist-util-visit';
 import { findWikilinks, type WikilinkMatch } from './links';
+import { imageSize } from './imageEmbeds';
 
 const LINK = 'wikilink:';
 const EMBED = 'embed:';
@@ -41,7 +42,7 @@ export function remarkWikilinks() {
       let last = 0;
       for (const link of links) {
         if (link.index > last) parts.push({ type: 'text', value: node.value.slice(last, link.index) });
-        parts.push(link.embed ? embedNode(link) : linkNode(link));
+        parts.push(link.embed ? embedNode(link, node.position?.start.offset) : linkNode(link));
         last = link.index + link.length;
       }
       if (last < node.value.length) parts.push({ type: 'text', value: node.value.slice(last) });
@@ -63,14 +64,18 @@ function linkNode(link: WikilinkMatch): Link {
   };
 }
 
-function embedNode(link: WikilinkMatch): Image {
+function embedNode(link: WikilinkMatch, offset?: number): Image {
   // Obsidian sizes embeds with `![[cover.svg|240]]` or `|240x240`.
-  const width = /^(\d+)(?:x\d+)?$/.exec(link.alias ?? '')?.[1];
+  const { width, alt } = imageSize(link.alias);
   return {
     type: 'image',
     url: EMBED + encodeURIComponent(link.target),
-    alt: link.target,
-    data: { hProperties: { ...(width ? { width: Number(width) } : {}), ...(/\.base$/i.test(link.target) && link.heading ? { dataBaseView: link.heading } : {}) } },
+    alt: alt || link.target,
+    data: { hProperties: {
+      ...(width ? { width } : {}),
+      ...(offset === undefined ? {} : { dataEmbedOffset: offset + link.index, dataEmbedLength: link.length }),
+      ...(/\.base$/i.test(link.target) && link.heading ? { dataBaseView: link.heading } : {}),
+    } },
   };
 }
 

@@ -223,6 +223,9 @@ export function useNoteEditorSession({
         }
       }
     };
+    // A clean flush finishes synchronously. Do not retain its already-resolved
+    // promise as a running save, or the next edit (including a paste) never saves.
+    if (failure.current !== undefined || materialize() === saved.current) return execute();
     const active = execute();
     running.current = active;
     return active;

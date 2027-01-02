@@ -5,6 +5,9 @@ with its app archive and validation notes.
 
 ## 0.44.0
 
+Paste screenshots with ⌘V. Resize them by dragging the corner or use the image menu
+to choose a preset, reset, copy, open, reveal or remove an image.
+
 Year in review opens with an average Wheel of Life and a month-by-month comparison.
 
 See project tasks in Calendar, open the project from a due date and track progress

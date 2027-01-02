@@ -1,3 +1,4 @@
+import { pasteImages, pasteClipboardImages, type PasteImageOptions } from './editor/pasteImage';
 import type { SearchLocation } from '../lib/fileSearch';
 import { autocompletion, type CompletionSource } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
@@ -47,6 +48,7 @@ export interface EditorHandle {
 
 interface Props {
   outline?: OutlineSource;
+  images?: PasteImageOptions;
   editorRef?: Ref<EditorHandle>;
   /** Optional vault-relative note path for resolving local Markdown links in Source & Live Preview modes. */
   path?: string;
@@ -244,7 +246,7 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ editorRef, outline, path, autoFocus = true, searchLocation, scrollToHeading, preservePreviewOnJump = false, formatting, live = false, documentMode = 'note', passive = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, blockSource, resolvePreviewLink, resolvePreviewAsset, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
+export function Editor({ editorRef, outline, images, path, autoFocus = true, searchLocation, scrollToHeading, preservePreviewOnJump = false, formatting, live = false, documentMode = 'note', passive = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, blockSource, resolvePreviewLink, resolvePreviewAsset, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
@@ -261,6 +263,8 @@ export function Editor({ editorRef, outline, path, autoFocus = true, searchLocat
   const report = useRef(onChange);
   const reportDirty = useRef(onDirty);
   const outlineRef = useRef(outline);
+  const imageOptions = useRef(images);
+  useEffect(() => { imageOptions.current = images; }, [images]);
   const targets = useRef(linkTargets);
   const headingsLookup = useRef(headingsFor);
   const blockLookup = useRef(blockSource);
@@ -338,6 +342,7 @@ export function Editor({ editorRef, outline, path, autoFocus = true, searchLocat
     livePlugin.current = createLivePreview({
       resolveLink: (destination, docText) => previewLinkResolver.current?.(destination, docText),
       resolveAsset: (target) => previewAssetResolver.current?.(target),
+      imageControls: !!imageOptions.current && !isPassive,
       fromPath: initialPath,
       documentMode: docMode,
       passive: isPassive,
@@ -352,6 +357,7 @@ export function Editor({ editorRef, outline, path, autoFocus = true, searchLocat
         doc,
         extensions: [
           history(),
+          pasteImages(() => imageOptions.current),
           keymap.of([...MARKDOWN_KEYS, ...defaultKeymap, ...historyKeymap, indentWithTab]),
           noteMarkdown,
           mode.current.of(initialModeExt),
@@ -684,7 +690,9 @@ export function Editor({ editorRef, outline, path, autoFocus = true, searchLocat
       return;
     }
     if (action === 'paste' && !contextMenu.readOnly) {
-      void navigator.clipboard?.readText().then((clip) => {
+      void pasteClipboardImages(view).then(async handled => {
+        if (handled || editor.current !== view) return;
+        const clip = await navigator.clipboard?.readText();
         if (!clip || editor.current !== view) return;
         const { from: s, to: e } = view.state.selection.main;
         view.dispatch({
@@ -693,7 +701,7 @@ export function Editor({ editorRef, outline, path, autoFocus = true, searchLocat
           userEvent: 'input.paste',
         });
         view.focus();
-      }).catch(() => undefined);
+      }).catch(() => setMenuError('Clipboard unavailable. Try ⌘V in the note.'));
     }
   }, [contextMenu]);
   return <div className="note-writing-surface" data-highlighter={preferences.style}>
@@ -713,6 +721,7 @@ export function Editor({ editorRef, outline, path, autoFocus = true, searchLocat
       if (primary) primaryHighlight(preferences)(view);
       else if (action) highlightSelection(action.id === 'clearHighlight' ? null : preferences.colors[action.id])(view);
     }} onContextMenu={(event) => {
+      if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('.note-image-controls'))) return;
       const view = editor.current;
       if (!view || !view.dom.contains(event.target as Node)) return;
       const insideTable = getTableTargetFromElement(event.target) !== null;

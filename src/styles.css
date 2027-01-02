@@ -1556,3 +1556,12 @@ button.dash-row:hover {
 .cm-note-link-sep { color: var(--text-faint); }
 .cm-block-id-marker { color: var(--text-faint); font-family: var(--font-mono); font-size: 0.78em; opacity: 0.45; }
 .cm-jump-target { background: var(--accent-soft); border-radius: 3px; transition: background-color 0.6s ease; }
+
+.image-action-warning {
+  position: fixed; z-index: 98; left: 50%; bottom: var(--space-5); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 16px; max-width: min(460px, 85vw);
+  background: var(--surface-floating-opaque); color: var(--text); box-shadow: var(--shadow-float);
+  border: 1px solid var(--hairline); padding: 12px 16px; border-radius: var(--radius-md);
+  font: 13px/1.5 var(--font-ui); overflow-wrap: anywhere;
+}
+.image-action-warning button { color: var(--accent); flex: none; }

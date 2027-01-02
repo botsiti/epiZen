@@ -7,6 +7,8 @@
 //! over it whole and only while the note still holds what the app read. Deleting a note moves
 //! it to a unique hidden trash folder, with the same expected-content check.
 
+mod pasted;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::fmt;
@@ -566,6 +568,16 @@ impl Vault {
         if fs::read(&real)? != expected.as_bytes() {
             return Err(VaultError::Changed(path.to_owned()));
         }
+        self.move_checked_to_trash(real, path, expected.as_bytes(), before_move)
+    }
+
+    fn move_checked_to_trash(
+        &self,
+        real: PathBuf,
+        path: &str,
+        expected: &[u8],
+        before_move: impl FnOnce(),
+    ) -> Result<String, VaultError> {
         let trash = self.root.join(".trash");
         match fs::create_dir(&trash) {
             Ok(()) => (),
@@ -598,7 +610,7 @@ impl Vault {
         // Check the file actually moved, not just the earlier read. Restore a conflicting
         // version without ever replacing a note another writer created in the meantime.
         if !fs::symlink_metadata(&target).is_ok_and(|metadata| metadata.is_file())
-            || !fs::read(&target).is_ok_and(|bytes| bytes == expected.as_bytes())
+            || !fs::read(&target).is_ok_and(|bytes| bytes == expected)
         {
             if fs::hard_link(&target, &real).is_ok() {
                 fs::remove_file(&target)?;
@@ -607,7 +619,7 @@ impl Vault {
                 return Err(VaultError::Changed(path.to_owned()));
             }
             return Err(VaultError::Io(io::Error::other(format!(
-                "the note changed while deleting; its moved version is preserved at {}",
+                "The file changed while deleting. Its moved version is preserved at {}",
                 target.display()
             ))));
         }
@@ -3066,6 +3078,79 @@ mod tests {
             }
         }
         files
+    }
+
+    #[test]
+    fn pasted_image_in_a_demo_copy_waits_for_last_reference_and_moves_to_recoverable_trash() {
+        let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../demo-vault");
+        let copy = tempfile::tempdir().unwrap();
+        let mut expected = snapshot(&demo);
+        for (path, bytes) in &expected {
+            let target = copy.path().join(path);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::write(target, bytes).unwrap();
+        }
+        let vault = Vault::open(copy.path()).unwrap();
+        let png = include_bytes!("../../test/fixtures/lookup/cover-1.png");
+        let note = "Rating/music/Glasshouse Weather.md";
+        let pasted = vault.save_pasted_image(note, png, None).unwrap();
+        let second = vault.save_pasted_image(note, png, None).unwrap();
+        assert_ne!(pasted, second);
+        assert!(pasted.starts_with("Rating/music/_attachments/pasted-") && pasted.ends_with(".png"));
+        let image = vault.raster_image_path(&pasted).unwrap();
+        assert_eq!(fs::read(&image).unwrap(), png);
+        let name = image.file_name().unwrap().to_str().unwrap();
+        let shared = "00. Home 2026.md";
+        let original = vault.read_note(shared).unwrap();
+        for link in [
+            format!("![[{name}|280]]"),
+            format!("![[{pasted}]]"),
+            format!("![x](./{})", pasted.replace('-', "%2D").replace(' ', "%20")),
+            format!("[[{}]]", name.trim_end_matches(".png").to_ascii_uppercase()),
+        ] {
+            let text = format!("{original}\n{link}");
+            vault.write_note(shared, &text, &original).unwrap();
+            assert!(vault.trash_pasted_image(&pasted).is_err());
+            assert_eq!(fs::read(&image).unwrap(), png);
+            vault.write_note(shared, &original, &text).unwrap();
+        }
+        vault.trash_pasted_image(&pasted).unwrap();
+        assert!(!image.exists());
+        let trash = fs::read_dir(copy.path().join(".trash")).unwrap().next().unwrap().unwrap().path();
+        expected.insert(trash.strip_prefix(copy.path()).unwrap().join(name), png.to_vec());
+        expected.insert(PathBuf::from(second), png.to_vec());
+        assert_eq!(snapshot(copy.path()), expected);
+    }
+
+    #[test]
+    fn pasted_image_preserves_other_files_replacements_and_unsafe_paths() {
+        use std::os::unix::fs::symlink;
+        let (dir, vault) = vault_with(&[("Journal.md", "Keep"), ("fake.png", "text")]);
+        let outside = tempfile::tempdir().unwrap();
+        let png = include_bytes!("../../test/fixtures/lookup/cover-1.png");
+        let other = include_bytes!("../../test/fixtures/lookup/cover-2.png");
+        let note = "Journal.md";
+        symlink(outside.path(), dir.path().join("escape")).unwrap();
+        for folder in ["escape", "../outside", ".hidden", "Media#one", "vault|folder"] {
+            assert!(vault.save_pasted_image(note, png, Some(folder)).is_err());
+        }
+        assert!(vault.save_pasted_image("missing.md", png, None).is_err());
+        assert!(vault.save_pasted_image(note, b"not an image", None).is_err());
+        assert!(vault.save_pasted_image(note, &vec![0; crate::photos::MAX_PHOTO_BYTES + 1], None).is_err());
+        let pasted = vault.save_pasted_image(note, png, Some("Медиа")).unwrap();
+        assert!(pasted.starts_with("Медиа/pasted-"));
+        symlink(dir.path().join(&pasted), dir.path().join("alias.png")).unwrap();
+        for path in ["alias.png", "fake.png", "Journal.md", "../outside.png"] {
+            assert!(vault.raster_image_path(path).is_err());
+        }
+        fs::write(dir.path().join("original.png"), png).unwrap();
+        assert!(vault.trash_pasted_image("original.png").is_err());
+        fs::write(dir.path().join(&pasted), other).unwrap();
+        assert!(vault.trash_pasted_image(&pasted).is_err());
+        assert_eq!(vault.read_image(&pasted).unwrap(), other);
+        assert_eq!(vault.read_image("original.png").unwrap(), png);
+        assert_eq!(vault.read_note(note).unwrap(), "Keep");
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 
     #[test]
