@@ -116,6 +116,7 @@ import { relocatedNoteSettings, taskPathResolver } from './lib/noteRelocation';
 import type { SettingsDraft } from './components/SettingsScreen';
 const SettingsScreen = loadScreen(async () => (await import('./components/SettingsScreen')).SettingsScreen);
 import { BusinessLayer } from './components/workspace/BusinessLayer';
+import { ProjectSession } from './components/projects/ProjectSession';
 import { Sidebar } from './components/Sidebar';
 import { SidebarRename, useInlineRename } from './components/workspace/useInlineRename';
 import { NoteActionDialog, NoteMenu, type NoteAction } from './components/workspace/NoteActions';
@@ -302,6 +303,7 @@ export function App() {
   const [status, setStatus] = useState<VaultStatus>();
   const vault = status?.state === 'open' ? status.root : undefined;
   const [businessRoot, setBusinessRoot] = useState<string>();
+  const [businessProject, setBusinessProject] = useState<{ id: string; completed: boolean }>();
   const inBusiness = Boolean(vault && businessRoot === vault);
   const returnToLife = useCallback(() => setBusinessRoot(undefined), []);
   const vaultRef = useRef(vault);
@@ -700,12 +702,16 @@ export function App() {
       hoverHostRef.current?.closeAll(options) ?? Promise.resolve(true),
     [],
   );
-  const openBusiness = useCallback(() => {
+  const openBusinessAt = useCallback((project?: string, completed = false) => {
     if (!vault || fileBusy) return;
     void closeAllHoverPopovers({ restoreFocus: false }).then(closed => {
-      if (closed && vaultRef.current === vault) setBusinessRoot(vault);
+      if (closed && vaultRef.current === vault) {
+        setBusinessProject(project ? { id: project, completed } : undefined);
+        setBusinessRoot(vault);
+      }
     }).catch(() => setCloseProblem('Finish saving the note preview before switching to Business.'));
   }, [closeAllHoverPopovers, fileBusy, vault]);
+  const openBusiness = useCallback(() => openBusinessAt(), [openBusinessAt]);
   const recoveryTabIdForPath = useCallback(
     (targetPath: string): number | undefined => {
       const norm = targetPath.normalize('NFC').toLowerCase();
@@ -3544,7 +3550,7 @@ export function App() {
               </BasesProvider></SearchVaultContext>
             )}
             {view.kind === 'calendar' && (
-              <CalendarTimerBridge occurrenceNotes={occurrenceNotes} key={String(plugins.periodic)} periodicEnabled={plugins.periodic} calendarImport={importRules} onOpenLinkedNote={openNote} dayHours={dayHours} onSaveDayHours={saveDayHours} weekNote={(date) => weekOf(date).path} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone}
+              <CalendarTimerBridge openProject={openBusinessAt} occurrenceNotes={occurrenceNotes} key={String(plugins.periodic)} periodicEnabled={plugins.periodic} calendarImport={importRules} onOpenLinkedNote={openNote} dayHours={dayHours} onSaveDayHours={saveDayHours} weekNote={(date) => weekOf(date).path} timeZone={calendarTimeZone} onSaveTimeZone={saveCalendarTimeZone}
                 timerEnabled={plugins.timer}
                 dayOf={dayOf}
                 textOf={textOf}
@@ -3794,7 +3800,8 @@ export function App() {
           />
         </Suspense>
       </ErrorBoundary>
-    ) : (<><div ref={appShellRef} inert={inBusiness} className={['app', inBusiness && 'is-suspended', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
+    ) : (<ProjectSession key={status.root} root={status.root} active={inBusiness || view.kind === 'calendar'}>
+    <div ref={appShellRef} inert={inBusiness} className={['app', inBusiness && 'is-suspended', right.open && 'has-right', !leftOpen && 'without-left'].filter(Boolean).join(' ')}
       style={{ '--left-sidebar-width': `${activeLeftWidth}px` } as CSSProperties}
       onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
@@ -4034,8 +4041,11 @@ export function App() {
       )}
     </div>
     <BusinessLayer key={status.root} active={inBusiness} root={status.root} today={now}
+      target={businessProject} sidebar={{ open: leftOpen, toggle: toggleLeft, value: activeLeftWidth,
+        limits: LEFT_WIDTH_LIMITS[effectiveSidebarMode], onCommit: handleResizeSidebar,
+        onReset: handleResetSidebarWidth, onNudge: handleNudgeSidebarWidth }}
       assistant={reviewSettings} onLife={returnToLife} agentStatus={AGENT_STATUS_EL} onSettings={openSettingsSection}/>
-    </>)}</CategoryColors.Provider></HighlightBindings></PluginDisplayProvider>
+    </ProjectSession>)}</CategoryColors.Provider></HighlightBindings></PluginDisplayProvider>
     </AgentAccessProvider>
     </TimerProvider>
   );

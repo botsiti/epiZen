@@ -33,6 +33,11 @@ describe('Life and Business on the same Mac', () => {
   it('links separate projects in place and preserves the Life workspace and the project brief across a restart', async () => {
     await $('[data-testid="workspace-business"]').click();
     await expect($('[data-testid="project-empty"]')).toBeDisplayed();
+    await pressCommand('7');
+    await expect($('.biz-rail')).not.toBeExisting();
+    await expect($('.biz-toolbar [data-testid="workspace-life"]')).toBeDisplayed();
+    await pressCommand('7');
+    await expect($('.biz-rail')).toBeDisplayed();
     await screenshot('260-business-empty');
     await $('[data-testid="new-project"]').click();
     await $('[data-testid="link-folders"]').click();
@@ -183,6 +188,19 @@ describe('Life and Business on the same Mac', () => {
     await $('[data-testid="workspace-business"]').click();
     await expect(tab('tasks')).toHaveAttribute('aria-pressed', 'true');
     await checkSavedTask(due);
+    await $('[data-testid="workspace-life"]').click();
+    await $('[data-testid="calendar-open"]').click();
+    await $('[data-testid="cal-mode-week"]').click();
+    await $('[data-testid="cal-today"]').click();
+    const day = '.cal-project-day[data-date="' + due + '"]';
+    // Tomorrow may be the Monday of the next week.
+    if (!await $(day).isExisting()) await $('[data-testid="cal-next"]').click();
+    const entry = $(day + ' [aria-label="Open Field guide in Business"]');
+    await expect($(day)).toHaveText(expect.stringContaining('Check the route'));
+    await screenshot('272a-project-calendar');
+    await entry.click();
+    await expect(tab('tasks')).toHaveAttribute('aria-pressed', 'true');
+    await expect($('.biz-title h1')).toHaveText('Field guide');
     expect(diffSnapshots(disk, snapshotVault(fixtures))).toEqual([]);
     noChange();
   });

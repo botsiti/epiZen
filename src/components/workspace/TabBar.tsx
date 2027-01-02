@@ -2,6 +2,7 @@ import { memo, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNod
 import { canGoBack, canGoForward, currentView, tabTitle, type Tab, type Workspace } from '../../lib/tabs';
 import { useEscape } from '../calendar/useEscape';
 import './workspace.css';
+import { LeftSidebarToggle } from './LeftSidebarToggle';
 import { WorkspaceSwitch } from './WorkspaceSwitch';
 
 interface Props {
@@ -39,13 +40,7 @@ export const TabBar = memo(function TabBar({ ws, onActivate, onClose, onCloseOth
   return (
     <div className="tabbar" data-testid="tabbar">
       <div className="tabbar-cluster">
-        <button type="button" className={`tabbar-button tabbar-sidebar${leftOpen ? ' is-on' : ''}`} onClick={onToggleLeft} aria-pressed={leftOpen} aria-label="Left sidebar" aria-keyshortcuts="Meta+7" title={`${leftOpen ? 'Hide' : 'Show'} the left sidebar (⌘7)`} data-testid="left-sidebar-toggle">
-          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-            <rect x="2" y="2.5" width="12" height="11" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
-            <path d="M6 2.5v11" stroke="currentColor" strokeWidth="1.3" />
-            {leftOpen && <rect x="2.7" y="3.2" width="2.7" height="9.6" rx="1" fill="currentColor" opacity="0.45" />}
-          </svg>
-        </button>
+        <LeftSidebarToggle leftOpen={leftOpen} onToggleLeft={onToggleLeft} />
         <span className="tabbar-sep" aria-hidden="true" />
         <div className="tabbar-nav">
           <button type="button" className="tabbar-button" onClick={onBack} disabled={!front || !canGoBack(front)} aria-label="Back" title="Back (⌘[)" data-testid="tab-back">

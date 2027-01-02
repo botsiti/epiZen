@@ -1,4 +1,5 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, type ComponentProps } from 'react';
+import { lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, type ComponentProps } from 'react';
+import { ProjectStore } from '../projects/useProjects';
 import { isRecentDay, dayKey } from '../../lib/timer';
 import { panelView, type TrayDestination } from '../../lib/tray';
 import type { DayEntry } from '../../lib/rollup';
@@ -153,9 +154,16 @@ export const TimerTraySync = memo(function TimerTraySync(props: TraySyncProps) {
   return null;
 });
 
-export function CalendarTimerBridge(props: Omit<ComponentProps<typeof CalendarView>, 'timer'>) {
+export function CalendarTimerBridge({ openProject, ...props }: Omit<ComponentProps<typeof CalendarView>, 'timer' | 'business'> & {
+  openProject: (id: string, completed: boolean) => void;
+}) {
   const timer = useTimerStore();
-  return <Suspense fallback={null}><LazyCalendarView {...props} timer={timer} /></Suspense>;
+  const store = useContext(ProjectStore);
+  const business = useMemo(() => store && ({
+    projects: store.catalog?.projects ?? [], loading: store.loading, busy: store.busy, error: store.error,
+    change: store.change, reload: store.reload, openProject,
+  }), [store, openProject]);
+  return <Suspense fallback={null}><LazyCalendarView {...props} timer={timer} business={business} /></Suspense>;
 }
 
 export function FocusTimerSettingsBridge({

@@ -1,5 +1,5 @@
 import './sidebarSearch.css';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { textIdentity } from '../../lib/text';
 import { stripInlineFormatting } from '../../lib/inlineFormatting';
 import type { SearchSort, SearchLocation, SearchSnippet } from '../../lib/fileSearch';
@@ -105,7 +105,9 @@ function SidebarSearch({ focus, initialQuery = '', folder, fullText = false, his
 
   const { matches, allPaths } = search;
   const count = allPaths?.length ?? matches.length;
-  useEffect(() => { input.current?.focus(); }, [focus]);
+  // The keyboard command can reveal a hidden sidebar and lazy-load search together.
+  // Give the field focus in the same commit that makes it visible.
+  useLayoutEffect(() => { input.current?.focus(); }, [focus]);
   const change = (value: string) => { setQuery(value); setLimit(50); setCopyMessage(''); setOverrides({}); };
   const remember = () => { if (query.trim() && !search.error) onRemember?.(query.trim()); };
   const open = (path: string, location?: SearchLocation) => {

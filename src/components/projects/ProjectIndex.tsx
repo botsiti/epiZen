@@ -2,13 +2,16 @@ import { useMemo } from 'react';
 import { categories, projectMatches, type Project } from '../../lib/projects';
 import { Select } from '../Select';
 import { Etching, Search, Tool } from './ProjectUI';
-import { ProjectBoard, ProjectStatus, SharedBrief, TaskCount } from './ProjectBoard';
+import { ProjectBoard, ProjectStatus, SharedBrief, ProjectProgress } from './ProjectBoard';
 import { initialView, stageOptions, type MoveProject, type ProjectView } from './projectViews';
 import { ProjectFolder } from './ProjectFolder';
-import { PhaseMark, ProjectGlyph, Symbol } from './Symbol';
+import { Symbol } from './Symbol';
+import { ProjectMark } from './ProjectIdentity';
+import { projectStyle } from './projectInk';
 
 interface Props {
   projects: Project[];
+  today: Date;
   archive: boolean;
   view: ProjectView;
   onView: (next: ProjectView) => void;
@@ -32,7 +35,7 @@ function ProjectButtons({ onAdd, onCreate, busy }: Pick<Props, 'onAdd' | 'onCrea
 }
 
 export function ProjectIndex(props: Props) {
-  const { projects, archive, view, onView, busy, onOpen, onEdit, onPin, onReveal, onMove } = props;
+  const { projects, today, archive, view, onView, busy, onOpen, onEdit, onPin, onReveal, onMove } = props;
   const { query, phase, group } = view;
   const update = (patch: Partial<ProjectView>) => onView({ ...view, ...patch });
   const list = useMemo(() => projects.filter(p => (p.details.phase === 'archived') === archive), [projects, archive]);
@@ -69,23 +72,25 @@ export function ProjectIndex(props: Props) {
     {!shown.length ? <div className="biz-nothing"><p>No matching projects.</p>
       <button type="button" className="biz-link" onClick={() => update(initialView)}>Clear filters</button>
     </div> : layout === 'board' ?
-      <ProjectBoard projects={shown} busy={busy} onOpen={onOpen} onMove={onMove}/> :
+      <ProjectBoard projects={shown} today={today} busy={busy} onOpen={onOpen} onMove={onMove}/> :
       <div className={'biz-projects is-' + layout}>
-        {shown.map(p => <article key={p.id} data-testid="project-card" className="biz-project">
+        {shown.map(p => <article key={p.id} data-testid="project-card" className="biz-project" aria-label={p.details.name} style={projectStyle(p.id)}>
           <button type="button" className="biz-open-project" aria-label={'Open ' + p.details.name} onClick={() => onOpen(p.id)}>
-            {layout === 'gallery' ? <div className="biz-cover"><Etching category={p.details.category} seed={p.id}/><ProjectGlyph category={p.details.category}/></div> :
-              <ProjectGlyph category={p.details.category}/>}
-            <span className="biz-project-id">
-              <strong title={p.details.name}>{p.details.name}</strong>
-              <small>{p.details.business || categories[p.details.category]}
-                {p.sources.length > 0 && <> · {p.sources.length} {p.sources.length === 1 ? 'source' : 'sources'}</>}
-              </small>
+            {layout === 'gallery' && <span className="biz-cover"><Etching category={p.details.category} seed={p.id}/></span>}
+            <span className="biz-card-name">
+              <ProjectMark project={p} size={22}/>
+              <span className="biz-project-id">
+                <strong title={p.details.name}>{p.details.name}</strong>
+                <small>{p.details.business || categories[p.details.category]}
+                  {p.sources.length > 0 && <> · {p.sources.length} {p.sources.length === 1 ? 'source' : 'sources'}</>}
+                </small>
+              </span>
             </span>
           </button>
           <div className="biz-project-footer">
             <ProjectStatus project={p} busy={busy} onMove={onMove}/>
             {p.shared && <SharedBrief/>}
-            <TaskCount project={p}/>
+            <ProjectProgress project={p} today={today}/>
           </div>
           <Tool name="pin" label={(p.details.pinned ? 'Unpin ' : 'Pin ') + p.details.name} pressed={p.details.pinned}
             disabled={busy} onClick={() => onPin(p)}/>
@@ -94,7 +99,7 @@ export function ProjectIndex(props: Props) {
     {!archive && layout !== 'board' && next.length > 0 && <section className="biz-next">
       <div className="biz-heading"><h2>Next actions</h2></div>
       {next.map(p => <button key={p.id} type="button" className="biz-next-row" disabled={busy} onClick={() => onEdit(p)}>
-        <PhaseMark phase={p.details.phase}/><span className="biz-line">{p.details.next}</span>
+        <ProjectMark project={p}/><span className="biz-line">{p.details.next}</span>
         <span className="biz-line">{p.details.name}</span><Symbol name="forward" size={14}/>
       </button>)}
     </section>}

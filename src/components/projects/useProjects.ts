@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { projectCatalog, projectChange, projectInventory } from '../../lib/api';
 import type { ProjectCatalog, ProjectChange, ProjectInventory } from '../../lib/projects';
 import { flushBeforeClose, trackSave } from '../../lib/saving';
@@ -18,7 +18,7 @@ export function useInventory(root: string, owner: string | undefined, revision: 
 
 /** Refreshes can be superseded, writes cannot. Every edit goes through the
  * revision the user saw. The caller only advances the UI after the write. */
-export function useProjects(root: string) {
+export function useProjectStore(root: string, enabled: boolean) {
   const [catalog, store] = useState<ProjectCatalog>();
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -32,6 +32,7 @@ export function useProjects(root: string) {
     return projectCatalog(root).then(updated => {
       if (token !== latest.current) return;
       store(updated);
+      fail('');
       return updated;
     }).catch((reason: unknown) => {
       if (token === latest.current) fail(reason instanceof Error ? reason.message : String(reason));
@@ -42,18 +43,21 @@ export function useProjects(root: string) {
   }, [root]);
 
   useEffect(() => {
-    void load();
-    return () => { latest.current = undefined; };
-  }, [load]);
+    if (!enabled) return;
+    if (!pending.current) void load();
+    // A user can switch away from Calendar while a completion is saving.
+    // Drop stale reads, but let a pending write update this vault's session.
+    return () => { if (!pending.current) latest.current = undefined; };
+  }, [load, enabled]);
 
-  const reload = () => {
-    if (pending.current) return;
+  const reload = useCallback(() => {
+    if (pending.current) return Promise.resolve(undefined);
     setLoading(true);
     fail('');
     return load();
-  };
+  }, [load]);
 
-  const change = async (edit: ProjectChange) => {
+  const change = useCallback(async (edit: ProjectChange) => {
     if (!catalog || loading || pending.current) return;
     pending.current = true;
     setBusy(true);
@@ -73,8 +77,16 @@ export function useProjects(root: string) {
       pending.current = false;
       if (token === latest.current) setBusy(false);
     }
-  };
-  return { catalog, change, loading, busy, error, fail, reload };
+  }, [root, catalog, loading]);
+  return useMemo(() => ({ catalog, change, loading, busy, error, fail, reload }), [catalog, change, loading, busy, error, reload]);
+}
+
+export const ProjectStore = createContext<ReturnType<typeof useProjectStore> | undefined>(undefined);
+
+export function useProjects(root: string) {
+  const shared = useContext(ProjectStore);
+  const standalone = useProjectStore(root, !shared);
+  return shared ?? standalone;
 }
 
 export function useProjectDraft(dirty: boolean) {
