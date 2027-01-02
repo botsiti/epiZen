@@ -232,9 +232,17 @@ describe('the demo vault (notes, workspace and graph)', () => {
     await $('.format-edge').moveTo();
     await $('[aria-label="Highlight colors"]').click();
     await mint.click();
+    // Saving an unchanged document must leave autosave ready for the next edit.
+    await browser.waitUntil(() => saved() === '');
+    await expect($('[data-testid="save-state"]')).toHaveText('Saved');
+    await pressCommand('s', { target: '[data-testid="editor"] .cm-content' });
     // Highlights appear as soon as their closing markup is typed.
     const highlights = '==A quiet thought== and <mark style="background: #FFF3A3A6;">a warm highlight</mark> and <font color="#00b050">green words</font>\n<span style="background:#b1ffff">Знать наизусть</span> — ф<sup></sup>акт, <u>действие</u>\n\n';
-    await typeInEditor(highlights + 'Hello from Epizen, see [[Someday maybe]] and [[Glass');
+    const draft = highlights + 'Hello from Epizen, see [[Someday maybe]] and [[Glass';
+    await typeInEditor(draft);
+    await browser.waitUntil(() => saved() === draft, {
+      timeout: 5000, timeoutMsg: 'typing after Command-S did not autosave to Inbox idea.md',
+    });
     const preview = $('[data-testid="editor"] .cm-content');
     await expect(preview.$$('mark')[0]).toHaveText('A quiet thought');
     await expect(preview.$$('mark')[1]).toHaveText('a warm highlight');

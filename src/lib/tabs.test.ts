@@ -186,6 +186,15 @@ describe('text an editor could not save', () => {
     expect(shown(ws)).toEqual(['*^unsaved']);
   });
 
+  it('preserves a recovery draft when opening another note after Back', () => {
+    const ws = back(showIn(newWorkspace(note(DAY)), 1, unsaved));
+    const next = open(ws, note(ALBUM));
+    expect(currentView(activeTab(forward(activate(next, 1))))).toEqual(unsaved);
+    const second = showIn(ws, 1, { ...unsaved, text: 'another draft' });
+    expect(second.tabs).toHaveLength(2);
+    expect(second.tabs[0]?.history).toContain(unsaved);
+  });
+
   it('gets a new tab when its tab was closed', () => {
     const ws = showIn(close(openTab(open(newWorkspace(), note(DAY)), note(ALBUM)), 1), 1, unsaved);
     expect(shown(ws)).toEqual(['Glasshouse Weather', '*unsaved']);

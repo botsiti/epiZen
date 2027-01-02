@@ -36,6 +36,22 @@ function Page({ store, tab }: { store: ReturnType<typeof fixture>; tab: string }
   }} />;
 }
 
+it('writes an in-progress monthly reflection during continuous input and keeps the final text', async () => {
+  vi.useFakeTimers();
+  const store = fixture();
+  render(<Page store={store} tab="Reflection" />);
+  const field = screen.getByLabelText('The month in your own words');
+  for (let i = 1; i <= 10; i++) {
+    fireEvent.change(field, { target: { value: 'Notes ' + i } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+  }
+  expect(store.read()).toContain('Notes 10');
+  fireEvent.change(field, { target: { value: 'Notes 10 complete' } });
+  await flushDebounce();
+  expect(store.read()).toContain('Notes 10 complete');
+  expect(store.recover).not.toHaveBeenCalled();
+});
+
 it('opens editors on demand, keeps a pending area draft and reads the latest note for an unvisited area', async () => {
   const user = userEvent.setup({ delay: null });
   const store = fixture();

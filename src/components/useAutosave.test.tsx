@@ -98,3 +98,37 @@ it('tracks note path in inflightPaths while an unmounting flush is in flight', a
   await act(async () => { finish(); await whenSaved(); });
   expect(isNotePathBusy('Daily/2026-12-21.md')).toBe(false);
 });
+
+it('bounds uninterrupted note edits and flushes on hide without writing preferences early', async () => {
+  vi.useFakeTimers();
+  const note = renderHook(() => useAutosave());
+  const preferences = renderHook(() => useAutosave('preferences'));
+  const save = vi.fn<(text: string) => Promise<undefined>>().mockResolvedValue(undefined);
+  const setting = vi.fn(() => Promise.resolve(undefined));
+  for (let i = 1; i <= 10; i++) {
+    note.result.current.schedule(() => save('line ' + i));
+    preferences.result.current.schedule(setting);
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  expect(save).toHaveBeenCalledExactlyOnceWith('line 10');
+  note.result.current.schedule(() => save('last edit'));
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  try {
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(save).toHaveBeenLastCalledWith('last edit');
+    expect(setting).not.toHaveBeenCalled();
+  } finally { hidden.mockRestore(); }
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(setting).toHaveBeenCalledOnce();
+});
+
+it('can save the next edit after a writer throws before returning its promise', async () => {
+  const { result } = renderHook(() => useAutosave());
+  result.current.schedule(() => { throw new Error('Unavailable'); });
+  expect(await result.current.flush()).toContain('Unavailable');
+  const next = vi.fn(() => Promise.resolve(undefined));
+  result.current.schedule(next);
+  expect(await result.current.flush()).toBeUndefined();
+  expect(next).toHaveBeenCalledOnce();
+});

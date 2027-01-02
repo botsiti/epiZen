@@ -145,7 +145,8 @@ export function open(ws: Workspace, view: View, options: { newTab?: boolean } = 
   const tab = activeTab(ws);
   if (options.newTab) return openTab(ws, view);
   if (sameView(currentView(tab), view)) return ws;
-  if (tab.pinned) return openTab(ws, view);
+  // Opening a link replaces forward history. Never drop or bury a recovery draft.
+  if (tab.pinned || tab.history.some(entry => entry.kind === 'unsaved')) return openTab(ws, view);
   return updateTab(ws, tab.id, (t) => push(t, view));
 }
 
@@ -169,7 +170,8 @@ export function replaceView(ws: Workspace, update: (view: View) => View, id = ws
  * if it has been closed. For what must be seen where it belongs: text an editor couldn't save.
  */
 export function showIn(ws: Workspace, id: number, view: View): Workspace {
-  if (!ws.tabs.some((tab) => tab.id === id)) return openTab(ws, view);
+  const target = ws.tabs.find(tab => tab.id === id);
+  if (!target || target.history.some(entry => entry.kind === 'unsaved')) return openTab(ws, view);
   return { ...updateTab(ws, id, (tab) => push(tab, view)), active: id };
 }
 

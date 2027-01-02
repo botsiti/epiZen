@@ -5,6 +5,7 @@ import type { VaultFile } from '../../lib/api';
 import { resolveLink } from '../../lib/links';
 import { addExpensePhoto, editExpenseText, expensePhotos, expenseText, removeExpensePhoto } from '../../lib/expensePhotos';
 import { readMonthlySection, readSphere, readSpending, spendingValue, sphereValue, wheelWriter, writeMonthlySection, type MonthlyField, type MonthlySection } from '../../lib/monthlyReview';
+import { useSaveTimer } from '../useSaveTimer';
 import { flushBeforeClose, trackSave } from '../../lib/saving';
 import type { PeriodicActions } from './types';
 import { SphereSymbol } from '../SphereSymbol';
@@ -154,6 +155,7 @@ function useMonthlyDraft({ field, path, text, onSave, onRecover, onImportPhoto, 
   const pending = useRef<Promise<string | undefined> | undefined>(undefined);
   const pendingPhoto = useRef<Promise<string | undefined> | undefined>(undefined);
   const [addingPhoto, setAddingPhoto] = useState(false);
+  const timer = useSaveTimer(450);
   if (text !== seenText) {
     setSeenText(text);
     if (section.snapshot !== base.snapshot && (draft === base.value || draft === section.value)) {
@@ -224,7 +226,7 @@ function useMonthlyDraft({ field, path, text, onSave, onRecover, onImportPhoto, 
     state.current.source = savedText;
     if (mounted.current) {
       setBase(updated);
-      setStatus({ message: 'Saved' });
+      setStatus(state.current.draft === entered ? { message: 'Saved' } : {});
     }
     return undefined;
   }, [field, path]);
@@ -240,10 +242,9 @@ function useMonthlyDraft({ field, path, text, onSave, onRecover, onImportPhoto, 
   }, [persist]);
 
   useEffect(() => {
-    if (draft === base.value || addingPhoto || status.failed) return;
-    const timer = setTimeout(() => void persist(), 450);
-    return () => clearTimeout(timer);
-  }, [draft, base.value, persist, addingPhoto, status.failed]);
+    if (draft === base.value || addingPhoto || status.failed) timer.cancel();
+    else timer.schedule(() => { void persist(); });
+  }, [draft, base.value, persist, addingPhoto, status.failed, timer]);
 
   const update = (edit: string | ((draft: string) => string)) => {
     const value = typeof edit === 'string' ? edit : edit(state.current.draft);

@@ -254,7 +254,7 @@ describe('HoverNotePopover and useHoverNoteController', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(HOVER_CLOSE_GRACE_MS + 100); });
     expect(screen.getByTestId('hover-note-popover')).toBeVisible();
 
-    // Edit directly in mounted CM6 view and let 600ms debounce save cleanly.
+    // Edit directly in mounted CM6 view and let the idle timer save cleanly.
     const view = getEditorViewIn(popover);
     act(() => {
       view.dispatch({ changes: { from: view.state.doc.length, insert: '\nEdited live.' }, userEvent: 'input.type' });
