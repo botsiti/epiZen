@@ -206,6 +206,17 @@ describe('focused preferences and file creation', () => {
     await expect($('input[name="color-theme"][aria-label="Matrix"]')).toBeSelected();
     await scrollIntoView('.theme-library');
     await screenshot('178-settings-color-themes');
+    await scrollIntoView('.font-preferences');
+    const zoom = $('.interface-zoom-value');
+    await pressCommand('=');
+    await expect(zoom).toHaveText('110%');
+    await pressCommand('-');
+    await expect(zoom).toHaveText('100%');
+    await $('[aria-label="Increase font size"]').click();
+    await expect($('[aria-label="Font size"]')).toHaveValue('17');
+    await screenshot('178a-interface-and-fonts');
+    await $('[aria-label="Reset font size"]').click();
+    await expect($('[aria-label="Font size"]')).toHaveValue('16.5');
     await saveColorTheme('Epizen');
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([]);
   });

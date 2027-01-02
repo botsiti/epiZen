@@ -1,5 +1,5 @@
 import { EditorView } from '@codemirror/view';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readNote, writeNote } from '../lib/api';
@@ -54,6 +54,26 @@ function appendInEditor(text: string) {
   if (!view) throw new Error('no editor');
   view.dispatch({ changes: { from: view.state.doc.length, insert: text }, userEvent: 'input.type' });
 }
+
+it('saves an image paste after a clean flush and persists a subsequent resize', async () => {
+  const { result } = renderHook(() => useNoteEditorSession({
+    role: 'main', path: 'Images.md', vaultRoot: '/vault', text: 'Intro',
+    onSaved: vi.fn(), onUnsaved: vi.fn(),
+  }));
+  vi.mocked(writeNote).mockResolvedValue(undefined);
+  const pasted = 'Intro\n\n![[_attachments/sample.png]]\n\n';
+  const resized = pasted.replace('png]]', 'png|120]]');
+  await act(async () => { await result.current.save(true); });
+  expect(writeNote).not.toHaveBeenCalled();
+  for (const text of [pasted, resized]) {
+    await act(async () => {
+      result.current.markDirty(() => text);
+      await result.current.save(true);
+    });
+  }
+  expect(writeNote).toHaveBeenNthCalledWith(1, 'Images.md', pasted, 'Intro', '/vault');
+  expect(writeNote).toHaveBeenNthCalledWith(2, 'Images.md', resized, pasted, '/vault');
+});
 
 it('reads [!tldr] summary identically to parseDay without YAML/task parsing', () => {
   expect(readTldrSummary(DAILY)).toBe('Initial summary.');

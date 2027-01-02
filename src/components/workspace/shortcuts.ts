@@ -44,6 +44,9 @@ const rangeChords = (prefix: string, start: number, end: number): string[] =>
 
 export const SHORTCUT_REFERENCE: readonly ShortcutReferenceItem[] = [
   ...SHORTCUTS.map((item) => ({ ...item, group: shortcutGroup[item.action], chords: [item.keys] })),
+  { group: 'Workspace', label: 'Zoom in', keys: '⌘+ / ⌘=', chords: ['⇧⌘=', '⌘='] },
+  { group: 'Workspace', label: 'Zoom out', keys: '⌘-', chords: ['⌘-'] },
+  { group: 'Workspace', label: 'Reset interface zoom', keys: '⌘0', chords: ['⌘0'] },
   { group: 'Tabs', label: 'Previous tab', keys: '⇧⌃Tab / ⇧⌘[', chords: ['⌃⇧Tab', '⇧⌘['] },
   { group: 'Tabs', label: 'Next tab', keys: '⌃Tab / ⇧⌘]', chords: ['⌃Tab', '⇧⌘]'] },
   { group: 'Tabs', label: 'Go to tab 1–8', keys: '⌥⌘1–8', chords: rangeChords('⌥⌘', 1, 8) },

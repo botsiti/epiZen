@@ -1,4 +1,8 @@
 import { CalendarGlyph } from './CalendarGlyph';
+import { CalendarProjectStatus, CalendarProjectTasks } from './CalendarProjectTasks';
+import { useCalendarBusiness, type CalendarBusiness } from './calendarBusiness';
+import type { TaskEntry } from '../../lib/projectTasks';
+import { loadScreen } from '../workspace/loadScreen';
 import { useTaskColor } from '../CategoryColors';
 import { usePluginDisplay } from '../workspace/PluginDisplay';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
@@ -37,7 +41,13 @@ import type { TimerApi } from './useTimer';
 import '../periodic/periodic.css';
 import './calendar.css';
 
+const ProjectTaskSheet = loadScreen(async () => {
+  await import('../projects/business.css');
+  return (await import('../projects/ProjectTasks')).TaskSheet;
+});
+
 interface Props {
+  business?: CalendarBusiness;
   calendarImport?: DailyCalendarImport;
   occurrenceNotes?: ReadonlyMap<string, string>;
   /** A newly saved assistant block reveals its date once; ordinary navigation remains local. */
@@ -118,7 +128,8 @@ function occurrenceDay(event: CalendarEvent, zone: string) {
  * Calendar, never minutes in the note. The note's time blocks aren't drawn: they are the timer's
  * record, and the minutes are what counts.
  */
-export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled: configuredTimer = true, periodicEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, dayCreations, onBrowseNotes, onOpenCreations, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, categoryCalendars, planCalendars, onChooseCalendar, warning, permissionDismissed, hidePermissionBanner = false, onDismissPermission, onClearPermissionDismissed }: Props) {
+export function CalendarView({ business: catalog, occurrenceNotes, calendarImport = NO_CALENDAR_IMPORT, onManageCategories, dayHours = DEFAULT_HOURS, onSaveDayHours, weekNote, timeZone, onSaveTimeZone, focusDate, onFocusDate, dayOf, textOf, resolveTaskPath, categories, timer, timerEnabled: configuredTimer = true, periodicEnabled = true, onStartTimer, onOpenDay, onOpenLinkedNote, dayCreations, onBrowseNotes, onOpenCreations, onWrite, onWriteTask, onTaskChanged, onDeleteDailyTask, vault, categoryCalendars, planCalendars, onChooseCalendar, warning, permissionDismissed, hidePermissionBanner = false, onDismissPermission, onClearPermissionDismissed }: Props) {
+  const business = useCalendarBusiness(catalog);
   const timerEnabled = periodicEnabled && configuredTimer;
   const toneOf = useTaskColor();
   const display = usePluginDisplay('calendar');
@@ -153,6 +164,7 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
   const dialogSession = useRef(0);
   const eventSession = useRef<{ event: CalendarEvent; pending: Promise<void> }>(undefined);
   const [dialog, setDialog] = useState<
+    | { kind: 'project'; entry: TaskEntry }
     | { kind: 'edit'; date: Date; path?: string; item: DayTaskRef }
     | { kind: 'delete'; task: DayTaskRef['task']; request: TaskDeletion }
     | { kind: 'plan'; plan: GridPlan; sessionId: number; source?: boolean; suggestedCategory?: string }
@@ -497,7 +509,7 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
                 onClick={() => setFitHours(!fitHours)} data-testid="cal-zoom">
                 <CalendarGlyph name="fit" /><span>Fit {mode}</span>
               </button>
-              {canAddDailyTask && <button type="button" className="nav-chip cal-add-task" onClick={() => setAdding(true)} data-testid="cal-new-task">
+              {(canAddDailyTask || !!business?.projects.length) && <button type="button" className="nav-chip cal-add-task" onClick={() => setAdding(true)} data-testid="cal-new-task">
                 <CalendarGlyph name="plus" /> New task
               </button>}
               {periodicEnabled && single && (
@@ -568,8 +580,10 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
         </div>
       )}
 
+      {business && !adding && dialog?.kind !== 'project' && <CalendarProjectStatus business={business} />}
       <div className={periodicEnabled && single ? 'cal-main is-day' : 'cal-main'}>
         <TimeGrid
+          projectTasks={business && <CalendarProjectTasks business={business} columns={columns} onEdit={entry => setDialog({ kind: 'project', entry })} />}
           fitHours={fitHours}
           selectedDay={dayKey(date)}
           periodicEnabled={periodicEnabled}
@@ -626,7 +640,7 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
         />
         {periodicEnabled && single && (
           <aside className="cal-side" data-testid="cal-day-tasks">
-            <p className="tile-label">The day’s tasks</p>
+            <p className="tile-label">Daily note tasks</p>
             <p className="cal-side-total">
               <CountUp value={single.total} format={formatMinutes} />
               <span className="of"> logged</span>
@@ -674,7 +688,7 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
                 ))}
               </ul>
             ) : (
-              <p className="empty-line">No tasks on this day yet. Add one, or draw a block on the day.</p>
+              <p className="empty-line">No daily note tasks yet.</p>
             )}
           </aside>
         )}
@@ -758,8 +772,19 @@ export function CalendarView({ occurrenceNotes, calendarImport = NO_CALENDAR_IMP
           onConfirm={() => deleteTaskNow(dialog.request)}
         />
       )}
+      {business && dialog?.kind === 'project' && (
+        <ProjectTaskSheet {...dialog.entry} projects={business.projects} today={now} close={closeDialog}
+          busy={business.busy || business.loading} error={business.error} refresh={business.reload}
+          save={async edit => {
+            if (!await business.change(edit)) return false;
+            closeDialog();
+            return true;
+          }} />
+      )}
       {adding && (
         <NewTask
+          business={business}
+          daily={canAddDailyTask}
           days={columns.map((col) => col.date)}
           initial={columns.find((col) => sameDay(col.date, now))?.date ?? columns[0]?.date ?? now}
           categories={dailyCategories}

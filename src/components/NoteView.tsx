@@ -1,3 +1,4 @@
+import { replacement, useNoteImages, type ImageEdit } from './editor/useNoteImages';
 import type { InlineRename } from './workspace/useInlineRename';
 import type { VaultDelta } from '../lib/vaultDelta';
 import { hasPeriodicDashboard } from '../lib/periodic';
@@ -64,6 +65,8 @@ interface NoteProps {
   vaultRoot?: string;
   expenseAttachmentFolder?: string;
   onImageAdded?: (path: string) => void;
+  onImageRemoved?: (path: string) => void;
+  editImage?: ImageEdit;
   files: VaultFile[];
   /** Per-note heading index for heading wikilink status and autocomplete. */
   headings?: HeadingIndex;
@@ -493,6 +496,9 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
         synthesisActive={props.synthesisActive}
         editorRef={props.editorRef}
         outline={props.outline}
+        onImageAdded={onImageAdded}
+        onImageRemoved={props.onImageRemoved}
+        expenseAttachmentFolder={expenseAttachmentFolder}
         pendingHandoff={matchingHandoff}
         onConsumeHandoff={onConsumeHandoff}
       />
@@ -599,6 +605,15 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
   </>);
   const plainNote = (
     <NoteContent
+      vaultRoot={vaultRoot}
+      onImageRemoved={props.onImageRemoved}
+      editImage={item => new Promise<void>((resolve, reject) => change(source => {
+        if (source !== note.text || getLiveEditors(vaultRoot, path).some(view => view.isDirty() || view.isBusyOrFailed())) {
+          throw new Error('The note changed. Check the image and try again.');
+        }
+        const { from, to } = item;
+        return source.slice(0, from) + replacement(source.slice(from, to), item) + source.slice(to);
+      }, undefined, undefined, problem => problem ? reject(new Error(problem)) : resolve()))}
       onChangeBase={(before, after, occurrence) => new Promise<void>((resolve, reject) => change((text) => replaceBaseBlock(text, before, after, occurrence), undefined, undefined, (problem) => problem ? reject(new Error(problem)) : resolve()))}
       path={path}
       text={note.text}
@@ -699,7 +714,7 @@ interface EditorProps extends NoteProps {
  * meanwhile, saving stops and says so; nothing is overwritten, and the text that wasn't saved
  * is never dropped without a word: Done stays put, and leaving hands it to `onUnsaved`.
  */
-function NoteEditor({ outline, editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, texts, onOpenLink, onSaved, onHeadingSettled, onExternalNoteUpdated, onDone, onUnsaved, linkTargets, rename, onRename, onOpenSynthesis, synthesisActive, editorRef, pendingHandoff, onConsumeHandoff }: EditorProps) {
+function NoteEditor({ outline, onImageAdded, onImageRemoved, expenseAttachmentFolder, editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, texts, onOpenLink, onSaved, onHeadingSettled, onExternalNoteUpdated, onDone, onUnsaved, linkTargets, rename, onRename, onOpenSynthesis, synthesisActive, editorRef, pendingHandoff, onConsumeHandoff }: EditorProps) {
   const session = useNoteEditorSession({
     role: 'main',
     path,
@@ -722,6 +737,17 @@ function NoteEditor({ outline, editingMode = 'live', editingToolbar, searchLocat
       }
     });
 
+  const { host, warning, setProblem } = useNoteImages(vaultRoot, async item => {
+    const view = session.cmViewRef.current;
+    if (!view || !view.dom.isConnected || view.state.readOnly) throw new Error('Open the note to edit this image.');
+    const { from, to } = item;
+    const insert = replacement(view.state.doc.sliceString(from, to), item);
+    view.dispatch({ changes: { from, to, insert }, userEvent: 'input.image' });
+    if (item.action === 'remove') {
+      await save(true);
+      if (hasFailure() || session.isDirty()) throw new Error('The note has unsaved changes. The image file was kept.');
+    }
+  }, onImageRemoved);
   const [blockNotice, setBlockNotice] = useState<string>();
 
   const { headingsFor, resolvePreviewLink, resolvePreviewAsset } = useMemo(
@@ -753,6 +779,7 @@ function NoteEditor({ outline, editingMode = 'live', editingToolbar, searchLocat
   const label = { idle: '', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];
   return (
     <article
+      ref={host}
       className="note is-editing"
       data-editing-mode={editingMode}
       data-testid="note-editor"
@@ -791,8 +818,11 @@ function NoteEditor({ outline, editingMode = 'live', editingToolbar, searchLocat
           <button type="button" className="quiet-button" onClick={() => setBlockNotice(undefined)}>Dismiss</button>
         </p>
       )}
+      {warning}
       {separator ? (
-        <Editor path={path} outline={outline} autoFocus={!rename?.failure} editorRef={editorRef} onViewReady={setView} formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
+        <Editor path={path} outline={outline}
+          images={vaultRoot && onImageAdded ? { root: vaultRoot, note: path, folder: expenseAttachmentFolder,
+            onAdded: onImageAdded, onError: setProblem } : undefined} autoFocus={!rename?.failure} editorRef={editorRef} onViewReady={setView} formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
           initial={initialText} searchLocation={searchLocation} scrollToHeading={scrollToHeading} lineSeparator={separator} onDirty={markDirty}
           linkTargets={linkTargets} headingsFor={headingsFor} blockSource={blockSource} resolvePreviewLink={resolvePreviewLink} resolvePreviewAsset={resolvePreviewAsset} previewRevision={externalPreviewRevision} />
       ) : (
@@ -804,10 +834,12 @@ function NoteEditor({ outline, editingMode = 'live', editingToolbar, searchLocat
   );
 }
 
-export function NoteContent({ path, vaultRoot, text, parsed, files, headings, texts, scrollToHeading, onOpenLink, actions, rename, onRename, beforeBody, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote; actions?: ReactNode; rename?: InlineRename; onRename?: () => void; beforeBody?: ReactNode }) {
+export function NoteContent({ path, vaultRoot, editImage, onImageRemoved, text, parsed, files, headings, texts, scrollToHeading, onOpenLink, actions, rename, onRename, beforeBody, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote; actions?: ReactNode; rename?: InlineRename; onRename?: () => void; beforeBody?: ReactNode }) {
   const folder = noteFolder(path);
+  const { host, warning } = useNoteImages(vaultRoot, editImage, onImageRemoved);
   return (
-    <article className="note" data-testid="note" data-path={path}>
+    <article ref={host} className="note" data-testid="note" data-path={path}>
+      {warning}
       <header className="note-header">
         {folder && <p className="eyebrow">{folder}</p>}
         <div className="title-row">
@@ -816,20 +848,20 @@ export function NoteContent({ path, vaultRoot, text, parsed, files, headings, te
         </div>
       </header>
       {beforeBody}
-      <NoteBody path={path} vaultRoot={vaultRoot} text={text} parsed={parsed} files={files} headings={headings} texts={texts} scrollToHeading={scrollToHeading} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
+      <NoteBody path={path} editImage={editImage} vaultRoot={vaultRoot} text={text} parsed={parsed} files={files} headings={headings} texts={texts} scrollToHeading={scrollToHeading} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
     </article>
   );
 }
 
 /** A note's properties and Markdown, rendered. */
-function NoteBody({ path, vaultRoot, text, parsed, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote }) {
+function NoteBody({ path, vaultRoot, editImage, text, parsed, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase }: NoteProps & { text: string; parsed?: ParsedNote }) {
   const fallback = useMemo(() => (parsed ? undefined : parseNote(text)), [parsed, text]);
   const { properties, body, error } = parsed ?? fallback!;
   return (
     <>
       {error && <p className="note-warning">These properties aren't valid YAML, so the note is shown as written.</p>}
       <PropertyList properties={properties} />
-      <NoteMarkdown path={path} vaultRoot={vaultRoot} body={body} firstLine={text.slice(0, text.length - body.length).split('\n').length}
+      <NoteMarkdown path={path} vaultRoot={vaultRoot} body={body} imageOffset={editImage && vaultRoot ? text.length - body.length : undefined} firstLine={text.slice(0, text.length - body.length).split('\n').length}
         files={files} headings={headings} texts={texts} scrollToHeading={scrollToHeading} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
     </>
   );

@@ -5,6 +5,22 @@ import { applyAppearanceTokens, applyColorTheme, followWindowTheme } from './win
 
 vi.mock('../../lib/api', () => ({ getAppearance: vi.fn(), onAppearanceChanged: vi.fn() }));
 
+it('keeps interface, note and code fonts independent when switching palettes or restoring defaults', () => {
+  const root = document.createElement('div');
+  const initial = { surface: 'solid', opacity: .7, motion: false } as const;
+  const typography = { interfaceFont: 'Avenir Next', textFont: 'Charter', monospaceFont: 'Menlo', fontSize: 18.5 };
+  applyAppearanceTokens({ ...initial, typography }, root);
+  expect(root.style.getPropertyValue('--font-ui')).toContain('"Avenir Next"');
+  expect(root.style.getPropertyValue('--font-note')).toContain('"Charter"');
+  expect(root.style.getPropertyValue('--font-mono')).toContain('"Menlo"');
+  expect(root.style.getPropertyValue('--note-font-size')).toBe('18.5px');
+  applyAppearanceTokens({ ...initial, theme: 'Nord', typography: { textFont: 'Charter' } }, root);
+  expect(root.style.getPropertyValue('--font-note')).toContain('"Charter"');
+  for (const name of ['--font-ui', '--font-mono', '--font-display', '--note-font-size']) {
+    expect(root.style.getPropertyValue(name)).toBe('');
+  }
+});
+
 afterEach(() => {
   window.dispatchEvent(new Event('pagehide'));
   const root = document.documentElement;

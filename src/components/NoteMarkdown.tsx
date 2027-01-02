@@ -19,6 +19,8 @@ import { highlightInk, remarkHighlights } from '../lib/highlights';
 import { findBlockMatch, getCachedNoteBlocks } from '../lib/blockLinks';
 import { parseVaultUrl, remarkBlockIds, remarkCallouts, remarkWikilinks, urlTransform } from '../lib/markdown';
 import { VaultImage } from './VaultImage';
+import { ImageControls } from './ImageControls';
+import { imageSize } from '../lib/imageEmbeds';
 import { openClicks } from './workspace/clicks';
 import { BaseBlock } from './bases/BaseBlock';
 const BaseDocument = lazy(() => import('./bases/BaseDocument').then((m) => ({ default: m.BaseDocument })));
@@ -257,6 +259,8 @@ interface Props {
   path: string; body: string; files: VaultFile[];
   /** Full document line on which the rendered Markdown body begins. */
   firstLine?: number;
+  /** Presence enables editing. Convert body positions back to the full Markdown source. */
+  imageOffset?: number;
   vaultRoot?: string;
   headings?: HeadingIndex;
   texts?: ReadonlyMap<string, string>;
@@ -360,16 +364,33 @@ const components: Components = {
     return <a href={href} className="external" title={href} onClick={(event) => event.preventDefault()}>{children}</a>;
   },
   img: function MarkdownImage({ src, alt, width, node }) {
-    const { path, files, onOpenLink, onRecoverBase } = useNote();
+    const { path, files, onOpenLink, onRecoverBase, body, imageOffset } = useNote();
+    const chunk = useContext(ChunkOffsetContext);
     const bases = useBases();
     const embed = parseVaultUrl(typeof src === 'string' ? src : undefined);
+    const renderImage = (file: VaultFile, label: string, pixels?: number) => {
+      const wiki = embed?.kind === 'embed';
+      const start = wiki ? node?.properties.dataEmbedOffset : node?.position?.start.offset;
+      const end = wiki ? Number(start) + Number(node?.properties.dataEmbedLength) : node?.position?.end.offset;
+      if (imageOffset !== undefined && typeof start === 'number' && end !== undefined && Number.isFinite(end)) {
+        const from = chunk + start, to = chunk + end;
+        const source = body.slice(from, to);
+        if (wiki ? /^!\[\[[^\r\n[\]]+\]\]$/.test(source) : source.startsWith('![') && source.endsWith(')')) {
+          return <ImageControls path={file.path} from={imageOffset + from} to={imageOffset + to}>
+            <VaultImage path={file.path} alt={label} width={pixels} lazy />
+          </ImageControls>;
+        }
+      }
+      return <VaultImage path={file.path} alt={label} width={pixels} thumbWidth={pixels ? Math.min(2048, pixels * 2) : undefined} lazy />;
+    };
     if (embed?.kind !== 'embed') {
       const target = markdownLinkTarget(typeof src === 'string' ? src : undefined, path);
       const local = target && resolveLink(target, files, path);
-      return local && local.kind === 'image' ? <VaultImage path={local.path} alt={alt ?? local.path} lazy /> : <span className="embed-missing">{alt}</span>;
+      const size = imageSize(alt, 'markdown');
+      return local && local.kind === 'image' ? renderImage(local, size.alt || local.path, size.width) : <span className="embed-missing">{alt}</span>;
     }
     const file = resolveLink(embed.target, files, path);
-    if (file?.kind === 'image') return <VaultImage path={file.path} alt={alt ?? embed.target} width={width ? Number(width) : undefined} thumbWidth={width ? Math.min(2048, Number(width) * 2) : undefined} lazy />;
+    if (file?.kind === 'image') return renderImage(file, alt ?? embed.target, width ? Number(width) : undefined);
     if (file?.kind === 'base') return <ErrorBoundary label="This base"><Suspense fallback={null}><BaseDocument key={file.path} embedded path={file.path} from={path} defaultView={typeof node?.properties.dataBaseView === 'string' ? node.properties.dataBaseView : undefined} onOpenLink={onOpenLink} onRecover={onRecoverBase ?? bases?.onRecover} /></Suspense></ErrorBoundary>;
     return <EmbedLink target={embed.target} found={Boolean(file)} onOpen={(newTab) => onOpenLink(embed.target, path, newTab)} />;
   },
@@ -387,12 +408,12 @@ const MarkdownChunk = memo(function MarkdownChunk({ markdown, startOffset, first
   );
 });
 
-export const NoteMarkdown = memo(function NoteMarkdown({ path, body, firstLine = 1, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase }: Props) {
+export const NoteMarkdown = memo(function NoteMarkdown({ path, body, firstLine = 1, imageOffset, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const consumedJumpRef = useRef<number | undefined>(undefined);
   const ctx = useMemo(
-    (): Props => ({ path, body, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase }),
-    [path, body, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase],
+    (): Props => ({ path, body, imageOffset, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase }),
+    [path, body, imageOffset, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase],
   );
   const chunks = useMemo(() => splitMarkdownSections(body), [body]);
   const jumpChunkIndex = useMemo(() => findJumpTargetChunk(chunks, scrollToHeading, firstLine), [chunks, scrollToHeading, firstLine]);

@@ -1,6 +1,8 @@
 import { StateEffect, StateField, type EditorState, type Range } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view';
 import { formatValue, type Properties } from '../../lib/frontmatter';
+import { imageSize } from '../../lib/imageEmbeds';
+import { attachImageControls } from '../imageControlsDom';
 import { splitWikilinkAlias } from '../../lib/wikilinkSyntax';
 import { acquireVaultImage } from '../useVaultImage';
 import {
@@ -305,8 +307,6 @@ class FrontmatterPropertiesWidget extends WidgetType {
   }
 }
 
-const WIKI_SIZE_RE = /^(\d+)(?:x(\d+))?$/;
-
 class ImageEmbedWidget extends WidgetType {
   readonly rawSource: string;
   readonly syntax: 'wiki' | 'markdown';
@@ -354,6 +354,19 @@ class ImageEmbedWidget extends WidgetType {
     const cleanups: (() => void)[] = [];
     const wrap = document.createElement('div');
     wrap.className = 'cm-lp-image-embed';
+    const currentBlock = () => {
+      if (!wrap.isConnected || !view.dom.contains(wrap)) return;
+      const index = view.state.field(previewIndexField, false);
+      if (!index) return;
+      let pos: number;
+      try {
+        pos = view.posAtDOM(wrap);
+      } catch {
+        return;
+      }
+      const block = findOwnedBlockAt(index.blocks, pos);
+      if (block?.kind === 'imageEmbed' && view.state.sliceDoc(block.from, block.to) === this.rawSource) return block;
+    };
 
     if (this.assetKind === 'image' && this.assetPath) {
       wrap.dataset.testid = 'live-image-embed';
@@ -365,7 +378,10 @@ class ImageEmbedWidget extends WidgetType {
       wrap.appendChild(placeholder);
 
       const imagePath = this.assetPath;
-      const thumbWidth = this.width ? Math.min(2048, this.width * 2) : undefined;
+      const config = view.state.facet(previewConfigFacet);
+      const editable = config.imageControls && !config.passive && !view.state.readOnly;
+      // Percentage presets need the original pixel width, even on an already resized embed.
+      const thumbWidth = !editable && this.width ? Math.min(2048, this.width * 2) : undefined;
       let started = false;
       const startLoad = () => {
         if (started) return;
@@ -401,7 +417,18 @@ class ImageEmbedWidget extends WidgetType {
             wrap.appendChild(fb);
             view.requestMeasure();
           }, { once: true });
-          wrap.replaceChildren(img);
+          if (editable) {
+            const frame = document.createElement('span');
+            frame.append(img);
+            cleanups.push(attachImageControls(frame, () => {
+              const block = currentBlock();
+              if (!block) return;
+              const source = this.rawSource;
+              const from = block.from + source.length - source.trimStart().length;
+              return { path: imagePath, from, to: from + source.trim().length };
+            }));
+            wrap.replaceChildren(frame);
+          } else wrap.replaceChildren(img);
           view.requestMeasure();
         });
         cleanups.push(release);
@@ -421,7 +448,8 @@ class ImageEmbedWidget extends WidgetType {
         observer.observe(wrap);
         cleanups.push(() => observer.disconnect());
       } else {
-        startLoad();
+        // A cache hit can deliver synchronously, before CodeMirror mounts the returned widget.
+        queueMicrotask(() => { if (wrap.isConnected) startLoad(); });
       }
     } else if (this.syntax === 'wiki') {
       // Note embeds (or missing wiki targets) stay links matching Reading mode (no transclusion).
@@ -445,18 +473,9 @@ class ImageEmbedWidget extends WidgetType {
       if (event.metaKey && event.target instanceof Element && event.target.closest('[data-wikilink]')) {
         return;
       }
-      if (!wrap.isConnected || !view.dom.contains(wrap)) return;
-      let domPos: number;
-      try {
-        domPos = view.posAtDOM(wrap);
-      } catch {
-        return;
-      }
-      const index = view.state.field(previewIndexField, false);
-      const block = index ? findOwnedBlockAt(index.blocks, domPos) : undefined;
-      if (!block || block.kind !== 'imageEmbed') return;
-      if (view.state.sliceDoc(block.from, block.to) !== this.rawSource) return;
-
+      if (event.ctrlKey) return;
+      const block = currentBlock();
+      if (!block) return;
       event.preventDefault();
       focusAndSelectStable(view, block.from, { extend: event.shiftKey, anchorElement: wrap });
     });
@@ -523,16 +542,14 @@ function buildRichBlockRange(
     if (embed.syntax === 'wiki') {
       const split = splitWikilinkAlias(embed.rawInner);
       const target = split.rawDestination;
-      const sizeMatch = WIKI_SIZE_RE.exec(split.alias ?? '');
-      const width = sizeMatch?.[1] ? Number(sizeMatch[1]) : undefined;
-      const height = sizeMatch?.[2] ? Number(sizeMatch[2]) : undefined;
+      const { alt, width, height } = imageSize(split.alias);
       const resolved = config.resolveAsset?.(target);
       return Decoration.replace({
         widget: new ImageEmbedWidget({
           rawSource,
           syntax: 'wiki',
           target,
-          alt: target,
+          alt: alt || target,
           width,
           height,
           assetKind: resolved?.kind ?? 'missing',
@@ -550,7 +567,7 @@ function buildRichBlockRange(
         rawSource,
         syntax: 'markdown',
         target: url,
-        alt: embed.alt ?? '',
+        ...imageSize(embed.alt, 'markdown'),
         assetKind: resolved?.kind === 'image' ? 'image' : 'missing',
         assetPath: resolved?.kind === 'image' ? resolved.path : undefined,
         revision,

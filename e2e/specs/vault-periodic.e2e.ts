@@ -875,6 +875,9 @@ describe('the demo vault (periodic notes, monthly review and habits)', () => {
     await $('[data-testid="summary-year-review"]').click();
     await $('#year-wheel').waitForDisplayed();
     await scrollIntoView('#year-wheel');
+    await expect($('#year-wheel [aria-label="Show yearly averages"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect($('#year-wheel .life-wheel-caption')).toHaveText(expect.stringContaining('2026'));
+    await screenshot('136-year-average-wheel');
     await $('[aria-label="Show September comments"]').click();
     await expect($('#year-wheel-comments')).toHaveText(expect.stringContaining('Dinner with friends after the opening.'));
     await expect($('#year-wheel-comments')).toHaveText(expect.stringContaining('Making room for recovery and a steadier routine.'));

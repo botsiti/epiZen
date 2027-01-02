@@ -51,6 +51,8 @@ export type LivePreviewDocumentMode = 'note' | 'slice';
 export interface LivePreviewConfig {
   resolveLink?: LivePreviewLinkResolver;
   resolveAsset?: LivePreviewAssetResolver;
+  /** Only the owning note editor handles image actions. */
+  imageControls?: boolean;
   /** Vault-relative path of the current note for resolving local Markdown links (`[label](Note.md)`). */
   fromPath?: string;
   documentMode: LivePreviewDocumentMode;
@@ -69,6 +71,7 @@ export const previewConfigFacet = Facet.define<Partial<LivePreviewConfig>, LiveP
     for (const v of values) {
       if (v.resolveLink !== undefined) merged.resolveLink = v.resolveLink;
       if (v.resolveAsset !== undefined) merged.resolveAsset = v.resolveAsset;
+      if (v.imageControls !== undefined) merged.imageControls = v.imageControls;
       if (v.fromPath !== undefined) merged.fromPath = v.fromPath;
       if (v.documentMode !== undefined) merged.documentMode = v.documentMode;
       if (v.passive !== undefined) merged.passive = v.passive;

@@ -1,8 +1,12 @@
 import { useLayoutEffect, useRef, useState, type DragEvent } from 'react';
+import { dayValue } from '../../lib/datePicker';
+import { dueLabel } from '../../lib/projectTasks';
 import { phases, type Project, type ProjectPhase } from '../../lib/projects';
 import { Select } from '../Select';
 import { PhaseMark, Symbol } from './Symbol';
 import { Tool } from './ProjectUI';
+import { ProjectMark } from './ProjectIdentity';
+import { projectStyle } from './projectInk';
 import { stageOptions, stages, type MoveProject } from './projectViews';
 import './projectBoard.css';
 
@@ -24,19 +28,37 @@ export function SharedBrief() {
   </span>;
 }
 
-export function TaskCount({ project }: { project: Project }) {
+export function ProjectProgress({ project, today }: { project: Project; today: Date }) {
   if (!project.tasks?.length) return null;
+  let done = 0;
+  let due: string | undefined;
+  for (const task of project.tasks) {
+    if (task.done) done++;
+    else if (task.due && (!due || task.due < due)) due = task.due;
+  }
   const total = project.tasks.length;
-  const done = project.tasks.filter(task => task.done).length;
-  return <span className="biz-count" title={done + ' of ' + total + ' tasks completed'}>
-    <Symbol name="tasks" size={14}/>{done}/{total}
+  const count = done + ' of ' + total + ' tasks completed';
+  const now = dayValue(today);
+  return <span className="biz-project-progress">
+    <span className="biz-task-meter" role="progressbar" aria-label="Tasks completed"
+      aria-valuenow={done} aria-valuemax={total} aria-valuetext={count} title={count}>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" strokeWidth="2" aria-hidden="true">
+        <circle cx="8" cy="8" r="6" stroke="var(--hairline-strong)"/>
+        {done > 0 && <circle cx="8" cy="8" r="6" stroke="var(--project-ink)" pathLength="1"
+          strokeDasharray={done / total + ' 1'} transform="rotate(-90 8 8)"/>}
+      </svg>
+      {done}/{total}<span>done</span>
+    </span>
+    {due && <time dateTime={due} data-urgent={due <= now} aria-label={'Next task due ' + due} title={'Next task due ' + due}>
+      {due < now ? 'Overdue' : dueLabel(due, today)}
+    </time>}
   </span>;
 }
 
 /** The drag holds an in-memory reference to this board only. Projects, paths
  * and descriptions never travel in the operating system drag payload. */
-export function ProjectBoard({ projects, busy, onOpen, onMove }: {
-  projects: Project[]; busy: boolean; onOpen: (project: string) => void; onMove: MoveProject;
+export function ProjectBoard({ projects, today, busy, onOpen, onMove }: {
+  projects: Project[]; today: Date; busy: boolean; onOpen: (project: string) => void; onMove: MoveProject;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const dragged = useRef<Project | null>(null);
@@ -105,7 +127,8 @@ export function ProjectBoard({ projects, busy, onOpen, onMove }: {
             if (projects.includes(item)) move(item, phase);
           }}>
           <h2><PhaseMark phase={phase}/>{phases[phase]} <span>{entries.length}</span></h2>
-          {entries.map(project => <article key={project.id} data-testid="project-card" data-project={project.id} className="biz-board-card" draggable={!busy}
+          {entries.map(project => <article key={project.id} data-testid="project-card" data-project={project.id} className="biz-board-card" aria-label={project.details.name}
+            style={projectStyle(project.id)} draggable={!busy}
             onDragEnd={clear} onDragStart={e => {
               if (busy) { e.preventDefault(); return; }
               dragged.current = project;
@@ -113,14 +136,18 @@ export function ProjectBoard({ projects, busy, onOpen, onMove }: {
               e.dataTransfer.setData('application/x-epizen-project', 'move');
             }}>
             <button type="button" className="biz-board-open" aria-label={'Open ' + project.details.name} onClick={() => onOpen(project.id)}>
-              <span><Symbol name={project.details.category}/>{project.shared && <SharedBrief/>}{project.details.pinned && <Symbol name="pin" size={14}/>}</span>
-              <strong>{project.details.name}</strong>
+              <span className="biz-board-name">
+                <ProjectMark project={project} size={19}/>
+                <strong title={project.details.name}>{project.details.name}</strong>
+                {project.details.pinned && <Symbol name="pin" size={14}/>}
+              </span>
               {project.details.business && <small>{project.details.business}</small>}
-              {project.details.next && <span className="biz-board-action">{project.details.next}</span>}
+              {project.details.next && <span className="biz-board-action" title={project.details.next}>{project.details.next}</span>}
             </button>
             <div className="biz-board-bottom">
               <ProjectStatus project={project} busy={busy} onMove={move}/>
-              <TaskCount project={project}/>
+              {project.shared && <SharedBrief/>}
+              <ProjectProgress project={project} today={today}/>
             </div>
           </article>)}
           {!entries.length && <div className="biz-lane-empty">{hover === phase ? 'Drop here' : 'No projects'}</div>}

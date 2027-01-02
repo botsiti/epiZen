@@ -5,6 +5,8 @@ With the sidebar hidden, the same switch appears beside the tabs. Return to **Li
 your vault. The open editor stays mounted, with its draft, tabs and scroll position intact.
 During the same session, switching back to Business returns to the project section or
 filtered list you left. Restarting opens the project index on your next visit.
+Drag the sidebar edge or press **⌘7** to hide or show it. Both workspaces remember
+the same width and visibility. With the sidebar hidden, use the toolbar to switch back.
 
 ## Start without a folder
 
@@ -20,6 +22,9 @@ Planning, Active, Waiting, Paused and Done, or use the status menu on the card. 
 menu works from the keyboard. Use **Edit** to archive a project. You can restore it
 from **Archive** by choosing another status.
 
+The project color follows its name from the sidebar to the gallery, board and calendar.
+The progress ring counts completed tasks. The date shows the next unfinished task.
+
 **My tasks** brings together the private checklists of all non-archived projects.
 Choose a day to see its tasks. **Add task** starts with that date while the day is
 selected. Choose **All dates** to see overdue and upcoming work, including tasks without
@@ -30,6 +35,14 @@ The checkmark completes a task. Switch to **Completed** to reopen one. Use **Und
 **⌘Z** while the confirmation is visible to reverse a move or completion. Due dates
 use your app’s calendar zone. They do not create events or reminders in Apple Calendar.
 
+In Life, open **Calendar** and look above the hours in **Day** or **Week**. Dated
+tasks from non-archived projects appear under **Projects**. Click the checkmark
+to complete or reopen a task, the task title to edit it, or the project name to
+open the matching task list in Business. Moving a due date updates both views.
+
+To schedule a task here, choose **New task**, a day and a **Project**. A project
+task lives in Business. Choose **None · Daily note** to create a regular note task.
+
 Tasks are private even when the brief is shared. The **Next action** field in the
 brief is separate, and it is included when you share that brief. If another window
 changes a project, **Review latest** keeps the draft open. Epizen combines separate
@@ -37,6 +50,7 @@ edits and offers **Use saved** and **Keep mine** for each competing field.
 
 | Shortcut in Business | Action |
 | --- | --- |
+| ⌘7 | Hide or show the sidebar |
 | ⌘K | Jump to a project, open task or command |
 | ⌘F | Search the current list or document, or open Jump to |
 | ⌘G / ⇧⌘G | Next or previous match in the document reader |
@@ -70,6 +84,11 @@ uses the original format again when the last task is gone and every project has 
 least one linked location. Opening Business alone never converts a catalog.
 
 ## What appears in Business
+
+If a drive reconnects and an older link stops working, open **Sources → Relink**
+and choose the same folder once. New links use a persistent volume identifier
+where available and still verify the folder identity. A skill alias pointing outside
+that folder stays unavailable until you explicitly link the original location.
 
 The gallery reads the catalog. Opening a project reads a limited inventory of known
 locations. Epizen skips worktrees, package dependencies and builds. It never needs a

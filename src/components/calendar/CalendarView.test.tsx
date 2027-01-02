@@ -15,6 +15,8 @@ import { dayKey, initialTimer, pause, start } from '../../lib/timer';
 import { TimerCard } from './Timer';
 import { NO_CALENDAR_IMPORT, type DailyCalendarImport } from '../../lib/dailyCalendarImport';
 import { CalendarView } from './CalendarView';
+import type { CalendarBusiness } from './calendarBusiness';
+import type { Project } from '../../lib/projects';
 import { useTaskPlans } from './useTaskPlans';
 import type { NoteChange } from './useNoteWriter';
 import type { TimerApi } from './useTimer';
@@ -1227,4 +1229,83 @@ it('previews category calendar immediately before typing in QuickPlan and keeps 
   await user.click(within(popover).getByRole('radio', { name: 'code' }));
   await user.click(within(popover).getByRole('radio', { name: 'sport' }));
   expect(within(popover).getByTestId('plan-calendar')).toHaveAttribute('data-value', 'home');
+});
+
+describe('private project tasks on Calendar', () => {
+  const task = { id: 'print', title: 'Print postcards', due: '2026-12-31', done: false };
+  const project: Project = {
+    id: 'guide', details: { name: 'Field guide', business: '', phase: 'active', category: 'general', pinned: false, brief: '', next: '' },
+    shared: true, sources: [], documents: {}, tasks: [task, { id: 'later', title: 'Undated', done: false }],
+  };
+  const archived: Project = { ...project, id: 'old', details: { ...project.details, name: 'Old', phase: 'archived' } };
+  function renderProjects(periodicEnabled: boolean) {
+    const write = vi.fn(), openProject = vi.fn();
+    const catalog = { revision: 2, projects: [project, archived] };
+    const change = vi.fn<CalendarBusiness['change']>().mockResolvedValue(catalog);
+    const reload = vi.fn<CalendarBusiness['reload']>().mockResolvedValue(catalog);
+    const view = (projects: Project[]) => <CalendarView business={{ projects, busy: false, loading: false, error: '', change, reload, openProject }}
+      periodicEnabled={periodicEnabled} timeZone="America/Los_Angeles" focusDate={{ time: Date.parse('2027-01-01T04:30:00Z'), token: 1 }}
+      dayOf={dayOf} textOf={textOf} categories={['book']} timer={timer()} onStartTimer={vi.fn()} onOpenDay={vi.fn()}
+      onWrite={write} onWriteTask={write} onTaskChanged={vi.fn()} onDeleteDailyTask={vi.fn()} vault="demo" planCalendars={{}} onChooseCalendar={vi.fn()} />;
+    const { rerender } = render(view(catalog.projects));
+    return { user: userEvent.setup(), write, change, reload, openProject, show: (projects: Project[]) => rerender(view(projects)) };
+  }
+
+  it('keeps dates on the same Day and Week without Periodic notes or Apple access, including edits and reopening', async () => {
+    calendar.access = 'denied';
+    const { user, change, write, openProject, show } = renderProjects(false);
+    const button = (name: string) => screen.getByRole('button', { name });
+    expect(screen.getByTestId('cal-view')).toHaveAttribute('data-start', task.due);
+    expect(screen.queryByText('Undated')).toBeNull();
+    await user.click(button('Open Field guide in Business'));
+    expect(openProject).toHaveBeenCalledWith(project.id, false);
+    await user.click(button('Complete Print postcards'));
+    expect(change).toHaveBeenCalledWith({ type: 'task', project: project.id, task: task.id, title: task.title, due: task.due, done: true });
+    show([{ ...project, tasks: [{ ...task, done: true }] }]);
+    await user.click(screen.getByTestId('cal-mode-week'));
+    expect(screen.getByText(task.title).closest('[data-date]')).toHaveAttribute('data-date', task.due);
+    await user.click(button('Open Field guide in Business'));
+    expect(openProject).toHaveBeenLastCalledWith(project.id, true);
+    await user.click(button('Reopen Print postcards'));
+    expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ task: task.id, done: false }));
+    show([project]);
+    await user.click(button('Edit Print postcards'));
+    const sheet = within(await screen.findByRole('dialog', { name: 'Edit task' }));
+    fireEvent.change(sheet.getByLabelText('Due date'), { target: { value: '2027-01-02' } });
+    await user.click(sheet.getByRole('button', { name: 'Save changes' }));
+    expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ task: task.id, due: '2027-01-02' }));
+    expect(write).not.toHaveBeenCalled();
+    expect(calendar.events).toEqual([]);
+  });
+
+  it('retains the selected project, day and title on failure and never falls back to a note or event', async () => {
+    const { user, change, write, reload, show } = renderProjects(true);
+    await user.click(screen.getByTestId('cal-mode-week'));
+    await user.click(screen.getByTestId('cal-new-task'));
+    const projectPicker = screen.getByRole('combobox', { name: 'Project' });
+    expect(projectPicker).toHaveTextContent('Daily note');
+    await user.click(projectPicker);
+    expect(screen.queryByRole('option', { name: 'Old' })).toBeNull();
+    await user.click(screen.getByRole('option', { name: 'Field guide' }));
+    expect(screen.queryByRole('radiogroup', { name: 'Category' })).toBeNull();
+    await user.click(screen.getAllByTestId('new-task-day').find(el => el.dataset.date === '2027-01-01')!);
+    await user.type(screen.getByTestId('new-task-text'), 'Proofread');
+    await act(async () => { await expect(flushAll()).rejects.toThrow('A save failed'); });
+    expect(screen.getByRole('alert')).toHaveTextContent('Save your project edits');
+    change.mockRejectedValueOnce(new Error('Disk full'));
+    await user.click(screen.getByTestId('new-task-add'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Disk full');
+    expect(screen.getByTestId('new-task-text')).toHaveValue('Proofread');
+    await user.click(screen.getByRole('button', { name: 'Refresh projects' }));
+    expect(reload).toHaveBeenCalledOnce();
+    show([]);
+    expect(screen.getByTestId('new-task-add')).toBeDisabled();
+    show([project]);
+    await user.click(screen.getByTestId('new-task-add'));
+    expect(change).toHaveBeenCalledTimes(2);
+    expect(change).toHaveBeenLastCalledWith({ type: 'task', project: project.id, title: 'Proofread', done: false, due: '2027-01-01' });
+    expect(screen.queryByTestId('new-task')).toBeNull();
+    expect(write).not.toHaveBeenCalled();
+    expect(calendar.events).toEqual([]);
+  });
 });

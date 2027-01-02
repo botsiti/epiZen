@@ -1,6 +1,7 @@
 import { getAppearance, onAppearanceChanged } from '../../lib/api';
 import { appearanceSettings, type Appearance } from '../../lib/appearance';
 import { contrastInk, defaultTheme, selectedTheme, themeRgb, type ColorTheme } from '../../lib/colorThemes';
+import { typographySettings } from '../../lib/typography';
 
 export function applyColorTheme(theme: ColorTheme, root: HTMLElement = document.documentElement): void {
   root.dataset.colorTheme = theme.name;
@@ -22,6 +23,17 @@ export function applyAppearanceTokens(appearance: Appearance, root: HTMLElement 
   root.dataset.appearance = appearance.surface;
   root.dataset.ambient = String(appearance.motion);
   root.style.setProperty('--glass-opacity', String(appearance.opacity));
+  const fonts = typographySettings(appearance.typography);
+  for (const [token, family] of [
+    ['--font-ui', fonts?.interfaceFont], ['--font-display', fonts?.interfaceFont],
+    ['--font-note', fonts?.textFont], ['--font-mono', fonts?.monospaceFont],
+  ] as const) {
+    const fallback = token === '--font-mono' ? '--font-system-mono' : '--font-system';
+    if (family) root.style.setProperty(token, `"${family}", var(${fallback})`);
+    else root.style.removeProperty(token);
+  }
+  if (fonts?.fontSize) root.style.setProperty('--note-font-size', `${fonts.fontSize}px`);
+  else root.style.removeProperty('--note-font-size');
   applyColorTheme(selectedTheme(appearance.theme, appearance.customThemes), root);
 }
 

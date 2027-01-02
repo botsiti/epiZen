@@ -43,6 +43,7 @@ export interface Column {
 }
 
 interface Props {
+  projectTasks?: ReactNode;
   periodicEnabled?: boolean;
   fitHours?: boolean;
   selectedDay?: string;
@@ -494,6 +495,7 @@ export function TimeGrid(props: Props) {
         </div>
 
         {!wide && !fitHours && <WeekPan grid={grid} count={columns.length} />}
+        {props.projectTasks}
         {hasAllDay ? (
           <div ref={allDay} className="cal-allday" data-testid="cal-allday">
             <span className="cal-allday-label">all-day</span>

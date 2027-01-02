@@ -173,7 +173,13 @@ impl Scanner<'_> {
                 .to_string()
         };
         let known_bundle = bundle.and_then(|folder| inside(folder, self.root, self.global));
-        let target = inside(file, self.root, self.global);
+        // Keep the alias visible, but never probe a skill file through a broken
+        // link or a bundle that resolves outside the selected location.
+        let target = if bundle.is_some() && known_bundle.is_none() {
+            None
+        } else {
+            inside(file, self.root, self.global)
+        };
         if let Some(real) = &target
             && let Some(index) = self.result.seen.get(real)
             && matches!(kind, Kind::Skill | Kind::Plugin)
@@ -198,7 +204,7 @@ impl Scanner<'_> {
             return;
         };
         let available = metadata.is_some() && (bundle.is_none() || known_bundle.is_some());
-        if !available && !file.is_symlink() && !bundle.is_some_and(Path::is_symlink) {
+        if !available && !bundle.is_some_and(Path::is_symlink) && !file.is_symlink() {
             return;
         }
         let bytes = metadata.as_ref().map_or(0, |m| m.len());

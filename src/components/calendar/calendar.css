@@ -589,6 +589,51 @@ section.timer-card[data-density="compact"] { padding: 8px 10px; gap: 3px; }
   white-space: nowrap;
 }
 
+/* Private due dates share the timeline columns, independently of event sources. */
+.cal-main:has(.cal-projects) { min-height: 310px; }
+.cal-projects .cal-allday-events { max-height: 88px; }
+.cal-project-day { container: project-day / inline-size; min-width: 0; padding: 0 3px; }
+.cal-project-task {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: center;
+  padding: 2px 4px 2px 0;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.cal-project-task + .cal-project-task { margin-top: 4px; }
+.cal-project-task:hover, .cal-project-task:focus-within { background: color-mix(in srgb, currentColor 14%, transparent); }
+.cal-project-task button { min-width: 0; padding: 0; outline-offset: -1px; border-radius: 4px; }
+.cal-project-check { grid-row: span 2; display: grid; place-items: center; align-self: stretch; color: inherit; }
+.cal-project-check span { display: grid; place-items: center; width: 14px; height: 14px; border: 1.4px solid currentColor; border-radius: 50%; }
+.cal-project-check:enabled:hover span { background: color-mix(in srgb, currentColor 18%, transparent); }
+.cal-project-title, .cal-project-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+  font: 530 12px/18px var(--font-ui);
+  color: var(--text);
+}
+.cal-project-name { font-weight: 490; font-size: 11.5px; color: inherit; }
+.cal-project-name:enabled:hover { text-decoration: underline; }
+.cal-project-task[data-completed=true] .cal-project-title { text-decoration: line-through; color: var(--text-muted); }
+@container project-day (min-width: 280px) {
+  .cal-project-task { grid-template-columns: 26px minmax(0, 1fr) minmax(0, 30%); gap: 6px; padding: 4px 10px 4px 0; }
+  .cal-project-check { grid-row: auto; }
+  .cal-project-title { font-size: 13px; }
+  .cal-project-name { font-size: 12px; text-align: right; }
+}
+@container project-day (max-width: 72px) {
+  .cal-project-task { grid-template-columns: minmax(0, 1fr); justify-items: center; padding: 2px; }
+  .cal-project-task button { width: 100%; text-align: center; min-height: 20px; }
+}
+.cal-project-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.cal-project-status button { flex: none; }
+.new-task.cal-new-task { grid-template-columns: minmax(0, 1fr); max-height: calc(100dvh - 40px); overflow: auto; }
+.cal-project-destination { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
+.cal-project-destination, .cal-project-hint { margin: 0; font: 13px/1.45 var(--font-ui); color: var(--text-muted); }
+
 .cal-head {
   padding: 5px 0;
   border-bottom: 1px solid var(--glass-line);
@@ -1408,6 +1453,7 @@ section.timer-card[data-density="compact"] { padding: 8px 10px; gap: 3px; }
 }
 
 @container (max-width: 640px) {
+  .cal-main.is-day:has(.cal-projects) { min-height: 390px; }
   .cal-main.is-day {
     min-height: 296px;
     grid-template-columns: minmax(0, 1fr);

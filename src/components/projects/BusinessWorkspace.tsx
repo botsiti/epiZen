@@ -1,4 +1,8 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps, type CSSProperties } from 'react';
+import { SidebarDivider } from '../navigator/SidebarDivider';
+import { LeftSidebarToggle } from '../workspace/LeftSidebarToggle';
+import { ProjectMark } from './ProjectIdentity';
+import { PreferenceIcon } from '../settings/icons';
 import { projectReveal } from '../../lib/api';
 import type { ProjectAssistant } from '../../lib/assistant/projectQuestion';
 import { today as currentDay } from '../../lib/dates';
@@ -26,9 +30,11 @@ const emptyInventory: ProjectInventory = { items: [], problems: {}, limited: fal
 const pageNames: Record<string, string> = { [INDEX]: 'Projects', [GLOBAL]: 'Global', [ARCHIVE]: 'Archive', [TASKS]: 'My tasks' };
 
 export interface BusinessProps {
+  target?: { id: string; completed: boolean };
+  sidebar?: Omit<ComponentProps<typeof SidebarDivider>, 'inner' | 'onPreview'> & { open: boolean; toggle: () => void };
   root: string;
   onLife: () => void;
-  onSettings: (section: 'agents' | 'synthesis') => void;
+  onSettings: (section: 'agents' | 'synthesis' | 'appearance') => void;
   today?: Date;
   agentStatus?: ReactNode;
   assistant: ProjectAssistant;
@@ -52,9 +58,14 @@ const start: BusinessVisit = { page: INDEX, section: 'overview', parent: INDEX, 
 type Dialog = ProjectDialog | (TaskDialog & { from?: ProjectItem }) | { type: 'create' | 'jump' } | { type: 'paste'; clip: ClipboardItem; to: string };
 type Props = BusinessProps & { initial?: BusinessVisit; remember?: (visit: BusinessVisit) => void };
 
-function BusinessWorkspace({ root, onLife, assistant, today = currentDay(), agentStatus, onSettings, initial, remember }: Props) {
+function BusinessWorkspace({ root, onLife, assistant, today = currentDay(), agentStatus, onSettings, initial, remember, sidebar, target }: Props) {
   const { catalog, change, reload, busy, loading, error, fail } = useProjects(root);
-  const [visit, setVisit] = useState(initial ?? start);
+  const [visit, setVisit] = useState<BusinessVisit>(() => target
+    ? { ...start, projects: initial?.projects ?? start.projects, page: target.id, section: 'tasks',
+        tasks: { ...openTasks, completed: target.completed } }
+    : initial ?? start);
+  const shell = useRef<HTMLDivElement>(null);
+  const leftOpen = sidebar?.open ?? true;
   const [refresh, rescan] = useState(0);
   const [dialog, show] = useState<Dialog>();
   const [clip, setClip] = useState<ClipboardItem>();
@@ -204,7 +215,9 @@ function BusinessWorkspace({ root, onLife, assistant, today = currentDay(), agen
     window.addEventListener('keydown', shortcuts, true);
     return () => window.removeEventListener('keydown', shortcuts, true);
   });
-  return <div className="biz" data-testid="business-workspace" onKeyDown={e => {
+  const switcher = <WorkspaceSwitch business onChange={() => leave(onLife)} disabled={busy}/>;
+  return <div ref={shell} className={leftOpen ? 'biz' : 'biz without-left'} data-testid="business-workspace"
+    style={sidebar ? { '--left-sidebar-width': sidebar.value + 'px' } as CSSProperties : undefined} onKeyDown={e => {
     if (e.target instanceof Element && e.target.closest('dialog, [aria-modal=true]')) return;
     if (e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'v' && clip &&
       !(e.target instanceof Element && e.target.closest('input, textarea, [contenteditable=true]'))) {
@@ -216,8 +229,8 @@ function BusinessWorkspace({ root, onLife, assistant, today = currentDay(), agen
     e.stopPropagation();
   }} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
     onDrop={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}>
-    <nav className="biz-rail" aria-label="Business">
-      <WorkspaceSwitch business onChange={() => leave(onLife)} disabled={busy}/>
+    {leftOpen && <nav className="biz-rail" aria-label="Business">
+      {switcher}
       <div className="biz-rail-scroll">
         <button type="button" className="biz-nav biz-quick" onClick={jump} disabled={!ready || busy} aria-keyshortcuts="Meta+k">
           <Symbol name="search"/>Jump to…<kbd>⌘K</kbd>
@@ -238,17 +251,26 @@ function BusinessWorkspace({ root, onLife, assistant, today = currentDay(), agen
           <h2 title={group}>{group}</h2>
           {entries.map(p => <button key={p.id} type="button" className="biz-nav"
             aria-current={page === p.id ? 'page' : undefined} title={p.details.name} onClick={() => go(p.id)}>
-            <Symbol name={p.details.category}/><span className="biz-line">{p.details.name}</span>
+            <ProjectMark project={p}/><span className="biz-line">{p.details.name}</span>
           </button>)}
         </section>)}
       </div>
       <div className="biz-rail-foot">
         <button type="button" className="biz-nav" disabled={busy} onClick={openAccess}><Symbol name="link"/>Agent access</button>
-        <button type="button" className="biz-nav" disabled={locked || !ready} onClick={link}><Symbol name="addFolder"/>Link project…</button>
+        <div className="biz-utilities">
+          <button type="button" className="biz-nav" disabled={busy} onClick={() => leave(() => onSettings('appearance'))}><PreferenceIcon name="settings"/>Settings</button>
+          <button type="button" className="biz-nav" disabled={locked || !ready} onClick={link}><Symbol name="addFolder"/>Link project…</button>
+        </div>
       </div>
-    </nav>
+      {sidebar && <SidebarDivider value={sidebar.value} limits={sidebar.limits}
+        onPreview={width => shell.current?.style.setProperty('--left-sidebar-width', width + 'px')}
+        onCommit={sidebar.onCommit} onNudge={sidebar.onNudge} onReset={sidebar.onReset}/>}
+    </nav>}
     <div className="biz-main">
       <div className="biz-toolbar">
+        {sidebar && <><LeftSidebarToggle leftOpen={leftOpen} onToggleLeft={sidebar.toggle} testId="business-sidebar-toggle"/>
+          <span className="tabbar-sep" aria-hidden="true"/></>}
+        {!leftOpen && switcher}
         {owner ? <button type="button" className="biz-back" onClick={goBack} disabled={busy}>
           <Symbol name="back" size={15}/>{pageNames[parent]}</button> : <span>Business</span>}
         <Symbol name="forward" size={12}/><span className="biz-line">{header}</span>
@@ -288,7 +310,7 @@ function BusinessWorkspace({ root, onLife, assistant, today = currentDay(), agen
             onRetry={() => void reloadAll()} open={open} reveal={reveal} copy={copy} access={openAccess}
             forget={id => void save({ type: 'document', project: owner, item: id })}
             unshare={() => void save({ type: 'share', project: owner, enabled: false }, 'Connector access removed.')}/> :
-          <ProjectIndex projects={projects} archive={archive} onOpen={id => go(id)} onAdd={link} onCreate={create} busy={locked}
+          <ProjectIndex today={today} projects={projects} archive={archive} onOpen={id => go(id)} onAdd={link} onCreate={create} busy={locked}
             view={archive ? visit.archive : visit.projects} onView={next => setVisit(prev => ({ ...prev, [archive ? ARCHIVE : INDEX]: next }))}
             onReveal={(project, source) => reveal({ source }, project)}
             onEdit={p => open({ type: 'edit', project: p })} onPin={p => void save({ type: 'edit', project: p.id, details: { ...p.details, pinned: !p.details.pinned } })}

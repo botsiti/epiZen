@@ -211,6 +211,14 @@ export const saveExpensePhoto = (root: string, notePath: string, bytes: Uint8Arr
     headers: { 'x-epizen-meta': encodeIpcMeta({ root, notePath, ...(folder !== undefined ? { folder } : {}) }) },
   });
 
+/** Returns the new vault-relative image path. The note edit is handled by the active editor. */
+export const savePastedImage = (root: string, notePath: string, bytes: Uint8Array, folder?: string) =>
+  invoke<string>('save_pasted_image', bytes, {
+    headers: { 'x-epizen-meta': encodeIpcMeta({ root, notePath, ...(folder !== undefined ? { folder } : {}) }) },
+  });
+export const openVaultImage = (root: string, path: string) => invoke<void>('open_vault_image', { root, path });
+export const trashPastedImage = (root: string, path: string) => invoke<void>('trash_pasted_image', { root, path });
+
 /** Mirrors `NoteText` in src-tauri/src/vault.rs. */
 export interface NoteText {
   path: string;

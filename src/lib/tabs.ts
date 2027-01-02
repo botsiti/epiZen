@@ -10,7 +10,7 @@ export interface SummarySelection {
 }
 
 export interface YearSelection extends SummarySelection {
-  wheel?: { month: number; area: number; by: 'month' | 'area'; expanded: boolean };
+  wheel?: { month: number; area: number; by: 'month' | 'area'; expanded: boolean; average?: boolean };
 }
 
 /** What a tab shows: one screen of the main pane. */

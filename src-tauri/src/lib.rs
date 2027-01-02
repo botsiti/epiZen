@@ -778,6 +778,49 @@ async fn open_external_url(window: tauri::WebviewWindow, url: String) -> Result<
     }).await
 }
 
+#[tauri::command]
+async fn save_pasted_image(window: tauri::WebviewWindow, state: Shared<'_>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    require_main_window(&window)?;
+    let (meta, bytes): (ExpensePhotoMeta, &[u8]) = extract_raw_ipc(&request)?;
+    if bytes.len() > photos::MAX_PHOTO_BYTES {
+        return Err("Paste an image up to 10 MB.".into());
+    }
+    let bytes = bytes.to_vec();
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.vault_for_note(Some(&meta.root))?
+            .save_pasted_image(&meta.note_path, &bytes, meta.folder.as_deref())
+            .map_err(|error| error.to_string())
+    }).await
+}
+
+#[tauri::command]
+async fn open_vault_image(window: tauri::WebviewWindow, state: Shared<'_>, root: String, path: String) -> Result<(), String> {
+    require_main_window(&window)?;
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        let guard = state.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let image = guard.vault_for_note(Some(&root))?.raster_image_path(&path).map_err(|e| e.to_string())?;
+        if !cfg!(feature = "e2e") && !std::process::Command::new("/usr/bin/open").arg(image)
+            .status().is_ok_and(|status| status.success()) {
+            return Err("Couldn’t open this image in its default app.".into());
+        }
+        Ok(())
+    }).await
+}
+
+#[tauri::command]
+async fn trash_pasted_image(window: tauri::WebviewWindow, state: Shared<'_>, root: String, path: String) -> Result<(), String> {
+    require_main_window(&window)?;
+    let state = Arc::clone(&*state);
+    run_blocking_result(move || {
+        // Keep another editor save from racing the reference check and the move.
+        let guard = state.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.vault_for_note(Some(&root))?.trash_pasted_image(&path).map_err(|e| e.to_string())
+    }).await
+}
+
 /// Saves only a user-selected local image, into the vault that was open when it was selected.
 #[tauri::command]
 async fn save_expense_photo(state: Shared<'_>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
@@ -1372,6 +1415,9 @@ pub fn run() {
             capture_mark_failed,
             capture_enrich_youtube,
             save_expense_photo,
+            save_pasted_image,
+            open_vault_image,
+            trash_pasted_image,
             save_media_cover,
             create_note,
             create_folder,

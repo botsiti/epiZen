@@ -3,6 +3,18 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.44.0
+
+Paste screenshots with ⌘V. Resize them by dragging the corner or use the image menu
+to choose a preset, reset, copy, open, reveal or remove an image.
+
+Year in review opens with an average Wheel of Life and a month-by-month comparison.
+
+See project tasks in Calendar, open the project from a due date and track progress
+across Gallery, List and Board. Life and Business share one resizable sidebar.
+Use ⌘+ and ⌘− for interface zoom or customize fonts in Appearance. Linked folders
+on supported drives now survive a remount. [Full release notes](releases/0.44.0.md)
+
 ## 0.43.0
 
 The right sidebar now has a searchable [Outline](releases/0.43.0.md). Fold sections,

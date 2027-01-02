@@ -40,6 +40,29 @@ export function wheelHistory(months: ReviewMonth[]) {
   });
 }
 
+/** Average each area over its own rated months. Reflections alone do not contribute a score. */
+export function yearlyWheelAverage(history: ReturnType<typeof wheelHistory>) {
+  const scores = SPHERES.map(() => ({ sum: 0, count: 0 }));
+  let months = 0;
+  for (const { areas, problem } of history) {
+    if (problem) continue;
+    let rated = false;
+    scores.forEach((score, index) => {
+      const area = areas[index];
+      if (!area || area.problem || !/^(?:10|[0-9])$/.test(area.rating)) return;
+      score.sum += Number(area.rating);
+      score.count++;
+      rated = true;
+    });
+    if (rated) months++;
+  }
+  return {
+    ratings: scores.map(({ sum, count }) => count ? (sum / count).toFixed(1) : ''),
+    counts: scores.map(({ count }) => count),
+    months,
+  };
+}
+
 export function yearReview(year: number, months: ReviewMonth[]) {
   const days = months.flatMap(({ total }) => total.days);
   const end = day(year + 1, 0, 1);

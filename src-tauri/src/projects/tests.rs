@@ -171,6 +171,7 @@ fn groups_skill_aliases_retains_separate_installs_and_never_reads_an_escaped_lin
     )
     .unwrap();
     symlink(&f.b, f.a.join(".claude/skills/escaped")).unwrap();
+    symlink("../../missing", f.a.join(".agents/skills/broken")).unwrap();
     symlink(f.b.join("clip.mp4"), f.a.join("CLAUDE.md")).unwrap();
     put(&f.a.join(".codex/skills/report/SKILL.md"), "different");
     let list = f.linked();
@@ -190,13 +191,54 @@ fn groups_skill_aliases_retains_separate_installs_and_never_reads_an_escaped_lin
             .any(|v| v["providers"] == json!(["Agents", "Claude"]))
     );
     assert_eq!(i.items.iter().filter(|v| v.name == "AGENTS.md").count(), 1);
-    for unavailable in ["CLAUDE.md", "escaped"] {
+    for unavailable in ["CLAUDE.md", "escaped", "broken"] {
         let id = &i.items.iter().find(|v| v.name == unavailable).unwrap().id;
         assert!(i.document(id).is_err());
     }
     let i = inventory(&list.projects[1]);
     assert_eq!(i.items[0].kind, Kind::Media);
     assert!(i.document(&i.items[0].id).is_err());
+}
+
+#[test]
+fn legacy_grants_stay_pinned_until_relinked_then_skills_use_the_volume_identity() {
+    use std::os::unix::fs::MetadataExt;
+    let f = Example::new();
+    let mut list = f.linked();
+    let project = &mut list.projects[0];
+    let id = project.id.clone();
+    let meta = f.a.metadata().unwrap();
+    let has_skill = |p: &Project| {
+        inventory(p)
+            .items
+            .iter()
+            .any(|i| i.kind == Kind::Skill && i.available)
+    };
+    project.sources[0].identity = format!("{}:{}", meta.dev(), meta.ino());
+    assert!(has_skill(project));
+    // Same path and inode are insufficient without the original drive identity.
+    project.sources[0].identity = format!("{}:{}", meta.dev() ^ 1, meta.ino());
+    assert!(!has_skill(project));
+    assert!(
+        project.sources[0]
+            .checked()
+            .unwrap_err()
+            .contains("remounted")
+    );
+    list.change(
+        Change::Relink {
+            project: id.clone(),
+            source: id,
+            folders: true,
+        },
+        vec![f.pick(&f.a)],
+    )
+    .unwrap();
+    let project = &mut list.projects[0];
+    assert!(has_skill(project));
+    assert!(project.sources[0].identity.starts_with("volume:"));
+    project.sources[0].identity = format!("volume:{:064x}:{}", 0, meta.ino());
+    assert!(!has_skill(project));
 }
 
 #[test]

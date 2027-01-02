@@ -256,6 +256,29 @@ describe('the demo vault (notes, workspace and graph)', () => {
     await expect($('[data-testid="save-state"]')).toHaveText('Saved');
     await expect(preview).toHaveText(expect.stringContaining('Hello from Epizen'));
 
+    // Deliver image bytes to WebKit without touching the computer's clipboard.
+    const png = readFileSync(join(process.cwd(), 'test/fixtures/lookup/cover-1.png'));
+    await browser.execute((payload) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.from(atob(payload), c => c.charCodeAt(0))], 'screenshot.png', { type: 'image/png' }));
+      const paste = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, 'clipboardData', { value: transfer });
+      document.querySelector('.cm-content')!.dispatchEvent(paste);
+    }, png.toString('base64'));
+    const image = '.cm-content .note-image-controls img';
+    await browser.waitUntil(() => browser.execute(css => document.querySelector<HTMLImageElement>(css)?.naturalWidth === 240, image));
+    await browser.waitUntil(() => saved().includes('![[_attachments/pasted-'));
+    const attachment = join(vaultCopy(), /!\[\[(_attachments\/pasted-[\w-]+\.png)\]\]/.exec(saved())![1]!);
+    expect(readFileSync(attachment).equals(png)).toBe(true);
+    await scrollIntoView(image);
+    await $('[data-testid="image-resize-handle"]').click();
+    await screenshot('13b-pasted-image');
+    await $('.note-image-menu').$('button=50%').click();
+    await browser.waitUntil(() => saved().includes('|120]]'));
+    await $('[data-testid="image-resize-handle"]').click();
+    await $('.note-image-menu').$('button=Remove image').click();
+    await browser.waitUntil(() => !existsSync(attachment) && !saved().includes('pasted-'));
+
     // CodeMirror must hit the correct line even below two rendered block widgets.
     const passage = 'Noticed the first crocuses.';
     const sample = `---\nproject: Garden\n---\n\n> [!note] Keep in mind\n> Friday at the studio.\n\n${passage}\nBack to the studio.`;

@@ -9,13 +9,27 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(),
 }));
 
-import { assistantTranscribe, saveExpensePhoto, saveMediaCover } from './api';
+import { assistantTranscribe, openVaultImage, saveExpensePhoto, saveMediaCover, savePastedImage, trashPastedImage } from './api';
 
 beforeEach(() => {
   invokeMock.mockReset().mockResolvedValue('ok');
 });
 
 describe('raw binary IPC uploads', () => {
+  it('scopes pasted image bytes, open and cleanup requests to the original vault', async () => {
+    const root = '/fixture/Демо', notePath = 'Notes/Март.md', folder = '';
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const path = await savePastedImage(root, notePath, bytes, folder);
+    const [cmd, body, opts] = invokeMock.mock.calls[0] as [string, unknown, { headers: Record<string, string> }];
+    expect(cmd).toBe('save_pasted_image');
+    expect(body).toBe(bytes);
+    expect(JSON.parse(decodeURIComponent(opts.headers['x-epizen-meta']!))).toEqual({ root, notePath, folder });
+    await openVaultImage(root, path);
+    await trashPastedImage(root, path);
+    expect(invokeMock).toHaveBeenNthCalledWith(2, 'open_vault_image', { root, path });
+    expect(invokeMock).toHaveBeenNthCalledWith(3, 'trash_pasted_image', { root, path });
+  });
+
   it('sends Uint8Array directly with ASCII-safe x-epizen-meta for saveExpensePhoto and saveMediaCover', async () => {
     const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
     await saveExpensePhoto('/vaults/notes-unicode', 'Calendar/Сентябрь.md', bytes, 'Attachments/Фото');

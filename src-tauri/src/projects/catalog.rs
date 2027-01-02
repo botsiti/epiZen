@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 pub(super) const GLOBAL: &str = "global";
@@ -50,7 +51,39 @@ pub(super) fn private_name(s: &str) -> bool {
         )
 }
 
-fn file_key(path: &Path, folder: bool) -> Result<String, String> {
+// A macOS device number can change when a drive is remounted. Ask for the
+// persistent volume ID on the same descriptor that supplies the directory inode.
+fn volume_id(dir: &fs::File) -> Option<[u8; 16]> {
+    let mut attrs = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: 0,
+        volattr: libc::ATTR_VOL_INFO | libc::ATTR_VOL_UUID,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: 0,
+    };
+    // Darwin packs a 32-bit response length followed by the requested UUID.
+    let mut buffer = [0u8; 20];
+    // SAFETY: the directory descriptor, attribute list and writable response
+    // buffer stay alive for this call. No variable-sized fields are requested.
+    let status = unsafe {
+        libc::fgetattrlist(
+            dir.as_raw_fd(),
+            std::ptr::from_mut(&mut attrs).cast(),
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            0,
+        )
+    };
+    let uuid: [u8; 16] = buffer[4..].try_into().ok()?;
+    (status == 0
+        && u32::from_ne_bytes(buffer[..4].try_into().ok()?) == buffer.len() as u32
+        && uuid != [0; 16])
+        .then_some(uuid)
+}
+
+fn file_key(path: &Path, folder: bool, saved: Option<&str>) -> Result<String, String> {
     // Editors often save individual files by replacing them. Pin the enclosing
     // folder and the exact selected filename in that case.
     let parent = if folder {
@@ -58,11 +91,33 @@ fn file_key(path: &Path, folder: bool) -> Result<String, String> {
     } else {
         path.parent().ok_or("Missing parent folder.")?
     };
-    let meta = fs::symlink_metadata(parent).map_err(|_| "Source is offline or was moved.")?;
-    if !meta.is_dir() {
-        return Err("The source folder changed. Relink it to continue.".into());
+    let dir = fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_DIRECTORY)
+        .open(parent)
+        .map_err(|_| "Couldn’t open the source folder. Check its location and permissions.")?;
+    let meta = dir
+        .metadata()
+        .map_err(|_| "Source is offline or was moved.")?;
+    let device_key = format!("{}:{}", meta.dev(), meta.ino());
+    if let Some(old) = saved
+        && !old.starts_with("volume:")
+    {
+        // Legacy grants cannot prove a drive is the same from its path and inode
+        // alone. A new picker selection is required after a device number change.
+        if old != device_key && old.ends_with(&format!(":{}", meta.ino())) {
+            return Err(
+                "The drive may have been remounted. Relink this location once to confirm it."
+                    .into(),
+            );
+        }
+        return Ok(device_key);
     }
-    Ok(format!("{}:{}", meta.dev(), meta.ino()))
+    Ok(match volume_id(&dir) {
+        Some(uuid) => format!("volume:{:x}:{}", Sha256::digest(uuid), meta.ino()),
+        // Filesystems without a UUID retain the original device + inode guard.
+        None => device_key,
+    })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -109,7 +164,7 @@ impl Source {
             return Err("Choose a specific project outside your vault, worktrees, private settings and build folders.".into());
         }
         let folder = meta.is_dir();
-        let identity = file_key(&path, folder)?;
+        let identity = file_key(&path, folder, None)?;
         Ok(Self {
             id: key(path_text),
             name,
@@ -131,7 +186,7 @@ impl Source {
         let meta = fs::symlink_metadata(path).map_err(|_| "Source is unavailable.")?;
         if (self.folder && !meta.is_dir())
             || (!self.folder && !meta.is_file())
-            || file_key(path, self.folder)? != self.identity
+            || file_key(path, self.folder, Some(&self.identity))? != self.identity
         {
             return Err("The source changed identity. Relink it to continue.".into());
         }

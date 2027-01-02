@@ -28,6 +28,8 @@ Ordinary notes open in Live Preview by default. Switch between reading and editi
 - **Track your routines.** Use a daily checkbox, set a target with a unit, or log a measurement.
   See streak milestones, consistency, and charts for each habit. Export their definitions and history as Markdown.
 - **Make the workspace your own.** Preview 24 color themes or paste your own in Settings → Appearance.
+  Choose fonts for the interface, note text and code. Change the note font size independently
+  or zoom the whole interface with ⌘+ and ⌘−. Use ⌘0 to return to 100%.
   Dedicated settings pages for periodic notes, Homepage,
   Library, Quests, Files & links and Hotkeys. Create folders inline and drag notes between them.
   Choose where new notes go, how links are inserted, and whether links follow moved notes.

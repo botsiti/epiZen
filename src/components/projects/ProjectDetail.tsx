@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { belongs, categories, fileSize, GLOBAL, itemMatches, kindNames, phases, variations, type Project, type ProjectInventory, type ProjectItem, type ProjectSource, type Section } from '../../lib/projects';
 import { Select } from '../Select';
 import { Etching, Search, Tool } from './ProjectUI';
+import { ProjectMark } from './ProjectIdentity';
+import { projectStyle } from './projectInk';
 import { PhaseMark, Symbol, type SymbolName } from './Symbol';
 import { TaskPanel, TaskPreview, type TaskActions, type TaskFilters } from './ProjectTasks';
 
@@ -44,6 +46,7 @@ export function ProjectDetail(props: Props) {
   const [query, search] = useState('');
   const [provider, filter] = useState('');
   const items = index?.items ?? [];
+  const problems = Object.values(index?.problems ?? {});
   const visible = items.filter(item => belongs(item.kind, section));
   const providers = [...new Set(visible.flatMap(i => i.providers))];
   const rows = visible.filter(item => itemMatches(item, query) && (!provider || !providers.includes(provider) || item.providers.includes(provider)));
@@ -64,18 +67,25 @@ export function ProjectDetail(props: Props) {
       <Tool name="reveal" label={'Show ' + s.name + ' in Finder'} disabled={!!index?.problems[s.id]} onClick={() => reveal({ source: s.id })}/>
     </div>
   </div>;
-  return <section className="biz-page" aria-label={title} data-testid="project-detail">
+  return <section className="biz-page biz-detail" aria-label={title} data-testid="project-detail" style={p && projectStyle(p.id)}>
     <div className="biz-title">
-      <h1>{title}</h1>
+      {p ? <div className="biz-detail-name">
+        <ProjectMark project={p} size={32}/>
+        <div>
+          <h1 title={title}>{title}</h1>
+          <div className="biz-subtitle">
+            <span className="biz-phase"><PhaseMark phase={p.details.phase}/>{phases[p.details.phase]}</span>
+            <span>{p.details.business || categories[p.details.category]}</span>
+            <span><Symbol name={p.shared ? 'link' : 'lock'} size={14}/>{p.shared ? 'Brief shared' : 'Private'}</span>
+          </div>
+        </div>
+      </div> : <h1>{title}</h1>}
       {p && <div className="biz-buttons">
         <button className="biz-btn" type="button" onClick={() => open({ type: 'edit', project: p })} disabled={busy}><Symbol name="edit" size={15}/>Edit</button>
         <button className="biz-btn is-primary" type="button" onClick={() => open({ type: 'ask' })} disabled={busy}><Symbol name="ask"/>Ask</button>
       </div>}
     </div>
-    {p ? <div className="biz-subtitle"><span className="biz-phase"><PhaseMark phase={p.details.phase}/>{phases[p.details.phase]}</span>
-      <span>{p.details.business || categories[p.details.category]}</span>
-      <span><Symbol name={p.shared ? 'link' : 'lock'} size={14}/>{p.shared ? 'Brief shared' : 'Private'}</span>
-    </div> : <p className="biz-caption">Personal skills and cached agent plugins on this Mac. Global items are private.</p>}
+    {!p && <p className="biz-caption">Personal skills and cached agent plugins on this Mac. Global items are private.</p>}
     <div className="biz-sections" role="group" aria-label="Project sections">
       {list.map(key => <button key={key} type="button" data-testid={'project-tab-' + key} aria-pressed={section === key} onClick={() => move(key)}>
         {sections[key]}{key === 'tasks' ? <span>{p?.tasks?.filter(t => !t.done).length ?? 0}</span> :
@@ -84,8 +94,11 @@ export function ProjectDetail(props: Props) {
     </div>
     {issue && <div className="biz-alert" role="alert">{issue}<button type="button" className="biz-btn" onClick={onRetry}>Retry</button></div>}
     {!index && !issue && <p role="status">Reading project sources…</p>}
-    {index && Object.keys(index.problems).length > 0 && section !== 'sources' &&
-      <div className="biz-alert" role="status">A location is offline or has moved. <button type="button" className="biz-link" onClick={() => move('sources')}>Review sources</button></div>}
+    {problems.length > 0 && section !== 'sources' &&
+      <div className="biz-alert" role="status">
+        {problems.length === 1 ? problems[0] : 'Several locations are offline or have moved.'}
+        <button type="button" className="biz-link" onClick={() => move('sources')}>Review sources</button>
+      </div>}
     {index?.limited && <p className="biz-caption">Showing a limited inventory. Link a more specific folder to see more files.</p>}
     {p && section === 'tasks' && <TaskPanel projects={[p]} project={p} {...taskActions} filter={props.filter} updateFilter={props.updateFilter}/>}
     {p && section === 'overview' && <>

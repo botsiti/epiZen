@@ -77,7 +77,7 @@ it('does not scan on launch and ignores a late inventory from an earlier project
   expect(api.projectInventory).not.toHaveBeenCalled();
   await user.click(await button('Open Atlas'));
   await user.click(await button('Studio'));
-  expect(await screen.findByText(/location is offline/)).toBeVisible();
+  expect(await screen.findByText('Offline')).toBeVisible();
   await act(async () => { finish(inventory); await pending; });
   expect(screen.queryByText('AGENTS.md')).toBeNull();
   await user.click(await button('Review sources'));

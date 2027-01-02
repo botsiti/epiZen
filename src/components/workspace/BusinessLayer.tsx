@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { onMenu } from '../../lib/api';
 import type { BusinessProps, BusinessVisit } from '../projects/BusinessWorkspace';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { loadScreen } from './loadScreen';
@@ -13,6 +14,30 @@ const BusinessHost = loadScreen(async () => (await import('../projects/BusinessW
 export function BusinessLayer({ active, ...props }: BusinessProps & { active: boolean }) {
   const [visit, remember] = useState<BusinessVisit>();
   const restore = useRef(false);
+  const toggle = props.sidebar?.toggle;
+  // The native View menu owns ⌘7 on macOS. The Life shortcuts are suspended here.
+  useEffect(() => {
+    if (!active || !toggle) return;
+    let gone = false;
+    let stop: (() => void) | undefined;
+    const allowed = () => !gone && !document.querySelector('[aria-modal="true"], dialog[open], [data-recording-shortcut="true"]');
+    const keydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || !event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+        || (event.key !== '7' && event.code !== 'Digit7')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat && allowed()) toggle();
+    };
+    window.addEventListener('keydown', keydown, true);
+    onMenu(item => { if (item === 'left-sidebar' && allowed()) toggle(); })
+      .then(unlisten => { if (gone) unlisten(); else stop = unlisten; })
+      .catch(() => undefined); // Web keyboard handling remains available without the native menu.
+    return () => {
+      gone = true;
+      stop?.();
+      window.removeEventListener('keydown', keydown, true);
+    };
+  }, [active, toggle]);
   useLayoutEffect(() => {
     if (active || !restore.current) return;
     restore.current = false;
