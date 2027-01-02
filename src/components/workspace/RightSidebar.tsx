@@ -15,6 +15,8 @@ const EMPTY_GROUPS: readonly RelationshipGroup[] = [];
 const EMPTY_FILES: readonly VaultFile[] = [];
 
 interface Props {
+  outline?: ReactNode;
+  onToggleOutline?: () => void;
   shortcuts?: ReactNode;
   graphEnabled?: boolean;
   graphControls: GraphSettingsProps & GraphActions;
@@ -42,6 +44,8 @@ interface Props {
 
 /** Beside the main pane, for the note in front: relationships, what links to it, and its local graph. */
 export const RightSidebar = memo(function RightSidebar({
+  outline,
+  onToggleOutline,
   note,
   backlinks,
   outgoingRelationships = EMPTY_GROUPS,
@@ -73,6 +77,13 @@ export const RightSidebar = memo(function RightSidebar({
         <p className="eyebrow" title={note}>
           {note ? noteTitle(note) : 'No note in front'}
         </p>
+        {onToggleOutline && <button type="button" className={'right-sidebar-mode-btn' + (outline ? ' is-active' : '')}
+          aria-label="Outline" aria-pressed={!!outline} onClick={onToggleOutline}
+          title={outline ? 'Close outline' : 'Outline'} data-testid="right-sidebar-outline-toggle">
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.5" aria-hidden="true">
+            <path d="M7 5h10M7 10h10M7 15h10"/><path strokeWidth="2.3" d="M3 5h.01M3 10h.01M3 15h.01"/>
+          </svg>
+        </button>}
         {onToggleNeighborhood && (note || neighborhoodOpen) && (
           <button
             type="button"
@@ -93,9 +104,7 @@ export const RightSidebar = memo(function RightSidebar({
         )}
       </div>
       {shortcuts}
-      {neighborhoodPanel ? (
-        neighborhoodPanel
-      ) : (
+      {neighborhoodPanel ?? outline ?? (
         <>
       <Panel
         id="relationships"

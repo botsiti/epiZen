@@ -579,6 +579,9 @@ A calm macOS Liquid Glass strip over the matte workspace canvas.
 - **Right sidebar**: as wide as the left one, `--surface-rail`, a hairline on its left. Its 44px head,
   level with the tab bar, names the note in front in the label style. Below, collapsible panels for
   **Backlinks** and **Local graph** (`248px` recessed framed panel).
+  For Markdown notes, the list button in the header switches to **Outline**. Keep the
+  search field above the scrolling tree. Indent nested headings with a fine guide line,
+  highlight the current section and give folding and navigation separate click targets.
 
 ### Keyboard shortcuts
 

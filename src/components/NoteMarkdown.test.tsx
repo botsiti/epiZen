@@ -1,5 +1,6 @@
 import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { extractHeadings } from '../lib/headingLinks';
 import { NoteMarkdown } from './NoteMarkdown';
 
 const props = { path: 'note.md', files: [], onOpenLink: vi.fn() };
@@ -106,6 +107,22 @@ describe('section-chunked progressive NoteMarkdown for long notes', () => {
     expect(longFenceView.container.querySelectorAll('pre code')).toHaveLength(1);
     expect(screen.queryByRole('heading', { name: /Fake heading/i })).toBeNull();
     longFenceView.unmount();
+  });
+
+  it('targets the exact duplicate outline heading by source line before other chunks load', () => {
+    const header = '---\r\ntitle: Index\r\n---\r\n';
+    const body = '## **Review**\r\n' + 'Prose.\r\n\r\n'.repeat(300) + '## **Review** ^latest';
+    const [first, last] = extractHeadings(header + body);
+    const { container } = render(
+      <NoteMarkdown {...props} body={body} firstLine={4} scrollToHeading={{ heading: last!.text, line: last!.line, token: 1 }} />,
+    );
+    expect(container.querySelector('.note-md-chunk.is-pending')).toBeInTheDocument();
+    const [early, late] = screen.getAllByRole('heading', { name: 'Review' });
+    expect(early).toHaveAttribute('data-outline-line', String(first!.line));
+    expect(early).not.toHaveClass('is-heading-target');
+    expect(late).toHaveAttribute('data-outline-line', String(last!.line));
+    expect(late).toHaveAttribute('data-block-id', 'latest');
+    expect(late).toHaveClass('is-heading-target');
   });
 
   it('renders a 10,000-line note first paint in < 50ms and resolves late heading/block jumps immediately', async () => {

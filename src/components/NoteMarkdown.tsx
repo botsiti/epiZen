@@ -3,7 +3,9 @@ import { SearchVaultContext } from './workspace/searchContext';
 import { EmbeddedSearch } from './workspace/EmbeddedSearch';
 import { createContext, lazy, memo, startTransition, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
+import type { Root } from 'mdast';
 import remarkGfm from 'remark-gfm';
+import { visit } from 'unist-util-visit';
 import type { VaultFile } from '../lib/api';
 import {
   findHeadingMatch,
@@ -29,7 +31,20 @@ function resolveLink(target: string, files: VaultFile[], from: string) {
   return sharedLinkResolver(files)(target, from);
 }
 
-const remarkPlugins = [remarkGfm, remarkCallouts, remarkHighlights, remarkWikilinks, remarkBlockIds];
+function remarkPlugins(firstLine: number) {
+  // Keep the source position even when inline Markdown changes the visible heading text.
+  function remarkOutlineLines() {
+    return (tree: Root) => {
+      visit(tree, 'heading', (node) => {
+        if (!node.position) return;
+        node.data ??= {};
+        node.data.hProperties ??= {};
+        node.data.hProperties.dataOutlineLine = firstLine + node.position.start.line - 1;
+      });
+    };
+  }
+  return [remarkGfm, remarkCallouts, remarkHighlights, remarkWikilinks, remarkBlockIds, remarkOutlineLines];
+}
 
 /** Notes above this line threshold use section-chunked progressive rendering. */
 const CHUNK_LINE_THRESHOLD = 500;
@@ -49,6 +64,7 @@ interface MarkdownSectionChunk {
   readonly index: number;
   readonly markdown: string;
   readonly startOffset: number;
+  readonly startLine: number;
   readonly lineCount: number;
 }
 
@@ -175,14 +191,19 @@ function splitMarkdownSections(body: string, targetLines = TARGET_CHUNK_LINES): 
       index: c,
       markdown: refBlock ? `${slice}${refBlock}` : slice,
       startOffset,
+      startLine,
       lineCount: endLine - startLine,
     });
   }
   return chunks;
 }
 
-function findJumpTargetChunk(chunks: readonly MarkdownSectionChunk[] | null, jump: HeadingJump | undefined): number {
+function findJumpTargetChunk(chunks: readonly MarkdownSectionChunk[] | null, jump: HeadingJump | undefined, firstLine: number): number {
   if (!chunks || !jump) return -1;
+  if (jump.line !== undefined) {
+    const line = jump.line - firstLine;
+    return chunks.findIndex(({ startLine, lineCount }) => line >= startLine && line < startLine + lineCount);
+  }
   if (jump.blockId) {
     const needle = `^${jump.blockId.trim().toLowerCase()}`;
     if (needle.length <= 1) return -1;
@@ -225,6 +246,8 @@ function findJumpTargetChunk(chunks: readonly MarkdownSectionChunk[] | null, jum
 }
 
 export interface HeadingJump {
+  /** Exact outline target in the full document, including frontmatter (1-based). */
+  line?: number;
   heading?: string;
   blockId?: string;
   token: number;
@@ -232,6 +255,8 @@ export interface HeadingJump {
 
 interface Props {
   path: string; body: string; files: VaultFile[];
+  /** Full document line on which the rendered Markdown body begins. */
+  firstLine?: number;
   vaultRoot?: string;
   headings?: HeadingIndex;
   texts?: ReadonlyMap<string, string>;
@@ -350,11 +375,11 @@ const components: Components = {
   },
 };
 
-const MarkdownChunk = memo(function MarkdownChunk({ markdown, startOffset }: { markdown: string; startOffset: number }) {
+const MarkdownChunk = memo(function MarkdownChunk({ markdown, startOffset, firstLine }: { markdown: string; startOffset: number; firstLine: number }) {
   return (
     <div className="note-md-chunk">
       <ChunkOffsetContext.Provider value={startOffset}>
-        <Markdown remarkPlugins={remarkPlugins} urlTransform={urlTransform} components={components}>
+        <Markdown remarkPlugins={remarkPlugins(firstLine)} urlTransform={urlTransform} components={components}>
           {markdown}
         </Markdown>
       </ChunkOffsetContext.Provider>
@@ -362,7 +387,7 @@ const MarkdownChunk = memo(function MarkdownChunk({ markdown, startOffset }: { m
   );
 });
 
-export const NoteMarkdown = memo(function NoteMarkdown({ path, body, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase }: Props) {
+export const NoteMarkdown = memo(function NoteMarkdown({ path, body, firstLine = 1, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const consumedJumpRef = useRef<number | undefined>(undefined);
   const ctx = useMemo(
@@ -370,7 +395,7 @@ export const NoteMarkdown = memo(function NoteMarkdown({ path, body, vaultRoot, 
     [path, body, vaultRoot, files, headings, texts, scrollToHeading, onOpenLink, onChangeBase, onRecoverBase],
   );
   const chunks = useMemo(() => splitMarkdownSections(body), [body]);
-  const jumpChunkIndex = useMemo(() => findJumpTargetChunk(chunks, scrollToHeading), [chunks, scrollToHeading]);
+  const jumpChunkIndex = useMemo(() => findJumpTargetChunk(chunks, scrollToHeading, firstLine), [chunks, scrollToHeading, firstLine]);
 
   const [hydration, setHydration] = useState(() => ({ body, count: INITIAL_CHUNK_COUNT }));
   if (hydration.body !== body) {
@@ -408,12 +433,12 @@ export const NoteMarkdown = memo(function NoteMarkdown({ path, body, vaultRoot, 
 
   const rendered = useMemo(() => {
     if (!chunks) {
-      return <Markdown remarkPlugins={remarkPlugins} urlTransform={urlTransform} components={components}>{body}</Markdown>;
+      return <Markdown remarkPlugins={remarkPlugins(firstLine)} urlTransform={urlTransform} components={components}>{body}</Markdown>;
     }
     return chunks.map((chunk) => {
       const shouldRender = chunk.index < hydratedCount || chunk.index === jumpChunkIndex;
       if (shouldRender) {
-        return <MarkdownChunk key={chunk.index} markdown={chunk.markdown} startOffset={chunk.startOffset} />;
+        return <MarkdownChunk key={chunk.index} markdown={chunk.markdown} startOffset={chunk.startOffset} firstLine={firstLine + chunk.startLine} />;
       }
       return (
         <div
@@ -424,13 +449,15 @@ export const NoteMarkdown = memo(function NoteMarkdown({ path, body, vaultRoot, 
         />
       );
     });
-  }, [body, chunks, hydratedCount, jumpChunkIndex]);
+  }, [body, chunks, hydratedCount, jumpChunkIndex, firstLine]);
 
   useEffect(() => {
     if (!scrollToHeading || !containerRef.current) return;
     if (consumedJumpRef.current === scrollToHeading.token) return;
     let target: HTMLElement | undefined;
-    if (scrollToHeading.blockId) {
+    if (scrollToHeading.line !== undefined) {
+      target = containerRef.current.querySelector<HTMLElement>(`[data-outline-line="${scrollToHeading.line}"]`) ?? undefined;
+    } else if (scrollToHeading.blockId) {
       const wantedId = scrollToHeading.blockId.trim().toLowerCase();
       const candidates = [...containerRef.current.querySelectorAll<HTMLElement>('[data-block-id]')];
       const matches = candidates.filter((el) => (el.dataset.blockId ?? '').trim().toLowerCase() === wantedId);
@@ -445,14 +472,14 @@ export const NoteMarkdown = memo(function NoteMarkdown({ path, body, vaultRoot, 
     }
     if (!target) return;
     consumedJumpRef.current = scrollToHeading.token;
-    target.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    target.scrollIntoView?.({ behavior: scrollToHeading.line !== undefined ? 'instant' : 'smooth', block: 'start' });
     target.classList.add('is-heading-target');
     const timer = setTimeout(() => target.classList.remove('is-heading-target'), 1600);
     return () => {
       clearTimeout(timer);
       target.classList.remove('is-heading-target');
     };
-  }, [scrollToHeading, body, hydratedCount, totalChunks]);
+  }, [scrollToHeading, body, firstLine, hydratedCount, totalChunks]);
   const { style } = usePluginDisplay('editingToolbar');
   return <Context.Provider value={ctx}><div ref={containerRef} className="note-body" data-highlighter={style} data-from-path={path}>{rendered}</div></Context.Provider>;
 });

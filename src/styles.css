@@ -545,6 +545,7 @@ code {
 .note-body h5,
 .note-body h6 {
   margin: var(--space-7) 0 var(--space-3);
+  scroll-margin-top: 24px;
   line-height: 1.3;
   font-weight: 600;
 }
