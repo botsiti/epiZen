@@ -3,6 +3,11 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.43.0
+
+The right sidebar now has a searchable [Outline](releases/0.43.0.md). Fold sections,
+jump to a heading and follow your place in the note as you read or edit.
+
 ## 0.42.0
 
 Business opens in the visible window with Liquid Glass, wallpapers and ambient motion.

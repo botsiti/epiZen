@@ -1,0 +1,98 @@
+.note-outline {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+
+.note-outline-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+}
+
+.note-outline-search {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-interactive);
+  color: var(--text-faint);
+}
+
+.note-outline-search:focus-within { border-color: var(--accent); }
+.note-outline-search svg { flex: none; width: 16px; height: 16px; }
+.note-outline-search input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: 13px var(--font-ui);
+}
+.note-outline-search input::placeholder { color: var(--text-faint); }
+
+.note-outline-tools button, .note-outline-toggle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+.note-outline-tools button:disabled { opacity: .45; cursor: default; }
+.note-outline button:focus-visible { outline-offset: -2px; }
+
+.note-outline-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-1) var(--space-2) var(--space-5);
+}
+
+.note-outline-scroll p { margin: var(--space-3) var(--space-2); color: var(--text-faint); }
+.note-outline ol { margin: 0; padding: 0; list-style: none; }
+.note-outline ol ol {
+  margin-left: var(--space-3);
+  padding-left: 3px;
+  border-left: 1px solid var(--hairline);
+}
+
+.note-outline-row {
+  display: flex;
+  align-items: flex-start;
+  border-radius: var(--radius-sm);
+  transition: background-color var(--ease), color var(--ease);
+}
+.note-outline-scroll > ol > li > .note-outline-row { font-weight: 550; color: var(--text); }
+.note-outline-tools button:enabled:hover,
+.note-outline-toggle:hover,
+.note-outline-row:hover { background: var(--surface-interactive-hover); color: var(--text); }
+.note-outline .note-outline-row.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 550;
+}
+
+.note-outline-toggle { width: var(--space-5); }
+.note-outline-jump {
+  flex: 1;
+  min-width: 0;
+  padding: 5px var(--space-2) 5px 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+  line-height: 18px;
+  border-radius: var(--radius-sm);
+}
+.note-outline-jump:first-child { padding-left: var(--space-5); }

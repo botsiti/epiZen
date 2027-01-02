@@ -35,6 +35,7 @@ import { SynthesisTrigger } from './editor/SynthesisIcon';
 import { useExternalPreviewRevision, useNoteEditorSession, type PendingEditorHandoff } from './editor/useNoteEditorSession';
 import type { SearchLocation } from '../lib/fileSearch';
 import { Editor, type EditorHandle } from './Editor';
+import type { OutlineSource } from './workspace/outlineSource';
 
 export type { PendingEditorHandoff };
 import { NoteTitle } from './workspace/NoteTitle';
@@ -54,6 +55,7 @@ import type { LanguageAiConfig } from '../lib/language/ai';
 import type { LanguageSettings } from '../lib/language/types';
 
 interface NoteProps {
+  outline?: OutlineSource;
   editingToolbar?: boolean;
   searchLocation?: SearchLocation;
   editingMode?: EditorPreferences['editingMode'];
@@ -490,6 +492,7 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
         onOpenSynthesis={props.onOpenSynthesis}
         synthesisActive={props.synthesisActive}
         editorRef={props.editorRef}
+        outline={props.outline}
         pendingHandoff={matchingHandoff}
         onConsumeHandoff={onConsumeHandoff}
       />
@@ -696,7 +699,7 @@ interface EditorProps extends NoteProps {
  * meanwhile, saving stops and says so; nothing is overwritten, and the text that wasn't saved
  * is never dropped without a word: Done stays put, and leaving hands it to `onUnsaved`.
  */
-function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, texts, onOpenLink, onSaved, onHeadingSettled, onExternalNoteUpdated, onDone, onUnsaved, linkTargets, rename, onRename, onOpenSynthesis, synthesisActive, editorRef, pendingHandoff, onConsumeHandoff }: EditorProps) {
+function NoteEditor({ outline, editingMode = 'live', editingToolbar, searchLocation, scrollToHeading, path, vaultRoot, text, files, headings, texts, onOpenLink, onSaved, onHeadingSettled, onExternalNoteUpdated, onDone, onUnsaved, linkTargets, rename, onRename, onOpenSynthesis, synthesisActive, editorRef, pendingHandoff, onConsumeHandoff }: EditorProps) {
   const session = useNoteEditorSession({
     role: 'main',
     path,
@@ -789,7 +792,7 @@ function NoteEditor({ editingMode = 'live', editingToolbar, searchLocation, scro
         </p>
       )}
       {separator ? (
-        <Editor path={path} autoFocus={!rename?.failure} editorRef={editorRef} onViewReady={setView} formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
+        <Editor path={path} outline={outline} autoFocus={!rename?.failure} editorRef={editorRef} onViewReady={setView} formatting onOpenWikiLink={(target) => onOpenLink(target, path, true)} live={editingMode === 'live'} toolbar={editingToolbar}
           initial={initialText} searchLocation={searchLocation} scrollToHeading={scrollToHeading} lineSeparator={separator} onDirty={markDirty}
           linkTargets={linkTargets} headingsFor={headingsFor} blockSource={blockSource} resolvePreviewLink={resolvePreviewLink} resolvePreviewAsset={resolvePreviewAsset} previewRevision={externalPreviewRevision} />
       ) : (
@@ -826,7 +829,8 @@ function NoteBody({ path, vaultRoot, text, parsed, files, headings, texts, scrol
     <>
       {error && <p className="note-warning">These properties aren't valid YAML, so the note is shown as written.</p>}
       <PropertyList properties={properties} />
-      <NoteMarkdown path={path} vaultRoot={vaultRoot} body={body} files={files} headings={headings} texts={texts} scrollToHeading={scrollToHeading} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
+      <NoteMarkdown path={path} vaultRoot={vaultRoot} body={body} firstLine={text.slice(0, text.length - body.length).split('\n').length}
+        files={files} headings={headings} texts={texts} scrollToHeading={scrollToHeading} onOpenLink={onOpenLink} onChangeBase={onChangeBase} />
     </>
   );
 }

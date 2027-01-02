@@ -391,6 +391,7 @@ const PANELS: readonly PanelId[] = ['relationships', 'backlinks', 'graph'];
 
 export interface RightSidebar {
   open: boolean;
+  outline?: boolean;
   /** The panels folded shut. */
   closed: PanelId[];
 }
@@ -399,5 +400,5 @@ export interface RightSidebar {
 export function parseRightSidebar(value: unknown): RightSidebar {
   if (!isObject(value)) return { open: false, closed: [] };
   const closed = Array.isArray(value.closed) ? PANELS.filter((panel) => (value.closed as unknown[]).includes(panel)) : [];
-  return { open: value.open === true, closed };
+  return { open: value.open === true, closed, ...(value.outline === true ? { outline: true } : {}) };
 }

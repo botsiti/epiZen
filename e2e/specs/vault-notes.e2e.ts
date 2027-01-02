@@ -137,6 +137,27 @@ describe('the demo vault (notes, workspace and graph)', () => {
     await $('[data-testid="home"]').waitForDisplayed();
   });
 
+  it('folds a note outline and jumps to a nested heading without editing the note', async () => {
+    const before = snapshotVault(vaultCopy());
+    await openNote('00. Home 2026.md');
+    await setRightSidebar(true);
+    const toggle = $('[data-testid="right-sidebar-outline-toggle"]');
+    await toggle.click();
+    const rating = $('[data-testid="outline-heading"][data-line="7"]');
+    await expect(rating).toHaveText('Rating');
+    await $('.note-outline [aria-label="Collapse 2026"]').click();
+    await expect(rating).not.toBeExisting();
+    await $('.note-outline [aria-label="Expand 2026"]').click();
+    await rating.click();
+    await expect(rating).toHaveAttribute('aria-current', 'location');
+    await screenshot('03-note-outline');
+    await toggle.click();
+    await setRightSidebar(false);
+    expect(diffSnapshots(before, snapshotVault(vaultCopy()))).toEqual([]);
+    await $('[data-testid="sidebar-vault"]').click();
+    await $('[data-testid="home"]').waitForDisplayed();
+  });
+
   it('opens a fixed calendar year from Home with the yearly library, activity and monthly notes', async () => {
     const before = snapshotVault(vaultCopy());
     const tabs = await tabTitles();

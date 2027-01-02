@@ -21,6 +21,9 @@ The core stays available with every optional plugin disabled:
 
 - Read and edit Markdown with frontmatter, wikilinks, embeds, callouts, tasks, highlights and live preview.
 - Navigate files and folders, multiple tabs, pinned tabs, tab history, backlinks and outgoing links.
+- Press **⌘9** to show the right sidebar and choose **Outline** beside the note title.
+  Click a heading to jump there, or use its chevron to fold the sections beneath it.
+  Search includes folded headings. Press Enter to jump to the first match or Escape to clear the search.
 - Create notes and folders in chosen locations. Rename a note and update incoming links, duplicate it,
   reveal it in Finder, or move its Markdown file to recoverable trash.
 - Conditional atomic saves detect external edits. Conflicts and failed saves retain recovery text.

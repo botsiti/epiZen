@@ -256,6 +256,10 @@
 }
 
 .right-sidebar-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-rail);
   display: flex;
   flex: none;
   align-items: center;
@@ -267,7 +271,6 @@
 
 .right-sidebar-mode-btn {
   flex: none;
-  margin-left: auto;
   display: grid;
   place-items: center;
   width: 28px;
@@ -280,7 +283,7 @@
 .right-sidebar-mode-btn.is-active { color: var(--accent); background: var(--accent-soft); }
 
 .right-sidebar-head .eyebrow {
-  margin: 0;
+  margin: 0 auto 0 0;
   overflow: hidden;
   font: 560 13.5px/1.3 var(--font-ui);
   color: var(--text);

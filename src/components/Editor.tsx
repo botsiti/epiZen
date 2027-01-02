@@ -5,6 +5,7 @@ import { findBlockMatch } from '../lib/blockLinks';
 import { createLivePreview, livePreviewRefreshEffect, noteMarkdown, previewConfigFacet, type LivePreviewAssetResolver, type LivePreviewDocumentMode, type LivePreviewLinkResolver } from './editor/livePreview';
 import { extractHeadings, findHeadingMatch } from '../lib/headingLinks';
 import { findTableAtPos, findTableCellAtPos, serializeGfmTable, updateTableCell } from '../lib/gfmTables';
+import type { OutlineSource } from './workspace/outlineSource';
 import type { HeadingJump } from './NoteMarkdown';
 import { usePluginDisplay } from './workspace/PluginDisplay';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
@@ -45,6 +46,7 @@ export interface EditorHandle {
 }
 
 interface Props {
+  outline?: OutlineSource;
   editorRef?: Ref<EditorHandle>;
   /** Optional vault-relative note path for resolving local Markdown links in Source & Live Preview modes. */
   path?: string;
@@ -242,7 +244,7 @@ const theme = EditorView.theme(
 );
 
 /** A plain-text Markdown editor. The text it reports is exactly what the file will hold. */
-export function Editor({ editorRef, path, autoFocus = true, searchLocation, scrollToHeading, preservePreviewOnJump = false, formatting, live = false, documentMode = 'note', passive = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, blockSource, resolvePreviewLink, resolvePreviewAsset, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
+export function Editor({ editorRef, outline, path, autoFocus = true, searchLocation, scrollToHeading, preservePreviewOnJump = false, formatting, live = false, documentMode = 'note', passive = false, onOpenWikiLink, toolbar = false, initial, lineSeparator, onChange, onDirty, linkTargets = [], headingsFor, blockSource, resolvePreviewLink, resolvePreviewAsset, previewRevision, extensions, placeholder: empty = 'Start writing…', onViewReady }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
@@ -258,6 +260,7 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
   useEffect(() => { fromPathRef.current = path; }, [path]);
   const report = useRef(onChange);
   const reportDirty = useRef(onDirty);
+  const outlineRef = useRef(outline);
   const targets = useRef(linkTargets);
   const headingsLookup = useRef(headingsFor);
   const blockLookup = useRef(blockSource);
@@ -287,17 +290,21 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
 
   const applyHeadingJump = useCallback((view: EditorView, jump: HeadingJump) => {
     if (consumedJumpRef.current === jump.token) return;
-    const docText = view.state.doc.toString();
     let targetFrom: number | undefined;
     let targetTo: number | undefined;
-    if (jump.blockId) {
-      const match = findBlockMatch(docText, jump.blockId);
+    if (jump.line !== undefined) {
+      if (jump.line < 1 || jump.line > view.state.doc.lines) return;
+      const line = view.state.doc.line(jump.line);
+      targetFrom = line.from;
+      targetTo = line.to;
+    } else if (jump.blockId) {
+      const match = findBlockMatch(view.state.doc.toString(), jump.blockId);
       if (match.status === 'found') {
         targetFrom = Math.min(match.block.from, view.state.doc.length);
         targetTo = Math.min(match.block.to, view.state.doc.length);
       }
     } else if (jump.heading) {
-      const matched = findHeadingMatch(extractHeadings(docText), jump.heading);
+      const matched = findHeadingMatch(extractHeadings(view.state.doc.toString()), jump.heading);
       if (matched) {
         const line = view.state.doc.line(Math.min(matched.line, view.state.doc.lines));
         targetFrom = line.from;
@@ -378,6 +385,7 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
           theme,
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return;
+            outlineRef.current?.changed();
             if (update.transactions.every((tr) => tr.annotation(externalSyncAnnotation))) {
               const pendingJump = pendingJumpRef.current;
               if (pendingJump && consumedJumpRef.current !== pendingJump.token) {
@@ -412,6 +420,11 @@ export function Editor({ editorRef, path, autoFocus = true, searchLocation, scro
     setWorkspace(view.dom.closest('.workspace'));
     return () => { clearTimeout(jumpTimerRef.current); readyRef.current?.(null); editor.current = null; view.destroy(); };
   }, []);
+
+  useEffect(() => {
+    outlineRef.current = outline;
+    if (outline && editor.current) return outline.attach(editor.current);
+  }, [outline]);
 
   useEffect(() => {
     if (appliedModeRef.current.live === live && appliedModeRef.current.passive === passive) return;

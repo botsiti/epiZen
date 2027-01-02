@@ -144,6 +144,8 @@ import {
   type TriageUndoPayload,
 } from './lib/triageInbox';
 import { RightSidebar } from './components/workspace/RightSidebar';
+import { OutlinePanel } from './components/workspace/OutlinePanel';
+import { useOutlineSource, type OutlineSource } from './components/workspace/outlineSource';
 const LanguageReviewSettings = lazy(() => import('./components/language/LanguageReviewSettings').then((m) => ({ default: m.LanguageReviewSettings })));
 import { vaultReviewSettings, reviewPreferencesPatch } from './lib/assistant/types';
 import { TabBar } from './components/workspace/TabBar';
@@ -346,7 +348,7 @@ export function App() {
   const [clipError, setClipError] = useState<string>();
   const [activityFocus, setActivityFocus] = useState<{ path: string; token: number }>();
   const [searchJump, setSearchJump] = useState<{ root: string; path: string; location: SearchLocation }>();
-  const [headingJump, setHeadingJump] = useState<{ root: string; path: string; heading?: string; blockId?: string; token: number }>();
+  const [headingJump, setHeadingJump] = useState<{ root: string; path: string; heading?: string; blockId?: string; line?: number; outline?: OutlineSource; token: number }>();
   const headingJumpToken = useRef(0);
   const [pendingEditorHandoff, setPendingEditorHandoff] = useState<PendingEditorHandoff>();
   const consumePendingEditorHandoff = useCallback(() => setPendingEditorHandoff(undefined), []);
@@ -689,6 +691,9 @@ export function App() {
     if (valid && valid !== viewSection) setRequestedSettingsSection(valid);
   }, [go]);
   const frontNote = notePath(view);
+  const canOutline = view.kind === 'note' && /\.md$/i.test(view.path);
+  const outlineShown = canOutline && right.open && right.outline && !neighborhood;
+  const outline = useOutlineSource(outlineShown ? frontNote : undefined, tab.id);
   const hoverHostRef = useRef<HoverNoteHostHandle>(null);
   const closeAllHoverPopovers = useCallback(
     (options?: { skipId?: number; restoreFocus?: boolean }) =>
@@ -711,7 +716,7 @@ export function App() {
     },
     [ws.tabs],
   );
-  const showLocal = plugins.graph && !!frontNote && right.open && !right.closed.includes('graph');
+  const showLocal = plugins.graph && !!frontNote && right.open && !outlineShown && !right.closed.includes('graph');
   const showGraph = plugins.graph && view.kind === 'graph';
   const graphVisible = showGraph || showLocal;
   const linksHydrateReady =
@@ -1225,6 +1230,17 @@ export function App() {
   const toggleRight = useCallback(() => {
     changeRight({ ...right, open: !right.open });
   }, [changeRight, right]);
+  const showOutline = useCallback((visible = true) => {
+    setNeighborhood(undefined);
+    changeRight({ ...right, open: true, outline: visible });
+  }, [changeRight, right]);
+  const toggleOutline = useCallback(() => showOutline(!outlineShown), [showOutline, outlineShown]);
+  const jumpToOutline = useCallback((heading: NoteHeading) => {
+    if (!vault || !outline) return;
+    setHeadingJump({ root: vault, path: outline.path, line: heading.line, outline, token: ++headingJumpToken.current });
+    // Specialized dashboards may omit the Markdown body. Reveal the actual note in that case.
+    if (!editingNote && !main.current?.querySelector('article.note .note-body')) setEditing(outline.tab, true);
+  }, [vault, outline, editingNote, setEditing]);
   const togglePanel = useCallback(
     (panel: PanelId) => {
       const closed = right.closed.includes(panel) ? right.closed.filter((p) => p !== panel) : [...right.closed, panel];
@@ -3223,14 +3239,17 @@ export function App() {
   // Stabilized callbacks & objects for memoized <NoteView>
   const noteViewOnImageAdded = useCallback((path: string) => upsertVaultFile({ path, kind: 'image' }), [upsertVaultFile]);
   const noteViewOnOpenConnections = useCallback(
-    () => changeRight({ ...right, open: true, closed: right.closed.filter((id) => id !== 'relationships' && id !== 'backlinks') }),
+    () => {
+      setNeighborhood(undefined);
+      changeRight({ ...right, open: true, outline: false, closed: right.closed.filter((id) => id !== 'relationships' && id !== 'backlinks') });
+    },
     [changeRight, right],
   );
   const noteViewScrollToHeading = useMemo(
-    () => (headingJump && headingJump.root === vault && headingJump.path === currentNote
-      ? { heading: headingJump.heading, blockId: headingJump.blockId, token: headingJump.token }
+    () => (headingJump && headingJump.root === vault && headingJump.path === currentNote && (!headingJump.outline || headingJump.outline === outline)
+      ? { heading: headingJump.heading, blockId: headingJump.blockId, line: headingJump.line, token: headingJump.token }
       : undefined),
-    [headingJump, vault, currentNote],
+    [headingJump, vault, currentNote, outline],
   );
   const noteViewOnEditingChange = useCallback((editing: boolean) => setEditing(tab.id, editing), [setEditing, tab.id]);
   const noteViewOnRename = useCallback(() => {
@@ -3325,6 +3344,7 @@ export function App() {
     { name: 'Open Knowledge Triage Inbox', run: () => go({ kind: 'triage' }) },
     ...(plugins.synthesis && frontNote && /\.md$/i.test(frontNote) ? [{ name: 'Inline Synthesis', run: () => openInlineSynthesis() }] : []),
     ...(frontNote || neighborhood ? [{ name: 'Open Neighborhood', run: () => openNeighborhoodMode() }] : []),
+    ...(canOutline ? [{ name: 'Open outline', run: () => showOutline() }] : []),
     { name: 'Vault Sync & Storage', run: () => setVaultSyncOpen(true) },
     { name: 'Open Business projects', run: openBusiness },
     { name: 'Settings', run: () => go({ kind: 'settings' }) },
@@ -3489,6 +3509,7 @@ export function App() {
                 editing={editingNote}
                 searchLocation={searchJump?.root === status.root && searchJump.path === view.path ? searchJump.location : undefined}
                 scrollToHeading={noteViewScrollToHeading}
+                outline={outline}
                 onEditingChange={noteViewOnEditingChange}
                 rename={titleRename}
                 onRename={noteViewOnRename}
@@ -3969,6 +3990,12 @@ export function App() {
       />
       {right.open && (
         <RightSidebar shortcuts={rightSidebarShortcuts}
+          onToggleOutline={canOutline ? toggleOutline : undefined}
+          outline={outline && (
+            <ErrorBoundary label="Outline" key={outline.path}>
+              <OutlinePanel source={outline} text={texts.get(outline.path)} main={main} onJump={jumpToOutline} />
+            </ErrorBoundary>
+          )}
           graphEnabled={plugins.graph}
           note={frontNote}
           backlinks={activeBacklinks}
