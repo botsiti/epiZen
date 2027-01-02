@@ -168,7 +168,9 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   Styles affect both reading and live preview without changing saved markup. Each selected line keeps its own
   delimiters inside the line boundary. The toolbar, colour shortcuts and selection menu share one undo history.
   Settings → Hotkeys assigns colour shortcuts and Remove highlight across vaults. Note
-  edits save after a short pause. A failed write keeps the draft available for recovery.
+  edits save after a short pause, during sustained typing and when the window loses focus.
+  Show Saved only when the latest text is confirmed. Keep the error and Retry visible
+  after a failed write, and hold quit while edits or recovery drafts are outstanding.
   Rename a regular note directly in the title or in its sidebar row. Enter commits, Escape cancels,
   and a rejected name stays editable. The same guarded rename updates links, Navigator and timer state.
   Holding ⌘ and resting on any resolved wikilink, local Markdown note link or sidebar note row (or pressing ⌥⌘P on a focused link) opens a chromeless floating editor over `--surface-floating-opaque` without stealing focus until clicked; its hairline shifts to `--hairline-accent` while focused, `⤢` (or ⌥⌘↵) expands seamlessly into a full tab preserving draft, cursor and scroll position, and Escape peels up to two stacked popovers back in order.

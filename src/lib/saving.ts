@@ -33,6 +33,12 @@ export function trackSave(save: Promise<string | undefined>, kind: SaveKind = 'n
   return save;
 }
 
+/** Includes a tab that was closed while another quit handler was still saving. */
+export function hasPendingNoteSave(): boolean {
+  for (const kind of inflight.values()) if (kind === 'note') return true;
+  return false;
+}
+
 /** Registers an open note editor or inline draft for a vault-relative path. */
 export function registerNoteDraft(path: string, initial: DraftState = 'editing') {
   const token = Symbol(path);

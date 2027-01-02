@@ -3,6 +3,12 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.44.1
+
+Markdown files now update during continuous typing and when Epizen loses focus.
+A failed save keeps the draft open even after repeated quit requests.
+[Autosave and recovery](releases/0.44.1.md)
+
 ## 0.44.0
 
 Paste screenshots with ⌘V. Resize them by dragging the corner or use the image menu

@@ -57,6 +57,14 @@ export function getLiveEditors(root: string | undefined, path: string): Register
   return out;
 }
 
+/** Recheck the live drafts after waiting for all the other close handlers. */
+export function hasUnsavedEditor(): boolean {
+  for (const editor of registry.values()) {
+    if (editor.isDirty() || editor.isBusyOrFailed()) return true;
+  }
+  return false;
+}
+
 export function hasLiveEditor(root: string | undefined, path: string): boolean {
   return getLiveEditors(root, path).length > 0;
 }

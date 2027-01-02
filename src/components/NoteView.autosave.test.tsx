@@ -8,7 +8,7 @@ import { readTldrSummary, setSummary } from '../lib/edits';
 import { flushLiveEditors, getLiveEditors } from '../lib/editorRegistry';
 import { kindSpec } from '../lib/library';
 import { builtInPeriodicText } from '../lib/periodic';
-import { serializeByPath, whenPathSaved, whenSaved } from '../lib/saving';
+import { flushAll, serializeByPath, whenPathSaved, whenSaved } from '../lib/saving';
 import { Editor } from './Editor';
 import { findSourceLinkAtCoords } from './editor/editorSync';
 import { useNoteEditorSession, type PendingEditorHandoff } from './editor/useNoteEditorSession';
@@ -73,6 +73,85 @@ it('saves an image paste after a clean flush and persists a subsequent resize', 
   }
   expect(writeNote).toHaveBeenNthCalledWith(1, 'Images.md', pasted, 'Intro', '/vault');
   expect(writeNote).toHaveBeenNthCalledWith(2, 'Images.md', resized, pasted, '/vault');
+});
+
+function writingSession() {
+  const { result, unmount } = renderHook(() => useNoteEditorSession({
+    role: 'main', path: 'Draft.md', vaultRoot: '/vault', text: 'Start',
+    onSaved: vi.fn(), onUnsaved: vi.fn(),
+  }));
+  const type = (text: string) => act(() => result.current.markDirty(() => text));
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  return { result, type, advance, unmount };
+}
+
+it('keeps saving while typing after a clean Cmd+S and a type/backspace pause, then saves the last character on quit', async () => {
+  vi.useFakeTimers();
+  let disk = 'Start';
+  vi.mocked(writeNote).mockImplementation((_path, next, expected) => {
+    if (expected !== disk) throw new Error('conflict');
+    disk = next;
+    return Promise.resolve();
+  });
+  const { result, type, advance } = writingSession();
+  await act(async () => { await result.current.save(true); });
+  type('Startx');
+  type('Start');
+  await advance(600);
+  expect(writeNote).not.toHaveBeenCalled();
+
+  for (let i = 1; i <= 20; i++) {
+    type('Start' + 'я'.repeat(i));
+    expect(result.current.state.kind).not.toBe('saved');
+    await advance(100);
+    if (i % 10 === 0) expect(disk).toBe('Start' + 'я'.repeat(i));
+  }
+  expect(writeNote).toHaveBeenCalledTimes(2);
+  const last = disk + '!';
+  type(last);
+  await act(async () => { expect(await flushAll()).toEqual([]); });
+  expect(disk).toBe(last);
+  expect(result.current.isDirty()).toBe(false);
+  expect(result.current.state.kind).toBe('saved');
+});
+
+it('saves on window blur and catches up immediately if typing outruns a slow write', async () => {
+  vi.useFakeTimers();
+  let finish!: () => void;
+  vi.mocked(writeNote).mockResolvedValue(undefined).mockImplementationOnce(() =>
+    new Promise(resolve => { finish = resolve; }));
+  const { result, type, advance } = writingSession();
+  type('Start one');
+  await act(async () => { window.dispatchEvent(new Event('blur')); await Promise.resolve(); });
+  expect(writeNote).toHaveBeenCalledTimes(1);
+  for (let i = 1; i <= 10; i++) {
+    type('Start one' + '.'.repeat(i));
+    await advance(100);
+  }
+  expect(writeNote).toHaveBeenCalledTimes(1);
+  expect(result.current.state.kind).not.toBe('saved');
+  await act(async () => { finish(); await whenPathSaved('/vault', 'Draft.md'); });
+  expect(writeNote).toHaveBeenLastCalledWith('Draft.md', 'Start one..........', 'Start one', '/vault');
+  expect(result.current.state.kind).toBe('saved');
+  await advance(2000);
+  expect(writeNote).toHaveBeenCalledTimes(2);
+});
+
+it('keeps newer typing after a failed write and retries only on request against the original baseline', async () => {
+  vi.useFakeTimers();
+  vi.mocked(writeNote).mockResolvedValue(undefined).mockRejectedValueOnce(new Error('Read-only volume'));
+  const { result, type, advance } = writingSession();
+  type('Start one');
+  await advance(600);
+  expect(result.current.state.kind).toBe('failed');
+  type('Start one more');
+  await advance(2000);
+  await act(async () => { expect(await flushAll()).toEqual(['Draft.md']); });
+  expect(writeNote).toHaveBeenCalledTimes(1);
+  await act(async () => { await result.current.retry(); });
+  expect(writeNote).toHaveBeenLastCalledWith('Draft.md', 'Start one more', 'Start', '/vault');
+  expect(result.current.state.kind).toBe('saved');
+  expect(result.current.isDirty()).toBe(false);
 });
 
 it('reads [!tldr] summary identically to parseDay without YAML/task parsing', () => {
@@ -210,7 +289,7 @@ it('coalesces continuous typing in NoteEditor over a slow write without debounce
   await screen.findByTestId('editor');
   vi.useFakeTimers();
 
-  // Type first word and wait 600ms idle -> triggers write #1.
+  // Pause long enough to trigger the first write.
   act(() => appendInEditor(' world'));
   await act(async () => { await vi.advanceTimersByTimeAsync(600); });
   expect(writeNote).toHaveBeenCalledTimes(1);
@@ -222,7 +301,7 @@ it('coalesces continuous typing in NoteEditor over a slow write without debounce
   await act(async () => { resolvers.shift()?.(); await Promise.resolve(); });
   expect(writeNote).toHaveBeenCalledTimes(1);
 
-  // Keep typing every 200ms (< 600ms debounce): still 0 extra writes!
+  // Keep typing for less than a second without pausing for an idle save.
   await act(async () => { await vi.advanceTimersByTimeAsync(200); });
   act(() => appendInEditor(' c'));
   await act(async () => { await vi.advanceTimersByTimeAsync(200); });
@@ -518,6 +597,7 @@ it('transfers dirty draft, cursor selection, scroll anchor, and conflict failure
   expect(mainView?.state.doc.toString()).toBe('Alpha\nBeta\nGamma\nDelta');
   expect(mainView?.state.selection.main.anchor).toBe(6);
   expect(mainView?.state.selection.main.head).toBe(10);
+  expect(getLiveEditors('/vault', 'handoff.md')[0]?.isDirty()).toBe(false);
   fullTab.unmount();
 
   // Conflict handoff preserves failed text + warning banner without writing over disk.
@@ -842,11 +922,28 @@ it('broadcasts focus external sync to clean hover editors, skips dirty ones, and
   await waitFor(() => expect(hoverSession.cmViewRef.current?.state.doc.toString()).toBe('Updated in Obsidian'));
   expect(onSaved).toHaveBeenCalledWith('sync.md', 'Updated in Obsidian');
 
+  // A refresh that started before the next save must not restore its older snapshot.
+  let finishRead!: () => void;
+  vi.mocked(readNote).mockImplementationOnce(() => new Promise(resolve => {
+    finishRead = () => resolve('Updated in Obsidian');
+  }));
+  fireEvent(window, new Event('focus'));
+  await waitFor(() => expect(finishRead).toBeDefined());
+  act(() => appendInEditor(' + written'));
+  await act(async () => {
+    const saving = hoverSession.save(true);
+    await Promise.resolve();
+    finishRead();
+    await saving;
+  });
+  expect(disk).toBe('Updated in Obsidian + written');
+  expect(hoverSession.cmViewRef.current?.state.doc.toString()).toBe(disk);
+
   // Undefined readNote response during focus sync must not crash or corrupt state.
   disk = undefined;
   fireEvent(window, new Event('focus'));
   await act(async () => { await Promise.resolve(); });
-  expect(hoverSession.cmViewRef.current?.state.doc.toString()).toBe('Updated in Obsidian');
+  expect(hoverSession.cmViewRef.current?.state.doc.toString()).toBe('Updated in Obsidian + written');
 
   // Dirty hover editor blocks syncExternal from overwriting it.
   disk = 'Updated again on disk';
@@ -858,7 +955,7 @@ it('broadcasts focus external sync to clean hover editors, skips dirty ones, and
   fireEvent(window, new Event('focus'));
   await act(async () => { await Promise.resolve(); });
   expect(onSaved).not.toHaveBeenCalled();
-  expect(hoverSession.cmViewRef.current?.state.doc.toString()).toBe('Updated in Obsidian + local');
+  expect(hoverSession.cmViewRef.current?.state.doc.toString()).toBe('Updated in Obsidian + written + local');
 
   hover.unmount();
   noteView.unmount();

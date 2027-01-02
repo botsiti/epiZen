@@ -14,6 +14,7 @@ import { lineEnding } from '../../lib/text';
 import { composeThoughtsOverlay, firstThoughtLead, locateJumpInThoughts, splitThoughts } from '../../lib/thoughts';
 import { applyExternalSyncToView } from '../editor/editorSync';
 import { Editor } from '../Editor';
+import { useSaveTimer } from '../useSaveTimer';
 import { NoteMarkdown, type HeadingJump } from '../NoteMarkdown';
 import { order } from '../periodic/effects';
 
@@ -187,7 +188,7 @@ export function Thoughts({
   );
 }
 
-type SaveState = { kind: 'idle' | 'saving' | 'saved' } | { kind: 'failed'; message: string };
+type SaveState = { kind: 'idle' | 'pending' | 'saving' | 'saved' } | { kind: 'failed'; message: string };
 
 // Escape and ⌘↵ in the editor ask to be done, as an event its box hears. Above the default keys,
 // whose ⌘↵ adds a line; below the completion's, so Escape first closes the `[[` list.
@@ -357,27 +358,29 @@ function ThoughtsEditor({
     return queue.current;
   }, [owned]);
 
-  // Every keystroke reschedules the save, and resets what went wrong only when the user edits again?
-  // No: once a write failed, the file on disk moved and later keystrokes still hold the user's text.
-  useEffect(() => {
-    if (draft === saved.current || failure.current !== undefined) return;
-    const timer = setTimeout(() => void save(), 600);
-    return () => clearTimeout(timer);
-  }, [draft, save]);
-
+  const timer = useSaveTimer(350);
   const change = useCallback((value: string) => {
     latest.current = value;
     setDraft(value);
-  }, []);
+    if (failure.current !== undefined) return;
+    if (value === saved.current && !savingRef.current) {
+      timer.cancel();
+      setState({ kind: 'saved' });
+      return;
+    }
+    setState({ kind: 'pending' });
+    timer.schedule(() => { void save(); });
+  }, [save, timer]);
 
   const flush = useCallback(async () => {
+    timer.cancel();
     await save();
     if (failure.current === undefined) {
       await settleHeadings();
       return true;
     }
     return false;
-  }, [save, settleHeadings]);
+  }, [save, settleHeadings, timer]);
 
   // Leaving the page or quitting flushes what is left (or hands it to recovery) and settles headings.
   useEffect(
@@ -501,7 +504,7 @@ function ThoughtsEditor({
     [path, vaultRoot, separator, files, texts, effectiveFullText, effectiveLead, onExternalNoteUpdated],
   );
 
-  const label = { idle: '', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];
+  const label = { idle: '', pending: 'Saving…', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];
   return (
     <>
       <div className="card-head">
@@ -528,8 +531,13 @@ function ThoughtsEditor({
       </div>
       {above}
       {state.kind === 'failed' && (
-        <p className="note-warning" data-testid="thoughts-error">
-          Couldn't save: {state.message}. Your text is still here; copy it before you leave this page.
+        <p className="note-warning" role="alert" data-testid="thoughts-error">
+          Couldn’t save your thoughts. {state.message} Your text is still here.{' '}
+          <button type="button" className="quiet-button" onClick={() => {
+            failure.current = undefined;
+            setState({ kind: latest.current === saved.current ? 'saved' : 'saving' });
+            void save();
+          }}>Retry</button>
         </p>
       )}
       {blockNotice && (

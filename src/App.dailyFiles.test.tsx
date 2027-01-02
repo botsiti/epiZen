@@ -942,6 +942,53 @@ it('keeps the workspace usable and releases the close guard after a save rejects
   expect(notes).toEqual(before);
 });
 
+it('holds repeated quit requests on a conflicted note and its recovery tab without overwriting outside changes', async () => {
+  const { user, closeNow, notes } = workspace([], false, undefined, undefined, false, false);
+  const home = within(await screen.findByTestId('markdown-home'));
+  await user.click(home.getByRole('button', { name: /Idea/ }));
+  const host = await screen.findByTestId('editor');
+  const view = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!;
+  notes.set('Notes/Projects/Idea.md', 'Someone else edited this.');
+  const before = new Map(notes);
+  act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: ' My last line.' } }));
+  const quit = () => act(async () => { await emit('epizen://close-requested'); });
+  await quit();
+  await screen.findByTestId('save-error');
+  await user.click(within(screen.getByTestId('save-error')).getByRole('button', { name: 'Retry' }));
+  await screen.findByTestId('save-error');
+  await quit();
+  expect(closeNow).not.toHaveBeenCalled();
+  expect(view.state.doc.toString()).toContain('My last line.');
+  command('w');
+  expect(await screen.findByTestId('unsaved')).toHaveTextContent('My last line.');
+  await quit();
+  expect(closeNow).not.toHaveBeenCalled();
+  expect(notes).toEqual(before);
+  command('w');
+  await waitFor(() => expect(screen.queryByTestId('unsaved')).toBeNull());
+  await quit();
+  await waitFor(() => expect(closeNow).toHaveBeenCalledOnce());
+});
+
+it('keeps the window open if typing resumes while a slower quit handler is finishing', async () => {
+  const { user, closeNow, notes } = workspace([], false, undefined, undefined, false, false);
+  const home = within(await screen.findByTestId('markdown-home'));
+  await user.click(home.getByRole('button', { name: /Idea/ }));
+  const host = await screen.findByTestId('editor');
+  const view = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!;
+  let release!: () => void;
+  const stop = flushBeforeClose(() => new Promise(resolve => { release = () => resolve(undefined); }), 'preferences');
+  try {
+    await act(async () => { await emit('epizen://close-requested'); });
+    act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: ' Late typing.' } }));
+    await act(async () => { release(); await Promise.resolve(); });
+    expect(closeNow).not.toHaveBeenCalled();
+  } finally { stop(); }
+  await act(async () => { await emit('epizen://close-requested'); });
+  await waitFor(() => expect(closeNow).toHaveBeenCalledOnce());
+  expect(notes.get('Notes/Projects/Idea.md')).toContain('Late typing.');
+});
+
 it('renames directly in the title and keeps the failed draft across a collision refresh', async () => {
   const idea = 'Notes/Projects/Idea.md';
   const taken = 'Notes/Projects/Taken.md';

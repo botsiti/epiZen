@@ -396,11 +396,12 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
 
   // Read once the saves under way for this path have landed: the editor this note was last open in
   // (here, in another tab, or in a hover popover) may still be writing what was typed.
-  // Sync external disk edits back to App state without clobbering an active dirty/failed editor.
+  // Order refreshes with saves. A slow read must never arrive after a newer write
+  // and replace what is now a clean editor with the older text.
   useEffect(() => {
     let cancelled = false;
     whenPathSaved(vaultRoot, path)
-      .then(() => readNote(path, vaultRoot))
+      .then(() => serializeByPath(vaultRoot, path, () => readNote(path, vaultRoot)))
       .then((text) => {
         if (cancelled || typeof text !== 'string') return;
         if (getLiveEditors(vaultRoot, path).some((entry) => entry.isDirty() || entry.isBusyOrFailed())) return;
@@ -409,7 +410,10 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
         broadcastExternalSync(vaultRoot, path, text);
         if (knownRef.current !== undefined && text !== knownRef.current) onSavedRef.current(path, text);
       })
-      .catch((err: unknown) => !cancelled && setNote({ path, error: String(err) }));
+      .catch((err: unknown) => {
+        if (cancelled || getLiveEditors(vaultRoot, path).some(entry => entry.isDirty() || entry.isBusyOrFailed())) return;
+        setNote({ path, error: String(err) });
+      });
     return () => {
       cancelled = true;
     };
@@ -431,7 +435,7 @@ export const NoteView = memo(function NoteView(props: ViewProps) {
       if (document.visibilityState === 'hidden') return;
       if (getLiveEditors(vaultRoot, path).some((entry) => entry.isDirty() || entry.isBusyOrFailed())) return;
       void whenSaved()
-        .then(() => readNote(path, vaultRoot))
+        .then(() => serializeByPath(vaultRoot, path, () => readNote(path, vaultRoot)))
         .then((text) => {
           if (cancelled || typeof text !== 'string') return;
           if (getLiveEditors(vaultRoot, path).some((entry) => entry.isDirty() || entry.isBusyOrFailed())) return;
@@ -709,7 +713,7 @@ interface EditorProps extends NoteProps {
 }
 
 /**
- * The note's editable Markdown, in the configured editing mode. Edits save after a short pause, one
+ * The note's editable Markdown, in the configured editing mode. Edits save during typing and after a short pause, one
  * save at a time, each only over the text the last one left. If the note changed on disk
  * meanwhile, saving stops and says so; nothing is overwritten, and the text that wasn't saved
  * is never dropped without a word: Done stays put, and leaving hands it to `onUnsaved`.
@@ -776,7 +780,7 @@ function NoteEditor({ outline, onImageAdded, onImageRemoved, expenseAttachmentFo
 
   const externalPreviewRevision = useExternalPreviewRevision(path, files, headings, texts);
   const folder = noteFolder(path);
-  const label = { idle: '', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];
+  const label = { idle: '', pending: 'Saving…', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[state.kind];
   return (
     <article
       ref={host}
@@ -789,7 +793,7 @@ function NoteEditor({ outline, onImageAdded, onImageRemoved, expenseAttachmentFo
         if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.nativeEvent.isComposing) return;
         if (event.code === 'KeyS' || event.key.toLowerCase() === 's') {
           event.preventDefault(); event.stopPropagation();
-          if (!event.repeat) void save(true);
+          if (!event.repeat) void (hasFailure() ? session.retry() : save(true));
         } else if (event.code === 'KeyE' || event.key.toLowerCase() === 'e' || event.key === 'Enter') {
           event.preventDefault(); event.stopPropagation();
           if (!event.repeat) done();
@@ -808,8 +812,9 @@ function NoteEditor({ outline, onImageAdded, onImageRemoved, expenseAttachmentFo
         </div>
       </header>
       {state.kind === 'failed' && (
-        <p className="note-warning" data-testid="save-error">
-          Couldn't save: {state.message}. Your text is still here; copy it before you leave this note.
+        <p className="note-warning note-save-error" role="alert" data-testid="save-error">
+          Couldn’t save this note. {state.message} Your text is still here.{' '}
+          <button type="button" className="quiet-button" onClick={() => { void session.retry(); }}>Retry</button>
         </p>
       )}
       {blockNotice && (

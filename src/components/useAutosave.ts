@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useSaveTimer } from './useSaveTimer';
 import { flushBeforeClose, trackSave } from '../lib/saving';
 
 type Recover = (name: string, draft: string, message: string) => void;
@@ -11,8 +12,8 @@ export interface AutosaveHandle {
 
 /**
  * Coalesce edits during typing.
- * Idle timer writes are strictly single-shot: if new keystrokes arrive while a write is in flight,
- * the debounce timer is re-armed on completion instead of looping immediately with 0 ms debounce.
+ * An edit during a write keeps its own timer. If it expires before the write
+ * finishes, save the latest edit as soon as the writer is available.
  * Explicit `flush()` (blur, Cmd+S, unmount, app close) drains all pending edits to completion.
  */
 export function useAutosave(kind: 'note' | 'preferences' = 'note', delay = 450, path?: string): AutosaveHandle {
@@ -24,13 +25,16 @@ export function useAutosave(kind: 'note' | 'preferences' = 'note', delay = 450, 
   const failed = useRef<string | undefined>(undefined);
   const running = useRef<Promise<string | undefined> | undefined>(undefined);
   const draining = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const timer = useSaveTimer(delay, kind);
+  const due = useRef(false);
 
   const run = useCallback((drainAll: boolean): Promise<string | undefined> => {
-    clearTimeout(timer.current);
-    timer.current = undefined;
+    timer.cancel();
     if (drainAll) draining.current = true;
-    if (running.current) return running.current;
+    if (running.current) {
+      due.current = true;
+      return running.current;
+    }
     if (!next.current) {
       draining.current = false;
       return Promise.resolve(failed.current);
@@ -39,27 +43,26 @@ export function useAutosave(kind: 'note' | 'preferences' = 'note', delay = 450, 
       let problem: string | undefined;
       try {
         while (next.current) {
+          timer.cancel();
+          due.current = false;
           const write = next.current;
           next.current = undefined;
-          try { problem = await write(); } catch (error) { problem = String(error); }
+          // Normalize synchronous throws too, so cleanup runs after running.current is set.
+          const attempt = async () => write();
+          try { problem = await attempt(); } catch (error) { problem = String(error); }
           failed.current = problem;
-          if (!draining.current) break;
+          if (!draining.current && !due.current) break;
         }
       } finally {
-        const shouldRearm = !draining.current && Boolean(next.current);
         draining.current = false;
         running.current = undefined;
-        if (shouldRearm) {
-          clearTimeout(timer.current);
-          timer.current = setTimeout(() => { void run(false); }, delay);
-        }
       }
       return problem;
     };
     const active = execute();
     running.current = active;
     return active;
-  }, [delay]);
+  }, [timer]);
 
   const flush = useCallback((): Promise<string | undefined> => run(true), [run]);
 
@@ -77,9 +80,8 @@ export function useAutosave(kind: 'note' | 'preferences' = 'note', delay = 450, 
   const schedule = useCallback((write: () => Promise<string | undefined>, draft?: () => string) => {
     recovery.current = draft && recoveryTarget.current ? { text: draft, show: recoveryTarget.current } : undefined;
     next.current = write;
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => { void run(false); }, delay);
-  }, [delay, run]);
+    timer.schedule(() => { void run(false); });
+  }, [run, timer]);
 
   return useMemo(() => ({ schedule, flush }), [schedule, flush]);
 }

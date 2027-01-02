@@ -102,11 +102,11 @@ describe('Thoughts', () => {
       fireEvent.click(screen.getByTestId('thoughts-write'));
       type('More.');
       expect(onSave).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(600);
+      await act(async () => { await vi.advanceTimersByTimeAsync(600); });
       const before = 'Sounds like the weather outside today. In a good way. Listened on [[15.09.2026]].\n';
       expect(onSave).toHaveBeenLastCalledWith(before, `${before}More.`);
       type(' Again.');
-      await vi.advanceTimersByTimeAsync(600);
+      await act(async () => { await vi.advanceTimersByTimeAsync(600); });
       expect(onSave).toHaveBeenLastCalledWith(`${before}More.`, `${before}More. Again.`);
       expect(screen.getByTestId('thoughts-state')).toHaveTextContent('Saved');
     } finally {

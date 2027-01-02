@@ -259,8 +259,8 @@ import {
 } from './lib/periodic';
 import { artPaths, changeQuest, setQuestProgress, toggleQuest, type Quest, type QuestChange } from './lib/quests';
 import type { DayEntry } from './lib/rollup';
-import { broadcastExternalSync, getLiveEditors } from './lib/editorRegistry';
-import { flushAll, hasActiveNoteDraft, isAlreadyExistsError, isNotePathBusy, isVaultOperationActive, runBackgroundWrite, runExclusiveVaultOperation, serializeByPath, trackSave, whenPathQueuesIdle, whenSaved } from './lib/saving';
+import { broadcastExternalSync, getLiveEditors, hasUnsavedEditor } from './lib/editorRegistry';
+import { flushAll, hasActiveNoteDraft, hasPendingNoteSave, isAlreadyExistsError, isNotePathBusy, isVaultOperationActive, runBackgroundWrite, runExclusiveVaultOperation, serializeByPath, trackSave, whenPathQueuesIdle, whenSaved } from './lib/saving';
 import {
   activate,
   activeTab,
@@ -577,22 +577,24 @@ export function App() {
     syncScrolled(main.current?.scrollTop ?? 0);
   }, [tab.id, place, syncScrolled]);
 
-  // A close or quit first saves what the editor holds. If a note can't be saved, the window stays
-  // open with the editor's warning and its text. Closing again closes only when it is still those
-  // same notes; any other failure holds the window again. A request while a flush runs waits for it.
+  // Check again after slower writers finish. The user may have typed more, left
+  // a note, or received a recovery tab while the quit request was pending.
+  const finishClose = useEffectEvent(async (unsaved: string[]) => {
+    if (ws.tabs.some(t => t.history.some(v => v.kind === 'unsaved'))) {
+      setCloseProblem('Copy your text from the Not saved tabs and close those tabs before quitting.');
+    } else if (unsaved.length || hasUnsavedEditor() || hasPendingNoteSave() || fileOperation.current) {
+      setCloseProblem('Epizen stayed open because changes are still pending. Check your drafts before quitting.');
+    } else {
+      await closeNow();
+    }
+  });
   useEffect(() => {
     let flushing = false;
-    let warned: string | undefined;
     const stop = guardClose(() => {
       if (flushing || fileOperation.current) return;
       flushing = true;
       setCloseProblem(undefined);
-      void flushAll().then(async (unsaved) => {
-        const notes = unsaved.join('\n');
-        if (!unsaved.length || notes === warned) await closeNow();
-        else warned = notes;
-      }).catch(() => {
-        warned = undefined;
+      void flushAll().then(unsaved => finishClose(unsaved)).catch(() => {
         setCloseProblem('Epizen could not finish closing. Your workspace is still open. Check your drafts and try again.');
       }).finally(() => { flushing = false; });
     });
@@ -1867,7 +1869,7 @@ export function App() {
       if (document.visibilityState === 'hidden' || editing.current === todayPath) return;
       if (getLiveEditors(vault, todayPath).some((entry) => entry.isDirty() || entry.isBusyOrFailed())) return;
       void whenSaved()
-        .then(() => readNote(todayPath, vault))
+        .then(() => serializeByPath(vault, todayPath, () => readNote(todayPath, vault)))
         .then((fresh) => {
           if (cancelled || typeof fresh !== 'string') return;
           if (getLiveEditors(vault, todayPath).some((entry) => entry.isDirty() || entry.isBusyOrFailed())) return;
@@ -3386,7 +3388,9 @@ export function App() {
   };
   const workspaceMainContent = (
           <Fragment key={tab.id}>
-            {closeProblem && <p className="note-warning" role="alert">{closeProblem}</p>}
+            {closeProblem && <p className="note-warning note-save-error" role="alert">{closeProblem}{' '}
+              <button type="button" className="quiet-button" onClick={() => setCloseProblem(undefined)}>Dismiss</button>
+            </p>}
             {fileActionError && <p className="note-warning" role="alert">{fileActionError}</p>}
             {plugins.quests && ['home', 'quests', 'statistics', 'summaries', 'year', 'note'].includes(view.kind) && (rewardError || scoringIssue) && <p className="note-warning" role="status">{rewardError ? 'Custom XP settings are unavailable. Check Settings → Quests.' : `XP excluded for ${scoringIssue?.[0]} · ${scoringIssue?.[1].rewardProblem}`}</p>}
             {graphPrefs.error && !graphVisible && <p className="note-warning" role="alert">{graphPrefs.error} <button type="button" onClick={graphPrefs.retry}>Retry</button></p>}

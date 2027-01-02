@@ -18,7 +18,7 @@ import { broadcastExternalSync, flushLiveEditors, getLiveEditors } from '../../l
 import type { HeadingIndex, NoteHeading } from '../../lib/headingLinks';
 import { noteTitle } from '../../lib/links';
 import { createBlockPickerSource, createNoteLinkAdapters } from '../../lib/noteLinkAdapters';
-import { whenPathSaved } from '../../lib/saving';
+import { serializeByPath, whenPathSaved } from '../../lib/saving';
 import { opensInNewTab } from '../../lib/tabs';
 import { Editor } from '../Editor';
 import { ErrorBoundary } from '../ErrorBoundary';
@@ -195,7 +195,7 @@ function HoverNoteEditorBody({
     onHeadingSettled,
   });
 
-  const { separator, state, setView, markDirty, save, settleHeadings, syncSiblingsBeforeEdit, captureHandoff, isDirty, hasFailure } = session;
+  const { separator, state, setView, markDirty, save, retry, settleHeadings, syncSiblingsBeforeEdit, captureHandoff, isDirty, hasFailure } = session;
 
   useEffect(() => {
     const handle: PopoverFlushHandle = {
@@ -321,9 +321,9 @@ function HoverNoteEditorBody({
     if (!event.altKey && (event.code === 'KeyS' || event.key.toLowerCase() === 's')) {
       event.preventDefault();
       event.stopPropagation();
-      if (!event.repeat && !readOnly) void save(true);
+      if (!event.repeat && !readOnly) void (hasFailure() ? retry() : save(true));
     }
-  }, [promoteNow, readOnly, save]);
+  }, [hasFailure, promoteNow, readOnly, retry, save]);
 
   return (
     <div
@@ -341,7 +341,8 @@ function HoverNoteEditorBody({
           title={state.message}
           data-testid="hover-note-save-error"
         >
-          Not saved
+          Not saved{' '}
+          {!readOnly && <button type="button" className="quiet-button" onClick={() => { void retry(); }}>Retry</button>}
         </div>
       )}
       {readOnly && recoveryTabId !== undefined && (
@@ -483,7 +484,7 @@ function HoverNotePopoverContent({
           }
         }
         await whenPathSaved(vaultRoot, entry.path);
-        const diskText = await readNote(entry.path, vaultRoot);
+        const diskText = await serializeByPath(vaultRoot, entry.path, () => readNote(entry.path, vaultRoot));
         if (cancelled || typeof diskText !== 'string') return;
         setLoadedText((prev) => (prev === undefined ? diskText : prev));
         broadcastExternalSync(vaultRoot, entry.path, diskText);

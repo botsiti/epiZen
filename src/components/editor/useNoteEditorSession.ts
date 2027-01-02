@@ -13,9 +13,10 @@ import {
 import { extractHeadings, type HeadingIndex, type NoteHeading } from '../../lib/headingLinks';
 import { flushBeforeClose, registerNoteDraft, serializeByPath, trackSave, whenPathSaved } from '../../lib/saving';
 import { lineEnding } from '../../lib/text';
+import { useSaveTimer } from '../useSaveTimer';
 import { applyExternalSyncToView } from './editorSync';
 
-export type SaveState = { kind: 'idle' | 'saving' | 'saved' } | { kind: 'failed'; message: string };
+export type SaveState = { kind: 'idle' | 'pending' | 'saving' | 'saved' } | { kind: 'failed'; message: string };
 
 /**
  * Lossless snapshot transferred when promoting a floating hover editor (`⤢`) into a full tab.
@@ -57,6 +58,7 @@ export interface NoteEditorSession {
   setView: (view: EditorView | null) => void;
   markDirty: (read: () => string) => void;
   save: (drainAll?: boolean) => Promise<void>;
+  retry: () => Promise<void>;
   settleHeadings: () => Promise<void>;
   syncSiblingsBeforeEdit: () => Promise<boolean>;
   captureHandoff: (wasEditing: boolean, scrollContainer?: HTMLElement | null) => PendingEditorHandoff;
@@ -134,8 +136,8 @@ export function useNoteEditorSession({
   const saved = useRef(initialSeed.savedBaseline);
   const latest = useRef(initialSeed.draftText);
   const reader = useRef<(() => string) | undefined>(undefined);
-  const dirty = useRef(initialSeed.draftText !== initialSeed.savedBaseline);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const timer = useSaveTimer(350);
+  const due = useRef(false);
   const running = useRef<Promise<void> | undefined>(undefined);
   const draining = useRef(false);
   const failure = useRef<string | undefined>(initialSeed.failure);
@@ -161,38 +163,40 @@ export function useNoteEditorSession({
   }, []);
 
   const materialize = useCallback(() => {
-    if (dirty.current && reader.current) {
+    if (reader.current) {
       latest.current = reader.current();
-      dirty.current = false;
+      reader.current = undefined;
     }
     return latest.current;
   }, []);
 
-  // Idle timer writes at most one snapshot, then re-arms if typing happened during I/O.
-  // Explicit flushes (Cmd+S, Done, unmount, app close) pass `drainAll = true` and drain until clean.
+  // Every edit schedules its own deadline, including edits made during a slow write.
+  // A deadline that expires during I/O requests one more snapshot. Closing drains them all.
   const save = useCallback((drainAll = false): Promise<void> => {
-    if (readOnly) return Promise.resolve();
-    clearTimeout(timer.current);
-    timer.current = undefined;
+    if (readOnly || handedOff.current) return Promise.resolve();
+    timer.cancel();
     if (drainAll) {
       draining.current = true;
-      // Materialize synchronously before any unmount destroys the CodeMirror view.
       materialize();
     }
-    if (running.current) return running.current;
+    if (running.current) {
+      due.current = true;
+      return running.current;
+    }
+
     const execute = async () => {
       try {
-        while (failure.current === undefined) {
+        do {
+          due.current = false;
+          timer.cancel();
           const next = materialize();
-          if (next === saved.current) break;
+          if (failure.current !== undefined || next === saved.current) break;
           if (mounted.current) setState({ kind: 'saving' });
           try {
-            let wrote = false;
             await serializeByPath(vaultRoot, path, async () => {
               const expected = saved.current;
               if (next === expected) return;
               await writeNote(path, next, expected, vaultRoot);
-              wrote = true;
               saved.current = next;
               report.current.onSaved(next);
               broadcastExternalSync(vaultRoot, path, next, registryEntryRef.current, {
@@ -200,38 +204,42 @@ export function useNoteEditorSession({
                 handoffToken: outgoingHandoffToken.current,
               });
             });
-            if (mounted.current && !dirty.current && latest.current === next) setState({ kind: 'saved' });
-            if (!wrote && !draining.current) break;
           } catch (err) {
             failure.current = String(err);
             if (mounted.current) setState({ kind: 'failed', message: failure.current });
             break;
           }
-          if (!draining.current) break;
-        }
-        const current = materialize();
-        if (failure.current !== undefined && !mounted.current && !handedOff.current && current !== saved.current) {
-          report.current.onUnsaved(current, failure.current);
+        } while (!handedOff.current && (draining.current || due.current));
+
+        if (failure.current !== undefined) {
+          timer.cancel();
+          if (!mounted.current && !handedOff.current && materialize() !== saved.current) {
+            report.current.onUnsaved(latest.current, failure.current);
+          }
+        } else if (mounted.current && !reader.current && latest.current === saved.current) {
+          setState(previous => previous.kind === 'saving' || previous.kind === 'pending' ? { kind: 'saved' } : previous);
         }
       } finally {
-        const shouldRearm = !draining.current && !handedOff.current && failure.current === undefined && (dirty.current || latest.current !== saved.current);
         draining.current = false;
         running.current = undefined;
-        if (shouldRearm && mounted.current) {
-          clearTimeout(timer.current);
-          timer.current = setTimeout(() => { void save(false); }, 600);
-        }
       }
     };
-    // A clean flush finishes synchronously. Do not retain its already-resolved
-    // promise as a running save, or the next edit (including a paste) never saves.
+    // A clean flush finishes synchronously. Never cache its resolved promise as an active write.
     if (failure.current !== undefined || materialize() === saved.current) return execute();
     const active = execute();
     running.current = active;
     return active;
-  }, [materialize, path, readOnly, vaultRoot]);
+  }, [materialize, path, readOnly, timer, vaultRoot]);
 
-  const unsaved = useCallback(() => (failure.current === undefined ? undefined : path), [path]);
+  // A retry is explicit and still conditional on the original disk contents.
+  const retry = useCallback(() => {
+    failure.current = undefined;
+    setState({ kind: 'saving' });
+    return save(true);
+  }, [save]);
+
+  const unsaved = useCallback(() =>
+    failure.current !== undefined || reader.current !== undefined || latest.current !== saved.current ? path : undefined, [path]);
 
   // Register this editor path across tabs so background/agent writes never clobber a draft.
   const draftHandle = useRef<ReturnType<typeof registerNoteDraft> | undefined>(undefined);
@@ -239,7 +247,7 @@ export function useNoteEditorSession({
     if (readOnly) return;
     const initialState = failure.current !== undefined
       ? 'unsaved'
-      : dirty.current || latest.current !== saved.current
+      : reader.current !== undefined || latest.current !== saved.current
         ? 'dirty'
         : 'editing';
     const handle = registerNoteDraft(path, initialState);
@@ -251,7 +259,7 @@ export function useNoteEditorSession({
   }, [path, readOnly]);
   useEffect(() => {
     if (readOnly) return;
-    const nextState = state.kind === 'failed' ? 'unsaved' : state.kind === 'saving' ? 'saving' : dirty.current || latest.current !== saved.current ? 'dirty' : 'editing';
+    const nextState = state.kind === 'failed' ? 'unsaved' : state.kind === 'saving' ? 'saving' : reader.current !== undefined || latest.current !== saved.current ? 'dirty' : 'editing';
     draftHandle.current?.update(nextState);
   }, [readOnly, state.kind]);
 
@@ -267,7 +275,7 @@ export function useNoteEditorSession({
   // Leaving the note saves what is left, or hands it on if it can't be saved.
   // Tracked, so a quit right after leaving waits for this save too.
   useEffect(() => () => {
-    clearTimeout(timer.current);
+    timer.cancel();
     if (readOnly) return;
     if (handedOff.current) {
       if (running.current) {
@@ -276,7 +284,7 @@ export function useNoteEditorSession({
       return;
     }
     void trackSave(save(true).then(() => settleHeadings()).then(() => unsaved()), 'note', path);
-  }, [path, readOnly, save, settleHeadings, unsaved]);
+  }, [path, readOnly, save, settleHeadings, timer, unsaved]);
 
   // So does closing the window or quitting, which never unmounts the editor.
   useEffect(() => {
@@ -286,12 +294,12 @@ export function useNoteEditorSession({
 
   const markDirty = useCallback((read: () => string) => {
     if (readOnly) return;
-    draftHandle.current?.update('dirty');
     reader.current = read;
-    dirty.current = true;
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => { void save(false); }, 600);
-  }, [readOnly, save]);
+    if (failure.current !== undefined) return;
+    draftHandle.current?.update('dirty');
+    setState(previous => previous.kind === 'pending' ? previous : { kind: 'pending' });
+    timer.schedule(() => { void save(); });
+  }, [readOnly, save, timer]);
 
   const saveForRegistry = useRef(save);
   useEffect(() => { saveForRegistry.current = save; }, [save]);
@@ -309,7 +317,7 @@ export function useNoteEditorSession({
         const current = view.state.doc.toString();
         return separator === '\n' ? current : current.replaceAll('\n', separator);
       },
-      isDirty: () => dirty.current || latest.current !== saved.current,
+      isDirty: () => reader.current !== undefined || latest.current !== saved.current,
       isBusyOrFailed: () => failure.current !== undefined || running.current !== undefined,
       hasFailure: () => failure.current !== undefined,
       applyRawInsert: (rawFrom, rawTo, insert) => {
@@ -335,7 +343,6 @@ export function useNoteEditorSession({
           saved.current = nextText;
           initialHeadings.current = extractHeadings(nextText);
           if (materialize() === nextText) {
-            dirty.current = false;
             reader.current = undefined;
             if (mounted.current && running.current === undefined) setState({ kind: 'saved' });
             draftHandle.current?.update('editing');
@@ -344,14 +351,13 @@ export function useNoteEditorSession({
         }
         if (running.current !== undefined) return false;
         const current = materialize();
-        const isClean = !dirty.current && current === saved.current;
+        const isClean = current === saved.current;
         // Clean sibling editor: adopt newly persisted disk text seamlessly.
         if (isClean) {
           if (nextText === saved.current) return true;
           saved.current = nextText;
           latest.current = nextText;
           reader.current = undefined;
-          dirty.current = false;
           initialHeadings.current = extractHeadings(nextText);
           if (cmViewRef.current) applyExternalSyncToView(cmViewRef.current, nextText, separator);
           if (mounted.current) setState({ kind: 'idle' });
@@ -361,7 +367,6 @@ export function useNoteEditorSession({
         // Dirty editor whose exact in-flight draft just landed on disk: advance CAS baseline cleanly.
         if (meta?.previousBaseline !== undefined && saved.current === meta.previousBaseline && current === nextText) {
           saved.current = nextText;
-          dirty.current = false;
           reader.current = undefined;
           initialHeadings.current = extractHeadings(nextText);
           if (mounted.current) setState({ kind: 'saved' });
@@ -403,7 +408,7 @@ export function useNoteEditorSession({
     report.current.onConsumeHandoff?.();
     if (!readOnly && initialHandoff.failure === undefined && initialHandoff.draftText !== initialHandoff.savedBaseline) {
       void whenPathSaved(vaultRoot, path).then(() => {
-        if (mounted.current && !handedOff.current && failure.current === undefined && (dirty.current || latest.current !== saved.current)) {
+        if (mounted.current && !handedOff.current && failure.current === undefined && (reader.current !== undefined || latest.current !== saved.current)) {
           void save(true);
         }
       });
@@ -417,7 +422,7 @@ export function useNoteEditorSession({
     const localDraft = materialize();
     const hasLocalConflict = failure.current !== undefined;
     const hasDivergentLocalDirty =
-      (dirty.current || localDraft !== saved.current)
+      localDraft !== saved.current
       && localDraft !== handoff.draftText
       && localDraft !== handoff.savedBaseline;
     if (hasLocalConflict || hasDivergentLocalDirty) {
@@ -436,7 +441,6 @@ export function useNoteEditorSession({
     saved.current = handoff.savedBaseline;
     latest.current = handoff.draftText;
     reader.current = undefined;
-    dirty.current = handoff.draftText !== handoff.savedBaseline;
     failure.current = handoff.failure;
     initialHeadings.current = extractHeadings(handoff.savedBaseline);
     setState(handoff.failure !== undefined ? { kind: 'failed', message: handoff.failure } : { kind: 'idle' });
@@ -448,7 +452,7 @@ export function useNoteEditorSession({
     report.current.onConsumeHandoff?.();
     if (!readOnly && handoff.failure === undefined && handoff.draftText !== handoff.savedBaseline) {
       void whenPathSaved(vaultRoot, path).then(() => {
-        if (mounted.current && !handedOff.current && failure.current === undefined && (dirty.current || latest.current !== saved.current)) {
+        if (mounted.current && !handedOff.current && failure.current === undefined && (reader.current !== undefined || latest.current !== saved.current)) {
           void save(true);
         }
       });
@@ -462,8 +466,7 @@ export function useNoteEditorSession({
 
   const captureHandoff = useCallback(
     (wasEditing: boolean, scrollContainer?: HTMLElement | null): PendingEditorHandoff => {
-      clearTimeout(timer.current);
-      timer.current = undefined;
+      timer.cancel();
       handedOff.current = true;
       const token = Symbol(`handoff:${path}`);
       outgoingHandoffToken.current = token;
@@ -490,10 +493,10 @@ export function useNoteEditorSession({
         handoffToken: token,
       };
     },
-    [materialize, path, vaultRoot],
+    [materialize, path, timer, vaultRoot],
   );
 
-  const isDirty = useCallback(() => dirty.current || latest.current !== saved.current, []);
+  const isDirty = useCallback(() => reader.current !== undefined || latest.current !== saved.current, []);
   const hasFailure = useCallback(() => failure.current !== undefined, []);
 
   return {
@@ -504,6 +507,7 @@ export function useNoteEditorSession({
     setView,
     markDirty,
     save,
+    retry,
     settleHeadings,
     syncSiblingsBeforeEdit,
     captureHandoff,
