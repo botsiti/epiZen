@@ -3,6 +3,12 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.45.0
+
+Year in review shows monthly check-in averages as colored numbers. Open View more
+under Time by category to compare durations and shares of the year’s focus time.
+[Year in review details](releases/0.45.0.md)
+
 ## 0.44.1
 
 Markdown files now update during continuous typing and when Epizen loses focus.

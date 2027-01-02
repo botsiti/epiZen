@@ -170,6 +170,35 @@ describe('the demo vault (notes, workspace and graph)', () => {
     expect(await $$('.activity-dot').length).toBe(365);
     await expect($('.activity-dot[data-date="2026-12-31"]')).toBeExisting();
     await screenshot('03-year-overview');
+    await $('.year-index').$('button=Statistics').click();
+    await nextFrame();
+    const more = $('#year-statistics button.year-more-focus');
+    await expect(more).toHaveText(expect.stringContaining('View more'));
+    const averages = $('#year-statistics .year-averages');
+    await expect(averages.$('thead')).toHaveText(expect.stringContaining('Jan'));
+    const table = await browser.execute(() => {
+      const body = document.querySelector('#year-statistics .year-averages tbody')!;
+      return {
+        columns: Array.from(body.querySelectorAll('tr'), row => row.querySelectorAll('td').length),
+        values: Array.from(body.querySelectorAll('td[data-status]'), cell => cell.textContent),
+      };
+    });
+    expect(table.columns.length).toBeGreaterThan(1);
+    expect(table.columns.every(count => count === 13)).toBe(true);
+    expect(table.values).toContainEqual(expect.stringMatching(/\d/));
+    await screenshot('03-year-statistics');
+    await more.click();
+    const ranking = $('dialog.year-ranking');
+    await expect(ranking).toBeDisplayed();
+    expect(await ranking.$$('.year-ranking-list li').length).toBeGreaterThan(1);
+    const first = ranking.$('.year-ranking-list li');
+    await expect(first).toHaveText(expect.stringMatching(/\d+[hm]/));
+    await expect(first).toHaveText(expect.stringMatching(/\d[\d.,]*%/));
+    await screenshot('03-year-focus-ranking');
+    await ranking.$('button[aria-label="Close focus ranking"]').click();
+    await expect(ranking).not.toBeDisplayed();
+    expect(diffSnapshots(before, snapshotVault(vaultCopy()))).toEqual([]);
+    await scrollIntoView('.year-index');
     await $('.year-index').$('button*=Library').click();
     await nextFrame();
     await expect($(`.year-library [data-path="${ALBUM}"]`)).toBeDisplayed();

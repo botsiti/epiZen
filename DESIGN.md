@@ -144,6 +144,10 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
   and click a month to reach its folded summary. Activity, habits, daily averages, life areas and
   completed quests use the selected year. The library uses the date watched, read or listened.
   Its filters stay local to the dashboard. Recorded spending stays separate by currency.
+  Time by category shows the top five. View more ranks every category by duration with its
+  share of the selected year's focus time. Bar lengths compare each duration with the longest.
+  Daily averages pairs an annual mean with twelve monthly numbers in the daily check-in
+  colors. Dashes mark missing readings. Narrow panes keep row labels visible while scrolling.
   Wheel of Life pairs the selected month's wheel with twelve columns of satisfaction ratings.
   A month reveals its comments across areas. A sphere reveals its comments through the year.
   Missing ratings remain blank dashes. Reading the history never creates a note.
