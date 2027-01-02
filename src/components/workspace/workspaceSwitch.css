@@ -34,7 +34,11 @@
    its dimensions alone so the editor keeps its scroll position while inert.
    The independent layer also covers the loading and recovery screens. */
 .app.is-suspended { visibility: hidden; pointer-events: none; }
-.business-layer { position: fixed; inset: 0; background: var(--palette-bg); }
+/* Reuse the one existing backdrop. Nothing interactive or authored in Life
+   should paint through the glass, and a video should never play twice. */
+:root[data-appearance="glass"] .app.is-suspended > .workspace-wallpaper,
+:root[data-appearance="glass"] .app.is-suspended::before { visibility: visible; pointer-events: none; }
+.business-layer { position: fixed; inset: 0; background: var(--surface-canvas); }
 .business-fallback { display: grid; height: 100%; overflow: auto; place-content: safe center; gap: 16px; }
 .business-fallback > button { color: var(--accent); padding: 8px; }
 @container sidebar-chrome (max-width: 193px) {

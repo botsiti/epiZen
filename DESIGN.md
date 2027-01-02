@@ -199,12 +199,21 @@ Scale: 4, 8, 12, 16, 24, 32, 48, 64, 96. Pick from it.
 
 Keep the Life and Business switch above the sidebar. When Life hides its sidebar, carry
 the same control into the toolbar. Editors, navigation and scroll positions stay mounted
-under the switched workspace. Business loads separately on first use.
+under the switched workspace. Business loads separately on first use. Its own fixed layer
+must fill the window during loading, normal use and recovery. Glass and ambient positioning
+belong to Life. Reuse its wallpaper without drawing another video. Test the switch by hit
+testing both the project action and return control before moving the pointer or scrolling.
 
 The project gallery and compact list share the same selection, next actions and project
 statuses. Use one system of small line symbols and one theme accent. Category illustrations
 are static contours with no video, motion or network dependencies. Keep source locations
 visible during review and show text equivalents for status, unavailable links and sharing.
+Keep board lanes whole when the pane narrows. Expose horizontal navigation for the rest
+and a keyboard-accessible status control on every card. Every drag action has a button
+or field equivalent. Use the existing date picker for private tasks with the forward
+shortcut. Distinguish the day in focus from today. Keep private tasks separate from
+the next action on a shared brief.
+
 Use modal sheets with a scrolling body and persistent actions for edits and transfers.
 Display project text as data. Distinguish a one-time question from ongoing connector access.
 

@@ -1,33 +1,35 @@
-import { useId, useLayoutEffect, useState } from 'react';
-import { flushBeforeClose, trackSave } from '../../lib/saving';
+import { useId, useState } from 'react';
+import { useProjectForm, type RefreshCatalog } from './useProjectForm';
+import { trackSave } from '../../lib/saving';
 import { projectTransfer } from '../../lib/api';
 import { categories, fileSize, GLOBAL, phases, type Project, type ProjectChange, type ProjectDestination, type ProjectDetails, type ProjectItem, type ProjectPlan, type ProjectSource } from '../../lib/projects';
 import { Select } from '../Select';
 import { ProjectGlyph, Symbol } from './Symbol';
-import { Sheet } from './ProjectUI';
+import { DraftReview, Sheet } from './ProjectUI';
 
-export type Mutate = (change: ProjectChange, success?: string) => Promise<boolean>;
+export type Mutate = (change: ProjectChange, success?: string, undo?: ProjectChange) => Promise<boolean>;
 export type ClipboardItem = { from: string; item: ProjectItem };
 interface SheetProps { close: () => void; busy: boolean; error?: string; save: Mutate }
 interface ProjectProps extends SheetProps { project: Project }
 
-export function EditProject({ close, busy, error, save, project, businesses }: ProjectProps & { businesses: string[] }) {
-  const [values, set] = useState(project.details);
-  const [warning, setWarning] = useState('');
-  const dirty = Object.entries(values).some(([field, value]) => project.details[field as keyof ProjectDetails] !== value);
-  useLayoutEffect(() => {
-    if (!dirty) return;
-    return flushBeforeClose(() => {
-      setWarning('Save your project edits or choose Cancel before closing.');
-      return Promise.reject(new Error('Pending project edits'));
-    }, 'preferences');
-  }, [dirty]);
-  const patch = (change: Partial<ProjectDetails>) => set(prev => ({ ...prev, ...change }));
-  const submit = () => { if (!busy && values.name.trim()) void save({ type: 'edit', project: project.id, details: values }); };
+const emptyDetails: ProjectDetails = { name: '', business: '', category: 'general', phase: 'planning', brief: '', next: '', pinned: false };
+
+export function EditProject({ close, busy, error, save, project, businesses, refresh }: SheetProps & {
+  project?: Project; businesses: string[]; refresh: RefreshCatalog;
+}) {
+  const form = useProjectForm({ initial: project?.details ?? emptyDetails, error, refresh,
+    labels: { name: 'Project name', business: 'Business', category: 'Type', phase: 'Status', brief: 'Brief', next: 'Next action', pinned: 'Pin' },
+    read: catalog => project ? catalog.projects.find(p => p.id === project.id)?.details : emptyDetails });
+  const { values, patch } = form;
+  const submit = () => {
+    if (busy || form.blocked || !values.name.trim()) return;
+    void save(project ? { type: 'edit', project: project.id, details: values } : { type: 'create', details: values });
+  };
   const names = useId();
-  return <Sheet title="Edit project" onClose={close} error={error || warning} busy={busy} footer={<>
+  return <Sheet title={project ? 'Edit project' : 'New project'} onClose={close}
+    error={(form.message || form.conflict || form.review) && <DraftReview {...form} busy={busy}/>} busy={busy} footer={<>
     <button className="biz-btn" type="button" onClick={close} disabled={busy}>Cancel</button>
-    <button type="button" className="biz-btn is-primary" onClick={submit} disabled={busy || !values.name.trim()}>{busy ? 'Saving…' : 'Save changes'}</button>
+    <button type="button" className="biz-btn is-primary" onClick={submit} disabled={busy || form.blocked || !values.name.trim()}>{busy ? 'Saving…' : project ? 'Save changes' : 'Create project'}</button>
   </>}>
     <form className="biz-fields" inert={busy} onSubmit={e => { e.preventDefault(); submit(); }} onKeyDown={e => {
       if (e.key === 'Enter' && e.metaKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
@@ -44,7 +46,8 @@ export function EditProject({ close, busy, error, save, project, businesses }: P
       <label>Brief<textarea rows={4} maxLength={3000} placeholder="What are you building, and for whom?" value={values.brief} onChange={e => patch({ brief: e.target.value })}/></label>
       <label>Next action<input type="text" value={values.next} placeholder="What needs to happen next?" maxLength={500} onChange={e => patch({ next: e.target.value })}/></label>
       <label className="biz-check"><input type="checkbox" checked={values.pinned} onChange={e => patch({ pinned: e.target.checked })}/>Keep at the top</label>
-      {project.shared && <p className="biz-caption">Your connector can read changes to the brief, business, status and next action.</p>}
+      {!project && <p className="biz-caption">Private to this vault on this Mac. You can link files and folders later.</p>}
+      {project?.shared && <p className="biz-caption">Your connector can read changes to the brief, business, status and next action.</p>}
     </form>
   </Sheet>;
 }
@@ -73,25 +76,26 @@ export function ConfirmChange({ mode, source, project, save, busy, close, error 
 }) {
   const sharing = mode === 'share';
   const unlinking = mode === 'remove' || mode === 'detach';
-  const title = sharing ? 'Share this brief with the connector?' : mode === 'remove' ? 'Unlink project?' : mode === 'detach' ? 'Unlink source?' : 'Relink this location?';
+  const local = mode === 'remove' && !project.sources.length;
+  const title = sharing ? 'Share this brief with the connector?' : local ? 'Remove project?' : mode === 'remove' ? 'Unlink project?' : mode === 'detach' ? 'Unlink source?' : 'Relink this location?';
   const submit = () => {
     if (sharing) return save({ type: 'share', project: project.id, enabled: true }, 'Brief shared with the connector.');
-    if (mode === 'remove') return save({ type: 'remove', project: project.id }, 'Project unlinked. Files stayed in place.');
+    if (mode === 'remove') return save({ type: 'remove', project: project.id }, local ? 'Project removed.' : 'Project unlinked. Files stayed in place.');
     if (source && mode === 'detach') return save({ type: 'detach', project: project.id, source: source.id }, 'Source unlinked.');
     if (source) return save({ type: 'relink', project: project.id, source: source.id, folders: source.folder });
   };
   return <Sheet title={title} onClose={close} busy={busy} error={error} footer={<>
     <button type="button" className="biz-btn" data-initial-focus="" disabled={busy} onClick={close}>Cancel</button>
     <button type="button" className="biz-btn is-primary" disabled={busy} onClick={() => void submit()}>
-      {sharing ? 'Share brief' : unlinking ? 'Unlink' : 'Choose location…'}
+      {sharing ? 'Share brief' : local ? 'Remove project' : unlinking ? 'Unlink' : 'Choose location…'}
     </button>
   </>}>
     <div className="biz-ident"><ProjectGlyph category={project.details.category}/><strong>{source?.name ?? project.details.name}</strong></div>
     <p>{sharing ? 'Connected agents with vault access can request this project’s name, type, business, status, brief and next action, including future edits. They may send these to their AI provider.' :
-      mode === 'remove' ? 'This removes the project brief, its links and sharing permissions from Epizen. The original files stay on disk. Archive the project instead to keep the brief.' :
+      mode === 'remove' ? 'This removes the brief, tasks, links and sharing permissions from Epizen. Files stay on disk. Choose Archived in Edit to keep the project and its tasks.' :
       mode === 'detach' ? 'Epizen will forget the link and revoke access to its documents. The files stay on disk.' :
       'Choose a replacement in Finder. Relinking clears all connector sharing for this project. The existing files stay in place.'}</p>
-    {sharing && <p className="biz-caption">No file contents are included. Review individual documents separately. You can stop future access at any time.</p>}
+    {sharing && <p className="biz-caption">Tasks stay private. Review documents separately. You can stop future access at any time.</p>}
   </Sheet>;
 }
 

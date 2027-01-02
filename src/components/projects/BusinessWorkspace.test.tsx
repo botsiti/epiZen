@@ -106,6 +106,9 @@ it('keeps unsaved project edits visible after a failed save and retries the same
 });
 
 it('reviewing a question never sends it, uses exactly the reviewed sources and grants no connector access', async () => {
+  vi.mocked(api.projectCatalog).mockResolvedValueOnce({ revision: 1, projects: [
+    { ...first, tasks: [{ id: 'todo', title: 'Private checklist entry', due: '2027-01-02', done: false }] }, second,
+  ] });
   const { user } = setup();
   vi.mocked(api.assistantConnection).mockResolvedValue({ configured: true });
   vi.mocked(api.assistantRespond).mockResolvedValue({ output: [{ type: 'function_call', name: 'answer_project_question',
@@ -122,7 +125,7 @@ it('reviewing a question never sends it, uses exactly the reviewed sources and g
   expect(await screen.findByTestId('project-answer')).toHaveTextContent('Use samples.');
   const request = JSON.stringify(vi.mocked(api.assistantRespond).mock.calls[0]![0]);
   expect(request).toContain('Approved content');
-  expect(request).not.toMatch(/New private|report|synthetic|documentary/);
+  expect(request).not.toMatch(/New private|report|synthetic|documentary|Private checklist entry|2027-01-02/);
   expect(api.projectChange).not.toHaveBeenCalled();
 });
 

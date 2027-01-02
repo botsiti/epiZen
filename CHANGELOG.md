@@ -3,6 +3,14 @@
 Each delivered version has a matching [GitHub Release](https://github.com/botsiti/epiZen/releases)
 with its app archive and validation notes.
 
+## 0.42.0
+
+Business opens in the visible window with Liquid Glass, wallpapers and ambient motion.
+Start a project without a folder, move projects on a board and schedule private tasks
+with a weekly calendar. Search across projects and tasks with ⌘K. Find text inside a linked
+document and turn a selection into a task. Review competing changes without losing a draft.
+[Business guide](docs/business-workspace.md) · [Compatibility and release notes](releases/0.42.0.md)
+
 ## 0.41.0
 
 Review the year from Home, Summaries or Statistics. Compare Wheel of Life ratings and comments

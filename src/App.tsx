@@ -115,10 +115,7 @@ import { noteLinkTargets } from './lib/fileLinks';
 import { relocatedNoteSettings, taskPathResolver } from './lib/noteRelocation';
 import type { SettingsDraft } from './components/SettingsScreen';
 const SettingsScreen = loadScreen(async () => (await import('./components/SettingsScreen')).SettingsScreen);
-const BusinessHost = loadScreen(async () => (await import('./components/projects/BusinessWorkspace')).default, props =>
-  <div className="business-fallback" role="status">Opening Business…
-    <button type="button" onClick={props.onLife}>Back to Life</button>
-  </div>);
+import { BusinessLayer } from './components/workspace/BusinessLayer';
 import { Sidebar } from './components/Sidebar';
 import { SidebarRename, useInlineRename } from './components/workspace/useInlineRename';
 import { NoteActionDialog, NoteMenu, type NoteAction } from './components/workspace/NoteActions';
@@ -4009,13 +4006,8 @@ export function App() {
         />
       )}
     </div>
-    {inBusiness && <div className="business-layer">
-      <ErrorBoundary label="Business" key={status.root}
-        frame={message => <div className="business-fallback">{message}<button type="button" onClick={returnToLife}>Back to Life</button></div>}>
-        <BusinessHost root={status.root} assistant={reviewSettings} onLife={returnToLife}
-          agentStatus={AGENT_STATUS_EL} onSettings={openSettingsSection} />
-      </ErrorBoundary>
-    </div>}
+    <BusinessLayer key={status.root} active={inBusiness} root={status.root} today={now}
+      assistant={reviewSettings} onLife={returnToLife} agentStatus={AGENT_STATUS_EL} onSettings={openSettingsSection}/>
     </>)}</CategoryColors.Provider></HighlightBindings></PluginDisplayProvider>
     </AgentAccessProvider>
     </TimerProvider>

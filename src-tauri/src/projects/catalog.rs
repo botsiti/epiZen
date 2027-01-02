@@ -1,3 +1,4 @@
+use super::tasks::{self, Task};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
@@ -179,6 +180,8 @@ pub(super) struct Project {
     pub sources: Vec<Source>,
     pub shared: bool,
     pub documents: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<Task>,
 }
 
 impl Project {
@@ -215,16 +218,22 @@ impl Project {
         } else {
             Category::General
         };
+        let details = Details {
+            name: source.name.clone(),
+            category,
+            ..Details::default()
+        };
+        Self::new(source.id.clone(), details, vec![source])
+    }
+
+    fn new(id: String, details: Details, sources: Vec<Source>) -> Self {
         Self {
-            id: source.id.clone(),
-            details: Details {
-                name: source.name.clone(),
-                category,
-                ..Details::default()
-            },
-            sources: vec![source],
+            id,
+            details,
+            sources,
             shared: false,
             documents: BTreeMap::new(),
+            tasks: Vec::new(),
         }
     }
 
@@ -255,6 +264,20 @@ impl Default for Catalog {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "type", deny_unknown_fields)]
 pub(crate) enum Change {
+    Create {
+        details: Details,
+    },
+    Task {
+        project: String,
+        task: Option<String>,
+        title: String,
+        due: Option<String>,
+        done: bool,
+    },
+    DeleteTask {
+        project: String,
+        task: String,
+    },
     Link {
         folders: bool,
         project: Option<String>,
@@ -302,7 +325,10 @@ impl Catalog {
 
     pub(crate) fn validate(&self) -> Result<(), String> {
         let mut ids = HashSet::new();
-        if self.version != 1 || self.projects.len() > 512 || self.revision > 9_007_199_254_740_991 {
+        if !matches!(self.version, 1 | 2)
+            || self.projects.len() > 512
+            || self.revision > 9_007_199_254_740_991
+        {
             return Err("Unsupported project list or more than 512 projects.".into());
         }
         for project in &self.projects {
@@ -324,7 +350,8 @@ impl Catalog {
                     .chars()
                     .chain(d.business.chars())
                     .any(char::is_control)
-                || project.sources.is_empty()
+                || (self.version == 1 && (project.sources.is_empty() || !project.tasks.is_empty()))
+                || (project.sources.is_empty() && !project.documents.is_empty())
                 || project.sources.len() > MAX_SOURCES
                 || project.documents.len() > 100
                 || (!project.shared && !project.documents.is_empty())
@@ -338,6 +365,7 @@ impl Catalog {
             {
                 return Err("Check the project name, fields and linked locations. Each project supports 32 sources and 100 shared documents.".into());
             }
+            tasks::validate(&project.tasks)?;
         }
         Ok(())
     }
@@ -358,8 +386,64 @@ impl Catalog {
 
     pub(super) fn change(&mut self, change: Change, picks: Vec<Source>) -> Result<(), String> {
         match change {
+            Change::Create { mut details } => {
+                details.name = details.name.trim().to_owned();
+                details.business = details.business.trim().to_owned();
+                let id = key(&format!("local-project:{}", self.revision));
+                self.projects.push(Project::new(id, details, vec![]));
+            }
+            Change::Task {
+                project,
+                task,
+                title,
+                due,
+                done,
+            } => {
+                let next_id = key(&format!("task:{project}:{}", self.revision));
+                let tasks = &mut self.find(&project)?.tasks;
+                let title = title.trim().to_owned();
+                if let Some(id) = task {
+                    let current = tasks
+                        .iter_mut()
+                        .find(|t| t.id == id)
+                        .ok_or("Task no longer exists.")?;
+                    *current = Task {
+                        id,
+                        title,
+                        due,
+                        done,
+                    };
+                } else {
+                    tasks.push(Task {
+                        id: next_id,
+                        title,
+                        due,
+                        done,
+                    });
+                }
+            }
+            Change::DeleteTask { project, task } => {
+                let tasks = &mut self.find(&project)?.tasks;
+                let index = tasks
+                    .iter()
+                    .position(|t| t.id == task)
+                    .ok_or("Task no longer exists.")?;
+                tasks.remove(index);
+            }
             Change::Link { project, .. } => {
                 for source in picks {
+                    let main = match project.as_ref() {
+                        Some(id) => self.project(id)?.sources.is_empty(),
+                        None => true,
+                    };
+                    if main
+                        && self
+                            .projects
+                            .iter()
+                            .any(|p| p.sources.first().is_some_and(|s| s.id == source.id))
+                    {
+                        return Err("That project is already linked.".into());
+                    }
                     if let Some(id) = &project {
                         let p = self.find(id)?;
                         if p.source(&source.id).is_ok() {
@@ -367,9 +451,6 @@ impl Catalog {
                         }
                         p.sources.push(source);
                     } else {
-                        if self.projects.iter().any(|p| p.sources[0].id == source.id) {
-                            return Err("That project is already linked.".into());
-                        }
                         let mut entry = Project::from_source(source);
                         if self.projects.iter().any(|p| p.id == entry.id) {
                             entry.id = key(&format!("{}-{}", entry.id, self.revision));
@@ -382,11 +463,14 @@ impl Catalog {
                 project, source, ..
             } => {
                 let new_source = picks.into_iter().next().ok_or("Choose a location.")?;
-                if self.project(&project)?.sources[0].id == source
-                    && self
-                        .projects
-                        .iter()
-                        .any(|p| p.id != project && p.sources[0].id == new_source.id)
+                if self
+                    .project(&project)?
+                    .sources
+                    .first()
+                    .is_some_and(|s| s.id == source)
+                    && self.projects.iter().any(|p| {
+                        p.id != project && p.sources.first().is_some_and(|s| s.id == new_source.id)
+                    })
                 {
                     return Err(
                         "That folder is already the main location of another project.".into(),
@@ -419,7 +503,7 @@ impl Catalog {
             Change::Detach { project, source } => {
                 let p = self.find(&project)?;
                 p.source(&source)?;
-                if p.sources[0].id == source {
+                if p.sources.first().is_some_and(|s| s.id == source) {
                     return Err("Relink or remove this project to change its main source.".into());
                 }
                 p.sources.retain(|s| s.id != source);
@@ -455,6 +539,17 @@ impl Catalog {
                 }
             }
         }
+        // Opening an existing vault never migrates it. Keep the original format
+        // whenever no record needs a private checklist or a source-free project.
+        self.version = if self
+            .projects
+            .iter()
+            .any(|p| p.sources.is_empty() || !p.tasks.is_empty())
+        {
+            2
+        } else {
+            1
+        };
         Ok(())
     }
 }

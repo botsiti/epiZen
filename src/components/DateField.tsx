@@ -18,8 +18,10 @@ interface Props {
   /** What the date is ("Listened"), at the top of the calendar. */
   label: string;
   testId: string;
-  /** Today, for its ring and the Today and Yesterday chips. */
+  /** Today in the current calendar zone. */
   today?: Date;
+  /** Due dates are usually in the future, history entries in the past. */
+  adjacentDay?: 'yesterday' | 'tomorrow';
   /** The rest of the input's props: its blur, its keys, its problem. */
   inputProps?: InputProps;
 }
@@ -32,7 +34,7 @@ const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
  * field. The keys: ↓ goes from the field into the calendar, the arrows move a day or a week, Page
  * Up and Down a month (Shift: a year), Enter picks, Escape goes back to the field and closes it.
  */
-export function DateField({ value, onChange, onPick, label, testId, today, inputProps }: Props) {
+export function DateField({ value, onChange, onPick, label, testId, today, inputProps, adjacentDay = 'yesterday' }: Props) {
   const [open, setOpen] = useState(false);
   // Whether the keyboard is in the calendar rather than in the field.
   const [inside, setInside] = useState(false);
@@ -131,6 +133,7 @@ export function DateField({ value, onChange, onPick, label, testId, today, input
           panelRef={panel}
           value={value}
           today={today}
+          adjacentDay={adjacentDay}
           label={label}
           keyboard={inside}
           onPick={pick}
@@ -142,6 +145,7 @@ export function DateField({ value, onChange, onPick, label, testId, today, input
 }
 
 interface CalendarProps {
+  adjacentDay: 'yesterday' | 'tomorrow';
   id: string;
   anchor: RefObject<HTMLSpanElement | null>;
   panelRef: RefObject<HTMLDivElement | null>;
@@ -155,8 +159,8 @@ interface CalendarProps {
   onLeave: () => void;
 }
 
-/** The month chooser, Monday-first dates and shortcuts to Today and Yesterday. */
-function Calendar({ id, anchor, panelRef, value, today, label, keyboard, onPick, onLeave }: CalendarProps) {
+/** Monday-first dates and two shortcuts relative to today. */
+function Calendar({ id, anchor, panelRef, value, today, adjacentDay, label, keyboard, onPick, onLeave }: CalendarProps) {
   const now = today ? day(today.getFullYear(), today.getMonth(), today.getDate()) : currentDay();
   const chosen = readDay(value);
   const [month, setMonth] = useState(() => openingMonth(chosen, now));
@@ -233,7 +237,7 @@ function Calendar({ id, anchor, panelRef, value, today, label, keyboard, onPick,
 
   const shown = month.getMonth();
   const todayColumn = now.getMonth() === shown && now.getFullYear() === month.getFullYear() ? (now.getDay() + 6) % 7 : -1;
-  const yesterday = addDays(now, -1);
+  const adjacent = addDays(now, adjacentDay === 'tomorrow' ? 1 : -1);
   return (
     <Layer>
       <div
@@ -300,8 +304,8 @@ function Calendar({ id, anchor, panelRef, value, today, label, keyboard, onPick,
           <button type="button" className="date-picker-quick" tabIndex={-1} onClick={() => onPick(dayValue(now))} data-testid="date-picker-today">
             Today
           </button>
-          <button type="button" className="date-picker-quick" tabIndex={-1} onClick={() => onPick(dayValue(yesterday))} data-testid="date-picker-yesterday">
-            Yesterday
+          <button type="button" className="date-picker-quick" tabIndex={-1} onClick={() => onPick(dayValue(adjacent))} data-testid={'date-picker-' + adjacentDay}>
+            {adjacentDay === 'tomorrow' ? 'Tomorrow' : 'Yesterday'}
           </button>
           <span className="date-picker-chosen" data-testid="date-picker-chosen">
             {chosen ? formatDate(chosen, 'ddd D MMM') : 'No day yet'}

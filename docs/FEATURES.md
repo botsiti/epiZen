@@ -6,10 +6,11 @@ See the [README](../README.md) for installation and [release notes](../CHANGELOG
 
 ## Life and Business
 
-The [Business workspace](business-workspace.md) links project folders and individual files in place.
-Group projects by business, pin favorites, add a brief and next action, or browse the agent skills,
-plugins, instructions and local media associated with each project. Switch back to Life to pick up
-your editor and tabs. Business sharing starts off and can be enabled separately for each project.
+The [Business workspace](business-workspace.md) keeps project briefs, a status board and a private
+task list for the current vault. Projects can start without files. Link local folders or individual
+files to browse documents, skills, plugins and media. Use **⌘K** to jump to projects, commands or
+open tasks. **My tasks** brings dates together across projects. Drag an open task onto a day or
+edit its date. Tasks remain private even for a shared brief. Switch to Life to resume your editor.
 
 ## Markdown workspace
 
