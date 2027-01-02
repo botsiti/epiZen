@@ -17,6 +17,16 @@ const noChange = () => {
   expect(diffSnapshots(source, snapshotVault(join(fixtures, 'Atlas')))).toEqual([]);
 };
 
+async function checkSavedTask(due: string) {
+  // Today and Tomorrow appear once in the group heading. Open the saved task
+  // to verify its exact date as well as the visible group and title.
+  await expect($('.biz-task-group h3')).toHaveText(expect.stringContaining('Tomorrow'));
+  await $('[aria-label="Edit Check the route"]').click();
+  await expect($('[data-testid="business-task-date"]')).toHaveValue(due);
+  await $('.biz-sheet footer').$('button=Cancel').click();
+  await expect($('.biz-sheet')).not.toBeExisting();
+}
+
 describe('Life and Business on the same Mac', () => {
   before(prepareWindow);
 
@@ -155,7 +165,7 @@ describe('Life and Business on the same Mac', () => {
     expect(due).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     await screenshot('271-business-task');
     await submit().click();
-    await expect($('[data-testid="business-task"] time')).toHaveAttribute('datetime', due);
+    await checkSavedTask(due);
     await $('[data-testid="business-tasks"]').click();
     await expect($('[data-testid="business-task"]')).toHaveText(expect.stringContaining('Check the route'));
     await screenshot('272-business-task-week');
@@ -172,7 +182,7 @@ describe('Life and Business on the same Mac', () => {
     await expect($('.biz')).not.toBeExisting();
     await $('[data-testid="workspace-business"]').click();
     await expect(tab('tasks')).toHaveAttribute('aria-pressed', 'true');
-    await expect($('[data-testid="business-task"] time')).toHaveAttribute('datetime', due);
+    await checkSavedTask(due);
     expect(diffSnapshots(disk, snapshotVault(fixtures))).toEqual([]);
     noChange();
   });
