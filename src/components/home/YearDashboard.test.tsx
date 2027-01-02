@@ -137,3 +137,49 @@ it('compares monthly wheel ratings and reads comments by month or by sphere with
   expect(screen.getByText(/No Wheel of Life ratings or comments recorded in 2025/)).toBeVisible();
   expect(onOpenPeriod).not.toHaveBeenCalled();
 });
+
+it('ranks every category by duration and uses the whole selected year for percentages', async () => {
+  const user = userEvent.setup();
+  const tasks = ['code', 'leisure', 'book', 'sport', 'study', 'math']
+    .map((category, i) => `- [x] #daily/${category} — Task [minutes::${i === 0 ? 75 : 15}]`);
+  const entries = [
+    { date: day(2024, 0, 1), day: parseDay('### Tasks\n' + tasks.join('\n')) },
+    { date: day(2025, 0, 1), day: parseDay('### Tasks\n- [x] #daily/code — Other year [minutes::150]') },
+  ];
+  render(<YearDashboard selection={{ year: 2024, expandedMonths: [] }} onSelectionChange={vi.fn()} today={day(2025, 1, 1)}
+    monthOf={() => ({})} days={entries} showHabits={false} onOpenNote={vi.fn()} onOpenPeriod={vi.fn()} onSeeYear={vi.fn()} />);
+  const button = screen.getByRole('button', { name: 'View more' });
+  await user.click(button);
+  const dialog = within(screen.getByRole('dialog', { name: 'Focus ranking' }));
+  expect(dialog.getByText('2024 · 2h 30m focused · 6 categories')).toBeVisible();
+  const rows = dialog.getAllByRole('listitem');
+  expect(rows).toHaveLength(6);
+  expect(rows[0]).toHaveTextContent('code');
+  expect(rows[0]).toHaveTextContent('1h 15m');
+  expect(rows[0]).toHaveTextContent('50.00%');
+  expect(dialog.getAllByText('10.00%')).toHaveLength(5);
+  await user.click(dialog.getByRole('button', { name: 'Close focus ranking' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(button).toHaveFocus();
+  await user.click(button);
+  fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('shows monthly values in the daily bands, with a weighted year average and gaps instead of zeros', () => {
+  const entries = ['sleep: 6.5\nfocus: 4\nenergy: 3\nmood: 2\nsoc: 7', 'sleep: 7\nfocus: 0', 'sleep: 8\nfocus: 2']
+    .map((fields, i) => ({ date: day(2024, i === 0 ? 0 : 1, i + 1), day: parseDay(`---\n${fields}\n---\n`) }));
+  render(<YearDashboard selection={{ year: 2024, expandedMonths: [] }} onSelectionChange={vi.fn()} today={day(2024, 1, 1)}
+    monthOf={() => ({})} days={entries} scales={{ soc: 10 }} showHabits={false} onOpenNote={vi.fn()} onOpenPeriod={vi.fn()} onSeeYear={vi.fn()} />);
+  const table = within(screen.getByRole('table'));
+  expect(table.getByLabelText('January · Sleep · 6.5h · Okay')).toHaveAttribute('data-status', 'yellow');
+  expect(table.getByLabelText('February · Sleep · 7.5h · Good')).toHaveTextContent('7.5');
+  expect(table.getByLabelText('Year average · Sleep · 7.17h · Good')).toHaveTextContent('7.17h');
+  expect(table.getByLabelText('January · Focus · 4 / 5 · Good')).toHaveAttribute('data-status', 'green');
+  expect(table.getByLabelText('January · Energy · 3 / 5 · Okay')).toHaveAttribute('data-status', 'yellow');
+  expect(table.getByLabelText('January · Mood · 2 / 5 · Poor')).toHaveAttribute('data-status', 'red');
+  expect(table.getByLabelText('January · Social · 7 / 10 · Good')).toHaveAttribute('data-status', 'green');
+  expect(table.getByLabelText('February · Focus · 2 / 5 · Poor')).toHaveTextContent('2.0');
+  expect(table.getByLabelText('March · Sleep · No data')).toHaveTextContent('—');
+  expect(screen.queryByRole('button', { name: 'View more' })).toBeNull();
+});

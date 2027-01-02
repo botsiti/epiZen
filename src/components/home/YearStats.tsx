@@ -1,13 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { formatDate } from '../../lib/dates';
 import { formatMinutes } from '../../lib/day';
-import { averages, sphereXp } from '../../lib/home';
-import { metricMean } from '../../lib/metricStatus';
+import { averages, sphereXp, type Average } from '../../lib/home';
+import { metricMean, metricStatus } from '../../lib/metricStatus';
 import type { QuestEntry } from '../../lib/quests';
 import type { RewardSettings } from '../../lib/rewardRules';
 import type { DayEntry, Rollup } from '../../lib/rollup';
 import type { ReviewMonth } from '../../lib/yearReview';
 import { useTaskColor } from '../CategoryColors';
+import { Layer } from '../Layer';
 import { Donut } from '../periodic/charts';
 import { openClicks } from '../workspace/clicks';
 
@@ -60,40 +61,114 @@ export function AnnualChart({ total, months, best, onMonth }: {
   </section>;
 }
 
-export function AnnualBreakdown({ total, months, scales }: { total: Rollup; months: ReviewMonth[]; scales: Record<string, number> }) {
+const share = new Intl.NumberFormat('en-US', { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function YearFocus({ total, year }: { total: Rollup; year: number }) {
   const taskColor = useTaskColor();
-  const metrics = averages(total.days, scales).filter(item => item.count);
-  const categories = total.byCategory.filter(([, value]) => value > 0);
-  return <div id="year-statistics" className="year-split" tabIndex={-1}>
-    <section className="year-panel glass">
-      <div className="year-panel-head"><h2>Time by category</h2></div>
-      {!categories.length ? <p className="year-muted">No focus time logged.</p> : <div className="year-mix">
-        <Donut size={144} width={14} parts={categories.map(([meta, value]) => ({
-          color: taskColor(meta.name), value, label: `${meta.name}: ${formatMinutes(value)}`,
-        }))} center={<><strong>{total.totals.logged < 60 ? formatMinutes(total.totals.logged) : `${Math.round(total.totals.logged / 60).toLocaleString('en-US')}h`}</strong><small>focused</small></>} />
-        <ul className="year-list" aria-label="Time by category" tabIndex={0}>
-          {categories.map(([meta, value]) => <li key={meta.name}>
-            <i style={{ background: taskColor(meta.name) }} /><span title={meta.name}>{meta.name}</span>
-            <b>{formatMinutes(value)}</b>
+  const [expanded, setExpanded] = useState(false);
+  const [pointed, setPointed] = useState<number>();
+  const more = useRef<HTMLButtonElement>(null);
+  const minutes = total.totals.logged;
+  const categories = total.byCategory.filter(([, value]) => value > 0).map(([meta, value]) => ({
+    name: meta.name, color: taskColor(meta.name), value, duration: formatMinutes(value),
+    percent: share.format(value / minutes),
+  }));
+  const active = pointed === undefined ? undefined : categories[pointed];
+  return <section className="year-panel year-focus glass">
+    <div className="year-panel-head"><h2>Time by category</h2>
+      {categories.length > 0 && <button type="button" ref={more} className="shelf-all year-more-focus"
+        aria-haspopup="dialog" onClick={() => setExpanded(true)}>View more <span aria-hidden="true">→</span></button>}
+    </div>
+    {!categories.length ? <p className="year-muted">No focus time logged.</p> : <div className="year-mix">
+      <Donut size={146} width={14} parts={categories.map(({ color, value, name, duration, percent }) => ({
+        color, value, label: `${name} ${duration} · ${percent}`,
+      }))} center={<>
+        <strong>{active ? active.percent : formatMinutes(minutes)}</strong>
+        <small>{active?.name ?? 'focused'}</small>
+      </>} />
+      <ol className="year-list" aria-label="Top focus categories" onMouseLeave={() => setPointed(undefined)}>
+        {categories.slice(0, 5).map(({ name, color, value, duration, percent }, index) =>
+          <li key={name} onMouseEnter={() => setPointed(index)} title={`${name} · ${duration} · ${percent}`}>
+            <span>{name}</span><b>{duration}</b>
+            <span className="year-track" aria-hidden="true"><i style={{ background: color, width: `${100 * value / categories[0]!.value}%` }} /></span>
           </li>)}
-        </ul>
-      </div>}
-    </section>
+      </ol>
+    </div>}
+    {expanded && categories.length > 0 && <FocusRanking year={year} minutes={minutes} categories={categories}
+      onClose={() => { setExpanded(false); more.current?.focus({ preventScroll: true }); }} />}
+  </section>;
+}
+
+function FocusRanking({ categories, year, minutes, onClose }: {
+  categories: { name: string; color: string; value: number; duration: string; percent: string }[];
+  year: number; minutes: number; onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  useEffect(() => {
+    const node = dialog.current;
+    if (node?.showModal) node.showModal();
+    else node?.setAttribute('open', '');
+    return () => node?.close?.();
+  }, []);
+  const close = () => { dialog.current?.close?.(); onClose(); };
+  return <Layer><dialog ref={dialog} className="year-ranking" aria-modal="true" aria-labelledby={title}
+    onCancel={event => { event.preventDefault(); close(); }}
+    onClick={event => { if (event.target === event.currentTarget) close(); }}>
+    <div className="year-ranking-body">
+      <header>
+        <div><h2 id={title}>Focus ranking</h2><p>{year} · {formatMinutes(minutes)} focused · {categories.length} {categories.length === 1 ? 'category' : 'categories'}</p></div>
+        <button type="button" aria-label="Close focus ranking" onClick={close}>×</button>
+      </header>
+      <ol className="year-ranking-list" aria-label="All focus categories" tabIndex={0}>
+        {categories.map(({ name, color, value, duration, percent }) =>
+          <li key={name}>
+            <span>{name}</span><b>{duration}</b><span className="year-share">{percent}</span>
+            <span className="year-track" aria-hidden="true"><i style={{ background: color, width: `${100 * value / categories[0]!.value}%` }} /></span>
+          </li>)}
+      </ol>
+    </div>
+  </dialog></Layer>;
+}
+
+const bands = { red: 'Poor', yellow: 'Okay', green: 'Good', empty: 'No data' };
+function AverageCell({ metric, value, period, annual = false }: {
+  metric: Average; value?: number; period: string; annual?: boolean;
+}) {
+  const status = metricStatus(metric.key, value, metric.scale);
+  const missing = value === undefined || status === 'empty';
+  const unit = metric.unit || ` / ${metric.scale}`;
+  const label = `${period} · ${metric.label} · ${missing ? bands.empty : number(value) + unit + ' · ' + bands[status]}`;
+  const text = missing ? '—' : annual ? number(value) + metric.unit : value.toFixed(1);
+  return <td data-status={missing ? undefined : status} title={annual ? `${label} · ${metric.count} daily entries` : label} aria-label={label}
+    style={{ '--band': `var(--metric-${status})` } as CSSProperties}>
+    {annual ? <b>{text}</b> : text}
+  </td>;
+}
+
+export function AnnualBreakdown({ total, months, scales }: { total: Rollup; months: ReviewMonth[]; scales: Record<string, number> }) {
+  const metrics = averages(total.days, scales);
+  return <div id="year-statistics" className="year-split year-statistics" tabIndex={-1}>
+    <YearFocus total={total} year={months[0]!.month.getFullYear()} />
     <section className="year-panel glass">
-      <div className="year-panel-head"><h2>Daily averages</h2><span>Jan – Dec</span></div>
-      {!metrics.length ? <p className="year-muted">No check-ins recorded.</p> : <div className="year-means">
-        {metrics.map(metric => <div key={metric.key} className="year-mean" data-average={metric.key}>
-          <span>{metric.label}</span>
-          <b style={{ color: metric.color }} title={`${metric.count} daily entries`}>{number(metric.value!)}{metric.unit}</b>
-          <div className="year-strips">{months.map(row => {
-            const value = metricMean(row.total.days, metric.key);
-            const label = `${formatDate(row.month, 'MMM')} · ${value === undefined ? 'No data' : number(value) + metric.unit}`;
-            return <span key={row.month.getTime()} title={label} role="img" aria-label={label}>
-              {value !== undefined && <i style={{ height: `${Math.min(100, 100 * value / metric.scale)}%` }} />}
-            </span>;
-          })}</div>
-        </div>)}
-      </div>}
+      <div className="year-panel-head"><h2>Daily averages</h2>
+        <div className="year-key">{(['red', 'yellow', 'green'] as const).map(status =>
+          <span key={status}><i style={{ background: `var(--metric-${status})` }} />{bands[status]}</span>)}</div>
+      </div>
+      {!metrics.some(metric => metric.count) ? <p className="year-muted">No check-ins recorded.</p> :
+        <div className="year-averages" tabIndex={0} role="region" aria-label="Daily averages by month">
+          <table>
+            <thead><tr><th scope="col" aria-label="Measure" /><th scope="col">Avg</th>
+              {months.map(({ month }) => <th key={month.getTime()} scope="col">{formatDate(month, 'MMM')}</th>)}
+            </tr></thead>
+            <tbody>{metrics.map(metric => <tr key={metric.key} data-average={metric.key}>
+              <th scope="row">{metric.label}</th>
+              <AverageCell metric={metric} value={metric.value} period="Year average" annual />
+              {months.map(({ month, total }) => <AverageCell key={month.getTime()} metric={metric}
+                value={metricMean(total.days, metric.key)} period={formatDate(month, 'MMMM')} />)}
+            </tr>)}</tbody>
+          </table>
+        </div>}
     </section>
   </div>;
 }
