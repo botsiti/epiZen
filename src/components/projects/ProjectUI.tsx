@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Layer, PortalHostProvider } from '../Layer';
 import type { ProjectCategory } from '../../lib/projects';
 import { Symbol, type SymbolName } from './Symbol';
@@ -20,7 +20,7 @@ export function Search({ label, value, onChange }: { label: string; value: strin
 }
 
 export function Sheet({ title, children, onClose, busy, wide = false, error, footer }: {
-  title: string; children: ReactNode; onClose: () => void; busy?: boolean; wide?: boolean; error?: string; footer?: ReactNode;
+  title: string; children: ReactNode; onClose: () => void; busy?: boolean; wide?: boolean; error?: ReactNode; footer?: ReactNode;
 }) {
   const heading = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -42,7 +42,7 @@ export function Sheet({ title, children, onClose, busy, wide = false, error, foo
       <PortalHostProvider host={portal}>
         <header><h2 id={heading}>{title}</h2><Tool name="close" label="Close" disabled={busy} onClick={onClose}/></header>
         <div className="biz-sheet-body">{children}</div>
-        {error && <p className="biz-error" role="alert">{error}</p>}
+        {error && <div className="biz-error" role="alert">{error}</div>}
         {footer && <footer>{footer}</footer>}
         <div ref={setPortal} className="biz-portal"/>
       </PortalHostProvider>
@@ -50,19 +50,56 @@ export function Sheet({ title, children, onClose, busy, wide = false, error, foo
   </Layer>;
 }
 
-/** Each category has a characteristic contour. The same project keeps its
- * composition in the gallery and in the project header at any display scale. */
-export function Etching({ category, seed = '' }: { category: ProjectCategory; seed?: string }) {
-  const tilt = ((Number.parseInt(seed.slice(0, 3), 16) || 0) % 29) - 14;
-  return <svg className={'biz-etching is-' + category} viewBox="0 0 320 144" fill="none" stroke="currentColor" strokeWidth="0.8" aria-hidden="true">
-    <g transform={'rotate(' + tilt + ' 166 75)'}>
-      {Array.from({ length: 28 }, (_, i) => {
-        const a = i / 27;
-        if (category === 'studio') return <ellipse key={i} cx={176 + a * 16} cy={72} rx={78 - a * 8} ry={23 + a * 7} opacity={0.29 + a * 0.53} transform={'rotate(' + (i * 4.9 - 60) + ' 184 72)'}/>;
-        if (category === 'software') return <rect key={i} x="122" y="12" width="116" height="116" rx="28" opacity={0.25 + 0.65 * a}
-          transform={'translate(' + ((a - 0.5) * 55) + ' 0) rotate(' + (a * 78 - 28) + ' 180 72)'}/>;
-        return <path key={i} opacity={0.32 + a * 0.55} d={'M-20 ' + (92 + i * 2.8) + ' C68 ' + (15 + i * 2) + ' 120 ' + (141 - i * 4) + ' 180 ' + (65 + i * 1.8) + ' S265 ' + (-10 + i * 4.4) + ' 355 ' + (72 - i * 2)}/>;
+export function DraftReview({ message, busy, review, conflict }: {
+  message: string; busy: boolean; review?: () => Promise<void>;
+  conflict?: { field: string; saved: string; draft: string; choose: (mine: boolean) => void };
+}) {
+  if (conflict) return <div className="biz-conflict">
+    <strong>{conflict.field} changed in both places.</strong>
+    <div><button type="button" className="biz-btn" onClick={() => conflict.choose(false)}>Use saved</button>
+      <span>{conflict.saved}</span></div>
+    <div><button type="button" className="biz-btn" onClick={() => conflict.choose(true)}>Keep mine</button>
+      <span>{conflict.draft}</span></div>
+  </div>;
+  return <>{message} {review && <button className="biz-link" type="button" disabled={busy} onClick={() => void review()}>Review latest</button>}</>;
+}
+
+/** A small family of engraved covers. Project IDs keep the same composition
+ * through renames and reordering. No files need to be opened for cover art. */
+export const Etching = memo(function Etching({ category, seed }: { category: ProjectCategory; seed: string }) {
+  const shape = Number.parseInt(seed.slice(0, 7), 16) || 0;
+  const variant = shape % 3;
+  const tilt = Math.floor(shape / 103) % 34 - 17;
+  const width = 64 + (shape % 29);
+  return <svg className={'biz-etching is-' + category} viewBox="0 0 320 144" fill="none" stroke="currentColor"
+    strokeWidth=".85" aria-hidden="true">
+    <g transform={'rotate(' + tilt + ' 173 72)'}>
+      {Array.from({ length: 32 }, (_, i) => {
+        const a = i / 31;
+        const alpha = .2 + .76 * a;
+        const sweep = Math.sin(a * Math.PI);
+        if (category === 'studio') {
+          const angle = variant === 0 ? 160 * a - 70 : variant === 1 ? 45 * a - 32 : 92 * a + 45;
+          const x = variant === 1 ? 80 + a * 182 : 180 + (sweep - .5) * 22;
+          const y = variant === 1 ? 86 - 29 * sweep : 72;
+          return <ellipse key={i} cx={x} cy={y} rx={variant === 1 ? width * .44 : width}
+            ry={variant === 2 ? 10 + a * 54 : 26 + sweep * 9} opacity={alpha} transform={'rotate(' + angle + ' ' + x + ' ' + y + ')'}/>;
+        }
+        if (category === 'software') {
+          const size = variant === 1 ? 152 - a * 122 : 115;
+          const x = variant === 2 ? 48 + a * 144 : 144 + a * 64;
+          const y = variant === 2 ? 54 + sweep * 35 : 72;
+          const twist = variant === 0 ? 81 * a - 36 : variant === 1 ? a * 56 : 21 + 18 * sweep;
+          return <rect key={i} x={x - size / 2} y={y - size / 2} width={size} height={size} rx={size * (variant === 0 ? .25 : .1)}
+            opacity={alpha} transform={'rotate(' + twist + ' ' + x + ' ' + y + ')'}/>;
+        }
+        const curve = variant === 0
+          ? 'M-48 ' + (110 + a * 66) + ' C45 ' + (10 + 140 * a) + ' 97 ' + (172 - 137 * a) + ' 176 ' + (70 + sweep * 37) + ' S261 ' + (60 - a * 129) + ' 368 ' + (63 + a * 110)
+          : variant === 1
+            ? 'M-48 ' + (106 + a * 50) + ' Q42 ' + (-45 + a * 196) + ' 119 89 T249 ' + (54 + a * 120) + ' T380 ' + (51 - a * 20)
+            : 'M-48 ' + (42 + a * 99) + ' C101 ' + (116 + 116 * a) + ' 81 ' + (-110 + 270 * a) + ' 175 84 S241 ' + (124 - 260 * a) + ' 360 ' + (24 + 94 * a);
+        return <path key={i} opacity={alpha} d={curve}/>;
       })}
     </g>
   </svg>;
-}
+});

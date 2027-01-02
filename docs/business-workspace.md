@@ -3,6 +3,45 @@
 Select **Business** above the sidebar or choose **Open Business projects** in Commands.
 With the sidebar hidden, the same switch appears beside the tabs. Return to **Life** for
 your vault. The open editor stays mounted, with its draft, tabs and scroll position intact.
+During the same session, switching back to Business returns to the project section or
+filtered list you left. Restarting opens the project index on your next visit.
+
+## Start without a folder
+
+Choose **New project** and enter a name. The default status is **Planning**. You can
+add a brief and next action immediately, then link material from **Sources** when ready.
+The first location you link becomes the main source. Projects start private. Saving a
+project never creates a folder on your drive.
+
+## Work across projects
+
+Choose **Gallery**, **List** or **Board** above the project list. Drag a card between
+Planning, Active, Waiting, Paused and Done, or use the status menu on the card. The
+menu works from the keyboard. Use **Edit** to archive a project. You can restore it
+from **Archive** by choosing another status.
+
+**My tasks** brings together the private checklists of all non-archived projects.
+Choose a day to see its tasks. **Add task** starts with that date while the day is
+selected. Choose **All dates** to see overdue and upcoming work, including tasks without
+a date. Drag an open task onto a day or click its title to edit it. Open a row’s
+project name to see the rest of that project’s tasks.
+
+The checkmark completes a task. Switch to **Completed** to reopen one. Use **Undo** or
+**⌘Z** while the confirmation is visible to reverse a move or completion. Due dates
+use your app’s calendar zone. They do not create events or reminders in Apple Calendar.
+
+Tasks are private even when the brief is shared. The **Next action** field in the
+brief is separate, and it is included when you share that brief. If another window
+changes a project, **Review latest** keeps the draft open. Epizen combines separate
+edits and offers **Use saved** and **Keep mine** for each competing field.
+
+| Shortcut in Business | Action |
+| --- | --- |
+| ⌘K | Jump to a project, open task or command |
+| ⌘F | Search the current list or document, or open Jump to |
+| ⌘G / ⇧⌘G | Next or previous match in the document reader |
+| ⌘N | Start a project, or add a task in a task list |
+| Escape | Close a dialog, clear a search, or go back from a project |
 
 ## Link local projects
 
@@ -23,7 +62,12 @@ your vault. The open editor stays mounted, with its draft, tabs and scroll posit
 Links and project briefs are stored in the Mac app configuration for the current vault.
 They do not sync with Markdown or create a database in a project. Back up the configuration
 and original project files separately. The catalog supports up to 512 projects with up to
-32 sources per project.
+32 sources and 512 tasks per project, subject to the 8 MB project list limit.
+
+Existing project lists stay in the original format until you save a task or an
+unlinked project. Those records require format 2 and Epizen 0.42 or later. A save
+uses the original format again when the last task is gone and every project has at
+least one linked location. Opening Business alone never converts a catalog.
 
 ## What appears in Business
 
@@ -36,6 +80,8 @@ and displays a notice when a limit is reached.
   `.claude/CLAUDE.md` and `GEMINI.md`, Markdown and text at the selected root, plus one
   level of `docs`, `brain`, `.claude/rules` and `.cursor/rules`. Link nested folders
   individually for their local rules. Preview opens UTF-8 text up to 256 KB as plain text.
+  Use **⌘F** for literal text search. Select up to 500 characters and choose **Task from
+  selection** to open an editable, private task. Only **Add task** saves it.
 - **Skills** finds folders containing `SKILL.md` under `.agents/skills`, `.claude/skills`,
   `.codex/skills` and `skills`, including recognized plugin skill folders. An individually
   selected skill folder works too. Aliases pointing to one manifest share a row. Separate

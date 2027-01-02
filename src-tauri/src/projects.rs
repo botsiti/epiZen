@@ -2,6 +2,7 @@
 //! new paths. All subsequent requests use catalog and inventory IDs.
 mod catalog;
 mod inventory;
+mod tasks;
 #[cfg(test)]
 mod tests;
 mod transfer;

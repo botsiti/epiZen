@@ -30,9 +30,12 @@ describe('vault setup and notes from other apps', () => {
     writeFileSync(join(config, 'daily-notes.json'), JSON.stringify({ folder: 'Calendar', format: 'YYYY/[days ]YYYY/DD.MM.YYYY' }), { flag: 'wx' });
     const before = snapshotVault(root);
     await reloadWindow();
-    await showMonth('January 2027');
-    await $('[data-testid="calendar-day"][data-date="2027-01-02"]').click();
-    const path = 'Calendar/2027/days 2027/02.01.2027.md';
+    // This vault is reused by the auto-create test. Leave today's date free
+    // even on January 2, when a fixed fixture could occupy that exact day.
+    const year = await browser.execute(() => new Date().getFullYear() + 1);
+    await showMonth(`January ${year}`);
+    await $(`[data-testid="calendar-day"][data-date="${year}-01-02"]`).click();
+    const path = `Calendar/${year}/days ${year}/02.01.${year}.md`;
     await expect($('[data-testid="periodic"]')).toHaveAttribute('data-path', path);
     expect(diffSnapshots(before, snapshotVault(root))).toEqual([`added: ${path}`]);
   });

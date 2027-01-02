@@ -5,10 +5,11 @@ import { projectAnswer, projectBrief, projectRequest, type ProjectAnswer, type P
 import type { Mutate } from './ProjectSheets';
 import { Sheet } from './ProjectUI';
 import { Symbol } from './Symbol';
+import { DocumentPreview } from './DocumentPreview';
 
-export function ReadDocument({ root, project, owner, item, close, save, busy, error, reveal, ask, copy }: {
+export function ReadDocument({ root, project, owner, item, close, save, busy, error, reveal, ask, copy, task }: {
   root: string; project?: Project; owner: string; item: ProjectItem; close: () => void; busy: boolean;
-  error?: string; save: Mutate; reveal: () => void; ask: () => void; copy: () => void;
+  error?: string; save: Mutate; reveal: () => void; ask: () => void; copy: () => void; task?: (title: string) => void;
 }) {
   const [doc, setDoc] = useState<ProjectDocument>();
   const [problem, fail] = useState('');
@@ -29,7 +30,7 @@ export function ReadDocument({ root, project, owner, item, close, save, busy, er
       {project && doc && <button type="button" className="biz-btn" disabled={busy} onClick={ask}>Ask…</button>}
       <button type="button" className="biz-btn is-primary" onClick={close} disabled={busy}>Done</button>
     </>}>
-    <p className="biz-path">{item.relative}</p>
+    <p className="biz-path">{project?.sources.find(s => s.id === item.source && s.folder)?.name ?? project?.details.name ?? 'Global'} / {item.relative}</p>
     {problem ? <p role="alert">{problem} <button type="button" className="biz-btn" onClick={() => { fail(''); tryAgain(n => n + 1); }}>Retry</button></p> :
       !doc ? <p role="status">Opening document…</p> :
       <>
@@ -41,7 +42,7 @@ export function ReadDocument({ root, project, owner, item, close, save, busy, er
             {shared ? 'Stop sharing' : 'Share this version'}
           </button>
         </div>}
-        <pre className="biz-preview" tabIndex={0}>{doc.text || 'Empty document'}</pre>
+        <DocumentPreview text={doc.text} onTask={busy ? undefined : task}/>
       </>}
   </Sheet>;
 }

@@ -219,7 +219,11 @@ pub(super) fn transfer(
     let base = if request.to == GLOBAL {
         home
     } else {
-        let target = &catalog.project(&request.to)?.sources[0];
+        let target = catalog
+            .project(&request.to)?
+            .sources
+            .first()
+            .ok_or("Link a main project folder before copying a skill or plugin.")?;
         if !target.folder {
             return Err("A single file can’t contain a skill or plugin.".into());
         }

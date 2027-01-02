@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import { snapshotVault, diffSnapshots } from '../../scripts/vault-snapshot.mjs';
 import { vaultCopy } from '../paths';
-import { prepareWindow, reloadWindow, screenshot } from '../support';
+import { prepareWindow, pressCommand, reloadWindow, screenshot, selectOption } from '../support';
 
 const parent = dirname(vaultCopy());
 const vault = join(parent, 'business-vault');
@@ -16,6 +16,16 @@ const noChange = () => {
   expect(diffSnapshots(original, snapshotVault(vault))).toEqual([]);
   expect(diffSnapshots(source, snapshotVault(join(fixtures, 'Atlas')))).toEqual([]);
 };
+
+async function checkSavedTask(due: string) {
+  // Today and Tomorrow appear once in the group heading. Open the saved task
+  // to verify its exact date as well as the visible group and title.
+  await expect($('.biz-task-group h3')).toHaveText(expect.stringContaining('Tomorrow'));
+  await $('[aria-label="Edit Check the route"]').click();
+  await expect($('[data-testid="business-task-date"]')).toHaveValue(due);
+  await $('.biz-sheet footer').$('button=Cancel').click();
+  await expect($('.biz-sheet')).not.toBeExisting();
+}
 
 describe('Life and Business on the same Mac', () => {
   before(prepareWindow);
@@ -49,7 +59,26 @@ describe('Life and Business on the same Mac', () => {
     await tab('context').click();
     await $('[aria-label="Read AGENTS.md"]').click();
     await expect($('.biz-preview')).toHaveText('Use the test vault. Do not execute project commands.');
+    await pressCommand('f', { target: '.biz-preview' });
+    const find = $('[aria-label="Find in document"]');
+    await expect(find).toBeFocused();
+    await find.setValue('vault');
+    await expect($('.biz-preview mark')).toHaveText('vault');
     await screenshot('263-project-instructions');
+    await find.setValue('');
+    await browser.execute(() => {
+      const el = document.querySelector('.biz-preview')!;
+      const text = el.firstChild!;
+      const range = document.createRange();
+      range.setStart(text, 0); range.setEnd(text, 'Use the test vault.'.length);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+    });
+    await $('button=Task from selection').click();
+    await expect($('.biz-fields input[data-initial-focus]')).toHaveValue('Use the test vault.');
+    await screenshot('263a-business-selected-task');
+    await $('.biz-sheet footer').$('button=Cancel').click();
+    await expect($('.biz-preview')).toHaveText('Use the test vault. Do not execute project commands.');
     await $('.biz-sheet footer').$('button=Ask…').click();
     await $('.biz-sheet textarea').setValue('What is next?');
     await submit().click();
@@ -111,6 +140,84 @@ describe('Life and Business on the same Mac', () => {
       return area.scrollWidth <= area.clientWidth;
     })).toBe(true);
     await browser.setWindowSize(1280, 820);
+    noChange();
+  });
+
+  it('creates a project and schedules a private task without a linked location', async () => {
+    const disk = snapshotVault(fixtures);
+    await pressCommand('n');
+    const name = $('.biz-fields input[data-initial-focus]');
+    await name.waitForDisplayed();
+    await name.setValue('Field guide');
+    await $('.biz-fields textarea').setValue('A walking guide to the coast.');
+    await screenshot('270-business-new-project');
+    await submit().click();
+    await expect($('.biz-title h1')).toHaveText('Field guide');
+    await expect($('.biz-subtitle')).toHaveText(expect.stringContaining('Private'));
+    await tab('sources').click();
+    await expect($$('.biz-location')).toBeElementsArrayOfSize(0);
+    await tab('tasks').click();
+    await $('[data-testid="business-add-task"]').click();
+    await $('.biz-fields input[data-initial-focus]').setValue('Check the route');
+    await $('[data-testid="business-task-date"]').click();
+    await $('[data-testid="date-picker-tomorrow"]').click();
+    const due = await $('[data-testid="business-task-date"]').getValue();
+    expect(due).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    await screenshot('271-business-task');
+    await submit().click();
+    await checkSavedTask(due);
+    await $('[data-testid="business-tasks"]').click();
+    await expect($('[data-testid="business-task"]')).toHaveText(expect.stringContaining('Check the route'));
+    await screenshot('272-business-task-week');
+    await $('.biz-week-days [aria-current=date]').click();
+    await expect($('[data-testid="business-task"]')).not.toBeExisting();
+    await $('.biz-week-all').click();
+    await $('[aria-label="Complete Check the route"]').click();
+    await expect($('[data-testid="business-task"]')).not.toBeExisting();
+    await $('.biz-notice').$('button=Undo').click();
+    await expect($('[aria-label="Complete Check the route"]')).toBeDisplayed();
+    await $('.biz-task-project').click();
+    await expect(tab('tasks')).toHaveAttribute('aria-pressed', 'true');
+    await $('[data-testid="workspace-life"]').click();
+    await expect($('.biz')).not.toBeExisting();
+    await $('[data-testid="workspace-business"]').click();
+    await expect(tab('tasks')).toHaveAttribute('aria-pressed', 'true');
+    await checkSavedTask(due);
+    expect(diffSnapshots(disk, snapshotVault(fixtures))).toEqual([]);
+    noChange();
+  });
+
+  it('changes and restores a board status and finds a project again after restart', async () => {
+    const disk = snapshotVault(fixtures);
+    await $('.biz-toolbar [aria-label="All projects"]').click();
+    await $('[aria-label="Board"]').click();
+    const status = '[aria-label="Status for Field guide"]';
+    await expect($('[data-stage="planning"]').$(status)).toBeExisting();
+    await selectOption(status, 'active');
+    await expect($('[data-stage="active"]').$(status)).toBeExisting();
+    await screenshot('273-business-board');
+    await $('.biz-notice').$('button=Undo').click();
+    await expect($('[data-stage="planning"]').$(status)).toBeExisting();
+    await browser.setWindowSize(720, 512);
+    await $('[aria-label="Next statuses"]').waitForEnabled();
+    await $('[aria-label="Next statuses"]').click();
+    await browser.waitUntil(() => browser.execute(() => document.querySelector('.biz-board-scroll')!.scrollLeft > 0));
+    await screenshot('274-business-board-compact');
+    await browser.setWindowSize(1280, 820);
+    await reloadWindow();
+    await $('[data-testid="workspace-business"]').click();
+    await $('[aria-label="Open Field guide"]').waitForDisplayed();
+    await pressCommand('k');
+    const input = $('[aria-label="Find a project, task or command"]');
+    await input.waitForDisplayed();
+    await input.setValue('Field guide');
+    await screenshot('275-business-jump');
+    await browser.keys('Enter');
+    await expect($('.biz-title h1')).toHaveText('Field guide');
+    await expect($('.biz-subtitle')).toHaveText(expect.stringContaining('Planning'));
+    await expect($('[aria-label="Complete Check the route"]')).toBeDisplayed();
+    await screenshot('276-business-project-tasks');
+    expect(diffSnapshots(disk, snapshotVault(fixtures))).toEqual([]);
     noChange();
   });
 });

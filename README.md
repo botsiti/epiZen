@@ -14,7 +14,7 @@ Ordinary notes open in Live Preview by default. Switch between reading and editi
 
 ## What you can do
 
-- **[Switch between Life and Business](docs/business-workspace.md).** Keep your notes and open tabs in Life. Link local projects in Business, track their next actions, inspect instructions and skills, and choose which context can reach an agent.
+- **[Switch between Life and Business](docs/business-workspace.md).** Start a project with a brief or link a folder. Move work across the board, schedule private tasks by week and turn a passage in a document into a task. Your Life editor and tabs stay open.
 - **Write and connect notes.** Frontmatter, wikilinks, embeds, callouts, tasks, highlights and a live
   Markdown preview. Tabs, history, backlinks and graphs keep navigation close at hand.
 - **Manage files safely.** Rename from the title with automatic incoming-link updates, duplicate,

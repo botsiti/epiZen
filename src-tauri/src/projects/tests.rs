@@ -502,3 +502,192 @@ fn relinking_requires_a_unique_primary_location_and_frees_the_old_folder_for_reu
     assert_ne!(list.projects[0].id, list.projects[2].id);
     list.validate().unwrap();
 }
+
+impl Example {
+    fn apply(&self, revision: u64, change: Value) -> Result<Catalog, String> {
+        let action: Change = serde_json::from_value(change).unwrap();
+        self.config
+            .edit_projects(&self.root, revision, |list| list.change(action, vec![]))
+    }
+}
+
+fn draft() -> Value {
+    json!({"type": "create", "details": {
+        "name": "  Field guide  ", "phase": "planning", "business": "  Press ",
+        "category": "studio", "pinned": false, "brief": "A walking guide", "next": "Select photos"
+    }})
+}
+
+#[test]
+fn start_without_a_folder_and_link_a_checked_location_later() {
+    let f = Example::new();
+    let list = f.linked();
+    let saved = serde_json::to_value(&list).unwrap();
+    assert_eq!(saved["version"], 1);
+    assert!(saved["projects"][0].get("tasks").is_none());
+    let saved = f.apply(1, draft()).unwrap();
+    let project = &saved.projects[2];
+    let id = project.id.clone();
+    assert_eq!(project.details.name, "Field guide");
+    assert_eq!(project.details.business, "Press");
+    assert!(project.sources.is_empty() && !project.shared);
+    assert!(inventory(project).items.is_empty());
+    assert_eq!(serde_json::to_value(&saved).unwrap()["version"], 2);
+
+    let mut copy = request(&saved, Kind::Skill, Destination::Agents);
+    copy.to = id.clone();
+    assert!(
+        f.copy(&saved, &copy)
+            .unwrap_err()
+            .contains("Link a main project folder")
+    );
+    let link = || Change::Link {
+        folders: true,
+        project: Some(id.clone()),
+    };
+    let failed = f
+        .config
+        .edit_projects(&f.root, 2, |list| list.change(link(), vec![f.pick(&f.a)]));
+    assert!(failed.unwrap_err().contains("already linked"));
+    assert_eq!(f.config.projects(&f.root).unwrap().revision, 2);
+
+    let folder = f.base.join("Field guide");
+    put(&folder.join("README.md"), "# Our guide");
+    let linked = f
+        .config
+        .edit_projects(&f.root, 2, |list| {
+            list.change(link(), vec![f.pick(&folder)])
+        })
+        .unwrap();
+    assert_eq!(linked.project(&id).unwrap().sources[0].path, folder);
+    assert_eq!(inventory(linked.project(&id).unwrap()).items.len(), 1);
+    assert_eq!(serde_json::to_value(&linked).unwrap()["version"], 1);
+    assert_eq!(
+        fs::read_to_string(folder.join("README.md")).unwrap(),
+        "# Our guide"
+    );
+    assert_eq!(fs::read_dir(&f.root).unwrap().count(), 1);
+}
+
+#[test]
+fn private_tasks_round_trip_without_entering_connector_responses_or_source_files() {
+    let f = Example::new();
+    let initial = f.linked();
+    let project = initial.projects[0].id.clone();
+    let task = json!({"type":"task","project":project,"title":"  Пересмотреть макет  ","due":"2028-02-29","done":false});
+    let added = f.apply(1, task.clone()).unwrap();
+    let id = added.projects[0].tasks[0].id.clone();
+    assert_eq!(added.projects[0].tasks[0].title, "Пересмотреть макет");
+    assert_eq!(
+        added.projects[0].tasks[0].due.as_deref(),
+        Some("2028-02-29")
+    );
+    assert!(f.apply(1, task).is_err());
+    let changed = f.apply(2, json!({"type":"task","project":project,"task":id,"title":"Check private draft","done":true})).unwrap();
+    assert!(changed.projects[0].tasks[0].done);
+    assert!(changed.projects[0].tasks[0].due.is_none());
+    assert!(
+        f.apply(
+            3,
+            json!({"type":"deleteTask","project":initial.projects[1].id,"task":id})
+        )
+        .is_err()
+    );
+
+    let shared = f
+        .apply(3, json!({"type":"share","project":project,"enabled":true}))
+        .unwrap();
+    for target in [None, Some(project.clone())] {
+        let response = context(
+            &shared,
+            Query {
+                project: target,
+                item: None,
+                offset: 0,
+            },
+        )
+        .unwrap()
+        .to_string();
+        assert!(response.contains("Atlas"));
+        assert!(!response.contains("private draft") && !response.contains(&id));
+    }
+    let fresh = f.config.projects(&f.root).unwrap();
+    assert_eq!(fresh.projects[0].tasks.len(), 1);
+    assert_eq!(fresh.projects[0].tasks[0].id, id);
+    let last = f
+        .apply(4, json!({"type":"deleteTask","project":project,"task":id}))
+        .unwrap();
+    assert!(last.projects[0].tasks.is_empty());
+    assert_eq!(serde_json::to_value(last).unwrap()["version"], 1);
+    assert_eq!(
+        fs::read_to_string(f.a.join("AGENTS.md")).unwrap(),
+        "Use local samples."
+    );
+    assert_eq!(
+        fs::read_to_string(Path::new(&f.root).join("keep.md")).unwrap(),
+        "untouched"
+    );
+    assert_eq!(fs::read_dir(f.root).unwrap().count(), 1);
+    assert!(f.config.load().is_empty());
+}
+
+#[test]
+fn a_malformed_work_plan_cannot_replace_the_last_good_catalog() {
+    let f = Example::new();
+    let created = f.apply(0, draft()).unwrap();
+    let id = created.projects[0].id.clone();
+    let original = serde_json::to_value(&created).unwrap();
+    for value in [
+        "2027-02-29",
+        "2100-02-29",
+        "2026-13-01",
+        "2026-04-31",
+        "2026-03-00",
+        "0000-01-01",
+        "2026-1-01",
+        "Jan 1",
+        "2027-💼-1",
+        "+012-01-01",
+    ] {
+        assert!(
+            f.apply(
+                1,
+                json!({"type":"task","project":id,"title":"Test","done":false,"due":value})
+            )
+            .is_err()
+        );
+    }
+    for value in [" ", "two\nlines", &"ø".repeat(501)] {
+        assert!(
+            f.apply(
+                1,
+                json!({"type":"task","project":id,"title":value,"done":false})
+            )
+            .is_err()
+        );
+    }
+    let mut injected = draft();
+    injected["sources"] = json!(["/outside"]);
+    assert!(serde_json::from_value::<Change>(injected).is_err());
+    assert_eq!(
+        serde_json::to_value(f.config.projects(&f.root).unwrap()).unwrap(),
+        original
+    );
+    let mut invalid = original.clone();
+    invalid["version"] = json!(1);
+    assert!(
+        serde_json::from_value::<Catalog>(invalid)
+            .unwrap()
+            .validate()
+            .is_err()
+    );
+    let mut invalid = original;
+    let item = json!({"id":"ab".repeat(12),"title":"Only once","done":false});
+    invalid["projects"][0]["tasks"] = json!([item, item]);
+    assert!(
+        serde_json::from_value::<Catalog>(invalid)
+            .unwrap()
+            .validate()
+            .is_err()
+    );
+}

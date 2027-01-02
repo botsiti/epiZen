@@ -2,6 +2,11 @@ import type { ProjectCategory, ProjectPhase } from '../../lib/projects';
 
 const tint = { fill: 'currentColor', fillOpacity: 0.13 };
 const shapes = {
+  board: <><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m6-16v16M5.5 8h1m5 0h1m5 0h1"/></>,
+  tasks: <><path d="m3 6 1.8 1.8L8.7 4M12 6h9M3 13l1.8 1.8L8.7 11M12 13h9M4.5 20h.6M12 20h9"/></>,
+  up: <path d="m6 15 6-6 6 6" strokeWidth="2"/>,
+  down: <path d="m6 9 6 6 6-6" strokeWidth="2"/>,
+  addFolder: <><path d="M2.5 8V6.5A2.5 2.5 0 0 1 5 4h4l3 3h7a2.5 2.5 0 0 1 2.5 2.5v8A2.5 2.5 0 0 1 19 20H5a2.5 2.5 0 0 1-2.5-2.5Z"/><path d="M12 10v7m-3.5-3.5h7"/></>,
   projects: <><rect x="3" y="3" width="7" height="7" rx="2" {...tint}/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2" {...tint}/></>,
   general: <><path d="m3 8 9-5 9 5-9 5z" {...tint}/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></>,
   software: <><path d="m7.5 7-5 5 5 5M16.5 7l5 5-5 5M14 4l-4 16" strokeWidth="2"/></>,

@@ -9,6 +9,26 @@ const root = join(dirname(vaultCopy()), 'plugins-vault');
 const DAY = 'Journal/24.11.2026.md';
 async function save() { await expect($('[data-testid="settings"]')).toHaveAttribute('data-save-state', 'saved'); }
 async function toggle(name: string) { await $(`[aria-label="Enable ${name}"]`).click(); }
+
+// A mounted workspace can still be one complete viewport below the window.
+// Check hit testing before a WebDriver click can scroll the targets into view.
+async function checkBusinessSwitch(capture: string) {
+  await $('[data-testid="workspace-business"]').click();
+  await $('[data-testid="new-project"]').waitForExist();
+  await browser.waitUntil(() => browser.execute(() => {
+    const workspace = document.querySelector('[data-testid="business-workspace"]')?.getBoundingClientRect();
+    return workspace?.top === 0 && workspace.bottom === window.innerHeight && ['workspace-life', 'new-project'].every(id => {
+      const el = document.querySelector(`[data-testid="${id}"]`);
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    });
+  }), { timeoutMsg: 'Business did not cover the viewport with a clickable Life switch and project action' });
+  await screenshot(capture);
+  await $('[data-testid="workspace-life"]').click();
+  await expect($('[data-testid="settings"]')).toBeDisplayed();
+}
+
 describe('a Markdown core with optional workflows', () => {
   before(prepareWindow);
   it('starts without workflows and enables only selected plugins without changing notes', async () => {
@@ -181,9 +201,18 @@ describe('a Markdown core with optional workflows', () => {
     await expect($('html')).toHaveAttribute('data-appearance', 'glass');
     await $('[data-testid="settings-nav-appearance"]').click();
     await expect($('button=Test aurora')).toHaveAttribute('aria-pressed', 'true');
+    await checkBusinessSwitch('228-business-wallpaper');
     await $('button=Window material').click();
+    await browser.waitUntil(() => browser.execute(() => !document.querySelector('.workspace-wallpaper')));
+    await checkBusinessSwitch('228-business-glass');
     await $('[aria-label="Solid"]').click();
     await $('.appearance-form .preferences-local-action [role="status"]').waitForDisplayed();
     await browser.waitUntil(async () => browser.execute(() => document.documentElement.dataset.appearance === 'solid'));
+    const ambient = $('[aria-label="Animated ambient background"]');
+    await ambient.click();
+    await expect($('html')).toHaveAttribute('data-ambient', 'true');
+    await checkBusinessSwitch('228-business-ambient');
+    await ambient.click();
+    await expect($('html')).toHaveAttribute('data-ambient', 'false');
   });
 });

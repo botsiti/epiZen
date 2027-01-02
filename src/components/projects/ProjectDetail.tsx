@@ -3,6 +3,7 @@ import { belongs, categories, fileSize, GLOBAL, itemMatches, kindNames, phases, 
 import { Select } from '../Select';
 import { Etching, Search, Tool } from './ProjectUI';
 import { PhaseMark, Symbol, type SymbolName } from './Symbol';
+import { TaskPanel, TaskPreview, type TaskActions, type TaskFilters } from './ProjectTasks';
 
 export type ProjectDialog =
   | { type: 'add'; project?: Project }
@@ -11,11 +12,12 @@ export type ProjectDialog =
   | { type: 'read'; item: ProjectItem }
   | { type: 'ask'; item?: ProjectItem };
 
-interface Props {
+interface Props extends TaskActions, TaskFilters {
+  section: Section;
+  onSection: (section: Section) => void;
   project?: Project;
   inventory?: ProjectInventory;
   issue?: string;
-  busy: boolean;
   onRetry: () => void;
   open: (dialog: ProjectDialog) => void;
   reveal: (target: { source: string } | { item: string }) => void;
@@ -25,9 +27,9 @@ interface Props {
   access: () => void;
 }
 
-const sections: Record<Section, string> = { overview: 'Overview', context: 'Context', skills: 'Skills', plugins: 'Plugins', sources: 'Sources' };
+const sections: Record<Section, string> = { overview: 'Overview', tasks: 'Tasks', context: 'Context', skills: 'Skills', plugins: 'Plugins', sources: 'Sources' };
 const empty = {
-  overview: '', context: 'Link a brief or transcript, or add Markdown to the project folder.',
+  overview: '', tasks: '', context: 'Link a brief or transcript, or add Markdown to the project folder.',
   skills: 'Link a skill folder or copy a skill here from another project or Global.',
   plugins: 'Link a plugin folder or copy a plugin here from another project.',
   sources: 'No linked media.',
@@ -37,7 +39,8 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'nu
 
 export function ProjectDetail(props: Props) {
   const { project: p, inventory: index, issue, busy, onRetry, open, reveal, unshare, forget, access } = props;
-  const [section, select] = useState<Section>(p ? 'overview' : 'skills');
+  const { section, onSection, today, save, editTask } = props;
+  const taskActions = { today, busy, save, editTask };
   const [query, search] = useState('');
   const [provider, filter] = useState('');
   const items = index?.items ?? [];
@@ -45,7 +48,7 @@ export function ProjectDetail(props: Props) {
   const providers = [...new Set(visible.flatMap(i => i.providers))];
   const rows = visible.filter(item => itemMatches(item, query) && (!provider || !providers.includes(provider) || item.providers.includes(provider)));
   const list = (p ? Object.keys(sections) : ['skills', 'plugins']) as Section[];
-  const move = (value: Section) => { select(value); search(''); filter(''); };
+  const move = (value: Section) => { onSection(value); search(''); filter(''); };
   const names = new Map(p?.sources.map(s => [s.id, s.name]));
   const grants = Object.keys(p?.documents ?? {});
   const missing = grants.filter(id => !items.some(i => i.id === id && i.available));
@@ -75,7 +78,8 @@ export function ProjectDetail(props: Props) {
     </div> : <p className="biz-caption">Personal skills and cached agent plugins on this Mac. Global items are private.</p>}
     <div className="biz-sections" role="group" aria-label="Project sections">
       {list.map(key => <button key={key} type="button" data-testid={'project-tab-' + key} aria-pressed={section === key} onClick={() => move(key)}>
-        {sections[key]}{index && key !== 'overview' && <span>{key === 'sources' ? p?.sources.length : items.filter(i => belongs(i.kind, key)).length}</span>}
+        {sections[key]}{key === 'tasks' ? <span>{p?.tasks?.filter(t => !t.done).length ?? 0}</span> :
+          index && key !== 'overview' && <span>{key === 'sources' ? p?.sources.length : items.filter(i => belongs(i.kind, key)).length}</span>}
       </button>)}
     </div>
     {issue && <div className="biz-alert" role="alert">{issue}<button type="button" className="biz-btn" onClick={onRetry}>Retry</button></div>}
@@ -83,6 +87,7 @@ export function ProjectDetail(props: Props) {
     {index && Object.keys(index.problems).length > 0 && section !== 'sources' &&
       <div className="biz-alert" role="status">A location is offline or has moved. <button type="button" className="biz-link" onClick={() => move('sources')}>Review sources</button></div>}
     {index?.limited && <p className="biz-caption">Showing a limited inventory. Link a more specific folder to see more files.</p>}
+    {p && section === 'tasks' && <TaskPanel projects={[p]} project={p} {...taskActions} filter={props.filter} updateFilter={props.updateFilter}/>}
     {p && section === 'overview' && <>
       <div className="biz-brief">
         <Etching category={p.details.category} seed={p.id}/>
@@ -93,6 +98,7 @@ export function ProjectDetail(props: Props) {
           {p.details.next ? <p>{p.details.next}</p> : <button className="biz-link" type="button" onClick={() => open({ type: 'edit', project: p })}>Add an action…</button>}
         </div>
       </div>
+      <TaskPreview project={p} onAll={() => move('tasks')} {...taskActions}/>
       <div className="biz-overview">
         <div>
           <div className="biz-heading"><h2>Project context</h2><button className="biz-link" type="button" onClick={() => move('context')}>View all</button></div>
@@ -100,7 +106,7 @@ export function ProjectDetail(props: Props) {
           {index && !items.some(i => belongs(i.kind,'context')) && <button className="biz-link" type="button" onClick={() => open({ type: 'add', project: p })}>Link a document…</button>}
         </div>
         <div>
-          <div className="biz-heading"><h2>Agents</h2></div>
+          <div className="biz-heading"><h2>Project files</h2></div>
           {(['skills', 'plugins', 'sources'] as const).map(key =>
             <button type="button" className="biz-overview-row" key={key} onClick={() => move(key)}>
               <Symbol name={key === 'skills' ? 'skill' : key === 'plugins' ? 'plugin' : 'folder'}/>
@@ -116,10 +122,11 @@ export function ProjectDetail(props: Props) {
         <button type="button" className="biz-btn" disabled={busy} onClick={() => open({ type: 'add', project: p })}><Symbol name="plus"/>Link source</button>
       </div>
       {p.sources.map((s, i) => actions(s, i === 0))}
-      <p className="biz-caption">The first location is the main project. Additional locations supply context. Transfers use the main folder.</p>
+      <p className="biz-caption">{p.sources.length ? 'The first location is the main project. Transfers use the main folder.' :
+        'Link a folder or file to include documents in this project. A folder can also receive skills and plugins.'}</p>
       {visible.length > 0 && <div className="biz-heading"><h2>Media &amp; other files</h2></div>}
     </>}
-    {section !== 'overview' && index && (section !== 'sources' || visible.length > 0) && <>
+    {section !== 'overview' && section !== 'tasks' && index && (section !== 'sources' || visible.length > 0) && <>
       <div className="biz-filters">
         <Search label={'Search ' + sections[section].toLowerCase()} value={query} onChange={search}/>
         {providers.length > 1 && <Select compact aria-label="Filter by agent" value={providers.includes(provider) ? provider : ''}
@@ -147,7 +154,8 @@ export function ProjectDetail(props: Props) {
         <span>Unavailable document · {names.get(id.split('-')[0] ?? '') ?? 'Removed location'}</span>
         <button className="biz-link" type="button" disabled={busy} onClick={() => forget(id)}>Revoke</button>
       </div>)}
-      {section === 'sources' && <button className="biz-link biz-unlink" type="button" disabled={busy} onClick={() => open({ type: 'remove', project: p })}>Unlink project…</button>}
+      {section === 'sources' && <button className="biz-link biz-unlink" type="button" disabled={busy} onClick={() => open({ type: 'remove', project: p })}>
+        {p.sources.length ? 'Unlink project…' : 'Remove project…'}</button>}
     </>}
   </section>;
 }

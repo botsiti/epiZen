@@ -15,15 +15,26 @@ export interface ProjectSource {
   path: string;
   folder: boolean;
 }
+/** Local planning data. Keep it outside ProjectDetails, which can be shared. */
+export interface ProjectTask {
+  id: string;
+  title: string;
+  due?: string;
+  done: boolean;
+}
 export interface Project {
   id: string;
   details: ProjectDetails;
   sources: ProjectSource[];
   shared: boolean;
   documents: Record<string, string>;
+  tasks?: ProjectTask[];
 }
 export interface ProjectCatalog { revision: number; projects: Project[] }
 export type ProjectChange =
+  | { type: 'create'; details: ProjectDetails }
+  | ({ type: 'task'; project: string; task?: string } & Omit<ProjectTask, 'id'>)
+  | { type: 'deleteTask'; project: string; task: string }
   | { type: 'link'; folders: boolean; project?: string }
   | { type: 'relink'; project: string; source: string; folders: boolean }
   | { type: 'edit'; project: string; details: ProjectDetails }
@@ -74,9 +85,9 @@ export function itemMatches(item: ProjectItem, query: string) {
   return !query || matching([item.name, item.relative, ...item.providers, kindNames[item.kind]], query);
 }
 
-export type Section = 'overview' | 'context' | 'skills' | 'plugins' | 'sources';
+export type Section = 'overview' | 'tasks' | 'context' | 'skills' | 'plugins' | 'sources';
 export const belongs = (kind: ProjectKind, section: Section) =>
-  section === 'skills' ? kind === 'skill' : section === 'plugins' ? kind === 'plugin'
+  section === 'tasks' ? false : section === 'skills' ? kind === 'skill' : section === 'plugins' ? kind === 'plugin'
   : section === 'context' ? kind === 'instruction' || kind === 'document'
   : section === 'sources' ? kind === 'media' || kind === 'file' : true;
 
